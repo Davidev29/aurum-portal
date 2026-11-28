@@ -9,6 +9,28 @@ import { logger } from '../logger'
 import type { AppDatabase } from './database'
 import { clients, recipes, services, settings } from './schema'
 
+/** Revisão de um definition de receita (0 para receitas antigas/ gravadas). */
+export function recipeRevision(definition: unknown): number {
+  if (!definition || typeof definition !== 'object') return 0
+  const raw = (definition as { seedRevision?: unknown }).seedRevision
+  return typeof raw === 'number' && Number.isFinite(raw) ? raw : 0
+}
+
+/**
+ * Uma receita nativa desatualizada precisa ser reconciliada mesmo quando o
+ * operador a marcou como `verified` — foi exatamente o que manteve o FGTS
+ * Digital com a receita genérica do gov.br após a correção do fluxo.
+ */
+export function shouldHealBuiltinRecipe(
+  storedDefinition: unknown,
+  storedStatus: string,
+  seedDefinition: unknown,
+): boolean {
+  if (JSON.stringify(storedDefinition) === JSON.stringify(seedDefinition)) return false
+  if (storedStatus === 'broken' || storedStatus === 'draft') return true
+  return recipeRevision(storedDefinition) < recipeRevision(seedDefinition)
+}
+
 export function seedBuiltins(db: AppDatabase, force = false): void {
   const now = new Date().toISOString()
   for (const [index, seed] of BUILTIN_SERVICES.entries()) {
@@ -58,18 +80,18 @@ export function seedBuiltins(db: AppDatabase, force = false): void {
         mergedDomains.length !== existingDomains.size ||
         mergedDomains.some((domain) => !existingDomains.has(domain))
       const recipe = db.select().from(recipes).where(eq(recipes.serviceId, seed.id)).get()
-      const recipeDiffers =
-        recipe !== undefined &&
-        recipe !== null &&
-        JSON.stringify(recipe.definition) !== JSON.stringify(seed.recipe)
-      // Receitas quebradas/rascunho de nativos são restauradas para a
-      // definição atual do código (novos seletores de pós-login/certificado).
-      // Receitas já verificadas pelo operador são preservadas.
+      // Receitas quebradas/rascunho E receitas nativas com revisão de seed
+      // mais antiga são restauradas para a definição atual do código.
+      // A revisão explícita evita depender de re-sync manual (incidente #7).
       const shouldHealRecipe =
         recipe !== undefined &&
         recipe !== null &&
-        recipeDiffers &&
-        (recipe.status === 'broken' || recipe.status === 'draft')
+        shouldHealBuiltinRecipe(recipe.definition, recipe.status, seed.recipe)
+      const staleVerified =
+        recipe !== undefined &&
+        recipe !== null &&
+        recipe.status === 'verified' &&
+        recipeRevision(recipe.definition) < recipeRevision(seed.recipe)
       if (domainsDiffer || shouldHealRecipe) {
         if (domainsDiffer) {
           db.update(services)
@@ -82,6 +104,7 @@ export function seedBuiltins(db: AppDatabase, force = false): void {
             .set({
               definition: seed.recipe,
               autoSubmit: seed.recipe.autoSubmit,
+              ...(staleVerified ? { status: 'draft' as const } : {}),
               updatedAt: now,
             })
             .where(eq(recipes.id, recipe.id))

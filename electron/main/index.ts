@@ -7,6 +7,7 @@ import { APP_HOST, APP_NAME, APP_ORIGIN, APP_SCHEME } from '../../shared/constan
 import { IPC } from '../../shared/contracts'
 import { createDatabase, type DatabaseContext } from './db/database'
 import { seedBuiltins, getSettings, healCustomServiceRecipes } from './db/seed'
+import { dedupeBuiltinServices } from './db/dedupe-services'
 import { closeOrphanedSessions, countOpenSessionRows } from './db/repositories/sessions'
 import { appendAuditEvent } from './db/repositories/audit'
 import { SafeStorageKeyStore } from './vault/key-store'
@@ -203,6 +204,25 @@ if (!singleInstance) {
       database = createDatabase(databasePath)
       closeOrphanedSessions(database.db)
       seedBuiltins(database.db)
+      // Portais personalizados que repetem a URL de um nativo (ex.: dois
+      // "Portal do Simples Nacional") são duplicatas: consolidam-se no nativo,
+      // preservando credenciais, sessões e a receita gravada de senha.
+      const deduped = dedupeBuiltinServices(database.db)
+      if (deduped.removed.length > 0) {
+        appendAuditEvent(database.db, {
+          type: 'service.deleted',
+          entity: 'service',
+          entityId: null,
+          metadata: {
+            scope: 'duplicate-portals-removed',
+            removed: deduped.removed.map((item) => item.duplicateId),
+            canonical: deduped.removed[0]?.canonicalId ?? null,
+            credentials: deduped.migratedCredentials,
+            sessions: deduped.migratedSessions,
+            passwordRecipes: deduped.preservedPasswordRecipe,
+          },
+        })
+      }
       const healedRecipes = healCustomServiceRecipes(database.db)
       if (healedRecipes > 0) {
         appendAuditEvent(database.db, {

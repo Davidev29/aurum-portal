@@ -54,6 +54,7 @@ import {
 } from '../../../shared/network'
 import { SESSION_CHROME_FOOTER_HEIGHT, SESSION_CHROME_HEIGHT } from '../../../shared/constants'
 import { buildPartition, sessionReuseKey } from './partition'
+import { urlIndicatesAuthenticated } from './auth-url'
 import type { SessionContext, SessionContextRegistry } from './context-registry'
 import { shouldFallbackToAgent } from '../recipes/fallback'
 import { checkPostLogin, runRecipe, safeExecute, type RecipeTarget } from '../recipes/runner'
@@ -81,6 +82,11 @@ import type { TrustedContentsRegistry } from '../ipc/trusted'
 /** Tempo máximo (ms) entre a abertura e a autenticação; ao expirar em sessão por
  * certificado a janela continua invisível e o usuário recebe a tela de erro. */
 const BOOT_AUTH_TIMEOUT_MS = 60_000
+
+/** Teto absoluto desde a abertura da sessão. O timer de 60s se rearma enquanto
+ * a receita corre; sem teto, um fluxo que nunca termina deixa o operador preso
+ * na tela de loading sem veredito (ESTUDO_STORE_ECAC_ZERO_TELA.md §14). */
+const BOOT_HARD_TIMEOUT_MS = 180_000
 
 const BLOCKED_DOWNLOAD_EXTENSIONS = new Set([
   '.exe',
@@ -564,6 +570,7 @@ export class SessionManager {
       if (record.recording) {
         record.recording.navigations.push({ at: Date.now(), toUrl: url })
       }
+      this.maybeRevealFgtsProfileStep(url, record)
       // Detecção de autenticação por URL definitiva: quando o portal nos força
       // de volta ao HOST definitivo com um path não-inicial e não-login, o
       // fluxo certificado está concluído. Independe do `load` da página, que
@@ -575,7 +582,7 @@ export class SessionManager {
         record.authMethod === 'certificate' &&
         record.recipeAttempted &&
         record.status === 'awaiting_login' &&
-        this.urlIndicatesAuthenticated(url, record)
+        urlIndicatesAuthenticated(url, record.baseUrl, record.serviceSlug)
       ) {
         this.record('session.url_auth_detected', record.id, {
           url: redactUrl(url),
@@ -596,6 +603,7 @@ export class SessionManager {
       if (record.recording) {
         record.recording.navigations.push({ at: Date.now(), toUrl: url })
       }
+      this.maybeRevealFgtsProfileStep(url, record)
       this.emit()
     })
     view.webContents.on('page-title-updated', (_event, title) => {
@@ -861,23 +869,39 @@ export class SessionManager {
     }
   }
 
-  private urlIndicatesAuthenticated(url: string, record: ManagedSession): boolean {
-    try {
-      const parsed = new URL(url)
-      const serviceHost = normalizeHostname(new URL(record.baseUrl).hostname)
-      const host = normalizeHostname(parsed.hostname)
-      if (!serviceHost || !host) return false
-      if (host !== serviceHost) return false
-      const pathname = (parsed.pathname || '/').toLowerCase()
-      // A raiz / é o landing pré-login de vários portais.
-      if (pathname === '' || pathname === '/') return false
-      // Caminhos Keycloak (JUCEC) — o fluxo certificado nunca termina aí.
-      if (pathname.includes('/auth/realms/')) return false
-      if (pathname.includes('autenticacao/login')) return false
-      return true
-    } catch {
-      return false
+  /**
+   * FGTS Digital: após o mTLS o callback OIDC troca o `code` por token e o
+   * portal SEMPRE abre `/escolhaPerfil`, que exige seleção de perfil e senha
+   * (uma ação humana). Revelar a view nesse ponto — com `requiresHumanAction`
+   * — é o que entrega ao operador a tela aberta para concluir. Sem isso, a
+   * receita espera um marcador que só existe depois do perfil escolhido.
+   */
+  private maybeRevealFgtsProfileStep(url: string, record: ManagedSession): void {
+    if (
+      record.closed ||
+      record.authMethod !== 'certificate' ||
+      record.serviceSlug !== 'fgts-digital' ||
+      record.status === 'authenticated' ||
+      record.requiresHumanAction
+    ) {
+      return
     }
+    let pathname = ''
+    try {
+      pathname = (new URL(url).pathname || '').toLowerCase()
+    } catch {
+      return
+    }
+    if (!pathname.includes('/portal/escolhaperfil')) return
+    record.requiresHumanAction = true
+    record.statusMessage = 'Selecione seu perfil de acesso no FGTS Digital para concluir.'
+    this.record('session.manual_required', record.id, {
+      serviceId: record.serviceId,
+      reason: 'fgts-profile-selection',
+      url: redactUrl(url),
+    })
+    this.revealPortal(record)
+    this.emit()
   }
 
   private shouldHidePopupsNow(partition: string): boolean {
@@ -1246,8 +1270,11 @@ export class SessionManager {
       this.emit()
     } catch (error) {
       // Excecao na receita: manter o portal invisivel; estado de erro na /session.
+      // Se a tela ja foi revelada para acao humana (selecao de perfil do FGTS),
+      // preservar o estado e seguir detectando a conclusao pelo watcher.
+      const humanActionAlreadyNeeded = record.requiresHumanAction
       record.recipeRunning = false
-      record.requiresHumanAction = false
+      record.requiresHumanAction = humanActionAlreadyNeeded
       record.status = 'manual'
       record.statusMessage = 'A automacao falhou. Use o modo manual.'
       const errorMessage = redactSecrets(error instanceof Error ? error.message : 'Erro na receita')
@@ -1262,6 +1289,7 @@ export class SessionManager {
         type: 'recipe_failed',
         message: record.statusMessage,
       })
+      this.startWatcher(record, definition)
       this.emit()
     }
   }
@@ -1421,16 +1449,24 @@ export class SessionManager {
       if (record.requiresHumanAction) return // humano agindo: nao podar o fluxo
       // A receita legitima pode demorar (postLogin wait de 60s + clique). Nesse
       // caso apenas adia o veredicto em vez de marcar erro prematuramente.
-      if (record.recipeRunning) {
+      const elapsed = Date.now() - Date.parse(record.openedAt)
+      if (record.recipeRunning && elapsed < BOOT_HARD_TIMEOUT_MS) {
         this.armBootSafetyTimer(record)
         return
       }
+      // Teto absoluto: a receita pode ter terminado (ou ainda estar presa), mas
+      // o operador precisa de um veredito acionável em vez de loading eterno.
+      if (record.recipeRunning) record.recipeRunning = false
       record.status = 'manual'
       record.statusMessage =
         'O portal esta demorando mais que o esperado para concluir a autenticacao.'
       record.lastError = 'boot_auth_timeout'
       updateSessionRow(this.deps.db, record.id, 'manual', record.lastError)
-      this.record('session.boot_timeout', record.id, { serviceId: record.serviceId })
+      this.record('session.boot_timeout', record.id, {
+        serviceId: record.serviceId,
+        elapsedMs: elapsed,
+        hardCapReached: elapsed >= BOOT_HARD_TIMEOUT_MS,
+      })
       this.emit()
     }, BOOT_AUTH_TIMEOUT_MS)
   }

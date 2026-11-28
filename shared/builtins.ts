@@ -49,6 +49,90 @@ export const postLoginGovBrHub: PostLogin = {
 }
 
 /**
+ * Pós-login do FGTS Digital. A área logada fica no MESMO host da landing
+ * (`/portal/servicos`), portanto a detecção precisa exigir host + ausência de
+ * `/login` — os marcadores genéricos do hub gov.br sozinhos são insuficientes
+ * e podem marcar "autenticado" numa página pública.
+ */
+export const postLoginFgtsDigital: PostLogin = {
+  // Marcadores reais da área logada (bundles do portal, 28/11/2026): o header
+  // lib-fgtsd-info-perfil mostra "Empregador:" e "Trocar Perfil". O FGTS NÃO
+  // tem "Sair", "Minha conta" ou "Meus Serviços" — reusar os do gov.br fazia
+  // o pós-login nunca casar e o usuário ficar em "Aguardando autenticação".
+  selectors: [
+    'lib-fgtsd-info-perfil',
+    '.botao-barra-perfil',
+    'text=Empregador:',
+    'text=Trocar Perfil',
+    'text=Trocar perfil',
+    'text=Gestão de Guias',
+    'text=Gestao de Guias',
+    'text=Início',
+  ],
+  timeoutMs: 120_000,
+  urlIncludes: ['fgtsdigital.sistema.gov.br'],
+  urlExcludes: [
+    '/portal/login',
+    '/portal/acessogov',
+    '/portal/escolhaPerfil',
+    '/portal/logoff',
+    'autenticacao',
+  ],
+}
+
+/**
+ * Identificação determinística da porta de entrada do FGTS Digital.
+ *
+ * Medido ao vivo em 2026-11-28: `/portal/servicos` redireciona para
+ * `/portal/login`, cujo único CTA é `<button class="br-button entrar">Entrar
+ * com GOV.BR</button>`. O script ranqueia esse CTA e NUNCA clica em "em nuvem",
+ * ajuda, manual ou primeiro acesso. Se a página já for a SSO gov.br, clica
+ * diretamente em `#login-certificate` (o mesmo alvo validado no e-CAC).
+ */
+export const FGTS_DIGITAL_ENTRY_SCRIPT = String.raw`
+  const href = (location.href || '').toLowerCase();
+  if (/sso\.acesso\.gov\.br|certificado\.sso\.acesso\.gov\.br/.test(href)) {
+    const cert = document.getElementById('login-certificate');
+    if (cert) { try { cert.click(); return 'fgts: SSO -> #login-certificate'; } catch {} }
+    return 'fgts: ja na SSO';
+  }
+  const body = (document.body && document.body.innerText) || '';
+  if (/minha conta|meus servi[cç]os|sair da conta/i.test(body) && !/acesso:/i.test(body)) {
+    return 'ja-autenticado';
+  }
+  const visible = (el) => {
+    const style = window.getComputedStyle(el);
+    if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  };
+  const textOf = (el) => (el.innerText || el.textContent || el.getAttribute('aria-label') ||
+    el.getAttribute('alt') || el.value || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const BAD = /em nuvem|nuvem|ajuda|primeiro acesso|esquec|suporte|manual|atendimento/i;
+  const clickable = Array.from(document.querySelectorAll(
+    'button, a, [role="button"], input[type="submit"], input[type="image"]'
+  )).filter(visible);
+  const scored = [];
+  for (const el of clickable) {
+    const text = textOf(el);
+    if (!text || BAD.test(text)) continue;
+    let score = 0;
+    if (/^(entrar|acessar) com (o )?gov\.?br$/.test(text)) score = 100;
+    else if (/entrar com gov\.?br|acessar com gov\.?br|entrar pelo gov\.?br|acesso gov\.?br/.test(text)) score = 80;
+    else if (/^(entrar|acessar|login)$/.test(text)) score = 30;
+    else if (/entrar|acessar/.test(text) && text.length <= 28) score = 10;
+    if (score > 0) scored.push({ el, text, score });
+  }
+  scored.sort((a, b) => b.score - a.score);
+  if (scored.length > 0) {
+    const best = scored[0];
+    try { best.el.scrollIntoView({ block: 'center' }); } catch {}
+    try { best.el.click(); return 'fgts: clicado "' + best.text.slice(0, 60) + '"'; } catch {}
+  }
+  return 'fgts: nenhum CTA de entrada visivel';
+`
+
+/**
  * Primitivos de login assistido por usuário/senha para portais externos
  * (não gov.br): smart entry (clique em "Fazer login") + smart fill
  * (preenchimento inteligente do formulário). Ficam aqui em builtins.ts —
@@ -352,7 +436,9 @@ const ECAC_T1_CLICK_SCRIPT = String.raw`
 export const GOVBR_SSO_CERT_CLICK_SCRIPT = String.raw`
   const href = () => location.href || '';
   const bodyText = () => (document.body && document.body.innerText) || '';
-  const loggedInNow = () => /Alterar perfil de acesso|Meus [Ss]ervi[cç]os|Certid[õo]es/i.test(bodyText());
+  const loggedInNow = () =>
+    /Alterar perfil de acesso|Meus [Ss]ervi[cç]os|Certid[õo]es|Trocar Perfil|Empregador:/i.test(bodyText()) ||
+    /fgtsdigital\.sistema\.gov\.br\/portal\/(acessogov|escolhaPerfil|servicos)/i.test(href());
   const tfaNow = () => /Verifica[çc][ãa]o em duas etapas/i.test(bodyText());
   if (/certificado\\.sso\\.acesso\\.gov\\.br/i.test(href())) return 'mtls-endpoint: certificado.sso.acesso.gov.br';
   if (loggedInNow()) return 'ja-autenticado';
@@ -376,7 +462,8 @@ export const GOVBR_SSO_CERT_CLICK_SCRIPT = String.raw`
     walk(document);
     return acc;
   };
-  const textOf = (el) => (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const textOf = (el) => (el.innerText || el.textContent || el.getAttribute('aria-label') ||
+    el.getAttribute('alt') || el.value || '').replace(/\s+/g, ' ').trim().toLowerCase();
   // Somente elementos NATIVAMENTE CLICAVEIS do SSO (HTML server-rendered):
   // <button id="login-certificate"> e quem dispara o onSubmit correto.
   // Divs que apenas envolvem o botao nao possuem handler nenhum.
@@ -397,10 +484,9 @@ export const GOVBR_SSO_CERT_CLICK_SCRIPT = String.raw`
     try { el.focus && el.focus(); } catch {}
     // O botao do SSO tem addEventListener('click', onSubmit): o click() nativo
     // garante o handler (onSubmit -> hCaptcha invisivel -> form.submit()).
+    // UM unico clique — disparar um MouseEvent sintetico alem dele pode
+    // submeter o formulario duas vezes e reiniciar o desafio mTLS.
     try { el.click(); } catch {}
-    try {
-      el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
-    } catch {}
   };
   const findOption = () => {
     // 1) Caminho determinístico: id estável do botão do SSO gov.br.
@@ -423,6 +509,15 @@ export const GOVBR_SSO_CERT_CLICK_SCRIPT = String.raw`
   let expanded = false;
   while (Date.now() < deadline) {
     const url = href();
+    // O runner pode consultar getURL() já na SSO enquanto o executeJavaScript
+    // ainda roda no documento anterior. Não exigir o botão nesse documento
+    // (nem lançar erro): esperar o commit da SSO.
+    // Qualquer host gov.br é elegível (SSO gov.br, login.esocial.gov.br etc.).
+    const onExpectedSite = /gov\.br/i.test(url);
+    if (!onExpectedSite) {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      continue;
+    }
     if (/certificado\\.sso\\.acesso\\.gov\\.br/i.test(url)) return 'mtls-endpoint: certificado.sso.acesso.gov.br';
     if (loggedInNow()) return 'ja-autenticado';
     if (tfaNow()) return 'aguardando-2fa';
@@ -697,6 +792,77 @@ export function certRecipeWithInterstitial(
   }
 }
 
+/**
+ * Receita dedicada do FGTS Digital (2026-11-28).
+ *
+ * Diferenças em relação à receita gov.br genérica:
+ *  - CTA identificado pelo rótulo real do portal ("Entrar com GOV.BR"), com
+ *    exclusão explícita de "em nuvem"/ajuda/manual (`FGTS_DIGITAL_ENTRY_SCRIPT`);
+ *  - pós-login exige o host do FGTS e a ausência de `/login`
+ *    (`postLoginFgtsDigital`) — a landing pública não pode virar "autenticado";
+ *  - `seedRevision` permite reconciliar no banco uma receita antiga mesmo
+ *    quando ela está marcada como `verified` (ver `db/seed.ts`).
+ *
+ * Os outros 11 portais continuam usando `certRecipe()` inalterado.
+ */
+export function fgtsDigitalRecipe(): RecipeDefinition {
+  const base = certRecipeWithInterstitial('fgts-digital', postLoginFgtsDigital)
+  // Reabertura com cookies da partição: o fast-path pode não detectar o login
+  // e o script da SSO não deve polir 22s sobre a SPA do FGTS procurando um
+  // botão que já não existe.
+  const ssoClickScript = String.raw`
+    if (/fgtsdigital\.sistema\.gov\.br\/portal\//i.test(location.href || '')) {
+      return 'fgts: ja no portal (cookies da particao)';
+    }
+    ${GOVBR_SSO_CERT_CLICK_SCRIPT}
+  `
+  return {
+    ...base,
+    seedRevision: 2,
+    twoFactorSelectors: [...GENERIC_TWO_FACTOR_SELECTORS],
+    steps: [
+      {
+        action: 'evaluate',
+        script: FGTS_DIGITAL_ENTRY_SCRIPT,
+        timeoutMs: 6_000,
+      },
+      {
+        action: 'waitForURL',
+        urlIncludes: [
+          'sso.acesso.gov.br',
+          'contas.acesso.gov.br',
+          'certificado.sso.acesso.gov.br',
+          'login.gov.br',
+        ],
+        timeoutMs: 20_000,
+        optional: true,
+      },
+      {
+        action: 'sleep',
+        timeoutMs: 300,
+      },
+      {
+        action: 'evaluate',
+        script: ssoClickScript,
+        timeoutMs: 32_000,
+      },
+      {
+        // T4: callback OIDC troca `code` por token e grava fgtsd_token.
+        // Só depois disso o router abre /escolhaPerfil (T5).
+        action: 'waitForURL',
+        urlIncludes: [
+          'fgtsdigital.sistema.gov.br/portal/acessogov',
+          'fgtsdigital.sistema.gov.br/portal/escolhaPerfil',
+          'fgtsdigital.sistema.gov.br/portal/servicos',
+        ],
+        urlExcludes: ['/portal/login'],
+        timeoutMs: 30_000,
+        optional: true,
+      },
+    ],
+  }
+}
+
 export const BUILTIN_SERVICES: BuiltinServiceSeed[] = [
   {
     id: 'builtin-govbr',
@@ -813,8 +979,9 @@ export const BUILTIN_SERVICES: BuiltinServiceSeed[] = [
     authMethods: ['certificate', 'password'],
     defaultAuth: 'certificate',
     logoAsset: '/portals/gov-br.png',
-    notes: 'FGTS Digital do empregador. Acesso com certificado digital (e-CPF/e-CNPJ).',
-    recipe: certRecipe('fgts-digital'),
+    notes:
+      'FGTS Digital do empregador. Acesso com certificado digital (e-CPF/e-CNPJ). Apos o mTLS, exige troca de codigo OAuth e selecao de perfil.',
+    recipe: fgtsDigitalRecipe(),
   },
   {
     id: 'builtin-esocial',

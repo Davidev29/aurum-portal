@@ -83,6 +83,12 @@ export type RecipeFieldSpec = z.infer<typeof recipeFieldSpecSchema>
 
 export const recipeDefinitionSchema = z.object({
   version: z.literal(1),
+  /**
+   * Revisão do seed nativo. Permite reconciliar uma receita builtin antiga
+   * mesmo quando o operador a marcou como `verified` (ver db/seed.ts).
+   * Aditivo: receitas gravadas/antigas sem este campo continuam válidas.
+   */
+  seedRevision: z.number().int().min(1).max(1000).optional(),
   service: z.string().min(1).max(100),
   auth: z.enum(['certificate', 'password']),
   steps: z.array(recipeStepSchema).max(60),

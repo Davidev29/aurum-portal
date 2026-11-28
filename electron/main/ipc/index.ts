@@ -98,6 +98,7 @@ import { lookupCompanyByCnpj } from '../integrations/brasil-api'
 import { refreshAllClientsFromBrasilApi } from '../clients/enrichment'
 import { onlyDigits } from '../../../shared/validation'
 import { isPrivateIpLiteral } from '../../../shared/network'
+import { dedupeBuiltinServices } from '../db/dedupe-services'
 import {
   archiveClientRecursively,
   getSettings,
@@ -970,6 +971,13 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
   })
   handle(IPC.services.restoreBuiltins, null, () => {
     seedBuiltins(db, true)
+    const deduped = dedupeBuiltinServices(db)
+    if (deduped.removed.length > 0) {
+      audit('service.deleted', 'service', null, {
+        scope: 'duplicate-portals-removed',
+        removed: deduped.removed.map((item) => item.duplicateId),
+      })
+    }
     audit('service.restored', 'service', null, { scope: 'builtins' })
     broadcast(IPC.events.servicesChanged, null)
     return listServiceRows(db).map((row) => serviceView(row.id))
