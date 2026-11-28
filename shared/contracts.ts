@@ -3,7 +3,7 @@ import { SERVICE_CATEGORIES } from './constants'
 import { matchesDomainPattern } from './network'
 import { letterheadSettingsSchema, officeProfileSchema } from './settings'
 import { recipeDefinitionSchema } from './recipe'
-import { isValidDocument } from './validation'
+import { getDocumentType, isValidCNPJ, isValidDocument } from './validation'
 import type { PickedPdfFile, PdfPreviewData, SignPdfResult, TsaTestResult } from './signature'
 import type {
   AppInfo,
@@ -272,9 +272,15 @@ const clientBaseObject = z.object({
   consent: z.boolean().optional(),
 })
 
-export const clientInputSchema = clientBaseObject.extend({
-  tags: z.array(z.string().trim().min(1).max(40)).max(20).default([]),
-})
+export const clientInputSchema = clientBaseObject
+  .extend({
+    tags: z.array(z.string().trim().min(1).max(40)).max(20).default([]),
+  })
+  .refine(({ type, document }) => {
+    if (!type) return true
+    const documentType = getDocumentType(document)
+    return type === 'PJ' ? documentType === 'CNPJ' : documentType === 'CPF'
+  }, 'Tipo do cliente incompatível com o documento (PF usa CPF, PJ usa CNPJ).')
 
 export const clientUpdateSchema = clientBaseObject.partial()
 
@@ -299,10 +305,9 @@ export const clientFilterSchema = z
 
 /** Consulta manual solicitada pelo operador no formulario do cliente (CNPJ). */
 export const cnpjLookupSchema = z.object({
-  document: documentSchema.refine(
-    (value) => value.length === 14,
-    'Informe os 14 digitos de um CNPJ',
-  ),
+  document: documentSchema
+    .refine((value) => value.length === 14, 'Informe os 14 digitos de um CNPJ')
+    .refine((value) => isValidCNPJ(value), 'CNPJ invalido'),
 })
 
 export const credentialCreateSchema = z.object({
@@ -388,32 +393,47 @@ export const importFileSchema = z.object({
   password: z.string().max(1024).optional(),
 })
 
-export const certificateImportSchema = z.object({
-  filePath: z.string().min(3).max(4096),
-  password: z.string().max(1024),
-  clientId: idSchema.nullish(),
-  install: z.boolean().default(true),
-  consent: z.boolean().optional(),
-})
+export const certificateImportSchema = z
+  .object({
+    filePath: z.string().min(3).max(4096),
+    password: z.string().max(1024),
+    clientId: idSchema.nullish(),
+    install: z.boolean().default(true),
+    consent: z.boolean().optional(),
+  })
+  .refine(
+    ({ clientId, consent }) => !clientId || consent === true,
+    'Confirme a autorizacao do titular para vincular o certificado ao cliente.',
+  )
 
-export const certificateImportBatchSchema = z.object({
-  files: z.array(importFileSchema).min(1).max(100),
-  sharedPassword: z.string().max(1024).optional(),
-  install: z.boolean().default(true),
-  clientId: idSchema.nullish(),
-  consent: z.boolean().optional(),
-})
+export const certificateImportBatchSchema = z
+  .object({
+    files: z.array(importFileSchema).min(1).max(100),
+    sharedPassword: z.string().max(1024).optional(),
+    install: z.boolean().default(true),
+    clientId: idSchema.nullish(),
+    consent: z.boolean().optional(),
+  })
+  .refine(
+    ({ clientId, consent }) => !clientId || consent === true,
+    'Confirme a autorizacao do titular para vincular o certificado ao cliente.',
+  )
 
-export const importFromWindowsSchema = z.object({
-  thumbprints: z
-    .array(z.string().regex(/^(?:[A-Fa-f0-9]{40}|[A-Fa-f0-9]{64})$/))
-    .max(200)
-    .default([]),
-  /** Quando true, importa todos os certificados instalados no Windows de uma vez. */
-  importAll: z.boolean().optional(),
-  clientId: idSchema.nullish(),
-  consent: z.boolean().optional(),
-})
+export const importFromWindowsSchema = z
+  .object({
+    thumbprints: z
+      .array(z.string().regex(/^(?:[A-Fa-f0-9]{40}|[A-Fa-f0-9]{64})$/))
+      .max(200)
+      .default([]),
+    /** Quando true, importa todos os certificados instalados no Windows de uma vez. */
+    importAll: z.boolean().optional(),
+    clientId: idSchema.nullish(),
+    consent: z.boolean().optional(),
+  })
+  .refine(
+    ({ clientId, consent }) => !clientId || consent === true,
+    'Confirme a autorizacao do titular para vincular o certificado ao cliente.',
+  )
 
 export const certificateIdSchema = z.object({ id: idSchema })
 

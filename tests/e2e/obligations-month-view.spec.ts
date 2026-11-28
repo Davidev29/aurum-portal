@@ -25,13 +25,13 @@ test('obrigações — visão do mês: painel por empresa, calendário e baixa c
           active: true,
         })
         const clientA = await api.clients.create({
-          type: 'PJ',
+          type: 'PF',
           name: 'Empresa Alfa',
           document: cpfA,
           consent: true,
         })
         const clientB = await api.clients.create({
-          type: 'PJ',
+          type: 'PF',
           name: 'Empresa Beta',
           document: cpfB,
           consent: true,

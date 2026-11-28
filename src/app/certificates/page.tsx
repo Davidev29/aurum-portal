@@ -26,6 +26,7 @@ import {
 import type { Certificate, CertificateTestResult } from '@shared/types'
 import { CERTIFICATE_STATUSES } from '@shared/constants'
 import { certificateEffectiveValidToOf } from '@shared/certificate-renewal'
+import { validateCertificateDocument } from '@shared/client-registration-gate'
 import { aurumBitPortal, errorMessage } from '@/lib/api'
 import { useCertificates, useCertificateStats, useInvalidate, useSettings } from '@/lib/queries'
 import { generateReportPdf } from '@/lib/pdf/report-document'
@@ -266,22 +267,32 @@ export default function CertificatesPage() {
   }
 
   const createClientFromCertificate = async (certificate: Certificate) => {
-    if (!certificate.document) {
-      toast.error('Documento não identificado no certificado.')
+    const gate = validateCertificateDocument(certificate.document)
+    if (!gate.ok) {
+      toast.error(gate.message)
       return
     }
     try {
-      const client = await aurumBitPortal().clients.create({
-        document: certificate.document,
-        name: certificate.holderName?.trim(),
-        consent: true,
-      })
+      // Reaproveita cadastro existente pelo documento em vez de duplicar.
+      const matches = await aurumBitPortal().clients.list({ search: gate.document })
+      const existing = matches.find((client) => client.document === gate.document)
+      const client =
+        existing ??
+        (await aurumBitPortal().clients.create({
+          document: gate.document,
+          name: certificate.holderName?.trim(),
+          consent: true,
+        }))
       await aurumBitPortal().certificates.linkClient({
         id: certificate.id,
         clientId: client.id,
         consent: true,
       })
-      toast.success('Cliente cadastrado e vinculado ao certificado.')
+      toast.success(
+        existing
+          ? 'Cliente existente vinculado ao certificado.'
+          : 'Cliente cadastrado e vinculado ao certificado.',
+      )
       await Promise.all([invalidate.clients(), invalidate.certificates(), invalidate.audit()])
     } catch (error) {
       toast.error(errorMessage(error))

@@ -46,7 +46,7 @@ test.describe('AurumBit Portal - E2E', () => {
 
       const client = await page.evaluate(async (document) => {
         return (globalThis as any).aurumBitPortal.clients.create({
-          type: 'PJ',
+          type: 'PF',
           name: 'Empresa E2E',
           document,
           consent: true,
@@ -111,7 +111,7 @@ test.describe('AurumBit Portal - E2E', () => {
     try {
       const client = await page.evaluate(async (document) => {
         return (globalThis as any).aurumBitPortal.clients.create({
-          type: 'PJ',
+          type: 'PF',
           name: 'Empresa E2E',
           document,
           consent: true,
@@ -325,7 +325,7 @@ test.describe('AurumBit Portal - E2E', () => {
     try {
       const clientA = await page.evaluate(async (document) => {
         return (globalThis as any).aurumBitPortal.clients.create({
-          type: 'PJ',
+          type: 'PF',
           name: 'Cliente A',
           document,
           consent: true,
@@ -334,7 +334,7 @@ test.describe('AurumBit Portal - E2E', () => {
 
       const clientB = await page.evaluate(async (document) => {
         return (globalThis as any).aurumBitPortal.clients.create({
-          type: 'PJ',
+          type: 'PF',
           name: 'Cliente B',
           document,
           consent: true,

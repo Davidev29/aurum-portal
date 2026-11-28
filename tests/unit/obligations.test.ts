@@ -54,8 +54,8 @@ const CPF_4 = '98765432100'
 
 function seedBase(db: ReturnType<typeof createDatabase>['db']) {
   const dept = createDepartment(db, { name: 'Fiscal', description: 'Obrigações fiscais' })
-  const client1 = createClient(db, { type: 'PJ', name: 'Empresa A', document: CPF_1 })
-  const client2 = createClient(db, { type: 'PJ', name: 'Empresa B', document: CPF_2 })
+  const client1 = createClient(db, { type: 'PF', name: 'Empresa A', document: CPF_1 })
+  const client2 = createClient(db, { type: 'PF', name: 'Empresa B', document: CPF_2 })
   return { dept, client1, client2 }
 }
 
@@ -677,8 +677,8 @@ describe('central de avisos — agendador diário', () => {
     const { db, close } = createDatabase(':memory:')
     try {
       const { dept, client1, client2 } = seedBase(db)
-      const client3 = createClient(db, { type: 'PJ', name: 'Empresa C', document: CPF_3 })
-      const client4 = createClient(db, { type: 'PJ', name: 'Empresa D', document: CPF_4 })
+      const client3 = createClient(db, { type: 'PF', name: 'Empresa C', document: CPF_3 })
+      const client4 = createClient(db, { type: 'PF', name: 'Empresa D', document: CPF_4 })
       const obligation = createObligation(db, {
         ...mensalRule,
         name: 'DCTF',

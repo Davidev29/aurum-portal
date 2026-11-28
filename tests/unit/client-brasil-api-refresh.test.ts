@@ -423,16 +423,81 @@ describe('importação de certificado — cadastro completo via Brasil API', () 
     }
   })
 
-  it('cliente existente com nome incorreto é corrigido na importação', async () => {
+  it('cliente CNPJ existente é apenas vinculado, sem consultar a Brasil API', async () => {
+    let calls = 0
     const { db, close, service } = makeService(
       [windowsRecord({ holderName: 'Outro Nome' })],
-      stubLookup({ [CNPJ_OK]: { name: 'RAZAO CORRETA LTDA' } }),
+      async () => {
+        calls += 1
+        return { name: 'NAO DEVE SER CONSULTADO', tradeName: null, email: null, phone: null }
+      },
     )
     try {
-      createClient(db, { type: 'PJ', name: 'Nome Errado', document: CNPJ_OK, consent: true })
+      const existing = createClient(db, {
+        type: 'PJ',
+        name: 'Nome ja cadastrado',
+        document: CNPJ_OK,
+        consent: true,
+      })
       const result = await service.importFromWindows({ importAll: true, consent: true })
       expect(result.imported).toBe(1)
-      expect(findClientByDocument(db, CNPJ_OK)?.name).toBe('RAZAO CORRETA LTDA')
+      expect(calls).toBe(0)
+      const client = findClientByDocument(db, CNPJ_OK)
+      expect(client?.id).toBe(existing.id)
+      expect(client?.name).toBe('Nome ja cadastrado')
+      expect(result.certificates[0]?.clients.map((item) => item.id)).toContain(existing.id)
+    } finally {
+      close()
+    }
+  })
+
+  it('certificado com CNPJ inválido é recusado sem criar cadastro nem consultar API', async () => {
+    let calls = 0
+    const { db, close, service } = makeService(
+      [
+        windowsRecord({
+          thumbprintSha1: 'A'.repeat(40),
+          thumbprintSha256: 'B'.repeat(64),
+          document: '11222333000182',
+          documentType: 'CNPJ',
+        }),
+      ],
+      async () => {
+        calls += 1
+        return { name: 'NAO DEVE SER CONSULTADO', tradeName: null, email: null, phone: null }
+      },
+    )
+    try {
+      const result = await service.importFromWindows({ importAll: true, consent: true })
+      expect(result.imported).toBe(0)
+      expect(result.errors).toBe(1)
+      expect(result.items[0]?.status).toBe('error')
+      expect(result.items[0]?.message).toMatch(/documento do titular não é um CPF\/CNPJ válido/)
+      expect(calls).toBe(0)
+      expect(findClientByDocument(db, '11222333000182')).toBeNull()
+    } finally {
+      close()
+    }
+  })
+
+  it('certificado sem documento é recusado', async () => {
+    const { db, close, service } = makeService(
+      [
+        windowsRecord({
+          thumbprintSha1: 'A'.repeat(40),
+          thumbprintSha256: 'B'.repeat(64),
+          document: null,
+          documentType: 'OTHER',
+        }),
+      ],
+      async () => null,
+    )
+    try {
+      const result = await service.importFromWindows({ importAll: true, consent: true })
+      expect(result.imported).toBe(0)
+      expect(result.errors).toBe(1)
+      expect(result.items[0]?.message).toMatch(/Certificado recusado/)
+      expect(db.select().from(certificates).all()).toHaveLength(0)
     } finally {
       close()
     }

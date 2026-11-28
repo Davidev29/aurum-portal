@@ -37,10 +37,14 @@ import {
 import { createClient, findClientByDocument } from '../db/repositories/clients'
 import { lookupCompanyByCnpj } from '../integrations/brasil-api'
 import type { CompanyLookupFn } from '../clients/enrichment'
-import { applyCompanyDataToClient, fetchCompanyByCnpj } from '../clients/enrichment'
+import { fetchCompanyByCnpj } from '../clients/enrichment'
 import { AppError } from '../errors'
 import { logger } from '../logger'
 import { maskDocument } from '../../../shared/validation'
+import {
+  decideCertificateRegistration,
+  validateCertificateDocument,
+} from '../../../shared/client-registration-gate'
 import type { WindowsCertificateRecord } from './windows-store'
 import {
   installPfxInWindowsStore,
@@ -500,6 +504,13 @@ export class CertificateService {
     options: ProcessOptions,
     progress?: { jobId: string; total: number; index: number },
   ): Promise<ImportItemResult> {
+    // Portão rígido: sem CPF/CNPJ válido o certificado não entra no cofre.
+    // A recusa vira item de erro no relatório (lote continua com os demais).
+    const documentGate = validateCertificateDocument(parsed.document)
+    if (!documentGate.ok) {
+      throw new AppError('VALIDATION', documentGate.message)
+    }
+
     const existing = findCertificateByThumbprint(this.deps.db, parsed.thumbprintSha256)
     if (existing) {
       if (options.clientId) {
@@ -522,9 +533,12 @@ export class CertificateService {
     }
 
     let clientId = options.clientId ?? null
-    if (!clientId && options.consent && parsed.document) {
-      // resolveOrCreate já enriquece PJ existente com a Brasil API (apenas CNPJ).
-      clientId = await this.resolveOrCreateClientFromDocument(parsed.document, parsed.holderName)
+    if (!clientId && options.consent) {
+      // Portão: reaproveita cliente existente; consulta a API só para CNPJ novo.
+      clientId = await this.resolveOrCreateClientFromDocument(
+        documentGate.document,
+        parsed.holderName,
+      )
     }
 
     if (clientId && !options.consent) {
@@ -616,92 +630,68 @@ export class CertificateService {
   }
 
   /**
-   * Cadastro completo a partir do certificado (PFX ou Windows).
+   * Cadastro/reaproveitamento a partir do certificado (PFX ou Windows).
    *
-   * Só é chamada quando o operador marcou a autorização do titular
-   * (consentimento explícito na importação). Para CNPJ (PJ), consulta a
-   * Brasil API usando **apenas os 14 dígitos** e usa a razão social oficial
-   * (nome) + e-mail + telefone para o cadastro; o nome do titular do
-   * certificado é só fallback quando a API está indisponível. Para CPF
-   * (PF) não há consulta externa: usa o nome do titular.
-   *
-   * Cliente já existente (PJ ativo) é enriquecido no local: nome, e-mail e
-   * telefone são corrigidos com os dados oficiais. Vínculos, status, tags e
-   * notas nunca são alterados aqui.
-   * Privacidade: nenhum outro dado (nome, e-mail, titular) é enviado à API.
+   * O portão `decideCertificateRegistration` decide antes de qualquer efeito:
+   * - cliente com o mesmo documento: **apenas reutiliza** — nenhuma consulta
+   *   à Brasil API, nenhuma alteração de nome/tags/status/vínculos;
+   * - CNPJ novo: consulta a Brasil API (somente os 14 dígitos saem da estação),
+   *   com o nome do titular como fallback se a API estiver indisponível;
+   * - CPF novo: cadastra nome + CPF, sem consulta externa.
    */
   private async resolveOrCreateClientFromDocument(
     document: string,
     holderName: string,
   ): Promise<string | null> {
-    const digits = (document ?? '').replace(/\D+/g, '')
-    if (digits.length !== 11 && digits.length !== 14) return null
+    const existing = findClientByDocument(this.deps.db, document)
+    const decision = decideCertificateRegistration({
+      document,
+      holderName,
+      consent: true, // o chamador já garantiu o consentimento explícito
+      existingClientId: existing?.id ?? null,
+    })
+    if (decision.action === 'reject') throw new AppError('VALIDATION', decision.message)
 
-    const lookup = this.lookupCompany()
-    const isPj = digits.length === 14
-    const fallbackName = holderName?.trim() || `Cliente ${digits}`
+    if (decision.action === 'link') {
+      this.record('client.certificate_reused', decision.clientId, {
+        document: maskDocument(decision.document),
+        source: 'certificate_import',
+        reason: decision.reason,
+      })
+      return decision.clientId
+    }
 
-    if (isPj) {
-      const company = await fetchCompanyByCnpj(digits, lookup)
+    const digits = decision.document
+    let name = decision.name ?? `Cliente ${digits}`
+    let email: string | null = null
+    let phone: string | null = null
+
+    if (decision.consultBrasilApi) {
+      const company = await fetchCompanyByCnpj(digits, this.lookupCompany())
       this.record('external.cnpj_lookup', null, {
         provider: 'brasilapi.com.br',
         document: maskDocument(digits),
         status: company ? 'ok' : 'unavailable',
         source: 'certificate_import',
       })
-      const existing = findClientByDocument(this.deps.db, digits)
-      if (existing) {
-        if (existing.status !== 'active') return existing.id
-        const { client } = applyCompanyDataToClient(this.deps.db, existing, company)
-        this.record('client.brasil_api_enriched', client.id, {
-          document: maskDocument(digits),
-          source: 'certificate_import',
-          updated: company ? true : false,
-        })
-        return client.id
-      }
-      const name = company?.name?.trim() || fallbackName
-      const email = company?.email?.trim() || null
-      const phone = company?.phone?.trim() || null
-      try {
-        const client = createClient(this.deps.db, {
-          type: 'PJ',
-          name,
-          document: digits,
-          email,
-          phone,
-          consent: true,
-        })
-        return client.id
-      } catch {
-        const fallback = findClientByDocument(this.deps.db, digits)
-        if (fallback) {
-          if (fallback.status === 'active') {
-            const enriched = applyCompanyDataToClient(this.deps.db, fallback, company).client
-            return enriched.id
-          }
-          return fallback.id
-        }
-        return null
-      }
+      name = company?.name?.trim() || name
+      email = company?.email?.trim() || null
+      phone = company?.phone?.trim() || null
     }
 
-    // PF: sem consulta externa.
-    const existing = findClientByDocument(this.deps.db, digits)
-    if (existing) return existing.id
     try {
       const client = createClient(this.deps.db, {
-        type: 'PF',
-        name: fallbackName,
+        type: decision.documentType === 'CNPJ' ? 'PJ' : 'PF',
+        name,
         document: digits,
-        email: null,
-        phone: null,
+        email,
+        phone,
         consent: true,
       })
       return client.id
     } catch {
-      const fallback = findClientByDocument(this.deps.db, digits)
-      return fallback?.id ?? null
+      // Corrida com outro importador: reaproveita o cadastro vencedor.
+      return findClientByDocument(this.deps.db, digits)?.id ?? null
     }
   }
 
@@ -857,6 +847,12 @@ export class CertificateService {
     for (let index = 0; index < targets.length; index += 1) {
       const record = targets[index] as WindowsCertificateRecord
       try {
+        // Portão rígido: o mesmo critério do PFX vale para o Windows. Um
+        // certificado sem CPF/CNPJ verificável não é cadastrado.
+        const documentGate = validateCertificateDocument(record.document)
+        if (!documentGate.ok) {
+          throw new AppError('VALIDATION', documentGate.message)
+        }
         const existing =
           (record.thumbprintSha256
             ? findCertificateByThumbprint(this.deps.db, record.thumbprintSha256)
@@ -897,10 +893,10 @@ export class CertificateService {
           })
         } else {
           let clientId = input.clientId ?? null
-          if (!clientId && input.consent === true && record.document) {
-            // resolveOrCreate já enriquece PJ existente com a Brasil API (apenas CNPJ).
+          if (!clientId && input.consent === true) {
+            // Cliente existente é reaproveitado sem consultar a Brasil API.
             clientId = await this.resolveOrCreateClientFromDocument(
-              record.document,
+              documentGate.document,
               record.holderName,
             )
           }

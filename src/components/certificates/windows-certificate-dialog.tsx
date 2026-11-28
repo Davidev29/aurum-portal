@@ -105,8 +105,8 @@ export function WindowsCertificateDialog({
       const result = await aurumBitPortal().certificates.importFromWindows({
         thumbprints: payload.thumbprints ?? [],
         importAll: payload.importAll ?? false,
-        clientId: clientId || null,
-        consent,
+        clientId: clientId === '__none__' ? null : clientId || null,
+        consent: clientId === '__none__' ? false : consent,
       })
       setReport(result)
       setSelected([])
@@ -138,7 +138,8 @@ export function WindowsCertificateDialog({
     setSelected([])
   }
 
-  const cannotSubmit = busy || loading || (Boolean(clientId) && !consent)
+  const linksClient = clientId !== '__none__'
+  const cannotSubmit = busy || loading || (linksClient && !consent)
   const selectedCount = selected.length
 
   return (
@@ -289,7 +290,7 @@ export function WindowsCertificateDialog({
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <Field
                 label="Vincular a um cliente"
-                hint="Opcional; sem cliente, tenta casar automaticamente pelo CPF/CNPJ quando autorizado."
+                hint="Detectar: casa pelo documento — cliente existente é apenas vinculado, sem nova consulta."
               >
                 <Select
                   value={clientId}
@@ -297,6 +298,7 @@ export function WindowsCertificateDialog({
                   disabled={busy}
                 >
                   <option value="">Detectar automaticamente</option>
+                  <option value="__none__">Não vincular cliente (somente cofre)</option>
                   {clients?.map((client) => (
                     <option key={client.id} value={client.id}>
                       {client.name}
@@ -317,9 +319,9 @@ export function WindowsCertificateDialog({
               </label>
             </div>
 
-            {clientId && !consent ? (
+            {linksClient && !consent ? (
               <Alert variant="warning">
-                O vínculo exige confirmação de autorização do titular.
+                Detectar, criar ou vincular um cliente exige confirmação de autorização do titular.
               </Alert>
             ) : null}
             {error ? (

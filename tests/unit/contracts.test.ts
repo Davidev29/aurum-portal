@@ -4,6 +4,7 @@ import {
   matchesDomainPattern,
   clientInputSchema,
   clientUpdateSchema,
+  cnpjLookupSchema,
   credentialCreateSchema,
   credentialUpdateSchema,
   serviceInputSchema,
@@ -54,6 +55,37 @@ describe('schemas de entrada', () => {
       clientInputSchema.parse({ type: 'OUTRO', name: 'X', document: '52998224725' }),
     ).toThrow()
     expect(clientUpdateSchema.parse({ name: 'Novo nome' })).toEqual({ name: 'Novo nome' })
+  })
+
+  it('portão de documentos: tipo coerente e CNPJ com dígitos verificadores', () => {
+    expect(() =>
+      clientInputSchema.parse({ type: 'PF', name: 'X', document: '11222333000181' }),
+    ).toThrow(/Tipo do cliente incompatível/)
+    expect(() =>
+      clientInputSchema.parse({ type: 'PJ', name: 'X', document: '11222333000182' }),
+    ).toThrow()
+    expect(() => cnpjLookupSchema.parse({ document: '11222333000182' })).toThrow(/CNPJ invalido/)
+    expect(cnpjLookupSchema.parse({ document: '11.222.333/0001-81' })).toMatchObject({
+      document: '11222333000181',
+    })
+  })
+
+  it('portão de consentimento na importação de certificados', () => {
+    expect(() =>
+      certificateImportSchema.parse({
+        filePath: 'C:\\certificados\\a.pfx',
+        password: 'segredo',
+        clientId: 'cliente-1',
+      }),
+    ).toThrow(/autorizacao do titular/)
+    expect(
+      certificateImportSchema.parse({
+        filePath: 'C:\\certificados\\a.pfx',
+        password: 'segredo',
+        clientId: 'cliente-1',
+        consent: true,
+      }),
+    ).toMatchObject({ consent: true })
   })
 
   it('valida credenciais e exige senha na criacao', () => {

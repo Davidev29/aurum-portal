@@ -7,6 +7,7 @@ import type { Client, ClientInput } from '@shared/types'
 import { aurumBitPortal, errorMessage } from '@/lib/api'
 import { useInvalidate } from '@/lib/queries'
 import { formatDocumentPartial, onlyDigits } from '@shared/validation'
+import { validateClientDraft } from '@shared/client-registration-gate'
 import { centsToDigits, digitsToCents, digitsToCurrencyText } from '@shared/currency'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/switch'
@@ -49,7 +50,19 @@ export function ClientForm({
   const [error, setError] = React.useState<string | null>(null)
 
   const documentDigits = onlyDigits(document)
-  const canLookupCnpj = type === 'PJ' && documentDigits.length === 14 && !busy
+  // Portão local: a ação só é habilitada quando o documento é válido e
+  // coerente com o tipo. O main reaplica a mesma regra antes de gravar.
+  const draftGate = React.useMemo(
+    () =>
+      validateClientDraft({
+        type,
+        document,
+        name,
+        allowGeneratedName: type === 'PJ',
+      }),
+    [type, document, name],
+  )
+  const canLookupCnpj = draftGate.ok && type === 'PJ' && !busy
 
   const handleDocumentChange = (value: string) => {
     setDocument(formatDocumentPartial(value))
@@ -89,6 +102,10 @@ export function ClientForm({
   }
 
   const submit = async () => {
+    if (!draftGate.ok) {
+      setError(draftGate.message)
+      return
+    }
     setBusy(true)
     setError(null)
     try {
@@ -224,6 +241,12 @@ export function ClientForm({
         </div>
       )}
 
+      {!draftGate.ok && draftGate.field === 'document' ? (
+        <p role="alert" className="-mt-2 text-sm font-medium text-[var(--pv-danger)]">
+          {draftGate.message}
+        </p>
+      ) : null}
+
       <Field
         label="Honorários"
         hint="Opcional. Valor em moeda (R$). Deixe vazio para não informar; apague tudo para remover o valor salvo."
@@ -278,7 +301,7 @@ export function ClientForm({
             Cancelar
           </Button>
         ) : null}
-        <Button type="submit" disabled={busy || !name || !document}>
+        <Button type="submit" disabled={busy || !draftGate.ok}>
           {busy ? 'Salvando…' : client ? 'Salvar alteracoes' : 'Cadastrar cliente'}
         </Button>
       </div>

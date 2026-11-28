@@ -27,6 +27,7 @@ import { aurumBitPortal, errorMessage } from '@/lib/api'
 import { useClients, useInvalidate, useCertificates } from '@/lib/queries'
 import { useDebouncedValue as useDebounce } from '@/lib/hooks'
 import { formatDocumentMasked, formatDate, initials } from '@/lib/utils'
+import { validateClientDraft } from '@shared/client-registration-gate'
 import { AppShell } from '@/components/app-shell'
 import { ClientTypeBadge } from '@/components/clients/client-type-badge'
 import { PageHeader } from '@/components/page-header'
@@ -208,12 +209,27 @@ export default function ClientsPage() {
   }
 
   const submitBatch = async () => {
-    const documents = batchDocuments
+    // Portão do lote: valida dígitos verificadores e remove repetidos antes
+    // de qualquer IPC — evita consultas à Brasil API por documento inválido
+    // ou duplicado na própria lista colada.
+    const candidates = batchDocuments
       .split(/[\n,;]+/)
       .map((item) => item.replace(/\D+/g, ''))
-      .filter((item) => item.length === 11 || item.length === 14)
+      .filter(Boolean)
+    const documents: string[] = []
+    const seen = new Set<string>()
+    let invalid = 0
+    for (const document of candidates) {
+      if (!validateClientDraft({ document, allowGeneratedName: true }).ok) {
+        invalid += 1
+        continue
+      }
+      if (seen.has(document)) continue
+      seen.add(document)
+      documents.push(document)
+    }
     if (documents.length === 0) {
-      toast.error('Informe ao menos um CPF ou CNPJ valido.')
+      toast.error('Informe ao menos um CPF ou CNPJ válido.')
       return
     }
     setBatchBusy(true)
@@ -229,8 +245,12 @@ export default function ClientsPage() {
         }
       }
       await Promise.all([invalidate.clients(), invalidate.audit()])
+      const notes = [
+        skipped > 0 ? `${skipped} ignorado(s) (duplicado ou erro).` : null,
+        invalid > 0 ? `${invalid} documento(s) inválido(s) não enviado(s).` : null,
+      ].filter(Boolean)
       toast.success(`${created} cliente(s) cadastrado(s)`, {
-        description: skipped > 0 ? `${skipped} ignorado(s) (duplicado ou erro).` : undefined,
+        description: notes.length > 0 ? notes.join(' ') : undefined,
       })
       setBatchOpen(false)
       setBatchDocuments('')

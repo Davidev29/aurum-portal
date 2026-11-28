@@ -95,9 +95,11 @@ export function CertificateImportWizard({
         .certificates.importBatch({
           files: selected,
           sharedPassword: useShared ? sharedPassword : undefined,
-          clientId: clientId || null,
+          clientId: linksClient ? clientId || null : null,
           install,
-          consent: clientId ? consent : undefined,
+          // No modo "somente cofre" o consentimento não autoriza cadastro:
+          // sem ele o serviço não tenta casar/criar cliente pelo documento.
+          consent: linksClient ? consent : false,
         })
         .finally(() => clearInterval(interval))
       setReport(result)
@@ -118,6 +120,10 @@ export function CertificateImportWizard({
   }
 
   const canContinueFromFiles = files.length > 0
+  // Portão: vincular ou detectar cliente exige consentimento. Quem não quer
+  // cadastro escolhe explicitamente "somente cofre".
+  const linksClient = clientId !== '__none__'
+  const canImport = !busy && (!linksClient || consent)
 
   return (
     <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
@@ -257,10 +263,11 @@ export function CertificateImportWizard({
           <div className="space-y-4">
             <Field
               label="Vincular a um cliente"
-              hint="Opcional. Sem cliente, o app tenta casar automaticamente pelo CPF/CNPJ do titular."
+              hint="Detectar: casa pelo CPF/CNPJ — se o cliente já existe, apenas vincula (sem nova consulta)."
             >
               <Select value={clientId} onChange={(event) => setClientId(event.target.value)}>
                 <option value="">Detectar automaticamente pelo documento</option>
+                <option value="__none__">Não vincular cliente (somente cofre)</option>
                 {clients?.map((client) => (
                   <option key={client.id} value={client.id}>
                     {client.name} — {client.document}
@@ -288,9 +295,9 @@ export function CertificateImportWizard({
                 auditoria no primeiro vínculo.
               </span>
             </label>
-            {clientId && !consent ? (
+            {linksClient && !consent ? (
               <Alert variant="warning">
-                O vínculo com um cliente exige confirmação de autorização (LGPD).
+                Detectar, criar ou vincular um cliente exige confirmação de autorização (LGPD).
               </Alert>
             ) : null}
           </div>
@@ -406,10 +413,7 @@ export function CertificateImportWizard({
                   Continuar
                 </Button>
               ) : (
-                <Button
-                  disabled={busy || (Boolean(clientId) && !consent)}
-                  onClick={() => void run()}
-                >
+                <Button disabled={!canImport} onClick={() => void run()}>
                   {busy ? 'Importando…' : `Importar ${files.length} arquivo(s)`}
                 </Button>
               )}

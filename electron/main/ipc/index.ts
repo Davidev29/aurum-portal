@@ -110,6 +110,7 @@ import {
   createClient,
   createClientNote,
   deleteClientNote,
+  findClientByDocument,
   getClient,
   getClientNoteRow,
   listClients,
@@ -257,8 +258,11 @@ async function prepareClientInput(
   input: z.input<typeof clientInputSchema>,
   db: AppDatabase,
 ): Promise<z.input<typeof clientInputSchema>> {
-  if (input.name?.trim()) return input
   const document = onlyDigits(input.document)
+  // Portão de dedupe: cadastro existente nunca dispara consulta externa —
+  // o createClient vai recusar o duplicado, sem custo de rede/auditoria.
+  if (findClientByDocument(db, document)) return input
+  if (input.name?.trim()) return input
   if (document.length !== 14) {
     return {
       ...input,

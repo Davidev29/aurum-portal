@@ -59,6 +59,7 @@ export const AUDIT_TYPES = [
   'client.archived',
   'client.restored',
   'client.consent_recorded',
+  'client.certificate_reused',
   'credential.created',
   'credential.updated',
   'credential.deleted',
