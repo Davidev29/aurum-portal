@@ -152,11 +152,26 @@ O aplicativo pode **listar**, **instalar** e **remover** certificados em `Cert:\
 
 Antes de qualquer alteração manual no repositório (inclusive durante o spike), exija **confirmação explícita por escrito** do responsável, identifique o thumbprint e faça backup do PFX. Nunca execute `Remove-Item Cert:\...` em massa ou por padrão.
 
+## Módulo de Arquivos e Automação Documental
+
+O módulo está **ligado por padrão** (`filesModuleEnabled: true`) por decisão do dono (28/nov/2026), mas pode ser desligado em Configurações. Todos os canais `files:*`, `templates:*`, `jobs:*`, `obligations:documents/protocol*`, `mandates:*` e `files:purge*` exigem flag ligada **e** cofre desbloqueado; caso contrário retornam `UNAVAILABLE`/`FORBIDDEN`.
+
+- **Ameaças do `rootPath`:** somente diretório local absoluto; UNC, device path (`\\?\`), junções/symlinks e ACL ampla são recusados. Todo caminho do Renderer/watchers é relativo e passa por `assertSafeRelativePath → resolveContainedPath → assertNoReparsePoints → realpath` antes de cada `fs`. Escrita com `wx`, sufixo ` (2)` e revalidação imediata antes do rename (TOCTOU).
+- **Classificação do pipeline:** `staging → extração → prepare (dry-run) → commit`. O `prepare` não move nem renomeia nada; o `commit` revalida `sha256+mtime`. "Arquivar" **não** é prova de entrega; a baixa só acontece com confiança ≥90, protocolo oficial, ausência de conflito, `mandate_id` e opt-in do par cliente/obligação (D16).
+- **Limites:** 50 MB/arquivo, 200 MB descomprimido, 200 páginas, 40 MP, magic bytes, recusa de `/Encrypt`, timeout de worker com `terminate()` e quarentena `.quarantine/` com desfazer de 5 min — nunca `unlink` no fluxo normal.
+- **Worker e dados:** extração com `pdfjs-dist` em `worker_threads`; buffers são zerados no `finally`. Nenhum byte de documento cru cruza o IPC — só metadados validados por Zod.
+- **Auditoria por allowlist:** `buildFileAuditEvent()` copia somente campos declarados; caminhos viram HMAC curto (`files:<rootId>:<hmac16>`), e `audit_event_meta`/`audit_chain` gravam actor, outcome, correlation e mandato em uma transação. `verifyChain()` roda no boot e recusa alteração em eventos encadeados. A cadeia **detecta** adulteração; não a impede (sem WORM/object lock externo).
+- **Mandato em tabela:** `document_mandates` é a fonte primária do `mandate_id` por par cliente/obligação; canais `mandates:get/upsert/list/deactivate/getAutoProtocol/setAutoProtocol` são auditados (`mandate.created`, `mandate.updated`, `autoProtocol.updated`). A variável `AURUMBIT_FILES_MANDATE_ID` sobrevive **somente** quando `NODE_ENV !== 'production'` — nunca use essa variável como mandato em build distribuível. Sem mandato ativo, protocolo direto é negado com `MANDATE_REQUIRED`.
+- **Auto-protocol por par:** `document_auto_protocol` sobrescreve o padrão global (`autoProtocolEnabledDefault`) quando existe para o par; na ausência, o padrão global é herdado. A decisão é auditada e reversível por 5 min.
+- **Retenção e purga auditada:** documentos/originais/OCR são purgados após **90 dias**; metadados/trilha após **1825 dias (5 anos)**. Protocolo `registered` é mantido até expirar a retenção de metadados. `files:purgePreview` é somente leitura; `files:purge` executa o plano com evento `file.purged` (sem nomes de arquivo). Agendamento diário é interrompido no `before-quit` — nenhuma tarefa fica pendente no encerramento.
+
+**Limitações honestas da cadeia:** eventos anteriores à migração v12 são contados em `legacyCount` sem gerar issue. Por isso, **a remoção da última linha da cadeia não é distinguível de um evento legado**; qualquer outra remoção, alteração de hash, reordenação ou duplicata é detectada.
+
 ## Limitações conhecidas de segurança
 
 - A3, token, smart card e PIN não são suportados.
 - O bloqueio manual encerra sessões, mas não exige autenticação para reabrir o aplicativo. `idleLockMinutes` não é aplicado automaticamente nesta versão.
-- `retainAuditDays` é uma preferência armazenada; não há purga automática.
+- `retainAuditDays` é uma preferência armazenada; não há purga automática da **auditoria geral**. O módulo de arquivos tem purga própria (90 dias de documentos / 5 anos de metadados), auditada em `file.purged`.
 - Partições persistentes mantêm cookies/storage após o fechamento da janela.
 - O banco SQLite não é integralmente cifrado.
 - A chave-mestra não tem rotação nem recuperação própria; depende do DPAPI e de backup.

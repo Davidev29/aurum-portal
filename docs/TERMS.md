@@ -80,6 +80,14 @@ O tratamento de dados é descrito em [PRIVACY.md](PRIVACY.md). O Aplicativo não
 
 O Usuário não deve inserir dados pessoais sensíveis além do necessário para a finalidade profissional.
 
+## 8.1 Módulo de Arquivos e Automação Documental
+
+Quando ativado, o módulo faz **OCR/extração local** de PDFs com texto selecionável; documentos e valores extraídos **não** são enviados a nuvem, serviço externo de OCR ou modelo de linguagem. O operador é responsável por verificar a autorização do titular, pela competência informada, pelo uso do `mandate_id` e por registrar o protocolo oficial.
+
+A renomeação/arquivamento de um arquivo **não é comprovante de entrega nem prova fiscal**. A prova de entrega é o recibo/protocolo emitido pelo portal, registrado na baixa da obrigação. Protocolar direto só ocorre com os guardrails do módulo: confiança ≥90, protocolo oficial, sem conflito, mandato **ativo em tabela** por par cliente/obligação e opt-in daquele par (com herança do padrão global). Na ausência de qualquer um, o documento permanece em "Atenção necessária" para decisão humana. A variável `AURUMBIT_FILES_MANDATE_ID` é apenas facilitador de desenvolvimento e não substitui o mandato registrado em build distribuído.
+
+Documentos são retidos por 90 dias e metadados por 1825 dias (5 anos), com purga diária/manual auditada; protocolos registrados são preservados até o fim da retenção de metadados. Esses prazos são implementação técnica padrão, não parecer jurídico: retenção definitiva, finalidade do mandato e valor probatório por portal continuam sujeitos à decisão do titular/controlador e à análise jurídica.
+
 ## 9. Limitação de responsabilidade
 
 Na máxima extensão permitida pela lei, a organização fornecedora não responde por:

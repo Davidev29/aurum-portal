@@ -55,9 +55,17 @@ Há dois fluxos externos que o operador deve conhecer:
 
 Links externos abrem no navegador padrão, fora do cofre e das partições isoladas, e estão sujeitos à política do navegador e do site.
 
+## Módulo de Arquivos e Automação Documental
+
+- **Inventário:** documento original e cópia arquivada, texto extraído/bboxes, competência canônica, protocolo, hashes SHA-256, `rootPath` validado (em `settings`), identificador/finalidade/data de consentimento do **mandato** em `document_mandates`, configuração de auto-protocol por par, prazos de retenção, metadados de job e trilha de auditoria. Nomes de arquivo e caminhos absolutos **não** entram em `audit_events.metadata_json`, logs, payloads IPC ou notificações.
+- **Base legal e finalidade:** cumprimento de obrigações legais/regulatórias e execução de contrato de prestação de serviços contábil/fiscal pelo escritório controlador. O aplicativo não decide a base legal: ela é definida pela organização. Extração é local; **nenhum documento é enviado para nuvem ou serviço de OCR externo**.
+- **Minimização:** templates guardam geometria, tipo de âncora e assinatura de layout — nunca CNPJ/CPF, competência, protocolo ou valores extraídos. Painéis e listas mostram campos lógicos, sem caminho absoluto.
+- **Revogação e direitos:** a revogação de consentimento e pedidos de acesso/exclusão são tratados pela organização controladora; o módulo oferece listagem/exportação via IPC, exclusão com movimentação para quarentena (não apagada imediatamente) e desfazer por 5 min.
+- **Retenção e purga:** o módulo **purgar automaticamente** (agendamento diário, parado no `before-quit`) documentos com mais de **90 dias** (`filesRetentionDays`) e metadados com mais de **1825 dias / 5 anos** (`filesMetadataRetentionDays`); há também prévia (`files:purgePreview`) e execução manual (`files:purge`), ambas auditadas em `file.purged`. Documento com protocolo `registered` é preservado até expirar a retenção de metadados. Fora do módulo, `retainAuditDays` continua sem purga automática. A política de retenção e a redação de "comprovante" ainda dependem de parecer jurídico, mas já têm implementação técnica.
+
 ## Retenção e descarte
 
-Não há prazo automático imposto pelo produto. A organização deve definir prazos conforme a finalidade, o contrato, a legislação fiscal e as obrigações profissionais.
+Fora do módulo de arquivos não há prazo automático imposto pelo produto. A organização deve definir prazos conforme a finalidade, o contrato, a legislação fiscal e as obrigações profissionais. Para **documentos do módulo**, os prazos padrão são 90 dias (originais/OCR) e 1825 dias/5 anos (metadados), ajustáveis em Configurações → Arquivos e retenção.
 
 - **Clientes e credenciais:** permanecem até exclusão, arquivamento ou remoção da pasta de dados.
 - **Certificados:** metadados permanecem no banco; o PFX pode ser removido do cofre e do Windows. A remoção do Windows não apaga automaticamente o registro histórico.

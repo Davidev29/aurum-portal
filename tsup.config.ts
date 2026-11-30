@@ -57,6 +57,7 @@ export default defineConfig([
     entry: {
       'pfx-worker': 'electron/main/workers/pfx-worker.ts',
       'pdf-sign-worker': 'electron/main/workers/pdf-sign-worker.ts',
+      'document-extract-worker': 'electron/main/workers/document-extract-worker.ts',
     },
     outDir: 'dist-electron',
     format: ['cjs'],

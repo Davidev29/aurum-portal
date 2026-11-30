@@ -44,6 +44,7 @@
     "@signpdf/utils": "^4.0.0",
     "asn1js": "^4.0.0",
     "better-sqlite3": "^13.0.3",
+    "chokidar": "5.0.0",
     "drizzle-orm": "0.45.4",
     "electron-log": "5.4.4",
     "electron-updater": "6.8.11",

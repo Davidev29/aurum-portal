@@ -1,6 +1,7 @@
 import js from '@eslint/js'
 import tseslint from 'typescript-eslint'
 import reactHooks from 'eslint-plugin-react-hooks'
+import globals from 'globals'
 
 export default tseslint.config(
   {
@@ -50,6 +51,14 @@ export default tseslint.config(
         URL: 'readonly',
         fetch: 'readonly',
       },
+    },
+  },
+  {
+    // Remotion/Three.js: os .mjs de media rodam no browser (render) e também
+    // em Node (scripts de shotlist). Escopo exclusivo — nada mais é afetado.
+    files: ['media/**/*.mjs'],
+    languageOptions: {
+      globals: { ...globals.browser, ...globals.node },
     },
   },
   {

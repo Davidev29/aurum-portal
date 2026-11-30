@@ -212,6 +212,26 @@ Cada sessão abre um Chromium/`WebContentsView`. Feche sessões não usadas. Par
 - Não execute `VACUUM`, exclusão de WAL ou reparo sem orientação; isso pode agravar a perda.
 - Restaure de backup verificado, se disponível.
 
+## Módulo de Arquivos e Automação Documental
+
+| Código / sintoma | Causa provável | Ação |
+| --- | --- | --- |
+| `UNAVAILABLE` — "Módulo de arquivos desativado" | Feature flag desligada ou canal chamado antes da ativação | Ative em Configurações (uso interno/desenvolvimento) e reabra o aplicativo. |
+| `FORBIDDEN` — "Cofre bloqueado" | Cofre bloqueado na sessão corrente | Desbloqueie o cofre e repita; nunca contorne a checagem. |
+| `CONFIG_INVALID` / `OUTSIDE_ROOT` | Raiz vazia, UNC/junção, caminho absoluto enviado pelo Renderer, `..`, ADS | Escolha um diretório local simples e relativize o caminho do documento. |
+| `REPARSE_POINT` | Junção/symlink no caminho | Remova a junção ou aponte a raiz para pasta real. |
+| `FILE_TOO_LARGE` | Arquivo acima de 50 MB (ou staging acima do limite) | Divida/comprima o documento fora do aplicativo e reenvie. |
+| `ENCRYPTED_PDF` / `corrupt` | PDF com senha ou truncado | Forneça versão legível; o original permanece intacto em staging/quarentena. |
+| `WORKER_TIMEOUT` | Extração excedeu o tempo do worker | Tente novamente; se persistir, reduza o tamanho/número de páginas e anexe o log. |
+| `AMBIGUOUS_COMPETENCE` / `MISSING_COMPETENCE` / `INVALID_MONTH` | Duas competências, nenhuma ou mês impossível | Use **Escolher competência** / **Informar competência** no painel âmbar. Nunca aceite inferência por data de modificação. |
+| `TEMPLATE_MISMATCH` | Layout/âncoras divergentes do modelo | Parametrize novamente o documento ou use outro template; a edição cria nova versão. |
+| `PROTOCOL_CONFLICT` | Já existe protocolo na competência | Escolha explicitamente **Substituir**, **Complementar** ou **Manter atual**. |
+| `MANDATE_REQUIRED` | Par cliente/obligação sem mandato **ativo** na tabela `document_mandates` | Abra o painel **Documentos** do par, preencha ID do mandato, finalidade e consentimento e salve. A env var `AURUMBIT_FILES_MANDATE_ID` **não** funciona em build de produção (`NODE_ENV=production`); sem mandato o item fica em "Atenção necessária". |
+| `file.purged` / `files:purge` | Purga diária ou execução manual em Configurações → Arquivos e retenção | Confira a prévia antes de executar; documentos >90 dias e metadados >5 anos são removidos, com protocolo `registered` preservado até 5 anos. Se um documento necessário foi purgado, restaure do backup — a trilha `file.purged` registra a operação, mas não o nome do arquivo. |
+| `AUTO_PROTOCOL_DISABLED` | Opt-in desligado para o par cliente/obligação | Habilite o auto-protocol para aquele par ou confirme manualmente. |
+
+Ao reportar, anexe o `run_id` do laudo e os códigos acima — **não** envie o PDF, o diretório raiz, CPF/CNPJ ou capturas com dados do titular.
+
 ## Coleta segura de evidências
 
 Para um chamado, prefira:

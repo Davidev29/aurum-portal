@@ -25,3 +25,6 @@ spike-results/
 .taste-skill/
 .playwright-cli/
 before-*.png
+# Entregáveis de mídia ficam apenas no disco local (renderizações pesadas,
+# WAVs e referências de terceiros não entram no histórico do repositório).
+media/

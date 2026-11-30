@@ -280,12 +280,12 @@ Uma fase só é considerada concluída quando **as duas colunas** estiverem verd
 | Checkpoint | Materializa | Gate para seguir |
 |---|---|---|
 | CP0 | ADR 0010 + emenda de `README`/ADR 0001 + respostas Q1–Q7 | Dono aprovou a mudança de posicionamento |
-| CP1 | Migration 14 + 6 tabelas + builder de auditoria encadeado + repositories + provider/TriageService fake + dispatcher inerte | `npm run verify` limpo; **zero chamadas de rede**; suíte antiga intacta |
+| CP1 | Migration 14 + **7 tabelas** (inclui `delivery_consents`) + builder de auditoria encadeado + repositories + provider/TriageService fake + dispatcher das duas fases inerte | `npm run verify` limpo; **zero chamadas de rede**; suíte antiga intacta |
 | CP2 | Flag `false` no default, nav e settings com item condicional, `/comunicacao` vazio com estado "desligado" | Boot com flag off é indistinguível do de hoje (E2E compara) |
 | CP3 | Telegram + inbox + notificação nativa | E2E de mensagem recebida/respondida; nenhum teste antigo editado |
 | CP4 | Decorator ligado ao protocolo + fila de entregas | E2E ponta a ponta; `protocol-decisions.test.ts` passa **sem alteração** |
 | CP5 | Stress, retenção, runbook, go/no-go | `test:stress` + `test:e2e` verdes |
-| CP6 | WhatsApp **somente redirecionamento** (F4.0 → F4.1, se Q2/Q3) | Assinatura válida/inválida; nenhuma conversa `open`; rounds de segurança |
+| CP6 | WhatsApp **somente redirecionamento** (F4.0 → F4.1, se Q2/Q3); Q8 pode habilitar entrega sob consentimento | Assinatura válida/inválida; nenhuma conversa `open` sem Q8; rounds de segurança |
 
 **Ponto de parada mais importante:** CP2. Depois dele, o app já "contém" o módulo, mas se comporta exatamente como hoje. É o checkpoint que prova a inclusão sem quebra antes de qualquer envio real.
 

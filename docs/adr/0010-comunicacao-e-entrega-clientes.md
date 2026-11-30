@@ -75,7 +75,8 @@ Isso tensiona a ADR 0001 (local-only, sem nuvem/telemetria) e exige decisão exp
 
 | # | Pergunta | Bloqueia | Default |
 |---|---|---|---|
-| Q4 | PDF / link / só protocolo? | F1 (código) | — |
+| ~~Q4~~ | ~~PDF / link / só protocolo?~~ **Resolvida:** PDF direto após "sim"; link rejeitado | — | PDF sob consentimento |
+| Q8 | WhatsApp só redireciona ou também entrega PDF em F4.1? | F4.1 | Redirecionamento apenas |
 | Q7 | Emendar README e ADR 0001? | F0 | Rascunho em F0 |
 | Q1 | Telegram no MVP? | F2 | Telegram |
 | Q5 | Múltiplos atendentes? | UI em F5 | Schema suporta |

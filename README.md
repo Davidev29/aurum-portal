@@ -50,6 +50,10 @@ para dezenas de clientes, no certificado certo, para a pessoa certa.
   premium responsivo (o bloco adota o retângulo desenhado, como o Adobe Reader), posição
   livre via arrastar-e-soltar sobre o preview, marca d'água biométrica e carimbo de tempo
   RFC 3161 obrigatório (*fail-closed*).
+- **Arquivos e Automação Documental** — modelos de âncoras de tamanho livre, replicáveis
+  entre clientes, extração local com competência canônica, dry-run antes de mover, painel
+  "Prontos × Atenção" na visão mensal, mandato em tabela por par cliente/obligação e
+  protocolar direto com guardrails (módulo ligado por padrão).
 - **Workflow pesado validado** — suíte de stress dedicada e testes E2E com volume (ver
   [Testes](#testes)); *fail-closed* por toda parte.
 
@@ -95,6 +99,19 @@ departamentos, grupos reutilizáveis, cópia/colagem entre clientes, **agenda do
 baixa por competência** e **avisos de vencimento** na central de avisos (agendador local).
 Feriados nacionais e extras com apresentação personalizada (ícone e cor).
 
+### Arquivos e Automação Documental (ligado por padrão)
+Item **Arquivos** em *Trabalho*: raiz local validada, editor de âncoras do tamanho de um
+caractere à página inteira (sobreposição permitida, gesto contínuo, prévia ao vivo),
+replicação idempotente por cliente, extração com `pdfjs-dist` em worker isolado e
+competência **nunca adivinhada**. A visão mensal ganha o painel **Documentos** com as
+faixas **Prontos para protocolar** e **Atenção necessária**; conflito de protocolo exige
+**Substituir / Complementar / Manter atual**. arquivamento ≠ prova de entrega: a baixa
+direta depende de confiança ≥90, protocolo oficial, ausência de conflito, mandato ativo em
+tabela e opt-in por par (com herança do padrão global). Nomes físicos usam ` - ` (o rótulo
+lógico mantém ` -> `) e colisões recebem ` (2)`. Mandato/finalidade/consentimento são
+configurados no painel; purga auditada de 90 dias (documentos) e 5 anos (metadados), com
+prévia e execução manual em Configurações → Arquivos e retenção.
+
 ### Credenciais por cliente e serviço
 Senha criptografada no cofre, geração segura, revelação temporária, cópia com limpeza
 automática da área de transferência e **detecção de reutilização** de senhas.
@@ -125,8 +142,9 @@ cifrados com **AES-256-GCM**; chave-mestra protegida pelo **DPAPI** do Windows (
 
 ## Portais embutidos
 
-Todos os 12 portais nacionais/estaduais aceitam os dois métodos (**certificado + senha**,
-padrão **certificado**):
+Os 12 portais nacionais/estaduais aceitam os dois métodos (**certificado + senha**,
+padrão **certificado**). O ISS de Paracuru é o único portal embutido com acesso
+**exclusivo por senha** (Inscrição/CNPJ/CPF + Senha):
 
 | Portal | Categoria |
 | --- | --- |
@@ -142,14 +160,15 @@ padrão **certificado**):
 | Registrato | Governo Federal |
 | SIGA SEFAZ-CE | Governo Estadual |
 | DTE SEFAZ-CE | Governo Estadual |
+| Paracuru — SpeedGov (ISS/NFS-e) | Prefeituras (somente senha) |
 
-**Portais de prefeitura (ISS/NFS-e) não são mais embutidos** — cada município deve ser
-cadastrado pelo operador em **Configurações › Novo site** (ou na Store, **Novo site**),
-um a um, com URL HTTPS e domínios permitidos (a automação de login é gerada
-sozinha). É assim que o **ISS Fortaleza** e demais portais municipais são
-configurados.
+Exceto Paracuru, **portais de prefeitura (ISS/NFS-e) não são embutidos** — cada
+município deve ser cadastrado pelo operador em **Configurações › Novo site** (ou
+na Store, **Novo site**), um a um, com URL HTTPS e domínios permitidos (a
+automação de login é gerada sozinha). É assim que o **ISS Fortaleza** e demais
+portais municipais são configurados.
 
-No total, **12 serviços embutidos**. Novos portais podem ser cadastrados em
+No total, **13 serviços embutidos**. Novos portais podem ser cadastrados em
 **Configurações › Novo site** (URL HTTPS + domínios permitidos + receita de login).
 
 ---
@@ -306,11 +325,15 @@ Leia [docs/SECURITY.md](docs/SECURITY.md) e [docs/PRIVACY.md](docs/PRIVACY.md) a
 ## Testes
 
 ```powershell
-npm run verify          # portão único: typecheck + lint + format:check + unitários
-npm test                # 618/618 unitários (parte do verify)
-npm run test:stress     # 15/15 — carga e fluxo pesado
-npm run test:e2e        # build + Playwright/Electron
+npm run verify          # verde: typecheck + lint + format:check + 937/937 testes
+npm test                # 937/937 unitários (85 arquivos) — run ancorado 28/nov/2026
+npm run test:stress     # 19/19 — 4 arquivos, maxWorkers:1
+npm run test:e2e        # build + Playwright/Electron; 17 passed / 1 skipped
 ```
+
+> `media/**/*.mjs` tem override de globals no ESLint e é formatado; HTML/JSON de mídia
+> ficam fora do Prettier via `.prettierignore`. Detalhes e ressalvas em
+> [IMPLEMENTACAO_ARQUIVOS-RELATORIO.md](docs/qa/IMPLEMENTACAO_ARQUIVOS-RELATORIO.md).
 
 Cobertura: cofre/criptografia, parsing de PFX, seleção de certificado, partições,
 contratos, receitas, redaction, geometria do carimbo e **stress de fluxo pesado**
@@ -327,11 +350,14 @@ veredicto **APPROVED**.
 | --- | --- |
 | [Guia do usuário](docs/USER_GUIDE.md) | Uso completo, tela a tela. |
 | [Relatório de QA / stress](docs/qa/QA-STRESS-REPORT.md) | Evidências, métricas e veredicto. |
+| [Implantação — Arquivos e Automação](docs/qa/IMPLEMENTACAO_ARQUIVOS-RELATORIO.md) | Gates ancorados, fixtures, E2E e itens NOT ASSESSED do módulo. |
 | [Fluxo agêntico de QA](docs/qa/QA-STRESS-AGENTIC-FLOW.md) | Metodologia do QA agentico. |
 | [Segurança](docs/SECURITY.md) · [Privacidade](docs/PRIVACY.md) · [Termos](docs/TERMS.md) · [Suporte](docs/SUPPORT.md) | Modelo de ameaça, LGPD e políticas. |
 | [Spike Windows A1: go/no-go](docs/SPIKE_GO_NO_GO.md) | Decisão do certificado A1. |
 | [ADRs](docs/adr/README.md) | Decisões de arquitetura. |
 | [Sistema de cores](docs/COLOR_SYSTEM.md) · [Movimento](docs/motion-system.md) | Design system da interface. |
+| [Avaliação da proposta](docs/AVALIACAO_PROPOSTA_SISTEMA.md) | Avaliação completa (segurança, arquitetura, UX, QA, certificados) com veredito e plano P0/P1/P2. |
+| [Mídia promocional](media/README.md) | Vídeo promocional vertical 9:16 de 90 s (narração pt-BR, trilha e SFX) em `media/promocional-90s/`. |
 
 ---
 
@@ -346,6 +372,7 @@ veredicto **APPROVED**.
 - O teste de injeção usa servidor mTLS local: confirma que o Windows/Chromium apresenta o certificado — não valida a cadeia nem garante aceitação por um portal específico.
 - Assinatura de PDF: sem suporte a PDF com senha, 1 assinatura por vez (fila), limite de 50 MB e o TSA padrão (DigiCert pública) não tem SLA.
 - Sem backup automático do banco; backups de PFX são exportados individualmente como `.pvbackup` (a 0.1.x não importa/restaura envelope pela interface).
+- Módulo de Arquivos: sem OCR real/portais reais/mTLS/TSA próprios validados; mandato em tabela e retenção 90d/5a implementados, mas ainda sujeitos a parecer jurídico. A cadeia de auditoria detecta adulteração, mas a remoção da **última** linha é indistinguível de evento legado.
 
 ---
 
