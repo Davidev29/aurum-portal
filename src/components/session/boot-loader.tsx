@@ -9,15 +9,29 @@ import './boot-loader.css'
  * ao concluir, é revelado de forma atômica. A única diferença entre sites é
  * o nome exibido ("Acessando {portal}…").
  */
-export function BootLoader({ title }: { title?: string }): React.JSX.Element {
+export interface BootLoaderProps {
+  title?: string
+  /** Narra a fase atual (derivada da URL). Nunca é critério de autenticidade. */
+  message?: string
+  /** Muda a cada salto de URL para repetir o pulso do rótulo. */
+  phaseKey?: string
+}
+
+export function BootLoader({ title, message, phaseKey }: BootLoaderProps): React.JSX.Element {
   const label = title ?? 'Acessando portal'
   return (
-    <div className="runtime-backdrop" aria-hidden="true">
-      <div className="runtime-grid" />
-      <div className="runtime-aurora runtime-aurora-a" />
-      <div className="runtime-aurora runtime-aurora-b" />
+    <div className="runtime-backdrop" data-testid="session-boot-loader">
+      <div className="runtime-grid" aria-hidden="true" />
+      <div className="runtime-aurora runtime-aurora-a" aria-hidden="true" />
+      <div className="runtime-aurora runtime-aurora-b" aria-hidden="true" />
 
-      <div className="relative z-10 flex h-full w-full flex-col items-center justify-center gap-7 px-6">
+      <div
+        className="relative z-10 flex h-full w-full flex-col items-center justify-center gap-7 px-6"
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        aria-busy="true"
+      >
         <svg
           viewBox="0 0 200 200"
           className="h-auto w-full max-w-[150px] md:max-w-[170px]"
@@ -104,13 +118,18 @@ export function BootLoader({ title }: { title?: string }): React.JSX.Element {
           <circle cx="100" cy="100" r="5" fill="#f2f2ff" />
         </svg>
 
-        <div className="flex flex-col items-center gap-3">
+        <div key={phaseKey ?? 'boot'} className="pv-hop-pulse flex flex-col items-center gap-3">
           <p className="pv-line-label text-[11px] font-semibold text-indigo-100/90 md:text-[13px]">
             {label}
             <span className="pv-dot">.</span>
             <span className="pv-dot pv-dot-2">.</span>
             <span className="pv-dot pv-dot-3">.</span>
           </p>
+          {message ? (
+            <p className="max-w-md text-center text-[11px] leading-relaxed text-indigo-100/75 md:text-xs">
+              {message}
+            </p>
+          ) : null}
           <div className="pv-shimmer-track h-[2.5px] w-56 overflow-hidden rounded-full">
             <div className="pv-shimmer-bar h-full w-full" />
           </div>

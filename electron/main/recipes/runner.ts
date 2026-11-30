@@ -41,6 +41,13 @@ export interface RecipeTarget {
 
 export type RecipeRunStatus = 'authenticated' | 'awaiting_login' | 'manual' | 'error'
 
+/** Literal devolvido pelo wrapper da SSO gov.br quando a página pede 2FA. */
+export const TWO_FACTOR_SIGNAL = 'aguardando-2fa'
+
+function indicatesTwoFactor(detail: string | null | undefined): boolean {
+  return typeof detail === 'string' && detail.toLowerCase().includes(TWO_FACTOR_SIGNAL)
+}
+
 /**
  * Códigos estruturados de falha do runner (C7 do plano §5.4). Substituem o
  * acoplamento por mensagem. O fallback para o agente inteligente depende
@@ -442,6 +449,21 @@ export async function runRecipe(options: RunRecipeOptions): Promise<RecipeRunRes
         failureCode: 'element-not-found',
       }
     }
+    // A T2 da SSO gov.br termina com `aguardando-2fa` quando a página pede
+    // código. Revelar a tela AGORA: esperar o `postLogin` (até 120 s) deixaria
+    // o operador preso na animação com o código já na tela. `failedStep: null`
+    // evita marcar a receita como quebrada por uma interação legítima.
+    if (step.action === 'evaluate' && indicatesTwoFactor(result.detail)) {
+      return {
+        status: 'manual',
+        message: 'Verificacao em duas etapas detectada. Conclua manualmente no portal.',
+        failedStep: null,
+        captchaDetected: false,
+        twoFactorDetected: true,
+        lastUrl: target.getURL(),
+        failureCode: null,
+      }
+    }
     currentUrl = target.getURL()
 
     // Pós-condição (Fase 1, simples): só se o passo traz `expectedAfter`
@@ -461,6 +483,24 @@ export async function runRecipe(options: RunRecipeOptions): Promise<RecipeRunRes
           failureCode: 'post-condition-failed',
         }
       }
+    }
+  }
+
+  // Checagem extra imediatamente após o último passo: 2FA/captcha podem
+  // aparecer durante a navegação final. Detectá-los aqui evita os até 120 s
+  // do `postLogin` com a tela ainda oculta.
+  const afterStepsInterstitial = await detectInterstitial(recipe, target)
+  if (afterStepsInterstitial.captcha || afterStepsInterstitial.twoFactor) {
+    return {
+      status: 'manual',
+      message: afterStepsInterstitial.captcha
+        ? 'Verificacao anti-bot detectada. Conclua o desafio na tela aberta.'
+        : 'Verificacao em duas etapas detectada. Conclua o codigo na tela aberta.',
+      failedStep: null,
+      captchaDetected: afterStepsInterstitial.captcha,
+      twoFactorDetected: afterStepsInterstitial.twoFactor,
+      lastUrl: target.getURL(),
+      failureCode: null,
     }
   }
 

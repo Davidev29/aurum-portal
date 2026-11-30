@@ -223,8 +223,15 @@ export function buildPostLoginScript(
   timeoutMs: number,
   urlGuard?: PostLoginUrlGuard,
 ): string {
-  const includes = JSON.stringify(urlGuard?.urlIncludes ?? [])
-  const excludes = JSON.stringify(urlGuard?.urlExcludes ?? [])
+  // Mesma semântica de `waitForUrlMatch` (main): comparação case-insensitive
+  // dos dois lados. Sem normalizar as agulhas, `/escolhaPerfil` deixaria de
+  // casar quando a href é minúscula — e `/Autenticacao/` continuaria passando.
+  const includes = JSON.stringify(
+    (urlGuard?.urlIncludes ?? []).map((needle) => needle.toLowerCase()),
+  )
+  const excludes = JSON.stringify(
+    (urlGuard?.urlExcludes ?? []).map((needle) => needle.toLowerCase()),
+  )
   const hasGuard =
     (urlGuard?.urlIncludes?.length ?? 0) > 0 || (urlGuard?.urlExcludes?.length ?? 0) > 0
   if (!hasGuard) return buildWaitScript(selectors, timeoutMs)
@@ -235,7 +242,7 @@ export function buildPostLoginScript(
     const excludes = ${excludes};
     const deadline = Date.now() + ${Math.max(100, timeoutMs)};
     const passUrl = () => {
-      const href = location.href;
+      const href = location.href.toLowerCase();
       if (includes.length > 0 && !includes.some((needle) => href.includes(needle))) return false;
       if (excludes.some((needle) => href.includes(needle))) return false;
       return true;

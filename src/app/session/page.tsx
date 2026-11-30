@@ -22,6 +22,7 @@ import {
 } from 'lucide-react'
 import { aurumBitPortal, errorMessage } from '@/lib/api'
 import { useSearchParam } from '@/lib/hooks'
+import { classifyPortalPhase, phaseMessage } from '@/lib/session-phase'
 import { cn } from '@/lib/utils'
 import { BootLoader } from '@/components/session/boot-loader'
 import { RoboticActivity } from '@/components/session/robotic-activity'
@@ -152,12 +153,15 @@ export default function SessionPage() {
   }
 
   // Sessao por certificado: o portal pode estar invisivel (boot em andamento).
-  // Enquanto isso, a area <main> exibe uma tela de carregamento opaca —
-  // nenhuma tela do portal e visivel ate a autenticacao terminar.
+  // A URL narra as fases (landing -> SSO -> mTLS -> callback -> rota logada);
+  // a SAIDA da animacao so acontece quando o main confirma `authenticated`
+  // E `portalVisible`. Nunca inferir autenticidade da URL no renderer.
   const portalHidden = data ? !data.portalVisible : true
-  const awaitingOrBooting =
-    data && data.status !== 'manual' && data.status !== 'error' && data.status !== 'closed'
-  const manualOrError = data && (data.status === 'manual' || data.status === 'error')
+  const phase = classifyPortalPhase(data?.url, data?.status)
+  const showBoot = Boolean(data) && portalHidden && !['manual', 'error'].includes(phase)
+  const showError = Boolean(data) && portalHidden && (phase === 'manual' || phase === 'error')
+  const awaitingOrBooting = showBoot
+  const manualOrError = showError
   const needsHuman = Boolean(data && data.status === 'manual' && data.requiresHumanAction)
 
   if (isLoading || !data) {
@@ -477,7 +481,7 @@ export default function SessionPage() {
           )}
         </div>
       </header>
-      {data.recipeRunning && !portalHidden ? (
+      {data.recipeRunning && !portalHidden && !data.requiresHumanAction ? (
         <RoboticActivity label={`Acessando ${data.serviceName}`} />
       ) : null}
       {needsHuman ? (
@@ -489,93 +493,114 @@ export default function SessionPage() {
         </div>
       ) : null}
 
-      {portalHidden ? (
-        <main className="relative min-h-0 flex-1 overflow-hidden bg-[#0d0d12]">
-          {awaitingOrBooting ? (
-            <>
-              <BootLoader title={`Acessando ${data?.serviceName ?? 'portal'}`} />
-              {data.status === 'awaiting_login' ? (
-                <div className="absolute inset-x-0 bottom-5 z-20 flex flex-wrap items-center justify-center gap-2 px-4 opacity-80 transition-opacity hover:opacity-100">
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    className="border-indigo-300/25 bg-[#17171c]/70 text-[#f2f2f6] backdrop-blur-sm hover:bg-[#23232b]"
-                    onClick={() =>
-                      void run(async () => {
-                        const result = await aurumBitPortal().sessions.retryRecipe(sessionId)
-                        toast[result.ok ? 'success' : 'warning'](result.message)
-                      })
-                    }
-                  >
-                    <RotateCw className="h-4 w-4" />
-                    Tentar novamente
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="text-[#a5adff] hover:bg-white/5 hover:text-[#e7e9ff]"
-                    onClick={() => void run(() => aurumBitPortal().sessions.reveal(sessionId))}
-                  >
-                    Abrir o portal mesmo assim
-                  </Button>
-                </div>
-              ) : null}
-            </>
-          ) : manualOrError ? (
-            <>
-              <div className="relative z-10 flex h-full flex-col items-center justify-center gap-5 px-6 text-center">
-                <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-amber-500/40 bg-amber-500/10">
-                  <AlertTriangle className="h-7 w-7 text-amber-400" aria-hidden="true" />
-                </div>
-                <div className="space-y-2">
-                  <p className="text-base font-semibold tracking-tight text-[#f2f2f6]">
-                    Não foi possível concluir o acesso
-                  </p>
-                  <p className="mx-auto max-w-md text-[13px] leading-relaxed text-[#a5adff]">
-                    {data.statusMessage ?? 'O portal não confirmou a autenticação automaticamente.'}
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center justify-center gap-2">
-                  <Button
-                    size="sm"
-                    onClick={() =>
-                      void run(async () => {
-                        const result = await aurumBitPortal().sessions.retryRecipe(sessionId)
-                        toast[result.ok ? 'success' : 'warning'](result.message)
-                      })
-                    }
-                  >
-                    <RotateCw className="h-4 w-4" />
-                    Tentar novamente
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    className="border-indigo-300/25 bg-[#17171c] text-[#f2f2f6] hover:bg-[#23232b]"
-                    onClick={() => void run(() => aurumBitPortal().sessions.reveal(sessionId))}
-                  >
-                    Abrir o portal mesmo assim
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="text-[#a5adff] hover:bg-white/5 hover:text-[#e7e9ff]"
-                    onClick={() =>
-                      void aurumBitPortal()
-                        .sessions.close(sessionId)
-                        .catch((error) => toast.error(errorMessage(error)))
-                    }
-                  >
-                    Fechar sessão
-                  </Button>
-                </div>
-              </div>
-            </>
+      {/*
+        Um único <main> em todos os estados: a cortina faz fade-in/fade-out
+        sobre a página já revelada pelo main. Nunca remontar o <main> — isso
+        mudaria os bounds esperados pelo WebContentsView (SESSION_CHROME_*).
+      */}
+      <main
+        className={cn(
+          'relative min-h-0 flex-1 overflow-hidden',
+          portalHidden ? 'bg-[#0d0d12]' : 'pointer-events-none bg-transparent',
+        )}
+        aria-hidden={portalHidden ? undefined : true}
+        aria-busy={showBoot || showError ? true : undefined}
+        data-state={showBoot ? 'booting' : showError ? 'error' : 'portal'}
+      >
+        <div
+          className="boot-layer"
+          data-visible={showBoot ? 'true' : 'false'}
+          aria-hidden={showBoot ? undefined : true}
+        >
+          <BootLoader
+            title={`Acessando ${data?.serviceName ?? 'portal'}`}
+            message={phaseMessage(phase, data?.clientName)}
+            phaseKey={phase}
+          />
+          {awaitingOrBooting && data.status === 'awaiting_login' && !data.recipeRunning ? (
+            <div className="boot-actions opacity-80 transition-opacity hover:opacity-100">
+              <Button
+                variant="secondary"
+                size="sm"
+                className="border-indigo-300/25 bg-[#17171c]/70 text-[#f2f2f6] backdrop-blur-sm hover:bg-[#23232b]"
+                onClick={() =>
+                  void run(async () => {
+                    const result = await aurumBitPortal().sessions.retryRecipe(sessionId)
+                    toast[result.ok ? 'success' : 'warning'](result.message)
+                  })
+                }
+              >
+                <RotateCw className="h-4 w-4" />
+                Tentar novamente
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="text-[#a5adff] hover:bg-white/5 hover:text-[#e7e9ff]"
+                onClick={() => void run(() => aurumBitPortal().sessions.reveal(sessionId))}
+              >
+                Abrir o portal mesmo assim
+              </Button>
+            </div>
           ) : null}
-        </main>
-      ) : (
-        <main className="pointer-events-none min-h-0 flex-1 bg-transparent" aria-hidden="true" />
-      )}
+        </div>
+
+        <div
+          className="error-layer"
+          data-visible={showError ? 'true' : 'false'}
+          aria-hidden={showError ? undefined : true}
+        >
+          {manualOrError ? (
+            <div className="relative z-10 flex h-full flex-col items-center justify-center gap-5 px-6 text-center">
+              <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-amber-500/40 bg-amber-500/10">
+                <AlertTriangle className="h-7 w-7 text-amber-400" aria-hidden="true" />
+              </div>
+              <div className="space-y-2">
+                <p className="text-base font-semibold tracking-tight text-[#f2f2f6]">
+                  Não foi possível concluir o acesso
+                </p>
+                <p className="mx-auto max-w-md text-[13px] leading-relaxed text-[#a5adff]">
+                  {data.statusMessage ?? 'O portal não confirmou a autenticação automaticamente.'}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <Button
+                  size="sm"
+                  onClick={() =>
+                    void run(async () => {
+                      const result = await aurumBitPortal().sessions.retryRecipe(sessionId)
+                      toast[result.ok ? 'success' : 'warning'](result.message)
+                    })
+                  }
+                >
+                  <RotateCw className="h-4 w-4" />
+                  Tentar novamente
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className="border-indigo-300/25 bg-[#17171c] text-[#f2f2f6] hover:bg-[#23232b]"
+                  onClick={() => void run(() => aurumBitPortal().sessions.reveal(sessionId))}
+                >
+                  Abrir o portal mesmo assim
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="text-[#a5adff] hover:bg-white/5 hover:text-[#e7e9ff]"
+                  onClick={() =>
+                    void aurumBitPortal()
+                      .sessions.close(sessionId)
+                      .catch((error) => toast.error(errorMessage(error)))
+                  }
+                >
+                  Fechar sessão
+                </Button>
+              </div>
+            </div>
+          ) : null}
+        </div>
+      </main>
 
       <footer
         className="flex shrink-0 items-center gap-3 overflow-hidden border-t border-[var(--pv-border)] bg-[var(--pv-panel)] px-3 text-[10px] text-[var(--pv-muted)]"

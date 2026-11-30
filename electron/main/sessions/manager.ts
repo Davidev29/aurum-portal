@@ -567,6 +567,7 @@ export class SessionManager {
     })
     view.webContents.on('did-navigate', (_event, url) => {
       record.currentUrl = url
+      this.updateHopStatus(record, url)
       if (record.recording) {
         record.recording.navigations.push({ at: Date.now(), toUrl: url })
       }
@@ -600,6 +601,7 @@ export class SessionManager {
     })
     view.webContents.on('did-navigate-in-page', (_event, url) => {
       record.currentUrl = url
+      this.updateHopStatus(record, url)
       if (record.recording) {
         record.recording.navigations.push({ at: Date.now(), toUrl: url })
       }
@@ -870,6 +872,62 @@ export class SessionManager {
   }
 
   /**
+   * Narra as trocas de URL da autenticação por certificado no status da
+   * sessão. A URL é apenas fase — NUNCA prova de autenticidade (incidente #7
+   * do zero-tela). A confirmação continua sendo `checkPostLogin`/receita.
+   * Só host e path entram na mensagem: query/fragment podem conter `code` e
+   * `state` do OIDC e jamais devem aparecer no chrome do painel.
+   */
+  private updateHopStatus(record: ManagedSession, url: string): void {
+    if (
+      record.closed ||
+      record.authMethod !== 'certificate' ||
+      record.status === 'authenticated' ||
+      record.requiresHumanAction
+    ) {
+      return
+    }
+    const parsed = parseHttpUrl(url)
+    if (!parsed) return
+    const host = normalizeHostname(parsed.hostname)
+    const path = parsed.pathname.toLowerCase()
+    // Rota SPA conhecida (DTE `#/certificado`) é um SINAL FIXO de fase: o
+    // fragmento cru nunca entra na mensagem — query/fragment podem carregar
+    // `code`, `state` e `session_code`. Todo o resto é host + pathname.
+    const spaCertificateRoute =
+      (parsed.hash.replace(/^#/, '').split('?')[0] ?? '').toLowerCase() === '/certificado'
+    let message: string | null = null
+    if (
+      /(^|\.)certificado\.sso\.acesso\.gov\.br$/.test(host) ||
+      /(^|\.)sso\.sefaz\.ce\.gov\.br$/.test(host) ||
+      /(^|\.)meubc\.bcb\.gov\.br$/.test(host) ||
+      spaCertificateRoute
+    ) {
+      message = 'Lendo certificado digital...'
+    } else if (
+      /(^|\.)(sso|contas)\.acesso\.gov\.br$/.test(host) ||
+      /(^|\.)login\.gov\.br$/.test(host) ||
+      /(^|\.)login\.esocial\.gov\.br$/.test(host) ||
+      /\/auth\/realms\//.test(path)
+    ) {
+      message = 'Identificando com gov.br...'
+    } else if (
+      /(^|\/)acessogov(?:\/|$)/.test(path) ||
+      /(^|\/)loginunico_token(?:\/|$)/.test(path) ||
+      /(^|\/)retorno-autenticacao-openid(?:\/|$)/.test(path) ||
+      /(^|\/)logingovbr\.aspx(?:\/|$)/.test(path) ||
+      /\/rest\/oauth2\//.test(path) ||
+      /\/(callback|retorno|oauth2)(?:\/|$)/.test(path) ||
+      /\/integracao\//.test(path)
+    ) {
+      message = 'Confirmando acesso ao portal...'
+    } else if (record.serviceSlug === 'redesim' && path.includes('/empresas-e-negocios')) {
+      message = 'Abrindo o Redesim...'
+    }
+    if (message && record.statusMessage !== message) record.statusMessage = message
+  }
+
+  /**
    * FGTS Digital: após o mTLS o callback OIDC troca o `code` por token e o
    * portal SEMPRE abre `/escolhaPerfil`, que exige seleção de perfil e senha
    * (uma ação humana). Revelar a view nesse ponto — com `requiresHumanAction`
@@ -901,6 +959,14 @@ export class SessionManager {
       url: redactUrl(url),
     })
     this.revealPortal(record)
+    // A tela de perfil exige seleção + senha (ação humana). Mantemos o
+    // watcher ativo para que a conclusão do operador seja confirmada pelo
+    // marcador da área logada — `markAuthenticated` continua sendo a ÚNICA
+    // fonte de autenticidade. `startWatcher` é idempotente (rearma o timer).
+    const recipeRow = getRecipeByService(this.deps.db, record.serviceId)
+    if (recipeRow?.definition) {
+      this.startWatcher(record, this.recipeForSession(recipeRow.definition, record))
+    }
     this.emit()
   }
 
@@ -1362,7 +1428,9 @@ export class SessionManager {
     record.watcherBusy = true
     try {
       const target = this.targetForRecorder(record)
-      if (await checkPostLogin(definition, target)) {
+      // Janela de 4 s (em vez do default 1,2 s): marcadores SPA como o
+      // `body.is-authenticated` do Redesim aparecem após o commit do callback.
+      if (await checkPostLogin(definition, target, 4_000)) {
         this.markAuthenticated(record, 'Login detectado no portal.')
       }
     } catch {

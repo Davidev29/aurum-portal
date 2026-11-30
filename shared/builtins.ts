@@ -81,6 +81,197 @@ export const postLoginFgtsDigital: PostLogin = {
 }
 
 /**
+ * Pós-login do Redesim (medido ao vivo em 28/11/2026).
+ *
+ * Diferente dos demais portais gov.br, o Redesim retorna para a MESMA URL da
+ * landing (`/empresas-e-negocios/login_cidadao`) depois do callback OIDC. A
+ * área autenticada é marcada pelo bundle Volto no `<body>`:
+ * `is-authenticated` presente e `is-anonymous` ausente. Por isso NÃO usamos
+ * `urlExcludes: ['login']` aqui — ele casaria `login_cidadao` e
+ * `loginunico_token` e manteria a animação presa para sempre. A URL só filtra
+ * estados de trânsito (SSO/mTLS/callback); a prova de sessão é o marcador.
+ */
+export const postLoginRedesim: PostLogin = {
+  selectors: ['body.is-authenticated:not(.is-anonymous)'],
+  timeoutMs: 120_000,
+  urlIncludes: ['www.gov.br/empresas-e-negocios'],
+  urlExcludes: [
+    'sso.acesso.gov.br',
+    'certificado.sso.acesso.gov.br',
+    'loginunico_token',
+    'retorno-autenticacao-openid',
+    'auth/realms',
+  ],
+}
+
+/**
+ * Pós-login do hub gov.br (28/11/2026). A SPA "Portal Logado" em
+ * `sso.acesso.gov.br/login` troca o `code` por sessão e termina em
+ * `servicos.acesso.gov.br`. A URL final contém `login?code=`, portanto
+ * `urlExcludes` NÃO pode conter `login` solto: a prova é o avatar/logout no
+ * DOM, nunca o path.
+ */
+export const postLoginGovBr: PostLogin = {
+  selectors: [
+    '.header-login .header-avatar:not(.d-none)',
+    '[data-trigger="logout"]',
+    '.header-avatar:not(.d-none)',
+    'text=Consultar serviços solicitados',
+  ],
+  timeoutMs: 120_000,
+  urlIncludes: ['servicos.acesso.gov.br'],
+  urlExcludes: [
+    'sso.acesso.gov.br',
+    'certificado.sso.acesso.gov.br',
+    'auth/realms',
+    '/front-channel-logout',
+  ],
+}
+
+/**
+ * Pós-login do JUcec-CE. `body` foi removido: na landing anônima (`/`) o
+ * seletor casava imediatamente e o auditor media `ok:true` sem sessão.
+ */
+export const postLoginJucecCe: PostLogin = {
+  selectors: ['text=Sair', 'text=Logout', 'a[href*="logout"]', 'a[href*="signout"]'],
+  timeoutMs: 120_000,
+  urlIncludes: ['portalservicos.jucec.ce.gov.br', '/Portal/pages/'],
+  urlExcludes: ['/auth/realms/'],
+}
+
+/**
+ * Pós-login do ISS SpeedGov (Paracuru). A landing `/paracuru/login` redireciona
+ * para si mesma quando não há sessão, então a URL sozinha não prova login:
+ * exigimos o host do portal e a ausência de `/login` e `/recupera`. O `body`
+ * funciona como marcador de página carregada (o mesmo padrão do e-CAC); os
+ * demais seletores são alternativas legíveis da área autenticada.
+ */
+export const postLoginSpeedGovParacuru: PostLogin = {
+  selectors: [
+    'body',
+    'text=Sair',
+    'text=Logout',
+    'a[href*="logout"]',
+    'a[href*="sair"]',
+    'button:has-text("Sair")',
+  ],
+  timeoutMs: 60_000,
+  urlIncludes: ['iss.speedgov.com.br/paracuru', 'servicos2.speedgov.com.br/paracuru'],
+  urlExcludes: ['/paracuru/login', '/paracuru/recupera'],
+}
+
+/** Pós-login de Pendências CNPJ: banner + botão de sair da área analisada. */
+export const postLoginPendenciasCnpj: PostLogin = {
+  selectors: ['#btn-sair[title="Encerrar Sessão"]', '.banner-logado'],
+  timeoutMs: 120_000,
+  urlIncludes: ['servicos.receitafederal.gov.br/servico/pendencias/'],
+  urlExcludes: [
+    '/login/',
+    'autenticacao',
+    'auth/realms',
+    'loginunico_token',
+    'retorno-autenticacao-openid',
+  ],
+}
+
+/**
+ * Pós-login do eSocial. `sso.acesso.gov.br` é redundante aqui: `urlIncludes`
+ * já exige `login.esocial.gov.br` (limite de 5 itens por guarda no schema).
+ */
+export const postLoginESocial: PostLogin = {
+  selectors: [
+    'a[href*="logoff"]',
+    'a[href*="logout"]',
+    'text=Sair',
+    'text=Sair do sistema',
+    'text=Alterar perfil',
+  ],
+  timeoutMs: 120_000,
+  urlIncludes: ['login.esocial.gov.br'],
+  urlExcludes: [
+    'login.aspx',
+    'LoginGovBR.aspx',
+    'CodigoAcesso.aspx',
+    'autenticacao',
+    'auth/realms',
+  ],
+}
+
+/** Pós-login do DET: `body.nologin` é a marca da área anônima, nunca da logada. */
+export const postLoginDetTrabalhista: PostLogin = {
+  selectors: ['body.nologin br-button.logout', 'body.nologin:has-text("Sair")'],
+  timeoutMs: 120_000,
+  urlIncludes: ['det.sit.trabalho.gov.br'],
+  urlExcludes: [
+    'sso.acesso.gov.br',
+    'certificado.sso.acesso.gov.br',
+    '/acessogov',
+    'authorize',
+    'auth/realms',
+  ],
+}
+
+/** Pós-login do SIGA SEFAZ-CE: avatar/menu de contribuinte. */
+export const postLoginSigaSefazCe: PostLogin = {
+  selectors: [
+    'img[src*="avatar.png"]',
+    '.p-menuitem-text:text-is("Logout")',
+    'text=Logout',
+    'text=Seleção de Contribuinte',
+    'text=Selecao de Contribuinte',
+  ],
+  timeoutMs: 120_000,
+  urlIncludes: ['siga.sefaz.ce.gov.br/ui/'],
+  // `session_code` é redundante: só aparece junto de `/broker/` no host SSO.
+  urlExcludes: ['sso.sefaz.ce.gov.br', '/auth/', 'login-actions', '/broker/', '?code='],
+}
+
+/**
+ * Pós-login do Simples Nacional: a sessão é a do e-CAC. `loginunico_token` e
+ * `retorno-autenticacao-openid` são redundantes porque `urlIncludes` já exige
+ * `cav.receita.fazenda.gov.br/ecac` (limite de 5 exclusões no schema).
+ */
+export const postLoginSimplesNacional: PostLogin = {
+  selectors: [
+    'text=Alterar perfil de acesso',
+    'text=Meus Serviços',
+    'text=Certidões',
+    'text=Sair',
+    'a[href*="logout"]',
+  ],
+  timeoutMs: 120_000,
+  urlIncludes: ['cav.receita.fazenda.gov.br/ecac'],
+  urlExcludes: [
+    '/autenticacao/',
+    'auth/realms',
+    'sso.acesso.gov.br',
+    'certificado.sso.acesso.gov.br',
+  ],
+}
+
+/** Pós-login do Registrato (Meu BC): componente `meubc-home` + menu. */
+export const postLoginRegistrato: PostLogin = {
+  selectors: [
+    'meubc-home',
+    'text=Página inicial',
+    'text=Registrato',
+    'text=Valores a Receber',
+    'text=BC Protege+',
+  ],
+  timeoutMs: 120_000,
+  urlIncludes: ['meubc.bcb.gov.br/meubc'],
+  urlExcludes: ['/rest/oauth2/', '/wr/rest/start', 'acesso-negado-2fa', 'session-expired'],
+}
+
+/** Pós-login do DTE SEFAZ-CE: shell Angular logado. `?code=` é callback, não falha. */
+export const postLoginDteSefazCe: PostLogin = {
+  selectors: ['app-sidebar', 'app-breadcrumb', 'button:has-text("Sair")'],
+  timeoutMs: 120_000,
+  urlIncludes: ['portal-dte.sefaz.ce.gov.br'],
+  urlExcludes: ['sso.acesso.gov.br', 'certificado.sso.acesso.gov.br', '/integracao/'],
+}
+
+/**
  * Identificação determinística da porta de entrada do FGTS Digital.
  *
  * Medido ao vivo em 2026-11-28: `/portal/servicos` redireciona para
@@ -309,7 +500,7 @@ export const unifiedPasswordSteps = (): RecipeStep[] => [
  * Se já estiveros na tela do SSO gov.br (botão #login-certificate presente),
  * clica nele diretamente — esse é exatamente o passo que queremos.
  */
-const GOVBR_HUB_ENTER_SCRIPT = String.raw`
+export const GOVBR_HUB_ENTER_SCRIPT = String.raw`
   const href = (location.href || '');
   if (/sso\.acesso\.gov\.br\/authorize/i.test(href)) return 'govbr-hub: already-on-sso';
   const body = (document.body && document.body.innerText) || '';
@@ -333,12 +524,12 @@ const GOVBR_HUB_ENTER_SCRIPT = String.raw`
     const rect = el.getBoundingClientRect();
     return rect.width > 0 && rect.height > 0;
   };
-  const textOf = (el) => (el.innerText || el.textContent || el.getAttribute('alt') || el.getAttribute('aria-label') || el.value || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+  const textOf = (el) => (el.innerText || el.textContent || el.getAttribute('alt') || el.getAttribute('aria-label') || el.value || '').replace(/\s+/g, ' ').trim().toLowerCase();
   const clickable = Array.from(document.querySelectorAll('a, button, [role="button"], input[type="submit"], input[type="image"]')).filter(visible);
   const rank = (t) => {
     if (!t) return -1;
     if (/acessar com gov.?br|entrar com gov.?br|entrar pelo gov.?br|acesso gov.?br/.test(t)) return 100;
-    if (/(^| )acessar($| )|\\bentrar\\b/.test(t) && t.length <= 28) return 10;
+    if (/(^| )acessar($| )|\bentrar\b/.test(t) && t.length <= 28) return 10;
     return -1;
   };
   let best = null;
@@ -351,12 +542,8 @@ const GOVBR_HUB_ENTER_SCRIPT = String.raw`
     try { best.click(); return 'govbr-hub: ' + textOf(best).slice(0, 60); } catch {}
   }
   // Diagnóstico: o que a página está mostrando (até 300 chars)
-  const sample = body.replace(/\\s+/g, ' ').slice(0, 160);
+  const sample = body.replace(/\s+/g, ' ').slice(0, 160);
   return 'govbr-hub: nenhuma opcao. cand=' + clickable.slice(0,6).map(textOf).join('|') + ' body="' + sample + '"';`
-
-function certRecipe(service: string): RecipeDefinition {
-  return certRecipeWithInterstitial(service)
-}
 
 /**
  * Passo T1 (interstitial do e-CAC): clica no botão "Acesso Gov BR" real —
@@ -389,9 +576,9 @@ const JUCEC_BROKER_CLICK_SCRIPT = String.raw`
   const candidates = Array.from(document.querySelectorAll('a, button, [role="button"]')).filter(visible);
   const broker = candidates.find((el) => { const t = textOf(el); return t.includes('acessar com') && t.includes('gov'); });
   if (broker) { try { broker.click(); return 'jucec-broker: Acessar com gov.br'; } catch {} }
-  throw new Error('botao Acessar com gov.br nao encontrado na pagina do JUCEC. visivel="' + body.replace(/\\s+/g, ' ').slice(0, 260) + '"');`
+  throw new Error('botao Acessar com gov.br nao encontrado na pagina do JUCEC. visivel="' + body.replace(/\s+/g, ' ').slice(0, 260) + '"');`
 
-const ECAC_T1_CLICK_SCRIPT = String.raw`
+export const ECAC_T1_CLICK_SCRIPT = String.raw`
   const body = (document.body && document.body.innerText) || '';
   if (/Alterar perfil de acesso|Meus [Ss]ervi[cç]os|Certid[õo]es/i.test(body)) return 'ja-autenticado';
   const visible = (el) => {
@@ -403,8 +590,8 @@ const ECAC_T1_CLICK_SCRIPT = String.raw`
   const textOf = (el) => (el.getAttribute('alt') || el.innerText || el.textContent || el.value || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().toLowerCase();
   const rank = (t) => {
     if (!t) return 0;
-    if (/acesso gov\\s*br|entrar com gov\\.?br|entrar pelo gov\\.?br/.test(t)) return 3;
-    if (/gov\\.?br/.test(t)) return 2;
+    if (/acesso gov\s*br|entrar com gov\.?br|entrar pelo gov\.?br/.test(t)) return 3;
+    if (/gov\.?br/.test(t)) return 2;
     return 0;
   };
   const candidates = Array.from(document.querySelectorAll('input[type="image"], a, button, [role="button"], input[type="submit"]'))
@@ -438,9 +625,12 @@ export const GOVBR_SSO_CERT_CLICK_SCRIPT = String.raw`
   const bodyText = () => (document.body && document.body.innerText) || '';
   const loggedInNow = () =>
     /Alterar perfil de acesso|Meus [Ss]ervi[cç]os|Certid[õo]es|Trocar Perfil|Empregador:/i.test(bodyText()) ||
-    /fgtsdigital\.sistema\.gov\.br\/portal\/(acessogov|escolhaPerfil|servicos)/i.test(href());
+    /fgtsdigital\.sistema\.gov\.br\/portal\/(acessogov|escolhaPerfil|servicos)/i.test(href()) ||
+    // Portais Volto (www.gov.br): a SPA marca a sessão no <body>. Vale também
+    // para reabertura com cookies da partição, sem repetir o clique mTLS.
+    Boolean(document.body && /(^|\s)is-authenticated(\s|$)/.test(document.body.className || ''));
   const tfaNow = () => /Verifica[çc][ãa]o em duas etapas/i.test(bodyText());
-  if (/certificado\\.sso\\.acesso\\.gov\\.br/i.test(href())) return 'mtls-endpoint: certificado.sso.acesso.gov.br';
+  if (/certificado\.sso\.acesso\.gov\.br/i.test(href())) return 'mtls-endpoint: certificado.sso.acesso.gov.br';
   if (loggedInNow()) return 'ja-autenticado';
   const deadline = Date.now() + 22_000;
   const visible = (el) => {
@@ -518,7 +708,7 @@ export const GOVBR_SSO_CERT_CLICK_SCRIPT = String.raw`
       await new Promise((resolve) => setTimeout(resolve, 150));
       continue;
     }
-    if (/certificado\\.sso\\.acesso\\.gov\\.br/i.test(url)) return 'mtls-endpoint: certificado.sso.acesso.gov.br';
+    if (/certificado\.sso\.acesso\.gov\.br/i.test(url)) return 'mtls-endpoint: certificado.sso.acesso.gov.br';
     if (loggedInNow()) return 'ja-autenticado';
     if (tfaNow()) return 'aguardando-2fa';
     const option = findOption();
@@ -538,7 +728,7 @@ export const GOVBR_SSO_CERT_CLICK_SCRIPT = String.raw`
     await new Promise((resolve) => setTimeout(resolve, 150));
   }
   // Diagnóstico final (aparece no statusMessage e na auditoria) — indica o que a página mostra de fato.
-  const sample = (bodyText() || '').replace(/\\s+/g, ' ').slice(0, 260);
+  const sample = (bodyText() || '').replace(/\s+/g, ' ').slice(0, 260);
   throw new Error('opcao "Seu certificado digital" nao encontrada no SSO gov.br. href=' + href().slice(0, 120) + ' visivel="' + sample + '"');`
 
 /**
@@ -548,9 +738,10 @@ export const GOVBR_SSO_CERT_CLICK_SCRIPT = String.raw`
  *   T3  mTLS disparado pelo servidor em certificado.sso.acesso.gov.br (sem UI)
  *   T5  retorno ao e-CAC autenticado (detecção de pós-login)
  */
-function ecacRecipeWithInterstitial(): RecipeDefinition {
+export function ecacRecipe(): RecipeDefinition {
   return {
     version: 1,
+    seedRevision: 2,
     service: 'ecac',
     auth: 'certificate',
     steps: [
@@ -617,24 +808,10 @@ function ecacRecipeWithInterstitial(): RecipeDefinition {
   }
 }
 
-function jucecRecipeWithGovBr(): RecipeDefinition {
-  const govBrPostLogin = {
-    // URL corrente decide: páginas servidas fora de /auth/realms/ exigem
-    // sessão JUCEC+gov.br (o Keycloak recarrega com sucesso após o broker).
-    selectors: [
-      'body',
-      'text=Sair',
-      'text=Logout',
-      'text=logout',
-      'a[href*="logout"]',
-      'a[href*="signout"]',
-    ],
-    timeoutMs: 120_000,
-    urlIncludes: ['portalservicos.jucec.ce.gov.br'],
-    urlExcludes: ['/auth/realms/'],
-  }
+export function jucecCeRecipe(): RecipeDefinition {
   return {
     version: 1,
+    seedRevision: 2,
     service: 'jucec',
     auth: 'certificate',
     steps: [
@@ -670,7 +847,7 @@ function jucecRecipeWithGovBr(): RecipeDefinition {
         timeoutMs: 32_000,
       },
     ],
-    postLogin: govBrPostLogin,
+    postLogin: postLoginJucecCe,
     autoSubmit: false,
     onFailure: 'manual',
     captchaSelectors: ['iframe[src*="hcaptcha"]', 'iframe[src*="recaptcha"]'],
@@ -863,6 +1040,788 @@ export function fgtsDigitalRecipe(): RecipeDefinition {
   }
 }
 
+/**
+ * Entrada do Redesim (SPA Plone/Volto). O módulo `loginunico` já dispara o
+ * clique em `#loginunico_btn` ao montar; clicar por texto genérico ("Entrar
+ * com gov.br") renova o `nonce`/`state` e descarta o callback em curso — foi
+ * exatamente o que deixou a sessão em `www.gov.br/pt-br` (11/28, audit
+ * `session.recipe_failed`, failedStep 5). Por isso: só o id estável, no máximo
+ * um clique, e somente se a SSO não tiver começado.
+ */
+export const REDESIM_ENTRY_SCRIPT = String.raw`
+  const href = () => (location.href || '').toLowerCase();
+  const onSso = () => /sso\.acesso\.gov\.br|contas\.acesso\.gov\.br|certificado\.sso\.acesso\.gov\.br|login\.gov\.br/i.test(href());
+  const authenticated = () => Boolean(document.body && /(^|\s)is-authenticated(\s|$)/.test(document.body.className || ''));
+  if (authenticated()) return 'ja-autenticado';
+  if (onSso()) return 'redesim: ja na SSO';
+  const btn = document.getElementById('loginunico_btn');
+  if (!btn) return 'redesim: botao de entrada ainda nao renderizou';
+  const deadline = Date.now() + 2_500;
+  while (Date.now() < deadline) {
+    if (onSso() || authenticated()) return 'redesim: SSO iniciada automaticamente';
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  }
+  try { btn.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
+  try { btn.click(); return 'redesim: clique unico em #loginunico_btn'; } catch {}
+  return 'redesim: falha ao clicar em #loginunico_btn';`
+
+/**
+ * Retorno ao Redesim depois da SSO da barra gov.br.
+ *
+ * A landing `/empresas-e-negocios/login_cidadao` também carrega o componente
+ * global `barra-govbr`, que dispara sua própria autorização (client_id
+ * www.gov.br, callback em `/govbrportal/retorno-autenticacao-openid.html`)
+ * ASSIM QUE A PÁGINA ABRE — antes do módulo loginunico. O mTLS termina e o
+ * navegador cai em `www.gov.br/pt-br`, onde não existe o marcador Volto
+ * `body.is-authenticated`. Sem voltar ao Redesim, o `postLogin` nunca casa e
+ * o portal permanece invisível ("não abre nada").
+ *
+ * Com a sessão gov.br já estabelecida na partição, ao reabrir a landing o
+ * loginunico troca o token e a SPA marca `body.is-authenticated`. A URL é só
+ * navegação de volta; a autenticidade continua sendo provada pelo DOM.
+ */
+export const REDESIM_RETURN_SCRIPT = String.raw`
+  const href = () => (location.href || '').toLowerCase();
+  if (!href().includes('www.gov.br')) return 'redesim: fora do gov.br, sem retorno automatico';
+  if (href().includes('www.gov.br/empresas-e-negocios/')) return 'redesim: ja no portal';
+  location.href = 'https://www.gov.br/empresas-e-negocios/login_cidadao';
+  return 'redesim: retorno ao portal';`
+
+/**
+ * Receita dedicada do Redesim (revisão 3).
+ *
+ * Cadeia observada: landing (`login_cidadao`) → SSO gov.br → mTLS em
+ * `certificado.sso.acesso.gov.br` → callback `loginunico_token?code=&state=`
+ * → volta à landing com `body.is-authenticated`. A URL sozinha NUNCA prova
+ * autenticidade (incidente #7); a confirmação vem do marcador da SPA.
+ */
+export function redesimRecipe(): RecipeDefinition {
+  const base = certRecipeWithInterstitial('redesim', postLoginRedesim)
+  const ssoClickScript = String.raw`
+    const posSsoHref = () => location.href || '';
+    if (document.body && /(^|\s)is-authenticated(\s|$)/.test(document.body.className || '')) return 'ja-autenticado';
+    if (/www\.gov\.br\/empresas-e-negocios\/(loginunico_token|retorno-autenticacao-openid)/i.test(posSsoHref())) {
+      return 'redesim: callback OIDC em andamento';
+    }
+    // Barra gov.br: depois do mTLS ela volta para www.gov.br/pt-br (ou para
+    // /govbrportal/retorno-autenticacao-openid), nunca para a landing loginunico.
+    // Não há #login-certificado nessa página — procurar por 22 s só derrubaria
+    // a receita. O passo seguinte traz a view de volta ao Redesim.
+    if (/www\.gov\.br\//i.test(posSsoHref()) &&
+        !/sso\.acesso\.gov\.br|certificado\.sso\.acesso\.gov\.br|auth\/realms/i.test(posSsoHref())) {
+      return 'redesim: pos-SSO da barra gov.br';
+    }
+    ${GOVBR_SSO_CERT_CLICK_SCRIPT}
+  `
+  return {
+    ...base,
+    seedRevision: 3,
+    twoFactorSelectors: [...GENERIC_TWO_FACTOR_SELECTORS],
+    steps: [
+      {
+        // A landing é uma SPA Volto: o #loginunico_btn só existe depois que o
+        // bundle monta. Esperar aqui evita que o entry evaluate rode no HTML
+        // ainda com "Carregando..." (a URL da SSO é iniciada pelo próprio app).
+        action: 'waitFor',
+        selectors: ['#loginunico_btn', 'body.is-authenticated'],
+        timeoutMs: 12_000,
+        optional: true,
+        label: 'Entrada do Redesim',
+      },
+      {
+        action: 'evaluate',
+        script: REDESIM_ENTRY_SCRIPT,
+        timeoutMs: 6_000,
+        optional: true,
+      },
+      {
+        // Troca de URL intermediária: SSO, mTLS e callback. Roda no processo
+        // main (imune à destruição do documento) e nunca trava a receita.
+        action: 'waitForURL',
+        urlIncludes: [
+          'sso.acesso.gov.br',
+          'contas.acesso.gov.br',
+          'certificado.sso.acesso.gov.br',
+          'loginunico_token',
+          'retorno-autenticacao-openid',
+        ],
+        timeoutMs: 20_000,
+        optional: true,
+      },
+      { action: 'sleep', timeoutMs: 300 },
+      {
+        action: 'evaluate',
+        script: ssoClickScript,
+        timeoutMs: 32_000,
+      },
+      {
+        // Pouso estável no gov.br — tanto o callback do loginunico quanto a
+        // volta da barra gov.br (que termina em www.gov.br/pt-br).
+        action: 'waitForURL',
+        urlIncludes: ['www.gov.br/'],
+        urlExcludes: [
+          'loginunico_token',
+          'retorno-autenticacao-openid',
+          'sso.acesso.gov.br',
+          'certificado.sso.acesso.gov.br',
+          'auth/realms',
+        ],
+        timeoutMs: 30_000,
+        optional: true,
+      },
+      {
+        // Caminho da barra gov.br: traz a view de volta ao Redesim para que o
+        // loginunico troque a sessão gov.br pelo token da SPA.
+        action: 'evaluate',
+        script: REDESIM_RETURN_SCRIPT,
+        timeoutMs: 8_000,
+        optional: true,
+      },
+      {
+        // Se a landing cair com o form de senha habilitado, o app NÃO clica
+        // sozinho: damos o clique único aqui, sem duplo clique (incidente #11).
+        action: 'evaluate',
+        script: REDESIM_ENTRY_SCRIPT,
+        timeoutMs: 6_000,
+        optional: true,
+      },
+      {
+        // O callback troca `code` por token e redireciona de volta à landing,
+        // agora autenticada. Aguardar evita que o postLogin rode no callback.
+        action: 'waitForURL',
+        urlIncludes: ['www.gov.br/empresas-e-negocios'],
+        urlExcludes: ['loginunico_token', 'retorno-autenticacao-openid', 'sso.acesso.gov.br'],
+        timeoutMs: 30_000,
+        optional: true,
+      },
+    ],
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Portais gov.br com landing própria (revisão 2 — 28/11/2026)                 */
+/* Regra de ouro: URL é apenas fase visual; autenticidade vem do marcador DOM  */
+/* e do mandato/registro. Nunca `urlExcludes: ['login']` quando a rota final    */
+/* contém `login`.                                                             */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Entrada do hub gov.br. A landing `sso.acesso.gov.br/login` é a SPA
+ * "Portal Logado" e troca o `code` sozinha via guard de rota — não navegamos
+ * por regex de `location.href` (incidente #11). Só clicamos em
+ * `#login-certificate` quando ele está visível, no máximo uma vez.
+ */
+export const GOVBR_ENTRY_SCRIPT = String.raw`
+  const currentHref = (location.href || '').toLowerCase();
+  if (currentHref.includes('servicos.acesso.gov.br/login?code=')) return 'govbr: callback OIDC em andamento';
+  if (document.querySelector('.header-avatar:not(.d-none)')) return 'ja-autenticado';
+  const cert = document.getElementById('login-certificate');
+  if (!cert) return 'govbr: landing SPA redireciona sozinha';
+  const style = window.getComputedStyle(cert);
+  if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return 'govbr: #login-certificate nao visivel';
+  const rect = cert.getBoundingClientRect();
+  if (!(rect.width > 0 && rect.height > 0)) return 'govbr: #login-certificate nao visivel';
+  try { cert.click(); return 'govbr: clique unico em #login-certificate'; } catch {}
+  return 'govbr: falha ao clicar em #login-certificate';`
+
+const govbrSsoClickScript = String.raw`
+  const currentHref = (location.href || '').toLowerCase();
+  if (currentHref.includes('servicos.acesso.gov.br/login?code=')) return 'govbr: callback OIDC em andamento';
+  if (document.querySelector('.header-avatar:not(.d-none)')) return 'ja-autenticado';
+  ${GOVBR_SSO_CERT_CLICK_SCRIPT}
+`
+
+/** Receita dedicada do hub gov.br (revisão 2). */
+export function govbrRecipe(): RecipeDefinition {
+  const base = certRecipeWithInterstitial('govbr', postLoginGovBr, {
+    twoFactorSelectors: [...GENERIC_TWO_FACTOR_SELECTORS],
+  })
+  return {
+    ...base,
+    seedRevision: 2,
+    twoFactorSelectors: [...GENERIC_TWO_FACTOR_SELECTORS],
+    steps: [
+      {
+        action: 'evaluate',
+        script: GOVBR_ENTRY_SCRIPT,
+        timeoutMs: 6_000,
+        optional: true,
+      },
+      {
+        action: 'waitForURL',
+        urlIncludes: [
+          'sso.acesso.gov.br/authorize',
+          'certificado.sso.acesso.gov.br',
+          'servicos.acesso.gov.br/login?code=',
+        ],
+        timeoutMs: 20_000,
+        optional: true,
+      },
+      { action: 'sleep', timeoutMs: 300 },
+      {
+        action: 'evaluate',
+        script: govbrSsoClickScript,
+        timeoutMs: 32_000,
+      },
+      {
+        action: 'waitForURL',
+        urlIncludes: ['servicos.acesso.gov.br'],
+        urlExcludes: ['sso.acesso.gov.br', 'certificado.sso.acesso.gov.br'],
+        timeoutMs: 30_000,
+        optional: true,
+      },
+    ],
+  }
+}
+
+/**
+ * Entrada determinística de Pendências CNPJ: landing pública
+ * `servicos.receitafederal.gov.br/login/` com `#frmLogin` e hCaptcha. Clicamos
+ * somente no submit "Entrar com GovBR" — nunca em ajuda/"em nuvem".
+ */
+export const PENDENCIAS_CNPJ_ENTRY_SCRIPT = String.raw`
+  const currentHref = (location.href || '').toLowerCase();
+  if (currentHref.includes('servicos.receitafederal.gov.br/servico/pendencias/') ||
+      document.querySelector('.banner-logado') || document.querySelector('#btn-sair')) return 'ja-autenticado';
+  if (/sso\.acesso\.gov\.br|certificado\.sso\.acesso\.gov\.br|auth\/realms/.test(currentHref)) return 'pendencias: ja na SSO';
+  const form = document.getElementById('frmLogin');
+  if (!form) return 'pendencias: #frmLogin ainda nao renderizou';
+  const visible = (el) => {
+    const style = window.getComputedStyle(el);
+    if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  };
+  const labelOf = (el) => ((el.value || el.innerText || el.textContent || '') || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const submit = Array.from(form.querySelectorAll('input[type="submit"], button[type="submit"]'))
+    .filter(visible)
+    .find((el) => {
+      const label = labelOf(el);
+      return label.includes('entrar com govbr') || label.includes('entrar com gov.br');
+    });
+  if (!submit) return 'pendencias: submit "Entrar com GovBR" nao encontrado';
+  try { submit.click(); return 'pendencias: clique unico em #frmLogin submit'; } catch {}
+  return 'pendencias: falha ao clicar no submit';`
+
+const pendenciasSsoClickScript = String.raw`
+  const currentHref = (location.href || '').toLowerCase();
+  if (currentHref.includes('servicos.receitafederal.gov.br/servico/pendencias/') ||
+      document.querySelector('.banner-logado')) return 'ja-autenticado';
+  if (currentHref.includes('servicos.receitafederal.gov.br/login/')) return 'pendencias: ainda na landing /login/';
+  if (/loginunico_token|retorno-autenticacao-openid/.test(currentHref)) return 'pendencias: callback OIDC em andamento';
+  ${GOVBR_SSO_CERT_CLICK_SCRIPT}
+`
+
+/** Receita dedicada de Pendências CNPJ (revisão 2). */
+export function pendenciasCnpjRecipe(): RecipeDefinition {
+  const base = certRecipeWithInterstitial('pendencias-cnpj', postLoginPendenciasCnpj)
+  return {
+    ...base,
+    seedRevision: 2,
+    twoFactorSelectors: [...GENERIC_TWO_FACTOR_SELECTORS],
+    steps: [
+      {
+        action: 'evaluate',
+        script: PENDENCIAS_CNPJ_ENTRY_SCRIPT,
+        timeoutMs: 6_000,
+      },
+      {
+        action: 'waitForURL',
+        urlIncludes: [
+          'sso.acesso.gov.br',
+          'certificado.sso.acesso.gov.br',
+          'servicos.receitafederal.gov.br/servico/pendencias/',
+        ],
+        timeoutMs: 20_000,
+        optional: true,
+      },
+      { action: 'sleep', timeoutMs: 300 },
+      {
+        action: 'evaluate',
+        script: pendenciasSsoClickScript,
+        timeoutMs: 32_000,
+      },
+      {
+        action: 'waitForURL',
+        urlIncludes: ['servicos.receitafederal.gov.br/servico/pendencias/'],
+        urlExcludes: ['/login/', 'auth/realms'],
+        timeoutMs: 30_000,
+        optional: true,
+      },
+    ],
+  }
+}
+
+const esocialSsoClickScript = String.raw`
+  const currentHref = location.href || '';
+  if (/LoginGovBR\.aspx\?code=/i.test(currentHref)) return 'esocial: callback OIDC em andamento';
+  if (/www\.esocial\.gov\.br\/portal/i.test(currentHref) ||
+      /sair do sistema|alterar perfil/i.test((document.body && document.body.innerText) || '')) return 'ja-autenticado';
+  ${GOVBR_SSO_CERT_CLICK_SCRIPT}
+`
+
+/** Receita dedicada do eSocial (revisão 2). Reaproveita o entry do hub gov.br,
+ *  cujo `textOf` normaliza `\s+` e por isso casa o NBSP de "Entrar com gov.br". */
+export function esocialRecipe(): RecipeDefinition {
+  const base = certRecipeWithInterstitial('esocial', postLoginESocial)
+  return {
+    ...base,
+    seedRevision: 2,
+    twoFactorSelectors: [...GENERIC_TWO_FACTOR_SELECTORS],
+    steps: [
+      {
+        action: 'evaluate',
+        script: GOVBR_HUB_ENTER_SCRIPT,
+        timeoutMs: 6_000,
+        optional: true,
+      },
+      {
+        action: 'waitForURL',
+        urlIncludes: [
+          'sso.acesso.gov.br/authorize',
+          'certificado.sso.acesso.gov.br',
+          'login.esocial.gov.br/LoginGovBR.aspx',
+        ],
+        timeoutMs: 20_000,
+        optional: true,
+      },
+      { action: 'sleep', timeoutMs: 300 },
+      {
+        action: 'evaluate',
+        script: esocialSsoClickScript,
+        timeoutMs: 32_000,
+      },
+      {
+        action: 'waitForURL',
+        urlIncludes: ['login.esocial.gov.br', 'www.esocial.gov.br/portal'],
+        urlExcludes: ['LoginGovBR.aspx', 'CodigoAcesso.aspx'],
+        timeoutMs: 30_000,
+        optional: true,
+      },
+    ],
+  }
+}
+
+/**
+ * Entrada do DET (SPA Angular). Clique ÚNICO no CTA "entrar com gov.br";
+ * nunca em "Login Mock", "Contato", "Manual" ou "em nuvem". O texto é
+ * normalizado (`\s+`) porque o Angular renderiza NBSP.
+ */
+export const DET_ENTRY_SCRIPT = String.raw`
+  const currentHref = (location.href || '').toLowerCase();
+  const onSso = () => /sso\.acesso\.gov\.br|certificado\.sso\.acesso\.gov\.br|auth\/realms/.test(currentHref);
+  const onCallback = () => currentHref.includes('det.sit.trabalho.gov.br/acessogov') || currentHref.includes('det.sit.trabalho.gov.br/servicos');
+  if (onSso() || onCallback()) return 'det: ja na SSO ou no callback';
+  const body = document.body;
+  if (body && body.classList.contains('nologin') &&
+      !document.querySelector('a[href*="sso.acesso.gov.br/authorize"]')) return 'det: body.nologin sem CTA';
+  const visible = (el) => {
+    const style = window.getComputedStyle(el);
+    if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  };
+  const textOf = (el) => ((el.innerText || el.textContent || el.getAttribute('aria-label') || el.value || '') || '')
+    .replace(/\s+/g, ' ').trim().toLowerCase();
+  const BAD = /login mock|contato|manual|em nuvem|ajuda|suporte/i;
+  const cta = Array.from(document.querySelectorAll('a, button, br-button, [role="button"]'))
+    .filter(visible)
+    .find((el) => /entrar\s+com\s+(o\s+)?gov\.?br/i.test(textOf(el)) && !BAD.test(textOf(el)));
+  if (!cta) return 'det: CTA "entrar com gov.br" nao visivel';
+  try { cta.click(); return 'det: clique unico no CTA entrar com gov.br'; } catch {}
+  return 'det: falha ao clicar no CTA';`
+
+const detSsoClickScript = String.raw`
+  const currentHref = (location.href || '').toLowerCase();
+  if (/sso\.acesso\.gov\.br|certificado\.sso\.acesso\.gov\.br|auth\/realms/.test(currentHref) === false &&
+      currentHref.includes('det.sit.trabalho.gov.br')) return 'det: ja no portal (cookies)';
+  if (currentHref.includes('det.sit.trabalho.gov.br/acessogov') || currentHref.includes('det.sit.trabalho.gov.br/servicos')) return 'det: callback em andamento';
+  ${GOVBR_SSO_CERT_CLICK_SCRIPT}
+`
+
+/** Receita dedicada do DET (revisão 2). */
+export function detTrabalhistaRecipe(): RecipeDefinition {
+  const base = certRecipeWithInterstitial('det-trabalhista', postLoginDetTrabalhista)
+  return {
+    ...base,
+    seedRevision: 2,
+    twoFactorSelectors: [...GENERIC_TWO_FACTOR_SELECTORS],
+    steps: [
+      {
+        action: 'evaluate',
+        script: DET_ENTRY_SCRIPT,
+        timeoutMs: 6_000,
+      },
+      {
+        action: 'waitForURL',
+        urlIncludes: [
+          'sso.acesso.gov.br',
+          'certificado.sso.acesso.gov.br',
+          'det.sit.trabalho.gov.br/acessogov',
+        ],
+        timeoutMs: 20_000,
+        optional: true,
+      },
+      { action: 'sleep', timeoutMs: 300 },
+      {
+        action: 'evaluate',
+        script: detSsoClickScript,
+        timeoutMs: 32_000,
+      },
+      {
+        action: 'waitForURL',
+        urlIncludes: ['det.sit.trabalho.gov.br/acessogov', 'det.sit.trabalho.gov.br/servicos'],
+        timeoutMs: 30_000,
+        optional: true,
+      },
+    ],
+  }
+}
+
+/**
+ * Clique do SIGA SEFAZ-CE. NÃO reusa o script gov.br: o broker é da SEFAZ
+ * (`sso.sefaz.ce.gov.br/.../broker/certificado-digital/`), e o único alvo é
+ * `#social-certificado-digital`. Nunca `#kc-login`, nunca `#social-gov.br`,
+ * nunca URL montada com `session_code`.
+ */
+export const SIGA_SEFAZ_CE_CERT_CLICK_SCRIPT = String.raw`
+  if (window.__pvSigaCertClicked) return 'sefaz: clique unico ja realizado';
+  const currentHref = (location.href || '');
+  const lowerHref = currentHref.toLowerCase();
+  if (lowerHref.includes('/ui/selecao-contribuinte') &&
+      (document.querySelector('img[src*="avatar.png"]') ||
+       Array.from(document.querySelectorAll('.p-menuitem-text')).some((el) => /logout/i.test(el.textContent || '')))) return 'ja-autenticado';
+  if (lowerHref.includes('/ui/?code=')) return 'sefaz: callback em andamento';
+  if (lowerHref.includes('/broker/certificado-digital/')) return 'sefaz: broker ja iniciado';
+  if (!lowerHref.includes('sso.sefaz.ce.gov.br')) return 'sefaz: aguardando SSO da SEFAZ';
+  const visible = (el) => {
+    const style = window.getComputedStyle(el);
+    if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  };
+  const deadline = Date.now() + 20_000;
+  while (Date.now() < deadline) {
+    const button = document.getElementById('social-certificado-digital');
+    if (button && visible(button)) {
+      window.__pvSigaCertClicked = true;
+      try { button.click(); return 'sefaz: clique unico em #social-certificado-digital'; } catch {}
+      return 'sefaz: falha ao clicar em #social-certificado-digital';
+    }
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  }
+  throw new Error('sefaz: #social-certificado-digital nao apareceu no SSO. href=' + currentHref.slice(0, 120));`
+
+/** Receita dedicada do SIGA SEFAZ-CE (revisão 2). */
+export function sigaSefazCeRecipe(): RecipeDefinition {
+  const base = certRecipeWithInterstitial('siga-sefaz-ce', postLoginSigaSefazCe)
+  return {
+    ...base,
+    seedRevision: 2,
+    twoFactorSelectors: [...GENERIC_TWO_FACTOR_SELECTORS],
+    steps: [
+      {
+        action: 'evaluate',
+        script: SIGA_SEFAZ_CE_CERT_CLICK_SCRIPT,
+        timeoutMs: 6_000,
+        optional: true,
+      },
+      {
+        action: 'waitForURL',
+        urlIncludes: [
+          'sso.sefaz.ce.gov.br/auth/realms/sefaz-ad-realm/protocol/openid-connect/auth',
+          '/broker/certificado-digital/',
+          '/ui/?code=',
+          '/ui/selecao-contribuinte',
+        ],
+        timeoutMs: 20_000,
+        optional: true,
+      },
+      { action: 'sleep', timeoutMs: 300 },
+      {
+        action: 'evaluate',
+        script: SIGA_SEFAZ_CE_CERT_CLICK_SCRIPT,
+        timeoutMs: 32_000,
+      },
+      {
+        action: 'waitForURL',
+        urlIncludes: ['siga.sefaz.ce.gov.br/ui/selecao-contribuinte', 'siga.sefaz.ce.gov.br/ui/'],
+        urlExcludes: ['sso.sefaz.ce.gov.br', '/broker/', 'session_code', '?code='],
+        timeoutMs: 30_000,
+        optional: true,
+      },
+    ],
+  }
+}
+
+/**
+ * Entrada do Simples Nacional. O CTA `#btEcac` abre `target="_blank"` — o
+ * removeemos para que o watcher da view principal observe a navegação.
+ */
+export const SIMPLES_NACIONAL_ENTRY_SCRIPT = String.raw`
+  const currentHref = (location.href || '').toLowerCase();
+  if (currentHref.includes('cav.receita.fazenda.gov.br/ecac')) return 'ja-autenticado';
+  if (/sso\.acesso\.gov\.br|certificado\.sso\.acesso\.gov\.br/.test(currentHref)) return 'simples: ja na SSO';
+  if (/alterar perfil de acesso|meus servi[cç]os|certid[õo]es/i.test((document.body && document.body.innerText) || '')) return 'ja-autenticado';
+  const btn = document.getElementById('btEcac');
+  if (!btn) return 'simples: #btEcac ainda nao renderizou';
+  btn.removeAttribute('target');
+  try { btn.click(); return 'simples: clique unico em #btEcac (same-tab)'; } catch {}
+  return 'simples: falha ao clicar em #btEcac';`
+
+const simplesEcacClickScript = String.raw`
+  const currentHref = (location.href || '').toLowerCase();
+  if (currentHref.includes('cav.receita.fazenda.gov.br/ecac')) return 'ja-autenticado';
+  if (/sso\.acesso\.gov\.br|certificado\.sso\.acesso\.gov\.br/.test(currentHref)) return 'simples: ja na SSO';
+  ${ECAC_T1_CLICK_SCRIPT}
+`
+
+const simplesSsoClickScript = String.raw`
+  const currentHref = (location.href || '').toLowerCase();
+  if (currentHref.includes('cav.receita.fazenda.gov.br/ecac')) return 'ja-autenticado';
+  if (currentHref.includes('/autenticacao/')) return 'simples: ainda na interstitial do e-CAC';
+  ${GOVBR_SSO_CERT_CLICK_SCRIPT}
+`
+
+/** Receita dedicada do Simples Nacional (revisão 2): landing → e-CAC → gov.br. */
+export function simplesNacionalRecipe(): RecipeDefinition {
+  const base = certRecipeWithInterstitial('simples-nacional', postLoginSimplesNacional)
+  return {
+    ...base,
+    seedRevision: 2,
+    captchaSelectors: ['iframe[src*="hcaptcha"]', 'iframe[src*="recaptcha"]', '#hcaptcha'],
+    twoFactorSelectors: [...GENERIC_TWO_FACTOR_SELECTORS],
+    steps: [
+      {
+        action: 'evaluate',
+        script: SIMPLES_NACIONAL_ENTRY_SCRIPT,
+        timeoutMs: 6_000,
+      },
+      {
+        action: 'waitForURL',
+        urlIncludes: ['cav.receita.fazenda.gov.br', 'sso.acesso.gov.br'],
+        timeoutMs: 20_000,
+        optional: true,
+      },
+      { action: 'sleep', timeoutMs: 300 },
+      {
+        action: 'evaluate',
+        script: simplesEcacClickScript,
+        timeoutMs: 6_000,
+      },
+      {
+        action: 'waitForURL',
+        urlIncludes: ['sso.acesso.gov.br', 'certificado.sso.acesso.gov.br'],
+        timeoutMs: 20_000,
+        optional: true,
+      },
+      { action: 'sleep', timeoutMs: 300 },
+      {
+        action: 'evaluate',
+        script: simplesSsoClickScript,
+        timeoutMs: 32_000,
+      },
+      {
+        action: 'waitForURL',
+        urlIncludes: ['cav.receita.fazenda.gov.br/ecac'],
+        urlExcludes: ['/autenticacao/', 'sso.acesso.gov.br', 'certificado.sso.acesso.gov.br'],
+        timeoutMs: 30_000,
+        optional: true,
+      },
+    ],
+  }
+}
+
+/**
+ * Registrato não tem CTA: `/meubc/` redireciona por OAuth2
+ * (`/meubc/rest/oauth2/authorization/govbr`). O entry só faz early-returns —
+ * clicar em qualquer elemento da landing seria indevido.
+ */
+export const REGISTRATO_ENTRY_SCRIPT = String.raw`
+  const currentHref = (location.href || '').toLowerCase();
+  if (currentHref.includes('/rest/oauth2/') ||
+      /sso\.acesso\.gov\.br|certificado\.sso\.acesso\.gov\.br/.test(currentHref)) return 'registrato: OAuth2/SSO em andamento';
+  if (document.querySelector('meubc-home') ||
+      /valores a receber|bc protege\+|p[aá]gina inicial/i.test((document.body && document.body.innerText) || '')) return 'ja-autenticado';
+  return 'registrato: landing redireciona por OAuth2 (sem clique)';`
+
+const registratoSsoClickScript = String.raw`
+  const currentHref = (location.href || '').toLowerCase();
+  if (document.querySelector('meubc-home')) return 'ja-autenticado';
+  if (currentHref.includes('/rest/oauth2/')) return 'registrato: callback OAuth2 em andamento';
+  if (currentHref.includes('meubc.bcb.gov.br/meubc')) return 'registrato: ja no Meu BC (cookies)';
+  ${GOVBR_SSO_CERT_CLICK_SCRIPT}
+`
+
+/** Receita dedicada do Registrato (revisão 2). */
+export function registratoRecipe(): RecipeDefinition {
+  const base = certRecipeWithInterstitial('registrato', postLoginRegistrato)
+  return {
+    ...base,
+    seedRevision: 2,
+    twoFactorSelectors: [...GENERIC_TWO_FACTOR_SELECTORS],
+    steps: [
+      {
+        action: 'evaluate',
+        script: REGISTRATO_ENTRY_SCRIPT,
+        timeoutMs: 6_000,
+      },
+      {
+        action: 'waitForURL',
+        urlIncludes: [
+          'sso.acesso.gov.br',
+          'certificado.sso.acesso.gov.br',
+          'meubc.bcb.gov.br/meubc/rest/oauth2/',
+        ],
+        timeoutMs: 20_000,
+        optional: true,
+      },
+      { action: 'sleep', timeoutMs: 300 },
+      {
+        action: 'evaluate',
+        script: registratoSsoClickScript,
+        timeoutMs: 32_000,
+      },
+      {
+        action: 'waitForURL',
+        urlIncludes: ['meubc.bcb.gov.br/meubc/'],
+        urlExcludes: ['/rest/oauth2/', '/wr/rest/start'],
+        timeoutMs: 30_000,
+        optional: true,
+      },
+    ],
+  }
+}
+
+/**
+ * Entrada do DTE SEFAZ-CE (SPA Angular com hash). Existem dois caminhos na
+ * landing: "Acesso Certificado Digital" (WebPKI) e gov.br. Só clique no
+ * segundo, identificado pelo href de authorize + texto "acesso gov.br".
+ * Nunca sintetizamos URL.
+ */
+export const DTE_SEFAZ_CE_ENTRY_SCRIPT = String.raw`
+  const currentHref = (location.href || '').toLowerCase();
+  if (document.querySelector('app-sidebar') || document.querySelector('app-breadcrumb')) return 'ja-autenticado';
+  if (currentHref.includes('sso.acesso.gov.br') ||
+      currentHref.includes('certificado.sso.acesso.gov.br') ||
+      currentHref.includes('?code=')) return 'dte: SSO/callback em andamento';
+  const visible = (el) => {
+    const style = window.getComputedStyle(el);
+    if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  };
+  const textOf = (el) => ((el.innerText || el.textContent || el.getAttribute('aria-label') || '') || '')
+    .replace(/\s+/g, ' ').trim().toLowerCase();
+  const cta = Array.from(document.querySelectorAll('a'))
+    .filter(visible)
+    .find((el) => (el.getAttribute('href') || '').toLowerCase().startsWith('https://sso.acesso.gov.br/authorize?') &&
+                  /acesso(?:\s+com)?\s+gov\.?br/i.test(textOf(el)));
+  if (!cta) return 'dte: CTA gov.br nao encontrado';
+  try { cta.click(); return 'dte: clique unico no CTA gov.br'; } catch {}
+  return 'dte: falha ao clicar no CTA gov.br';`
+
+const dteSsoClickScript = String.raw`
+  const currentHref = (location.href || '').toLowerCase();
+  if (document.querySelector('app-sidebar') || document.querySelector('app-breadcrumb')) return 'ja-autenticado';
+  if (currentHref.includes('portal-dte.sefaz.ce.gov.br/?code=') || currentHref.includes('/integracao/')) return 'dte: callback em andamento';
+  ${GOVBR_SSO_CERT_CLICK_SCRIPT}
+`
+
+/** Receita dedicada do DTE SEFAZ-CE (revisão 2). */
+export function dteSefazCeRecipe(): RecipeDefinition {
+  const base = certRecipeWithInterstitial('dte-sefaz-ce', postLoginDteSefazCe)
+  return {
+    ...base,
+    seedRevision: 2,
+    twoFactorSelectors: [...GENERIC_TWO_FACTOR_SELECTORS],
+    steps: [
+      {
+        action: 'evaluate',
+        script: DTE_SEFAZ_CE_ENTRY_SCRIPT,
+        timeoutMs: 6_000,
+      },
+      {
+        action: 'waitForURL',
+        urlIncludes: [
+          'sso.acesso.gov.br',
+          'certificado.sso.acesso.gov.br',
+          'portal-dte.sefaz.ce.gov.br/?code=',
+        ],
+        timeoutMs: 20_000,
+        optional: true,
+      },
+      { action: 'sleep', timeoutMs: 300 },
+      {
+        action: 'evaluate',
+        script: dteSsoClickScript,
+        timeoutMs: 32_000,
+      },
+      {
+        action: 'waitForURL',
+        urlIncludes: ['portal-dte.sefaz.ce.gov.br'],
+        urlExcludes: ['sso.acesso.gov.br', 'certificado.sso.acesso.gov.br'],
+        timeoutMs: 30_000,
+        optional: true,
+      },
+    ],
+  }
+}
+
+/**
+ * Receita do ISS SpeedGov de Paracuru (28/11/2026).
+ *
+ * A tela de login é um form Rails com `input#inscricao` ("Inscrição ou CNPJ ou
+ * CPF"), `input#senha` e `<button type="submit">Entrar</button>`. Diferente dos
+ * portais gov.br, não há landing com CTA nem SSO: preenchemos os dois campos
+ * pelos IDs estáveis e o `autoSubmit` do runner envia o formulário.
+ * `onFailure: manual` preserva a mão do operador se o portal mudar.
+ */
+export function speedGovParacuruRecipe(): RecipeDefinition {
+  return {
+    version: 1,
+    seedRevision: 1,
+    service: 'speedgov-paracuru',
+    auth: 'password',
+    steps: [
+      {
+        action: 'waitFor',
+        selectors: ['input#inscricao', 'input[name="inscricao"]'],
+        timeoutMs: 20_000,
+        label: 'Campo Inscrição / CNPJ / CPF',
+      },
+      {
+        action: 'fill',
+        selectors: ['input#inscricao', 'input[name="inscricao"]'],
+        value: '{{credential.username}}',
+        timeoutMs: 8_000,
+        label: 'Inscrição / CNPJ / CPF',
+      },
+      {
+        action: 'fill',
+        selectors: ['input#senha', 'input[name="senha"]'],
+        value: '{{credential.password}}',
+        timeoutMs: 8_000,
+        label: 'Senha',
+      },
+    ],
+    postLogin: postLoginSpeedGovParacuru,
+    autoSubmit: true,
+    onFailure: 'manual',
+    captchaSelectors: [...GENERIC_CAPTCHA_SELECTORS],
+    twoFactorSelectors: [...GENERIC_TWO_FACTOR_SELECTORS],
+    fields: [
+      {
+        key: 'inscricao',
+        label: 'Inscrição / CNPJ / CPF',
+        kind: 'username',
+        selector: 'input#inscricao',
+      },
+      { key: 'senha', label: 'Senha', kind: 'password', selector: 'input#senha' },
+    ],
+  }
+}
+
 export const BUILTIN_SERVICES: BuiltinServiceSeed[] = [
   {
     id: 'builtin-govbr',
@@ -876,12 +1835,7 @@ export const BUILTIN_SERVICES: BuiltinServiceSeed[] = [
     logoAsset: '/portals/gov-br.png',
     notes:
       'Hub de identidade do Governo Federal. A sessao gov.br e compartilhada entre servicos do mesmo cliente na particao correspondente.',
-    recipe: certRecipeWithInterstitial('govbr', undefined, {
-      twoFactorSelectors: [
-        'input[autocomplete="one-time-code"]',
-        'text=autenticacao em dois fatores',
-      ],
-    }),
+    recipe: govbrRecipe(),
   },
   {
     id: 'builtin-redesim',
@@ -893,8 +1847,8 @@ export const BUILTIN_SERVICES: BuiltinServiceSeed[] = [
     authMethods: ['certificate', 'password'],
     defaultAuth: 'certificate',
     notes:
-      'Portal Redesim do empreendedor. Ao abrir e redirecionar para a SSO gov.br, a autenticacao acontece com certificado digital.',
-    recipe: certRecipe('redesim'),
+      'Portal Redesim do empreendedor. A landing /login_cidadao pode seguir dois caminhos: loginunico (callback /loginunico_token) ou a barra gov.br global (callback /govbrportal/retorno-autenticacao-openid -> www.gov.br/pt-br). Apos o mTLS a receita volta a landing para o loginunico trocar a sessao gov.br pelo token da SPA; a autenticacao e confirmada por body.is-authenticated, nunca pela URL.',
+    recipe: redesimRecipe(),
   },
   {
     id: 'builtin-ecac',
@@ -915,7 +1869,7 @@ export const BUILTIN_SERVICES: BuiltinServiceSeed[] = [
     logoAsset: '/portals/ecac.png',
     notes:
       'Portal da Receita Federal. Entrar pela URL base e deixar o portal gerar o fluxo de autenticacao.',
-    recipe: ecacRecipeWithInterstitial(),
+    recipe: ecacRecipe(),
   },
   {
     id: 'builtin-jucec',
@@ -936,7 +1890,7 @@ export const BUILTIN_SERVICES: BuiltinServiceSeed[] = [
     defaultAuth: 'certificate',
     notes:
       'Portal de servicos da Junta Comercial do Ceara. Acesso via gov.br: certificado digital (e-CNPJ/e-CPF) ou conta gov.br. Em modo senha, o operador clica o botao "Acessar com gov.br" automaticamente e conclui com sua senha no gov.br.',
-    recipe: jucecRecipeWithGovBr(),
+    recipe: jucecCeRecipe(),
   },
   {
     id: 'builtin-pendencias-cnpj',
@@ -959,7 +1913,7 @@ export const BUILTIN_SERVICES: BuiltinServiceSeed[] = [
     logoAsset: '/portals/gov-br.png',
     notes:
       'Pendências de CNPJ atualizadas (Receita Federal). Redireciona para login.gov.br; certificado digital ou conta gov.br.',
-    recipe: certRecipe('pendencias-cnpj'),
+    recipe: pendenciasCnpjRecipe(),
   },
   {
     id: 'builtin-fgts-digital',
@@ -1004,7 +1958,7 @@ export const BUILTIN_SERVICES: BuiltinServiceSeed[] = [
     logoAsset: '/portals/esocial.jpg',
     notes:
       'eSocial Web. Redireciona para login.esocial.gov.br / sso.acesso.gov.br (gov.br com selo Certificado Digital).',
-    recipe: certRecipe('esocial'),
+    recipe: esocialRecipe(),
   },
   {
     id: 'builtin-det-trabalhista',
@@ -1025,7 +1979,7 @@ export const BUILTIN_SERVICES: BuiltinServiceSeed[] = [
     defaultAuth: 'certificate',
     logoAsset: '/portals/det-trabalhista.webp',
     notes: 'Domicílio Eletrônico Trabalhista (DET). Redireciona para /login.aspx.',
-    recipe: certRecipe('det-trabalhista'),
+    recipe: detTrabalhistaRecipe(),
   },
   {
     id: 'builtin-siga-sefaz-ce',
@@ -1044,7 +1998,7 @@ export const BUILTIN_SERVICES: BuiltinServiceSeed[] = [
     logoAsset: '/portals/sefaz-ce.png',
     notes:
       'SIGA SEFAZ-CE (Sistema de Interface Guiada à Autorregularização). A URL original do SSO (sso.sefaz.ce.gov.br) contém session_code efêmero; abre pela UI do SIGA e o SSO gera sessão nova.',
-    recipe: certRecipe('siga-sefaz-ce'),
+    recipe: sigaSefazCeRecipe(),
   },
   {
     id: 'builtin-simples-nacional',
@@ -1065,7 +2019,7 @@ export const BUILTIN_SERVICES: BuiltinServiceSeed[] = [
     defaultAuth: 'certificate',
     logoAsset: '/portals/simples-nacional.webp',
     notes: 'Portal do Simples Nacional. Acesso via certificado/e-CAC ou Código de Acesso + senha.',
-    recipe: certRecipe('simples-nacional'),
+    recipe: simplesNacionalRecipe(),
   },
   {
     id: 'builtin-registrato',
@@ -1087,7 +2041,7 @@ export const BUILTIN_SERVICES: BuiltinServiceSeed[] = [
     logoAsset: '/portals/bacen.png',
     notes:
       'Registrato do Banco Central (Meu BC). Acesso com certificado digital ICP-Brasil ou gov.br.',
-    recipe: certRecipe('registrato'),
+    recipe: registratoRecipe(),
   },
   {
     id: 'builtin-dte-sefaz-ce',
@@ -1106,6 +2060,25 @@ export const BUILTIN_SERVICES: BuiltinServiceSeed[] = [
     logoAsset: '/portals/sefaz-ce.png',
     notes:
       'Domicílio Tributário Eletrônico (DTE) da SEFAZ-CE. Rota SPA #/certificado (acesso com certificado digital).',
-    recipe: certRecipe('dte-sefaz-ce'),
+    recipe: dteSefazCeRecipe(),
+  },
+  {
+    id: 'builtin-speedgov-paracuru',
+    slug: 'speedgov-paracuru',
+    name: 'Paracuru — SpeedGov (ISS/NFS-e)',
+    category: 'Prefeituras',
+    baseUrl: 'https://iss.speedgov.com.br/paracuru/login',
+    allowedDomains: [
+      'iss.speedgov.com.br',
+      'servicos2.speedgov.com.br',
+      'speedgov.com.br',
+      '*.speedgov.com.br',
+    ],
+    // Acesso exclusivo por login e senha (sem certificado digital).
+    authMethods: ['password'],
+    defaultAuth: 'password',
+    notes:
+      'ISS/NFS-e do Governo Municipal de Paracuru (SpeedGov). Acesso exclusivo por login e senha: Inscrição ou CNPJ/CPF e Senha. A automação preenche #inscricao e #senha e envia o formulário; captcha/2FA pausam para o operador.',
+    recipe: speedGovParacuruRecipe(),
   },
 ]

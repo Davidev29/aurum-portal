@@ -89,6 +89,18 @@ describe('serviços nativos (store)', () => {
     expect(bySlug.get('dte-sefaz-ce')).toBe('https://portal-dte.sefaz.ce.gov.br/#/certificado')
   })
 
+  it('Paracuru é somente senha e usa os campos reais do login SpeedGov', () => {
+    const seed = BUILTIN_SERVICES.find((s) => s.id === BUILTIN_SERVICE_IDS.speedgovParacuru)!
+    expect(seed.authMethods).toEqual(['password'])
+    expect(seed.defaultAuth).toBe('password')
+    expect(seed.recipe.auth).toBe('password')
+    expect(seed.recipe.autoSubmit).toBe(true)
+    expect(seed.baseUrl).toBe('https://iss.speedgov.com.br/paracuru/login')
+    const selectors = seed.recipe.steps.flatMap((step) => step.selectors ?? [])
+    expect(selectors).toContain('input#inscricao')
+    expect(selectors).toContain('input#senha')
+  })
+
   it('logomarcas empacotadas existem em public/portals', () => {
     const root = path.resolve(__dirname, '..', '..', 'public', 'portals')
     for (const seed of BUILTIN_SERVICES) {

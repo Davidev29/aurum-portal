@@ -444,3 +444,41 @@ Fase 0 + Fase 1 implementadas para o e-CAC (rollout isolado por `authMethod === 
 3. Todas as builtins resincronizadas no banco (det-trabalhista era broken) com backup em Temp\opencode\recipe-det-trabalhista-backup.json.
 
 **Validacao:** typecheck limpo; 389/389 testes verdes; bundle recompilado.
+
+---
+
+## 24. Incidente #11 (28/nov/2026) — Redesim: portal carrega e a animação não sai
+
+**Evidência (`audit_events`, sessão `f05513a7`, 11:08–11:09):** `session.recipe_failed` com `failedStep: 5` e mensagem `opcao "Seu certificado digital" nao encontrada no SSO gov.br. href=https://www.gov.br/pt-br`. O operador precisou clicar em `session.reveal_requested` para ver a tela.
+
+**Causa-raiz (medida ao vivo no portal):**
+1. A landing `/empresas-e-negocios/login_cidadao` é uma SPA Plone/Volto. O módulo `loginunico` descobre a SSO via `@loginunico-authorize-uri`, faz mTLS em `certificado.sso.acesso.gov.br`, recebe o callback em `/empresas-e-negocios/loginunico_token?code=&state=` e **volta para a MESMA URL da landing**, agora com `body.is-authenticated:not(.is-anonymous)`. Não existe "path novo logado".
+2. `postLoginGovBrHub` tem `urlExcludes: ['login']`, que casa tanto `login_cidadao` quanto `loginunico_token` → o `postLogin` nunca podia confirmar a sessão. `urlIndicatesAuthenticated` só cobre e-CAC/JUCEC (incidente #7) e não podia ser estendido por path sem falso positivo na landing.
+3. `GOVBR_HUB_ENTER_SCRIPT` navegava via `location.href='...'` encontrado no HTML sem validar o destino, e os passos 2/3 da receita genérica adicionavam outro clique em "Entrar com gov.br" — clique duplo renovava `nonce`/`state` e a sessão caía em `www.gov.br/pt-br`.
+
+**Fix (quatro camadas):**
+- `shared/builtins.ts`: receita dedicada `redesimRecipe()` (`seedRevision: 2`, curada no boot), `REDESIM_ENTRY_SCRIPT` (só `#loginunico_btn`, no máximo um clique, sem regex de `location.href`), esperas explícitas por SSO/mTLS/callback, wrapper da SSO com retorno antecipado no callback, e `postLoginRedesim` com `body.is-authenticated:not(.is-anonymous)` + guardas de URL que **não** excluem `login_cidadao`. `loggedInNow()` do script da SSO também reconhece a classe da SPA.
+- `electron/main/sessions/manager.ts`: `updateHopStatus()` narra cada salto de URL no status (host/path apenas — sem `code`/`state`); watcher de pós-login passa a usar janela de 4 s.
+- `src/lib/session-phase.ts` + `boot-loader.tsx`/`.css` + `src/app/session/page.tsx`: a URL comanda a **fase visual** (landing → SSO → mTLS → callback → confirmando) com fade-in/fade-out suave e `role="status"`; a saída definitiva continua dependendo apenas de `authenticated` + `portalVisible` vindos do main.
+- `electron/main/security/redaction.ts`: `redactUrl` agora cobre o fragmento e aliases de OIDC; `safeErrorForAudit` cobre `code`/`state`/`authorization_id`/`session_id`/`assertion`.
+
+**Decisão de segurança preservada:** URL continua sendo **apenas rastreador de fase**; autenticidade é o marcador DOM do `<body>` observado depois do callback. `auth-url.ts` não ganhou `redesim`, `network.ts`/allowlist/cert-host gate não foram alterados e `markAuthenticated` permanece idempotente.
+
+**Validação:** typecheck limpo; lint 0 erros; format limpo; 656/656 testes verdes (`redesim-flow`, `session-phase`, `security`, `fgts-digital-flow`, suíte completa); build renderer + main OK. Verificação manual pendente com A1 de staging.
+
+---
+
+## 25. Incidente #12 (28/nov/2026) — Redesim: mTLS acontece, mas o portal não abre
+
+**Evidência (`audit_events`, sessão `3e2cf9e5`, 12:14):** `session.opened` → `certificate.selected` em `certificado.sso.acesso.gov.br` (mTLS OK) → **nenhum** `session.auth_detected`; o operador fechou a janela ~57 s depois. Sintoma relatado: "não abre nada".
+
+**Causa-raiz (medida ao vivo):** a landing `/empresas-e-negocios/login_cidadao` carrega também o componente global `barra-govbr`, que inicia sua própria autorização (`client_id=www.gov.br`, `redirect_uri=.../govbrportal/retorno-autenticacao-openid.html`) **logo no carregamento**, antes do módulo `loginunico`. O pós-mTLS cai em `www.gov.br/pt-br`, que não tem o marcador `body.is-authenticated` da SPA Volto. A receita revisão 2 só conhecia o caminho `loginunico_token` e o `postLoginRedesim` exige `www.gov.br/empresas-e-negocios` — logo a sessão ficava presa com o portal invisível.
+
+**Fix (`redesimRecipe()` revisão 3):**
+- `waitFor` explícito por `#loginunico_btn` antes do entry (a SPA renderiza depois do `load`);
+- wrapper da SSO encerra cedo em páginas `www.gov.br/*` pós-mTLS da barra, sem polir 22 s por um `#login-certificado` que não existe;
+- espera de pouso aceita tanto o callback do loginunico quanto o da barra;
+- `REDESIM_RETURN_SCRIPT` traz a view de volta à landing do Redesim, onde a sessão gov.br já estabelecida é trocada pelo token da SPA;
+- entry é repetido após o retorno (cobre o caso `login_form_allowed = true`, em que o app não clica sozinho). O `postLogin` continua exigindo o marcador do DOM — a URL só navega, nunca prova autenticidade.
+
+**Validação:** typecheck limpo; 29/29 testes focados verdes (`redesim-flow`, `builtins`, `validation`). A receita é reconciliada no boot pelo `seedRevision: 3` — é necessário reiniciar o app para o banco local receber a revisão nova.

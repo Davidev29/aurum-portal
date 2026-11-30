@@ -133,6 +133,15 @@ describe('scripts de receita', () => {
     expect(script).toContain('"text=Sair"')
   })
 
+  it('normaliza href e guardas para minúsculas (exclusão case-insensitive)', () => {
+    const script = buildPostLoginScript(['text=Sair'], 5000, {
+      urlExcludes: ['/Autenticacao/', '/escolhaPerfil'],
+    })
+    expect(script).toContain('location.href.toLowerCase()')
+    expect(script).toContain('"/autenticacao/"')
+    expect(script).toContain('"/escolhaperfil"')
+  })
+
   it('mantem o pós-login simples quando nao ha guarda configurada', () => {
     const script = buildPostLoginScript(['text=Sair'], 5000, {})
     expect(script).not.toContain('passUrl')

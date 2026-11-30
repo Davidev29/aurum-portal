@@ -14,6 +14,77 @@
     linear-gradient(180deg, #0e0e13 0%, #14141d 52%, #0a0a0f 100%);
 }
 
+/* Camada de transição: a cortina NÃO é desmontada quando a autenticação é
+   confirmada. Ela faz fade-out sobre a página já revelada pelo main, sem
+   piscar e sem capturar cliques do portal durante a saída. */
+.boot-layer,
+.error-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity var(--boot-fade, 220ms) ease,
+    visibility 0s linear var(--boot-fade, 220ms);
+}
+
+.boot-layer[data-visible='true'],
+.error-layer[data-visible='true'] {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: opacity var(--boot-fade, 220ms) ease;
+  animation: pv-boot-in var(--boot-fade, 220ms) ease both;
+}
+
+.error-layer {
+  background: #0d0d12;
+}
+
+.boot-layer[data-visible='false'] .boot-actions,
+.error-layer[data-visible='false'] button {
+  pointer-events: none;
+}
+
+@keyframes pv-boot-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.boot-actions {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 20px;
+  z-index: 20;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding-inline: 16px;
+}
+
+.pv-hop-pulse {
+  animation: pv-hop 450ms ease-out both;
+}
+
+@keyframes pv-hop {
+  from {
+    opacity: 0.35;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
 .runtime-grid {
   position: absolute;
   inset: -160px;
@@ -185,6 +256,13 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .boot-layer,
+  .error-layer {
+    --boot-fade: 1ms;
+  }
+  .pv-hop-pulse {
+    animation: none !important;
+  }
   .runtime-grid,
   .runtime-aurora,
   .runtime-aurora-a,
