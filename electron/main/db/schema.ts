@@ -136,6 +136,35 @@ export const clientPartners = sqliteTable(
   ],
 )
 
+/**
+ * Saídas geradas pelo sistema: PDFs timbrados e listagens CSV/JSON.
+ * O mesmo `tracking_code` do QR/código de barras do PDF é a chave de busca na
+ * aba "Arquivos gerados" da auditoria. Nunca guarda caminho absoluto.
+ */
+export const generatedArtifacts = sqliteTable(
+  'generated_artifacts',
+  {
+    id: text('id').primaryKey(),
+    trackingCode: text('tracking_code').notNull(),
+    kind: text('kind', { enum: ['pdf', 'csv', 'json'] }).notNull(),
+    title: text('title').notNull(),
+    fileName: text('file_name').notNull(),
+    relativePath: text('relative_path').notNull(),
+    storage: text('storage', { enum: ['files', 'local'] }).notNull(),
+    sha256: text('sha256').notNull(),
+    sizeBytes: integer('size_bytes').notNull(),
+    clientId: text('client_id').references(() => clients.id, { onDelete: 'set null' }),
+    source: text('source').notNull(),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('generated_artifacts_code_unique').on(table.trackingCode),
+    index('generated_artifacts_created_idx').on(table.createdAt),
+    index('generated_artifacts_kind_idx').on(table.kind),
+    index('generated_artifacts_client_idx').on(table.clientId),
+  ],
+)
+
 export const services = sqliteTable(
   'services',
   {
@@ -672,6 +701,7 @@ export const schema = {
   certificates,
   certificateClients,
   clientPartners,
+  generatedArtifacts,
   services,
   credentials,
   recipes,
@@ -701,6 +731,7 @@ export type ClientNoteRow = typeof clientNotes.$inferSelect
 export type CertificateRow = typeof certificates.$inferSelect
 export type CertificateClientRow = typeof certificateClients.$inferSelect
 export type ClientPartnerRow = typeof clientPartners.$inferSelect
+export type GeneratedArtifactRow = typeof generatedArtifacts.$inferSelect
 export type ServiceRow = typeof services.$inferSelect
 export type CredentialRow = typeof credentials.$inferSelect
 export type RecipeRow = typeof recipes.$inferSelect

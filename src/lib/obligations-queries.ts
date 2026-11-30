@@ -85,5 +85,6 @@ export function useObligationsInvalidate() {
     all: () => queryClient.invalidateQueries({ queryKey: obligationKeys.all }),
     notifications: () => queryClient.invalidateQueries({ queryKey: obligationKeys.notifications }),
     audit: () => queryClient.invalidateQueries({ queryKey: ['audit'] }),
+    generatedArtifacts: () => queryClient.invalidateQueries({ queryKey: ['generatedArtifacts'] }),
   }
 }

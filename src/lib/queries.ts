@@ -6,6 +6,7 @@ import type {
   AuditFilter,
   CertificateFilter,
   ClientFilter,
+  GeneratedArtifactFilter,
   CredentialFilter,
   ServiceFilter,
 } from '@shared/types'
@@ -18,6 +19,8 @@ export const queryKeys = {
   credentials: (filter?: CredentialFilter) => ['credentials', filter ?? {}] as const,
   certificates: (filter?: CertificateFilter) => ['certificates', filter ?? {}] as const,
   certificateStats: ['certificateStats'] as const,
+  generatedArtifacts: (filter?: GeneratedArtifactFilter) =>
+    ['generatedArtifacts', filter ?? {}] as const,
   services: (filter?: ServiceFilter) => ['services', filter ?? {}] as const,
   sessions: ['sessions'] as const,
   settings: ['settings'] as const,
@@ -67,6 +70,13 @@ export function useCertificates(filter?: CertificateFilter) {
   return useQuery({
     queryKey: queryKeys.certificates(filter),
     queryFn: () => aurumBitPortal().certificates.list(filter),
+  })
+}
+
+export function useGeneratedArtifacts(filter?: GeneratedArtifactFilter) {
+  return useQuery({
+    queryKey: queryKeys.generatedArtifacts(filter),
+    queryFn: () => aurumBitPortal().generatedArtifacts.list(filter),
   })
 }
 
@@ -134,6 +144,7 @@ export function useInvalidate() {
     credentials: () => queryClient.invalidateQueries({ queryKey: ['credentials'] }),
     certificates: () => queryClient.invalidateQueries({ queryKey: ['certificates'] }),
     certificateStats: () => queryClient.invalidateQueries({ queryKey: ['certificateStats'] }),
+    generatedArtifacts: () => queryClient.invalidateQueries({ queryKey: ['generatedArtifacts'] }),
     services: () => queryClient.invalidateQueries({ queryKey: ['services'] }),
     sessions: () => queryClient.invalidateQueries({ queryKey: ['sessions'] }),
     settings: () => queryClient.invalidateQueries({ queryKey: ['settings'] }),

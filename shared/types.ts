@@ -73,6 +73,39 @@ export interface ClientPartner {
   updatedAt: string
 }
 
+/** Saída gerada pelo sistema (PDF timbrado, CSV/JSON) rastreável na auditoria. */
+export interface GeneratedArtifact {
+  id: string
+  /** Código PV-AAAAMM-XXXXXXXX-DD — o mesmo do QR/código de barras do PDF. */
+  trackingCode: string
+  kind: 'pdf' | 'csv' | 'json'
+  title: string
+  /** Nome gravado no destino (já com sufixo de colisão, se houver). */
+  fileName: string
+  /** Relativo à raiz do módulo Arquivos (ou ao diretório local de fallback). */
+  relativePath: string
+  storage: 'files' | 'local'
+  sha256: string
+  sizeBytes: number
+  clientId: string | null
+  source: string
+  createdAt: string
+}
+
+export interface GeneratedArtifactFilter {
+  search?: string
+  kind?: 'pdf' | 'csv' | 'json' | 'all'
+  from?: string
+  to?: string
+  limit?: number
+  offset?: number
+}
+
+export interface GeneratedArtifactList {
+  items: GeneratedArtifact[]
+  total: number
+}
+
 export interface ClientPartnerInput {
   companyId: string
   /** CPF do sócio (máscara ou apenas dígitos). */
@@ -510,6 +543,8 @@ export interface AuditPage {
 export interface AuditExportResult {
   path: string
   count: number
+  /** Código PV atribuído à listagem exportada (rastreável na auditoria). */
+  trackingCode: string
 }
 
 /**

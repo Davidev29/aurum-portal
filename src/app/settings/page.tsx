@@ -151,9 +151,9 @@ export default function SettingsPage() {
       })
       if (saved.path) {
         toast.success('PDF de teste salvo.', {
-          description: `Codigo de rastreio: ${result.trackingCode}`,
+          description: `Código ${result.trackingCode} • rastreável em “Arquivos gerados”`,
         })
-        await invalidate.audit()
+        await Promise.all([invalidate.audit(), invalidate.generatedArtifacts()])
       }
     } catch (error) {
       toast.error(errorMessage(error))

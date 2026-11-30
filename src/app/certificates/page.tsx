@@ -405,8 +405,9 @@ export default function CertificatesPage() {
       })
       if (saved.path) {
         toast.success(`${result.pageCount} pagina(s) exportadas em PDF.`, {
-          description: `Codigo de rastreio: ${result.trackingCode}`,
+          description: `Código ${result.trackingCode} • rastreável em “Arquivos gerados”`,
         })
+        await Promise.all([invalidate.audit(), invalidate.generatedArtifacts()])
       }
     } catch (error) {
       toast.error(errorMessage(error))

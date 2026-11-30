@@ -572,4 +572,35 @@ CREATE INDEX IF NOT EXISTS client_partners_certificate_idx
   ON client_partners(certificate_id);
 `,
   },
+  {
+    version: 15,
+    name: 'generated_artifacts',
+    sql: `
+-- Saídas geradas (PDF timbrado, CSV/JSON) rastreáveis pelo código PV na
+-- auditoria. Tabela aditiva: nenhum ALTER em tabela existente. O caminho é
+-- sempre relativo à raiz do módulo Arquivos (ou ao diretório local de fallback).
+CREATE TABLE IF NOT EXISTS generated_artifacts (
+  id TEXT PRIMARY KEY NOT NULL,
+  tracking_code TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('pdf', 'csv', 'json')),
+  title TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  relative_path TEXT NOT NULL,
+  storage TEXT NOT NULL CHECK (storage IN ('files', 'local')),
+  sha256 TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL,
+  client_id TEXT REFERENCES clients(id) ON DELETE SET NULL,
+  source TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS generated_artifacts_code_unique
+  ON generated_artifacts(tracking_code);
+CREATE INDEX IF NOT EXISTS generated_artifacts_created_idx
+  ON generated_artifacts(created_at);
+CREATE INDEX IF NOT EXISTS generated_artifacts_kind_idx
+  ON generated_artifacts(kind);
+CREATE INDEX IF NOT EXISTS generated_artifacts_client_idx
+  ON generated_artifacts(client_id);
+`,
+  },
 ]

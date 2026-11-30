@@ -93,6 +93,10 @@ const api: AurumBitPortalApi = {
     refreshAll: () => call('certificates:refreshAll'),
     exportBackup: (input) => call('certificates:exportBackup', input),
   },
+  generatedArtifacts: {
+    list: (filter) => call('generatedArtifacts:list', filter),
+    reveal: (id) => call('generatedArtifacts:reveal', { id }),
+  },
   services: {
     list: (filter) => call('services:list', filter),
     get: (id) => call('services:get', { id }),

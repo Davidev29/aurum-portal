@@ -505,7 +505,6 @@ function drawTitleBlock(
   page: import('pdf-lib').PDFPage,
   input: GenerateReportInput,
   fonts: PreparedFonts,
-  trackingCode: string,
   plan: TitlePlan,
 ): number {
   const primary = color(input.letterhead.primaryColor)
@@ -531,15 +530,9 @@ function drawTitleBlock(
     font: fonts.bold,
     color: primary,
   })
-  rightAligned(
-    page,
-    fonts.regular,
-    toWinAnsiSafe(`CODIGO: ${trackingCode}`),
-    6.5,
-    muted,
-    MARGIN + CONTENT_W - 8,
-    cursor - 6.5,
-  )
+  // O código de rastreio NÃO é repetido aqui: já vai no Code128/QR do
+  // cabeçalho e no rodapé de todas as páginas. Este quadro descreve apenas
+  // o documento (eyebrow, título, subtítulo e metadados).
   cursor -= 16
   for (const line of plan.titleLines) {
     page.drawText(line, {
@@ -614,7 +607,7 @@ export async function generateReportPdf(input: GenerateReportInput): Promise<Gen
     trackingCode,
   })
   const titlePlan = planTitleBlock(input, fonts)
-  let cursor = drawTitleBlock(page, input, fonts, trackingCode, titlePlan) // topo do corpo
+  let cursor = drawTitleBlock(page, input, fonts, titlePlan) // topo do corpo
 
   const newPage = (): void => {
     page = doc.addPage([PAGE_W, PAGE_H])

@@ -30,6 +30,8 @@ import {
   clientNoteDeleteSchema,
   clientNoteListSchema,
   clientNoteUpdateSchema,
+  generatedArtifactFilterSchema,
+  generatedArtifactIdSchema,
   clientPartnerCreateSchema,
   clientPartnerListSchema,
   clientPartnerRemoveSchema,
@@ -197,6 +199,16 @@ import { fetchServiceFavicon, readLogoFile } from '../services/logo'
 import { formatDocument, maskDocument } from '../../../shared/validation'
 import { formatCentsToBRL } from '../../../shared/currency'
 import type { FilesContainer } from '../files/container'
+import { resolveContainedPath } from '../files/storage'
+import {
+  getGeneratedArtifact,
+  listGeneratedArtifacts,
+} from '../db/repositories/generated-artifacts'
+import {
+  registerGeneratedArtifact,
+  resolveArtifactPath,
+  type RegisterGeneratedInput,
+} from '../generated-artifacts/service'
 import { assertFilesPathRevealed, registerFilesHandlers } from '../files/handlers'
 import type { FilesHandle } from '../files/handlers'
 
@@ -366,6 +378,21 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     }
   }
 
+  // Toda saída gerada (PDF timbrado, CSV/JSON) passa por aqui: uma cópia fica
+  // no módulo Arquivos (ou no diretório local de fallback) e o código PV entra
+  // na tabela rastreável pela aba da auditoria.
+  const generatedFallbackDir = path.join(app.getPath('userData'), 'generated')
+  const registerArtifact = (input: RegisterGeneratedInput) =>
+    registerGeneratedArtifact(
+      {
+        db,
+        getSettings: () => getSettings(db),
+        fallbackDir: generatedFallbackDir,
+        onAudit: audit,
+      },
+      input,
+    )
+
   const serviceView = (id: string): Service => {
     const row = getServiceRow(db, id)
     const recipe = getRecipeByService(db, id)
@@ -454,9 +481,16 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       ),
     ].join('\r\n')
     const filePath = await saveCsv(event, csv, `clientes-${dateStamp()}.csv`)
-    if (!filePath) return { path: '', count: 0 }
+    if (!filePath) return { path: '', count: 0, trackingCode: '' }
+    const artifact = await registerArtifact({
+      kind: 'csv',
+      title: 'Listagem de Clientes',
+      fileName: path.basename(filePath),
+      bytes: Buffer.from(`\ufeff${csv}`, 'utf8'),
+      source: 'clients:exportCsv',
+    })
     audit('audit.exported', 'client', null, { scope: 'clients-csv', count: rows.length })
-    return { path: filePath, count: rows.length }
+    return { path: filePath, count: rows.length, trackingCode: artifact.trackingCode }
   })
   handle(IPC.clients.cnpjLookup, cnpjLookupSchema, async ({ document }) => {
     // A consulta manual e um consentimento explicito: o operador digitou o CNPJ
@@ -1291,12 +1325,24 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       throw new AppError('UNAVAILABLE', 'Exportação cancelada')
     }
     await writeFile(result.filePath, bytes, { mode: 0o600 })
-    audit('report.pdf_exported', 'report', null, {
-      title: input.title ?? null,
+    const artifact = await registerArtifact({
+      kind: 'pdf',
+      title: input.title || 'Relatório',
+      fileName: path.basename(result.filePath),
+      bytes,
       trackingCode: input.trackingCode ?? null,
+      source: 'reports:savePdf',
+    })
+    audit('report.pdf_exported', 'report', artifact.id, {
+      title: input.title ?? null,
+      trackingCode: artifact.trackingCode,
       sizeBytes: bytes.length,
     })
-    return { path: result.filePath, trackingCode: input.trackingCode ?? null }
+    return {
+      path: result.filePath,
+      trackingCode: artifact.trackingCode,
+      storedRelativePath: artifact.relativePath,
+    }
   })
   handle(IPC.audit.list, auditFilterSchema, (filter) => listAuditEvents(db, filter))
   handle(IPC.audit.export, auditExportSchema, async (input, event): Promise<AuditExportResult> => {
@@ -1345,11 +1391,46 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
             2,
           )
     await writeFile(result.filePath, payload, { encoding: 'utf8', mode: 0o600 })
+    const artifact = await registerArtifact({
+      kind: input.format,
+      title: `Listagem de Auditoria (${input.format.toUpperCase()})`,
+      fileName: path.basename(result.filePath),
+      bytes: Buffer.from(payload, 'utf8'),
+      source: 'audit:export',
+    })
     audit('audit.exported', 'audit', null, {
       format: input.format,
       count: events.length,
+      trackingCode: artifact.trackingCode,
     })
-    return { path: result.filePath, count: events.length }
+    return { path: result.filePath, count: events.length, trackingCode: artifact.trackingCode }
+  })
+
+  // ---------------------------------------------------------------------------
+  // Saídas geradas — rastreamento na auditoria
+  // ---------------------------------------------------------------------------
+  handle(IPC.generatedArtifacts.list, generatedArtifactFilterSchema, (filter) =>
+    listGeneratedArtifacts(db, filter),
+  )
+  handle(IPC.generatedArtifacts.reveal, generatedArtifactIdSchema, ({ id }) => {
+    const artifact = getGeneratedArtifact(db, id)
+    if (!artifact) throw new AppError('NOT_FOUND', 'Arquivo gerado não encontrado')
+    const settings = getSettings(db)
+    const absolutePath = resolveArtifactPath(artifact, settings, generatedFallbackDir)
+    // O renderer só conhece o ID. O caminho é reconstruído a partir da raiz
+    // configurada (ou do diretório do app) e reconferido antes da revelação —
+    // nenhum caminho absoluto vem da UI.
+    const expected =
+      artifact.storage === 'files' && settings.filesRoot
+        ? resolveContainedPath(settings.filesRoot.path, artifact.relativePath)
+        : resolveContainedPath(generatedFallbackDir, artifact.relativePath)
+    if (path.resolve(expected) !== path.resolve(absolutePath)) {
+      throw new AppError('FORBIDDEN', 'Caminho do arquivo gerado inconsistente')
+    }
+    audit('artifact.revealed', 'artifact', artifact.id, {
+      trackingCode: artifact.trackingCode,
+    })
+    shell.showItemInFolder(absolutePath)
   })
 
   // ---------------------------------------------------------------------------

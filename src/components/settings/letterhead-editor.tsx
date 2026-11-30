@@ -611,15 +611,12 @@ export function LetterheadEditor({ office, value, onChange, generating, onGenera
           />
 
           <div className="mt-3 px-2 py-2.5" style={{ background: value.surfaceColor }}>
-            <div className="flex items-center justify-between gap-2">
-              <span
-                className="text-[5px] font-bold tracking-[0.18em]"
-                style={{ color: value.primaryColor }}
-              >
-                RELATORIO OFICIAL
-              </span>
-              <span className="text-[5px] text-[#64748B]">CODIGO: {sampleCode}</span>
-            </div>
+            <span
+              className="block text-[5px] font-bold tracking-[0.18em]"
+              style={{ color: value.primaryColor }}
+            >
+              RELATORIO OFICIAL
+            </span>
             <div
               className="mt-1 text-[13px] font-bold leading-tight"
               style={{ color: value.inkColor }}

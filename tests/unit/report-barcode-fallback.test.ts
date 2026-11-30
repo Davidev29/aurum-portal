@@ -32,6 +32,19 @@ function pageContentOperators(pdf: PDFDocument, pageIndex: number): string {
   return operators
 }
 
+/** pdf-lib escreve texto como `<HEX> Tj` — decodifica para conferir o conteúdo. */
+function decodedText(operators: string): string {
+  return operators
+    .replace(/<([0-9A-Fa-f]+)> Tj/g, (_match, hex: string) => {
+      let text = ''
+      for (let index = 0; index < hex.length; index += 2) {
+        text += String.fromCharCode(Number.parseInt(hex.slice(index, index + 2), 16))
+      }
+      return text
+    })
+    .replace(/\([^)]*\) Tj/g, (match) => match.slice(1, -3))
+}
+
 describe('barcode figurativo (fallback)', () => {
   it('padrão é determinístico e possui guardas de início e fim', () => {
     const first = fallbackBarcodeRuns('PV-202611-ABCDEFGH-00')
@@ -72,5 +85,21 @@ describe('barcode figurativo (fallback)', () => {
     const operators = pageContentOperators(loaded, 0)
     expect((operators.match(/\nh\n/g) ?? []).length).toBeGreaterThan(10)
     warn.mockRestore()
+  })
+
+  it('quadro do título não repete o código de rastreio do barcode', async () => {
+    const result = await generateReportPdf({
+      title: 'Relatorio Sem Codigo No Quadro',
+      office: DEFAULT_OFFICE_PROFILE,
+      letterhead: DEFAULT_LETTERHEAD,
+      trackingCode: 'PV-202611-ABCDEFGH-00',
+      sections: [{ paragraphs: ['Corpo do relatorio.'] }],
+    })
+    const text = decodedText(pageContentOperators(await PDFDocument.load(result.bytes), 0))
+    // O código continua no barcode e no rodapé; o que some é o "CODIGO: ..."
+    // desenhado dentro do quadro do título.
+    expect(text).toContain('RELATORIO OFICIAL')
+    expect(text).not.toContain('CODIGO:')
+    expect(text).toContain(result.trackingCode)
   })
 })

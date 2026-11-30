@@ -56,6 +56,8 @@ import type {
   DocumentTemplate,
   FileEntry,
   FilesProgressEvent,
+  GeneratedArtifactFilter,
+  GeneratedArtifactList,
   FilesRootConfig,
   FilesWatcherDetectedEvent,
   JobStatus,
@@ -201,6 +203,10 @@ export const IPC = {
   reports: {
     /** Salva um PDF gerado no renderer (relatório timbrado) via diálogo nativo. */
     savePdf: 'reports:savePdf',
+  },
+  generatedArtifacts: {
+    list: 'generatedArtifacts:list',
+    reveal: 'generatedArtifacts:reveal',
   },
   audit: {
     list: 'audit:list',
@@ -1495,7 +1501,27 @@ export const reportSavePdfSchema = z.object({
 export interface ReportSavePdfResult {
   path: string
   trackingCode: string | null
+  /** Cópia(rastreável) gravada pelo módulo Arquivos, quando disponível. */
+  storedRelativePath: string | null
 }
+
+/**
+ * Busca das saídas geradas na aba "Arquivos gerados" da auditoria. Busca aceita
+ * código PV completo ou trecho, título e nome de arquivo — todos normalizados
+ * para maiúsculas no repositório.
+ */
+export const generatedArtifactFilterSchema = z
+  .object({
+    search: z.string().max(120).optional(),
+    kind: z.enum(['pdf', 'csv', 'json', 'all']).optional(),
+    from: z.string().datetime().optional(),
+    to: z.string().datetime().optional(),
+    limit: z.number().int().min(1).max(200),
+    offset: z.number().int().min(0).default(0),
+  })
+  .default({ limit: 50, offset: 0 })
+
+export const generatedArtifactIdSchema = z.object({ id: idSchema })
 
 export const appUnlockSchema = z.object({}).optional()
 
@@ -1549,7 +1575,7 @@ export interface AurumBitPortalApi {
     update(id: string, input: z.input<typeof clientUpdateSchema>): Promise<Client>
     archive(id: string): Promise<Client>
     restore(id: string): Promise<Client>
-    exportCsv(): Promise<{ path: string; count: number }>
+    exportCsv(): Promise<{ path: string; count: number; trackingCode: string }>
     cnpjLookup(input: z.input<typeof cnpjLookupSchema>): Promise<CnpjLookupResult>
     refreshFromBrasilApi(): Promise<ClientBrasilApiRefreshReport>
     listNotes(clientId: string): Promise<ClientNote[]>
@@ -1681,6 +1707,11 @@ export interface AurumBitPortalApi {
   }
   reports: {
     savePdf(input: z.input<typeof reportSavePdfSchema>): Promise<ReportSavePdfResult>
+  }
+  /** Saídas geradas (PDFs timbrados e listagens) rastreáveis na auditoria. */
+  generatedArtifacts: {
+    list(filter?: GeneratedArtifactFilter): Promise<GeneratedArtifactList>
+    reveal(id: string): Promise<void>
   }
   audit: {
     list(filter?: AuditFilter): Promise<AuditPage>

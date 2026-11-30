@@ -212,8 +212,12 @@ export default function ClientsPage() {
   const exportCsv = async () => {
     try {
       const result = await aurumBitPortal().clients.exportCsv()
-      if (result.count > 0)
-        toast.success(`${result.count} cliente(s) exportados.`, { description: result.path })
+      if (result.count > 0) {
+        toast.success(`${result.count} cliente(s) exportados.`, {
+          description: `Código ${result.trackingCode} • rastreável na auditoria`,
+        })
+        await Promise.all([invalidate.audit(), invalidate.generatedArtifacts()])
+      }
     } catch (error) {
       toast.error(errorMessage(error))
     }

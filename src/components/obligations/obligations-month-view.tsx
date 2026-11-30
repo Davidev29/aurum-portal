@@ -332,9 +332,9 @@ export function ObligationsMonthView() {
       })
       if (saved.path) {
         toast.success(`${result.pageCount} página(s) exportadas em PDF.`, {
-          description: `Código de rastreio: ${result.trackingCode}`,
+          description: `Código ${result.trackingCode} • rastreável em “Arquivos gerados”`,
         })
-        await invalidate.audit()
+        await Promise.all([invalidate.audit(), invalidate.generatedArtifacts()])
       }
     } catch (error) {
       toast.error(errorMessage(error))

@@ -64,6 +64,8 @@ export const AUDIT_TYPES = [
   'client.partner_linked',
   'client.partner_unlinked',
   'client.partner_certificate_attached',
+  'artifact.generated',
+  'artifact.revealed',
   'credential.created',
   'credential.updated',
   'credential.deleted',
