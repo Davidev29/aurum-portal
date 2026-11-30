@@ -131,6 +131,7 @@ watcher (chokidar)  →  document_jobs (queued/lease)  →  worker de extração
 | `src/components/app-shell.tsx` | **Adição** | Item de nav condicional, ao lado do padrão de Arquivos | Baixo | `NotificationCenter` permanece na linha 235 |
 | `src/app/settings/page.tsx` | **Adição** | 1 switch novo | Baixo | Segue o padrão das linhas 866–874 |
 | `src/app/comunicacao/page.tsx` | **Novo** | Inbox + fila de entregas | Baixo | Rota nova, não substitui `/arquivos` nem `/obrigacoes` |
+| `src/app/comunicacao/mensagens/page.tsx` | **Novo** | Central de mensagens: edita textos com variáveis permitidas, prévia e versões | Baixo | Conteúdo em tabela versionada, nunca no código |
 | `src/components/notification-center.tsx` | **Nenhuma** | Central atual continua intacta | Zero | — |
 | `docs/adr/0001`, `README.md` | **Emenda** | Declarar comunicação opt-in | Documental | F0 bloqueante (Q7) |
 
@@ -280,7 +281,7 @@ Uma fase só é considerada concluída quando **as duas colunas** estiverem verd
 | Checkpoint | Materializa | Gate para seguir |
 |---|---|---|
 | CP0 | ADR 0010 + emenda de `README`/ADR 0001 + respostas Q1–Q7 | Dono aprovou a mudança de posicionamento |
-| CP1 | Migration 14 + **7 tabelas** (inclui `delivery_consents`) + builder de auditoria encadeado + repositories + provider/TriageService fake + dispatcher das duas fases inerte | `npm run verify` limpo; **zero chamadas de rede**; suíte antiga intacta |
+| CP1 | Migration 14 + **9 tabelas** (`delivery_consents`, `message_templates`, `message_template_versions` + 6) + builder de auditoria encadeado + repos + provider/TriageService fake + dispatcher das duas fases + renderizador de mensagens inerte | `npm run verify` limpo; **zero chamadas de rede**; suíte antiga intacta |
 | CP2 | Flag `false` no default, nav e settings com item condicional, `/comunicacao` vazio com estado "desligado" | Boot com flag off é indistinguível do de hoje (E2E compara) |
 | CP3 | Telegram + inbox + notificação nativa | E2E de mensagem recebida/respondida; nenhum teste antigo editado |
 | CP4 | Decorator ligado ao protocolo + fila de entregas | E2E ponta a ponta; `protocol-decisions.test.ts` passa **sem alteração** |

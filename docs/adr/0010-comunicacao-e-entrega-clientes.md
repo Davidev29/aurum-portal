@@ -1,6 +1,6 @@
 # ADR 0010 — Módulo de Comunicação, Triagem e Entrega ao Cliente
 
-- **Status:** Revisão 2.2 proposta — Q4 resolvida; aguardando assinatura de Q7
+- **Status:** Revisão 2.3 proposta — Q4 resolvida; aguardando assinatura de Q7
 - **Data:** 30/nov/2026
 - **Decisores:** Equipe AurumBit Portal
 - **Relacionados:** ADR 0001 (emenda opt-in), 0002 (export estático), 0004/0005 (cofre), 0009 (arquivos e automação documental)
@@ -31,7 +31,7 @@ Isso tensiona a ADR 0001 (local-only, sem nuvem/telemetria) e exige decisão exp
 
 6. **Triagem própria e plugável.** Contrato `TriageService.classify()`; implementação default `rules.ts` local (zero dependência), `n8n.ts` opt-in via HTTPS e `fake.ts` determinístico. Auto-reply desligado por padrão, só com `confidence ≥ 0.85`. Falha do serviço cai para humano; a inbox nunca trava. O serviço recebe `conversationRef` HMAC e texto redigido — nunca `clientId`, PDF ou caminho.
 
-7. **Migration 14 completa e única**, com **sete** tabelas: `client_channels`, `conversations`, `messages`, `client_delivery_jobs`, `provider_credentials`, `pending_senders`, `delivery_consents`. Sem `ALTER`/`DROP` em tabela existente. Chaves de dedupe: `UNIQUE(provider, externalId)`, `UNIQUE(providerMessageId)`, `UNIQUE(clientMessageId)`, `UNIQUE(deliveryId)`.
+7. **Migration 14 completa e única**, com **nove** tabelas: `client_channels`, `conversations`, `messages`, `client_delivery_jobs`, `provider_credentials`, `pending_senders`, `delivery_consents`, `message_templates`, `message_template_versions`. Sem `ALTER`/`DROP` em tabela existente. Chaves de dedupe: `UNIQUE(provider, externalId)`, `UNIQUE(providerMessageId)`, `UNIQUE(clientMessageId)`, `UNIQUE(deliveryId)`.
 
 8. **Auditoria na cadeia existente — decisão corrigida.** `appendAuditEvent()` não grava `auditChain`; portanto **todos** os eventos novos usam `appendCommunicationAuditEvent()`, espelhando `appendFileAuditEvent()` e gravando `audit_events` + `audit_event_meta` + `audit_chain`. Um único `verifyChain()` no boot. Metadata por allowlist; `intent`/`urgency` entram na allowlist em F1, antes do primeiro evento. Cadeia paralela com `parent_hash` cruzado foi rejeitada: complexidade sem benefício proporcional.
 
@@ -42,6 +42,8 @@ Isso tensiona a ADR 0001 (local-only, sem nuvem/telemetria) e exige decisão exp
 11. **Allowlist e quarentena.** Remetente fora de `client_channels` vai para `pending_senders` + `conversations.status='quarantine'`, com auto-reply único por 24 h. Promoção libera conversa, **não** entrega (exige `consent_at` + `verified_at`). WhatsApp nunca gera conversa `open` nem mensagem de atendimento.
 
 12. **Histórico append-only.** `messages` sem `edited_at`; correção é nova mensagem com `reply_to_message_id`. Purge por retenção não toca auditoria nem prova de entrega.
+
+13. **Mensagens são conteúdo parametrizável, não código (v2.3).** Central em `message_templates` com slots fixos (`delivery.offer`, `consent.thanks`, `consent.declined_ack`, `consent.reminder`, `unknown.sender.auto_reply`, `triage.fallback`, `whatsapp.redirect`), texto editável pelo escritório, `message_template_versions` append-only, restauração auditada e prévia antes de salvar. Renderização no Main por allowlist de variáveis (`cliente`, `obrigacao`, `competencia`, `escritorio`, `link_bot`, `prazo`); `protocolo`, `valor`, `cpf/cnpj` e caminhos são **proibidos**. Texto efetivamente enviado fica em `messages.body`/`body_enc`. No WhatsApp, editar texto volta para `approval_status='pending'` e exige nova aprovação da Meta (fail-closed enquanto pendente).
 
 ## Consequências
 
@@ -77,6 +79,7 @@ Isso tensiona a ADR 0001 (local-only, sem nuvem/telemetria) e exige decisão exp
 |---|---|---|---|
 | ~~Q4~~ | ~~PDF / link / só protocolo?~~ **Resolvida:** PDF direto após "sim"; link rejeitado | — | PDF sob consentimento |
 | Q8 | WhatsApp só redireciona ou também entrega PDF em F4.1? | F4.1 | Redirecionamento apenas |
+| Q9 | O escritório pode criar **novos slots** de mensagem, ou só editar os 7 existentes? | F2 (UI) | Só editar os existentes (mais seguro) |
 | Q7 | Emendar README e ADR 0001? | F0 | Rascunho em F0 |
 | Q1 | Telegram no MVP? | F2 | Telegram |
 | Q5 | Múltiplos atendentes? | UI em F5 | Schema suporta |

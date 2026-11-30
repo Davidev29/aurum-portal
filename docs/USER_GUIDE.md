@@ -333,6 +333,12 @@ Exporte em CSV ou JSON. O arquivo ?? gravado no local escolhido e o evento de ex
 
 > A configura????o `retainAuditDays` existe, mas a vers??o 0.1.x **n??o purga** eventos automaticamente. A reten????o efetiva depende de interven????o manual ou remo????o da pasta de dados.
 
+### Arquivos gerados
+
+A aba **Arquivos gerados** rastreia todas as saídas do aplicativo: relatórios PDF timbrados e listagens CSV/JSON. Cada saída recebe um código de rastreio `PV-AAAAMM-XXXXXXXX-DD` — o mesmo gravado no código de barras/QR do PDF — e uma cópia fica no módulo **Arquivos** (pasta `_gerados`) ou no diretório local do aplicativo quando o módulo não está configurado.
+
+Use a barra de pesquisa para localizar pelo código completo ou por trecho dele, pelo título ou pelo nome do arquivo. Filtre também por tipo (PDF/CSV/JSON) e período. O ícone de pasta abre o local do arquivo no Explorador; a linha mostra o hash SHA-256 e a origem da exportação. O quadro do título dos PDFs não repete mais o código, que permanece no barcode e no rodapé.
+
 ## 10. Configura????es
 
 | Op????o | Padr??o | Efeito |

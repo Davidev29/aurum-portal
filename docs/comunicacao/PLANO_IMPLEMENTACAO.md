@@ -2,14 +2,15 @@
 
 - **Data:** 30/nov/2026
 - **Status:** Proposto — aguardando decisão do dono
-- **Versão:** **2.2 (corrigida)** — revisão sobre o plano v2.0 e a ADR 0010 v1
+- **Versão:** **2.3 (corrigida)** — revisão sobre o plano v2.0 e a ADR 0010 v1
+- **Atualização 2.3:** **central de mensagens parametrizáveis** — o escritório edita os textos enviados ao cliente, com variáveis permitidas, preview, versionamento e auditoria. Ver [§ 3.10](#310-message_templates-e-message_template_versions-central-de-mensagens) e [T40–T45](#72-arquivos-de-teste).
 - **Atualização 2.2:** **Q4 resolvida pelo dono — sem link, sem nuvem.** Entrega em duas fases: aviso + pergunta → consentimento explícito → PDF direto. Ver [§ 3.7](#37-delivery_consents-consentimento-do-cliente) e [FL10](#fl10--consentimento-do-cliente-aviso--sim--pdf).
 - **Substitui:** v1 e v2.0 deste plano e a ADR 0010 v1
 - **Correções aplicadas:** ver [`REVISAO_V2.md`](REVISAO_V2.md) — 18 achados (6 altos, 9 médios, 3 baixos)
 - **Estado atual × inclusão sem regressão:** [`ESTADO_ATUAL_E_INCLUSAO.md`](ESTADO_ATUAL_E_INCLUSAO.md)
 - **Decisões de arquitetura:** [`docs/adr/0010-comunicacao-e-entrega-clientes.md`](../adr/0010-comunicacao-e-entrega-clientes.md) v2
 
-> Convenção desta versão: **FL1–FL9 = fluxos**; **F0–F5, F4.0/F4.1 = fases**. A v2 usava `F` para ambos e era ambígua.
+> Convenção desta versão: **FL1–FL10 = fluxos**; **F0–F5, F4.0/F4.1 = fases**. A v2 usava `F` para ambos e era ambígua.
 
 ---
 
@@ -347,9 +348,65 @@ Existem **dois** caminhos no código:
 
 Allowlist de metadata — reutilizar os campos já aceitos por `eventMetadata()` (`files/audit.ts:168–181`): `clientId`, `obligationId`, `templateId`, `competence`, `resource`, `sha256`, `outcome`, `errorCode`, `correlationId`, `actorType`. Intenção/urgência entram em `intent`/`urgency` **somente após estender a allowlist em F1, antes do primeiro evento**.
 
-Eventos: `client_channel.created/verified/revoked`, `pending_sender.promoted`, `pending_sender.auto_replied`, `message.received/sent/autoreplied`, `triage.classified/failed`, `client_delivery.queued/approved/channel_linked/offered/consent_yes/consent_no/expired/sent/failed/retried`, `whatsapp.redirected`.
+Eventos: `client_channel.created/verified/revoked`, `pending_sender.promoted`, `pending_sender.auto_replied`, `message.received/sent/autoreplied`, `triage.classified/failed`, `client_delivery.queued/approved/channel_linked/offered/consent_yes/consent_no/expired/sent/failed/retried`, `whatsapp.redirected`, `message_template.updated`, `message_template.restored`.
 
 Campos obrigatórios: `actorId`, `actorType ∈ {'operator','system','triage'}`, `outcome`, `correlationId`, `mandateId` quando aplicável, `resource` em HMAC, `sha256` quando houver arquivo. **Nunca** `body`, protocolo, valores extraídos ou caminho em claro.
+
+### 3.10 `message_templates` e `message_template_versions` — central de mensagens
+
+O texto enviado ao cliente **não fica no código**. Fica em tabela, editável pelo escritório, com versão e auditoria — o mesmo padrão de "conteúdo parametrizável" já usado para receitas e configurações.
+
+```sql
+CREATE TABLE IF NOT EXISTS message_templates (
+  key TEXT PRIMARY KEY NOT NULL,
+  channel TEXT NOT NULL DEFAULT 'any' CHECK (channel IN ('any','telegram','whatsapp')),
+  body TEXT NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1,
+  active INTEGER NOT NULL DEFAULT 1,
+  approval_status TEXT NOT NULL DEFAULT 'not_required'
+    CHECK (approval_status IN ('not_required','pending','approved','rejected')),
+  updated_at TEXT NOT NULL,
+  updated_by TEXT
+);
+CREATE TABLE IF NOT EXISTS message_template_versions (
+  id TEXT PRIMARY KEY NOT NULL,
+  template_key TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  body TEXT NOT NULL,
+  changed_at TEXT NOT NULL,
+  changed_by TEXT,
+  outcome TEXT NOT NULL,
+  UNIQUE (template_key, version)
+);
+```
+
+**Slots fixos (editáveis, não removíveis)** — o dono edita o texto, não cria novos gatilhos (decisão de segurança; Q9 só se quiser slots arbitrários):
+
+| `key` | Onde é usado |
+|---|---|
+| `delivery.offer` | FL2 — pergunta "quer receber aqui?" |
+| `consent.thanks` | FL10 — resposta ao "sim" antes do PDF |
+| `consent.declined_ack` | FL10 — resposta ao "não" |
+| `consent.reminder` | FL10 — reoferta após expiração |
+| `unknown.sender.auto_reply` | FL4 — remetente fora da allowlist |
+| `triage.fallback` | FL8 — triagem falhou / caso ambíguo |
+| `whatsapp.redirect` | FL9 — convite para o Telegram |
+
+**Variáveis permitidas** (substituição por allowlist no Main): `{{cliente}}`, `{{obrigacao}}`, `{{competencia}}`, `{{escritorio}}` (já existente em `settings.office`), `{{link_bot}}` (link público do bot — never link de documento), `{{prazo}}`.
+
+**Variáveis proibidas e rejeitadas na gravação:** `protocolo`, `valor`, `cpf`, `cnpj`, `caminho`, `arquivo`, qualquer token não listado. Nenhum valor extraído de PDF entra em mensagem.
+
+**Validação ao salvar:** corpo não vazio; limites por canal (Telegram 4096 caracteres; WhatsApp conforme template aprovado); sem caracteres de controle; tokens desconhecidos rejeitados; `consent.thanks`/`delivery.offer` não podem conter link além de `{{link_bot}}`.
+
+**Comportamento:**
+
+- Textos padrão são semeados em F1 e **não podem ser apagados**, apenas editados — nunca existe "mensagem faltando" no envio.
+- Salvar cria nova versão em `message_template_versions` e evento `message_template.updated` na cadeia; `comms:templates:restore` reativa versão anterior (auditado).
+- `renderTemplate(key, vars)` roda **no Main**: substitui só variáveis da allowlist e grava o texto renderizado em `messages.body`/`body_enc` — é a prova do que foi enviado.
+- Falha de renderização (token inválido, template vazio) → job `attention`, nunca envio com texto genérico improvável.
+- **WhatsApp:** edição de `delivery.offer`/`whatsapp.redirect`/`consent.*` muda `approval_status` para `pending` e exige reenvio do template para aprovação da Meta antes de voltar a `approved`. A central mostra esse estado; enquanto `pending`, o adaptador usa o último template aprovado ou não envia (fail-closed).
+
+**Central de mensagens (UI):** `src/app/comunicacao/mensagens/page.tsx` — lista de slots, editor com botões de variáveis, prévia ao vivo com dados de exemplo, validação, histórico de versões, restaurar e "testar mensagem" (envio para chat de homologação).
 
 ---
 
@@ -379,19 +436,27 @@ Campos obrigatórios: `actorId`, `actorType ∈ {'operator','system','triage'}`,
 | `comms:pending:list` | `{}` → remetentes em quarentena |
 | `comms:pending:promote` | `{ provider, externalId, clientId }` → canal |
 | `comms:triage:configure` | `{ enabled, autoReply, endpoint? }` → void |
+| `comms:templates:list` | `{}` → slots com versão ativa e status de aprovação |
+| `comms:templates:update` | `{ key, body }` → template (valida + versiona + audita) |
+| `comms:templates:preview` | `{ key, sample }` → texto renderizado (sem envio) |
+| `comms:templates:history` | `{ key }` → versões |
+| `comms:templates:restore` | `{ key, version }` → template (auditado) |
 
-Eventos: `comms:messages:new`, `comms:conversations:changed`, `comms:deliveries:changed`, `comms:consent:changed` (`{ jobId, answer }`), `comms:openConversation` (`{ conversationId }`), `comms:openDeliveryQueue` (`{ jobId }`).
+Eventos: `comms:messages:new`, `comms:conversations:changed`, `comms:deliveries:changed`, `comms:consent:changed` (`{ jobId, answer }`), `comms:templates:changed` (`{ key, version }`), `comms:openConversation` (`{ conversationId }`), `comms:openDeliveryQueue` (`{ jobId }`).
 
 ### 4.2 Bridge e renderer
 
 - `electron/preload/index.ts`: novos métodos em `events` e na API tipada, via `call()`/`subscribe()`.
 - `shared/contracts.ts`: estender `AurumBitPortalApi` e `AurumBitPortalEvents` — atualizar mocks tipados no mesmo commit.
 - `src/lib/communication-queries.ts`: `useConversations`, `useMessages`, `useDeliveryQueue`, `useChannels`, `usePendingSenders`, `useCredentials`.
-- `src/components/communication/`: `inbox.tsx`, `conversation-panel.tsx`, `delivery-queue.tsx`, `channel-dialog.tsx`, `provider-settings.tsx`, `pending-senders.tsx`, `triage-settings.tsx`.
+- `src/components/communication/`: `inbox.tsx`, `conversation-panel.tsx`, `delivery-queue.tsx`, `channel-dialog.tsx`, `provider-settings.tsx`, `pending-senders.tsx`, `triage-settings.tsx`, `message-templates.tsx`.
+- `src/app/comunicacao/mensagens/page.tsx`: central de mensagens (slots, editor, prévia, versões, restauração, teste).
 
 ---
 
-## 5. Fluxos (FL1–FL9)
+## 5. Fluxos (FL1–FL10)
+
+**Regra transversal (v2.3):** toda mensagem enviada ao cliente é renderizada a partir de um slot da central (§ 3.10), nunca de texto fixo no código. O texto efetivamente enviado fica em `messages.body`/`body_enc`.
 
 ### FL1 — Protocolar → baixa → enfileirar
 
@@ -410,8 +475,8 @@ Eventos: `comms:messages:new`, `comms:conversations:changed`, `comms:deliveries:
 1. Seleciona `queued`/`sending` com `lease_until` vencido, ordenado por `created_at, id` por cliente (FIFO). `review` entra só após aprovação (FL2a).
 2. Resolve canal verificado + habilitado; senão → `attention`.
 3. Revalida `document_files.sha256`, tamanho e existência; arquivo sumido/purgado → `attention` ("arquivo indisponível").
-4. Envia **somente texto** (sem PDF, sem link, sem protocolo):
-   > "O escritório enviou documentos para você. Quer receber aqui?"
+4. Envia **somente texto** (sem PDF, sem link de documento, sem protocolo), renderizado do slot `delivery.offer`:
+   > Padrão: "O escritório enviou documentos para você. Quer receber aqui?" — **o escritório pode trocar esse texto na central**.
 5. Cria `delivery_consents` com `consent_expires_at = now + 24 h` e `offer_message_id`; job → `awaiting_consent`.
 6. Auditoria encadeada `client_delivery.offered`. Nenhuma notificação de "enviado" ainda — nada foi enviado.
 7. `provider_rate_limit_until` / backoff / teto de 5 falhas valem também para a oferta.
@@ -433,7 +498,7 @@ Eventos: `comms:messages:new`, `comms:conversations:changed`, `comms:deliveries:
 
 1. Provider entrega evento (long polling ou relay).
 2. Normalizar e dedupe por `providerMessageId`.
-3. Allowlist: desconhecido → `pending_senders` + `conversations.status='quarantine'` + auto-reply único em 24 h. **Fim do fluxo; não entra na inbox.**
+3. Allowlist: desconhecido → `pending_senders` + `conversations.status='quarantine'` + auto-reply único em 24 h, renderizado de `unknown.sender.auto_reply`. **Fim do fluxo; não entra na inbox.**
 4. Conhecido: resolver/criar conversa; inserir `messages(direction:'in', origin:'system')`; incrementar `unread_count`.
 5. `broadcast('comms:messages:new')`.
 6. Se `communicationTriageEnabled`, chamar `TriageService.classify()` (FL8) e preencher `triage_intent`/`triage_urgency`.
@@ -495,7 +560,7 @@ Implementações: `rules.ts` (default, zero dependência), `n8n.ts` (opt-in, HTT
 - Flag off → nenhuma chamada; mensagem vai direto ao humano.
 - `requires_human=true` → inbox com badge.
 - `requires_human=false` + `autoReply=true` + `confidence ≥ 0.85` → resposta `origin:'triage'`, auditoria `message.autoreplied`.
-- Timeout 3 s / 5xx → fallback `requires_human=true`, auditoria `triage.failed`. **Inbox nunca trava.**
+- Timeout 3 s / 5xx → fallback `requires_human=true`, auditoria `triage.failed`, mensagem de `triage.fallback` se `autoReply` estiver ligado. **Inbox nunca trava.**
 - R16: `autoReply=true` exige `triageEnabled=true`; endpoint só `https://`.
 
 **Critério:** triagem nunca atrasa a inbox; auto-reply nunca abaixo do threshold; nenhum texto sai sem flag + endpoint configurados.
@@ -504,7 +569,7 @@ Implementações: `rules.ts` (default, zero dependência), `n8n.ts` (opt-in, HTT
 
 1. Relay entrega webhook assinado (F4.0/F4.1).
 2. Main **não cria conversa de atendimento**.
-3. Remetente novo → template aprovado convidando ao Telegram; auditoria `whatsapp.redirected` (sem corpo).
+3. Remetente novo → template aprovado convidando ao Telegram, renderizado de `whatsapp.redirect` (com `{{link_bot}}`); auditoria `whatsapp.redirected` (sem corpo).
 4. Se insistir → `pending_senders` + `quarantine`, visível na quarentena, nunca na inbox.
 
 **Critério (v2.2 revisado):** no **MVP (F2)**, nenhuma lógica de negócio roda no WhatsApp — só convite para o Telegram. Se o dono habilitar entrega por WhatsApp em F4.1 (Q8), o mesmo FL10 passa a valer lá, com o consentimento do cliente como porta de entrada. Nenhuma mensagem de WhatsApp vira conversa `open` sem essa decisão explícita.
@@ -514,8 +579,9 @@ Implementações: `rules.ts` (default, zero dependência), `n8n.ts` (opt-in, HTT
 1. Mensagem recebida é normalizada e deduplicada por `providerMessageId` (FL4).
 2. **Parse restrito:** só aceita resposta exata, normalizada e sem outra palavra — `^(sim|s|quero|pode enviar|pode mandar|yes)[.!]?$` para sim; `^(não|nao|n|obrigado|deixa para lá)[.!]?$` para não. Qualquer texto ambíguo vai para o humano, **nunca** dispara PDF.
 3. **Validação de identidade:** `provider + external_id` precisam casar com `client_channels` verificado, habilitado e com `consent_at`, e o `client_id` precisa ser o mesmo do job. Resposta de desconhecido → quarentena (FL4), sem efeito.
-4. **"Não":** job → `declined`; `answer='no'`, `answered_at`, `answer_message_id`; auditoria `client_delivery.consent_no`; notificação ao operador. Sem retry.
-5. **"Sim":** grava `answer='yes'`, `answered_at`, `answer_message_id` (UNIQUE); job volta para `queued` com o consentimento válido por 24 h; auditoria `client_delivery.consent_yes`.
+4. **"Não":** job → `declined`; `answer='no'`, `answered_at`, `answer_message_id`; confirmação renderizada de `consent.declined_ack`; auditoria `client_delivery.consent_no`; notificação ao operador. Sem retry.
+5. **"Sim":** grava `answer='yes'`, `answered_at`, `answer_message_id` (UNIQUE); confirmação renderizada de `consent.thanks`; job volta para `queued` com o consentimento válido por 24 h; auditoria `client_delivery.consent_yes`.
+5b. Reoferta após expiração usa `consent.reminder`.
 6. O dispatcher (nova passagem do FL2, já sem oferta) envia o PDF: upload/bytes do `document_files`, caption curta, revalidando `sha256` e tamanho **no momento do envio**.
 7. Sucesso: `messages(origin:'system', kind:'document', status:'sent', providerMessageId)`, job → `sent`, notificação nativa de confirmação.
 8. Falha de rede: `attempts++`, backoff 30 s → 2 min → 10 min; 5ª falha → `dead` + alerta. 429 usa `rate_limit_retries` com teto (R7).
@@ -533,11 +599,11 @@ Ordem: **F0 → F1 → F2 → F3 → F5**. F4.0/F4.1 fora do caminho crítico.
 | Fase | Entregável | Arquivos | Gate |
 |---|---|---|---|
 | **F0 — Decisões + spike (3 dias)** | Q4 e Q7 respondidas; Q1 confirmada ou default; Q2/Q3 postergadas formalmente; **spike de criptografia (R13)**; ADR 0010 v2 final; emenda de README/0001 | `docs/adr/0010-*`, `README.md`, `docs/adr/0001-*` | Dono assina Q4 e Q7; spike decide campo vs SQLCipher com `dist:dir` + CI |
-| **F1 — Fundação sem rede (1 sem)** | Migration 14 completa (**7 tabelas**, inclusive `delivery_consents`), builder encadeado de auditoria (R3), repositories, provider fake, dispatcher das duas fases (FL2/FL10) com lease/FIFO/429, `TriageService` `rules.ts`+`fake.ts`, esqueleto de purge, UI read-only da fila | `db/schema.ts`, `db/migrations.ts`, `db/repositories/communication.ts`, `communications/*`, `files/audit.ts`, `shared/settings.ts` | `npm run verify` limpo; **T1–T6, T8–T14, T20–T23, T27–T39** verdes; zero envio real |
-| **F2 — Telegram (2 sem)** | Provider real com `AbortController`/reconnect, "test connection", inbox + conversation panel + channel-dialog, allowlist/pending_senders, notificação nos 3 SOs, triagem integrada | `telegram.ts`, `native-notifier.ts`, `ipc/index.ts`, `preload/index.ts`, `src/components/communication/*` | T15–T17, T22, T26; E2E: cliente → triagem → inbox → notificação → resposta; smoke com bot real |
+| **F1 — Fundação sem rede (1 sem)** | Migration 14 completa (**9 tabelas**: `delivery_consents`, `message_templates`, `message_template_versions` + as 6 anteriores), builder encadeado de auditoria (R3), repositories, provider fake, dispatcher das duas fases (FL2/FL10) com lease/FIFO/429, `TriageService` `rules.ts`+`fake.ts`, **renderizador de templates com slots semeados**, esqueleto de purge, UI read-only da fila | `db/schema.ts`, `db/migrations.ts`, `db/repositories/communication.ts`, `communications/*`, `files/audit.ts`, `shared/settings.ts` | `npm run verify` limpo; **T1–T6, T8–T14, T20–T23, T27–T45** verdes; zero envio real |
+| **F2 — Telegram (2 sem)** | Provider real com `AbortController`/reconnect, "test connection", inbox + conversation panel + channel-dialog, allowlist/pending_senders, notificação nos 3 SOs, triagem integrada, **central de mensagens (UI + prévia + versões)** | `telegram.ts`, `native-notifier.ts`, `ipc/index.ts`, `preload/index.ts`, `src/components/communication/*`, `src/app/comunicacao/mensagens/page.tsx` | T15–T17, T22, T26, T40–T44; E2E: cliente → triagem → inbox → notificação → resposta; smoke com bot real |
 | **F3 — Esteira (1 sem)** | Decorator no container, outbox, mensagem `system`, `delivery-queue` com ações obrigatórias, `reviewBeforeSend`, `rate_limit_until` | `files/container.ts`, `dispatcher.ts`, `delivery-queue.tsx` | E2E FL1/FL2/FL5 ponta a ponta; `protocol-decisions.test.ts` passa **sem edição** |
 | **F4.0 — Pré-requisitos (1–4 sem, externo)** | Conta Meta verificada, número dedicado, template aprovado, relay TLS + domínio + monitoramento, parecer jurídico | Infra + docs | Template aprovado; relay com TLS válido; parecer registrado |
-| **F4.1 — Código (1 sem)** | `whatsapp-redirect.ts`, validação `X-Hub-Signature-256`, template de convite | `relay/`, `communications/whatsapp-redirect.ts` | **T7, T32**; assinatura inválida rejeitada; nenhum dado de negócio persistido |
+| **F4.1 — Código (1 sem)** | `whatsapp-redirect.ts`, validação `X-Hub-Signature-256`, template de convite, **status de aprovação da central** | `relay/`, `communications/whatsapp-redirect.ts` | **T7, T32, T45**; assinatura inválida rejeitada; nenhum dado de negócio persistido |
 | **F5 — Endurecimento (1 sem)** | Purge ligado, stress T18/T19/T24, T25, runbook, UI de exceções, docs, desligar `reviewBeforeSend` **com aceite** | `tests/stress/*`, `docs/USER_GUIDE.md`, `docs/SUPPORT.md` | `test:stress` + `test:e2e` verdes; go/no-go assinado |
 
 **Nota F4:** dividir em F4.0/F4.1 não é cosmético — a maior parte do esforço é operacional, não código.
@@ -589,6 +655,12 @@ Ordem: **F0 → F1 → F2 → F3 → F5**. F4.0/F4.1 fora do caminho crítico.
 | T37 | "sim" ambíguo ("sim, mas...") | unit | F1 | vai para humano, nenhum envio |
 | T38 | Arquivo purgado após oferta | unit | F1 | job `attention`, sem upload de versão divergente |
 | T39 | Status `delivered`/`read`/`failed` (WhatsApp) | unit | F4.1 | `messages.provider_status` persistido; falha gera alerta |
+| T40 | Variáveis renderizadas | unit | F1 | `{{cliente}}`/`{{competencia}}`/`{{escritorio}}` substituídos; texto enviado gravado em `messages.body` |
+| T41 | Token desconhecido / proibido | unit | F1 | `{{protocolo}}`/`{{valor}}`/`{{foo}}` rejeitados na gravação |
+| T42 | Corpo acima do limite | unit | F1 | gravação rejeitada por canal |
+| T43 | Edição de template | unit | F1 | nova versão + `message_template.updated` na cadeia; restore auditado |
+| T44 | Falha de renderização | unit | F1 | job `attention`, nenhum envio com texto inválido |
+| T45 | WhatsApp template editado | unit | F4.1 | `approval_status='pending'`; usa último aprovado ou não envia |
 
 ### 7.2 Arquivos de teste
 
@@ -606,6 +678,7 @@ tests/unit/communication-audit-chain.test.ts        (T13, T19 — cadeia, não a
 tests/unit/communication-native-notifier.test.ts    (T11, T14, T16, T26)
 tests/unit/communication-protocol-integration.test.ts
 tests/unit/communication-consent.test.ts            (T33–T38: duas fases, identidade, expiração)
+tests/unit/communication-templates.test.ts          (T40–T45: variáveis, validação, versão, aprovação)
 tests/unit/communication-webhook-signature.test.ts  (F4.1)
 tests/unit/communication-whatsapp-redirect.test.ts  (F4.1)
 tests/unit/communication-purge.test.ts              (F5)
@@ -675,7 +748,7 @@ Fase só avança com `verify` limpo e os testes daquela fase verdes. **Nenhum te
 - [ ] Spike de criptografia decidido em F0 e implementado em F1
 - [ ] `communicationModuleEnabled=false` no default; sem envio sem consentimento + verificação
 - [ ] `npm run verify`, `test:stress`, `test:e2e` verdes
-- [ ] T1–T39 executados; `verifyChain()` sem divergência
+- [ ] T1–T45 executados; `verifyChain()` sem divergência
 - [ ] Runbook de entrega, revogação e incidente de triagem em `SUPPORT.md`
 - [ ] Parecer jurídico registrado (bloqueia produção)
 - [ ] F4.0 completa antes de F4.1
