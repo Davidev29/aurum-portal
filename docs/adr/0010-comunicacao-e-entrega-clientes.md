@@ -1,0 +1,83 @@
+# ADR 0010 — Módulo de Comunicação, Triagem e Entrega ao Cliente
+
+- **Status:** Revisão 2.2 proposta — Q4 resolvida; aguardando assinatura de Q7
+- **Data:** 30/nov/2026
+- **Decisores:** Equipe AurumBit Portal
+- **Relacionados:** ADR 0001 (emenda opt-in), 0002 (export estático), 0004/0005 (cofre), 0009 (arquivos e automação documental)
+- **Substitui:** ADR 0010 v1
+- **Correções:** [`docs/comunicacao/REVISAO_V2.md`](../comunicacao/REVISAO_V2.md)
+
+## Contexto
+
+O ADR 0009 entregou `protocolo → baixa`: `registerProtocol()` grava `obligation_deliveries` e para. O dono definiu o objetivo:
+
+> "O escritório conversar com o cliente... Protocolou uma documentação? Dá baixa no sistema e envia para o cliente em sequência."
+>
+> "Quero um bot para triar atendimento. Um que não seja o do próprio WhatsApp."
+
+Isso tensiona a ADR 0001 (local-only, sem nuvem/telemetria) e exige decisão explícita, não inclusão silenciosa. Há também assimetria de canal: Telegram aceita long polling direto; WhatsApp Cloud API exige webhook público e template aprovado.
+
+## Decisões
+
+1. **Emenda controlada à ADR 0001 — opt-in e desligado por padrão.** `communicationModuleEnabled: false`. Nenhum dado sai sem módulo ligado, consentimento no canal e canal verificado. README e ADR 0001 são emendados no mesmo commit da feature (Q7).
+
+2. **Um canal, dois fluxos, duas filas, três origens.** Conversa (humano, `operator`) e entrega automática (`system`) não compartilham fila; resposta automática do bot é `origin: 'triage'`, com `actorType: 'triage'` na auditoria. Sem isso, não é possível responder em auditoria quem falou.
+
+3. **Envio fora de `registerProtocol()`.** `protocol.ts` permanece síncrono, fail-closed e intocável. A ligação é um decorator em `createFilesContainer()`, usando o seam `input.registerDelivery` que já existe.
+
+4. **Outbox persistente em duas fases (Q4 resolvida).** Link é **rejeitado por arquitetura**: não existe hospedagem compatível com local-only — nuvem criaria cópia de documento fiscal fora do cofre e tunnel/NAT exporia a estação. O fluxo é: baixa → aviso ao cliente ("o escritório enviou documentos; quer receber aqui?") → **consentimento explícito** → PDF direto. `client_delivery_jobs` com `deliveryId` UNIQUE, lease, `attempts`, backoff, FIFO, `provider_rate_limit_until` com teto. Nova tabela `delivery_consents` guarda oferta, expiração (24 h), resposta e `answer_message_id` UNIQUE. Sem consentimento verificado, nenhum PDF sai.
+
+5. **Provedor abstrato; Telegram primeiro; WhatsApp redireciona no MVP.** `CommunicationProvider` com `telegram.ts` (MVP), `whatsapp-redirect.ts` (F4.1) e `fake.ts`. O `n8n.ts` é implementação opcional de `TriageService`, não de provider. **Q8 em aberto:** habilitar em F4.1 a mesma entrega sob consentimento pelo WhatsApp (a resposta do cliente abre a janela de 24 h da Cloud API, permitindo documento em texto livre). Default: redirecionamento apenas. **`whatsapp-web.js`/Baileys/WAHA rejeitados em produção.**
+
+6. **Triagem própria e plugável.** Contrato `TriageService.classify()`; implementação default `rules.ts` local (zero dependência), `n8n.ts` opt-in via HTTPS e `fake.ts` determinístico. Auto-reply desligado por padrão, só com `confidence ≥ 0.85`. Falha do serviço cai para humano; a inbox nunca trava. O serviço recebe `conversationRef` HMAC e texto redigido — nunca `clientId`, PDF ou caminho.
+
+7. **Migration 14 completa e única**, com **sete** tabelas: `client_channels`, `conversations`, `messages`, `client_delivery_jobs`, `provider_credentials`, `pending_senders`, `delivery_consents`. Sem `ALTER`/`DROP` em tabela existente. Chaves de dedupe: `UNIQUE(provider, externalId)`, `UNIQUE(providerMessageId)`, `UNIQUE(clientMessageId)`, `UNIQUE(deliveryId)`.
+
+8. **Auditoria na cadeia existente — decisão corrigida.** `appendAuditEvent()` não grava `auditChain`; portanto **todos** os eventos novos usam `appendCommunicationAuditEvent()`, espelhando `appendFileAuditEvent()` e gravando `audit_events` + `audit_event_meta` + `audit_chain`. Um único `verifyChain()` no boot. Metadata por allowlist; `intent`/`urgency` entram na allowlist em F1, antes do primeiro evento. Cadeia paralela com `parent_hash` cruzado foi rejeitada: complexidade sem benefício proporcional.
+
+9. **Criptografia em repouso em F0 (decisão) e F1 (implementação).** Padrão recomendado: cifragem de campo com `VaultService` (`secret_enc`, `body_enc`, AAD `comms:*`), sem nova dependência nativa — coerente com a ADR 0009. SQLCipher só se um **spike em F0** validar rebuild de `better-sqlite3`, `electron-builder` e CI; nesse caso a ADR 0009 precisa de emenda. Não postergar para F5.
+
+10. **Notificação nativa no Main.** Reaproveitar `app.setAppUserModelId('br.com.aurumbit.desktop')` já definido em `index.ts:107` — trocar o valor quebraria taskbar, jump list e updates. `toastXml.appId` no Windows. Alertar mensagem recebida (se janela não focada), entrega concluída e falha; nunca alertar envio do próprio operador nem eco do provider. Nunca incluir corpo, protocolo ou valor extraído.
+
+11. **Allowlist e quarentena.** Remetente fora de `client_channels` vai para `pending_senders` + `conversations.status='quarantine'`, com auto-reply único por 24 h. Promoção libera conversa, **não** entrega (exige `consent_at` + `verified_at`). WhatsApp nunca gera conversa `open` nem mensagem de atendimento.
+
+12. **Histórico append-only.** `messages` sem `edited_at`; correção é nova mensagem com `reply_to_message_id`. Purge por retenção não toca auditoria nem prova de entrega.
+
+## Consequências
+
+**Positivas**
+
+- Fecha protocolo → baixa → cliente → confirmação com prova na trilha já existente.
+- Zero dependência nativa no caminho padrão; reaproveita IPC Zod, Drizzle, cofre, workers e React Query.
+- Triagem evolui sem tocar no produto (prompt/prompt versionado fora, se usado n8n).
+- WhatsApp fica fora do caminho crítico e fora do negócio.
+
+**Negativas**
+
+- Quebra a promessa literal de "sem comunicação externa" da ADR 0001 — mitigada por opt-in, consentimento e documentação; é reposicionamento de produto.
+- Dados de cliente passam por terceiros; parecer jurídico é pré-requisito de produção.
+- WhatsApp fora da janela de 24 h depende de template aprovado e de relay público.
+- Mais um estado na fila (`review`, `attention`, `dead`) exige UI com ação obrigatória.
+- Se SQLCipher for escolhido, empacotamento e CI mudam (ADR 0009 emendada).
+
+## Alternativas consideradas
+
+1. Envio dentro de `registerProtocol()` — rejeitado: I/O de rede faria a baixa falhar e duplicaria envios.
+2. Fila única para conversa e entrega — rejeitado: perde autoria e auditoria.
+3. `whatsapp-web.js`/Baileys/WAHA em produção — rejeitado: risco de banimento e sessão instável.
+4. Webhook da Meta direto na estação — rejeitado: exige endpoint público na máquina do escritório.
+5. Bot de triagem embutido do WhatsApp — rejeitado pelo dono: quer triagem própria, desacoplada.
+6. LLM embutido no produto — rejeitado: `TriageService` plugável, LLM externo e opt-in.
+7. Eventos novos via `appendAuditEvent()` — rejeitado: invisíveis ao `verifyChain()`.
+8. SQLCipher sem spike — rejeitado: risco de empacotamento e contradição com ADR 0009.
+
+## Pendências
+
+| # | Pergunta | Bloqueia | Default |
+|---|---|---|---|
+| Q4 | PDF / link / só protocolo? | F1 (código) | — |
+| Q7 | Emendar README e ADR 0001? | F0 | Rascunho em F0 |
+| Q1 | Telegram no MVP? | F2 | Telegram |
+| Q5 | Múltiplos atendentes? | UI em F5 | Schema suporta |
+| Q6 | Retenção | F5 | 90 dias |
+| Q2/Q3 | Relay e template Meta | F4.0/F4.1 | Postergar |
