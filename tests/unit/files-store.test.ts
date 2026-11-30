@@ -244,7 +244,9 @@ describe('fila persistente com lease (D6)', () => {
 
       // `now` explícito: sem ele o lease usa o relógio real e o teste passa a
       // depender da data de execução (o release abaixo é 2026-11-29).
-      expect(acquireJob(db, job.id, { leaseMs: 1000, now: '2026-11-28T00:00:00.000Z' })?.status).toBe('running')
+      expect(
+        acquireJob(db, job.id, { leaseMs: 1000, now: '2026-11-28T00:00:00.000Z' })?.status,
+      ).toBe('running')
       expect(releaseStaleLeases(db, '2026-11-29T00:00:00.000Z')).toBe(1)
       expect(getJob(db, job.id)?.status).toBe('queued')
       expect(completeJob(db, job.id).status).toBe('done')
