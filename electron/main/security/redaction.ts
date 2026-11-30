@@ -1,9 +1,29 @@
 import { parseHttpUrl } from '../../../shared/network'
 
-const SENSITIVE_QUERY =
-  /^(?:authorization_id|state|code|token|access_token|id_token|refresh_token|ticket|session|sessionid|key|secret|password|senha|cpf|cnpj|email|doc|documento)$/i
-const SENSITIVE_KEY =
-  /(pass|senha|secret|token|pfx|p12|private.?key|authorization|cookie|credential|\bpin\b)/i
+/**
+ * Aliases de sessão (`session_code`, `tab_id`, `request_id`, `auth_session`)
+ * aparecem em SSOs estaduais — ex.: `sso.sefaz.ce.gov.br/cb?session_code=…`.
+ * O casamento é por nome exato no query: `params.keys()` já devolve só o nome.
+ */
+const SESSION_ALIASES = 'session[_-]?code|tab[_-]?id|request[_-]?id|auth[_-]?session'
+const SENSITIVE_QUERY = new RegExp(
+  `^(?:authorization_id|session_id|auth_code|code_verifier|access_token|id_token|refresh_token|id_token_hint|state|code|token|ticket|sid|assertion|samlresponse|session|sessionid|${SESSION_ALIASES}|key|secret|password|senha|cpf|cnpj|email|doc|documento)$`,
+  'i',
+)
+/**
+ * OIDC também devolve tokens no fragmento (`#access_token=...`). O delimitador
+ * `(^|[_?&]|\b)` — e não `\b` puro — cobre chaves prefixadas por `_`; o
+ * prefixo é capturado e preservado na substituição para não alterar a sintaxe
+ * do fragmento. `\b` sozinho NÃO casa quando o caractere anterior é `_`.
+ */
+const SENSITIVE_HASH = new RegExp(
+  `(^|[_?&]|\\b)(authorization_id|session_id|auth_code|code_verifier|access_token|id_token|refresh_token|state|code|token|ticket|sid|assertion|samlresponse|${SESSION_ALIASES}|session|key|secret|password|senha|cpf|cnpj)=([^&#]*)`,
+  'gi',
+)
+const SENSITIVE_KEY = new RegExp(
+  `pass|senha|secret|token|pfx|p12|private.?key|authorization|cookie|credential|${SESSION_ALIASES}|\\bpin\\b`,
+  'i',
+)
 
 export function redactUrl(input: string | URL): string {
   try {
@@ -29,6 +49,12 @@ export function redactUrl(input: string | URL): string {
     }
     if (url.username) url.username = '[REDACTED]'
     if (url.password) url.password = '[REDACTED]'
+    if (url.hash) {
+      url.hash = url.hash.replace(
+        SENSITIVE_HASH,
+        (_match, prefix: string, key: string) => `${prefix}${key}=[REDACTED]`,
+      )
+    }
     return url.toString()
   } catch {
     return '[invalid-url]'
@@ -65,7 +91,14 @@ export function redactRecord(input: Record<string, unknown>, depth = 0): Record<
 function redactValue(value: unknown, depth: number): unknown {
   if (depth > 6) return '[truncated]'
   if (value === null || value === undefined) return value
-  if (typeof value === 'string') return redactString(value)
+  if (typeof value === 'string') {
+    // Defesa em profundidade: `appendAuditEvent` redige por nome de chave;
+    // uma URL dentro de `detail`/`message` também precisa ser mascarada.
+    if (/^(?:https?:\/\/|[a-z0-9.-]+\.[a-z]{2,}(?::\d+)?\/)\S*$/i.test(value)) {
+      return redactString(redactUrl(value))
+    }
+    return redactString(value)
+  }
   if (typeof value === 'number' || typeof value === 'boolean') return value
   if (value instanceof Date) return value.toISOString()
   if (Buffer.isBuffer(value)) return `[Buffer ${value.length} bytes]`
@@ -87,7 +120,13 @@ export function safeErrorForAudit(error: unknown): { name: string; message: stri
     return {
       name: error.name,
       message: error.message
-        .replace(/(password|senha|pfx|secret|token)=\S+/gi, '$1=[REDACTED]')
+        .replace(
+          new RegExp(
+            `(^|[^A-Za-z0-9])(password|senha|pfx|secret|token|${SESSION_ALIASES}|code|state|authorization_id|session_id|assertion)=\\S+`,
+            'gi',
+          ),
+          '$1$2=[REDACTED]',
+        )
         .slice(0, 1000),
     }
   }

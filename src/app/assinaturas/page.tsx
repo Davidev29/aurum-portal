@@ -41,6 +41,7 @@ import { AppShell } from '@/components/app-shell'
 import { PageHeader } from '@/components/page-header'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { ScreenSkeleton } from '@/components/ui/primitives'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Badge } from '@/components/ui/badge'
@@ -1517,10 +1518,14 @@ export default function AssinaturasPage() {
 
   if (loadingCerts && !certError && certs.length === 0) {
     return (
-      <AppShell>
-        <div className="flex items-center justify-center py-24 text-[var(--pv-muted)]">
-          <Loader2 className="h-5 w-5 animate-spin" />
-        </div>
+      <AppShell fullHeight>
+        <PageHeader
+          title="Assinaturas digitais"
+          description="Assine PDFs com certificado ICP-Brasil A1 (PAdES-B-T). O documento assinado nunca sobrescreve o original."
+          eyebrow="Assinatura PAdES-B-T"
+          icon={<FileSignature className="h-5 w-5" />}
+        />
+        <ScreenSkeleton variant="signature" />
       </AppShell>
     )
   }

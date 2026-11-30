@@ -196,6 +196,9 @@ import { generatePassword } from '../security/password'
 import { fetchServiceFavicon, readLogoFile } from '../services/logo'
 import { formatDocument, maskDocument } from '../../../shared/validation'
 import { formatCentsToBRL } from '../../../shared/currency'
+import type { FilesContainer } from '../files/container'
+import { assertFilesPathRevealed, registerFilesHandlers } from '../files/handlers'
+import type { FilesHandle } from '../files/handlers'
 
 const idSchema = z.string().min(1).max(200)
 // Caminhos dos PDFs assinados nesta execução — único alvo aceito pelo
@@ -219,6 +222,10 @@ export interface IpcHandlerDeps {
   /** Quando true, o app esta encerrando: handlers respondem SHUTTING_DOWN
    * sem tocar no banco (o banco fecha em before-quit antes do processo sair). */
   isShuttingDown?: () => boolean
+  /** Módulo Arquivos e Automação Documental (flag desligada por padrão). */
+  filesContainer?: FilesContainer
+  /** Seam de teste para o estado do cofre (padrão: controlado por app:lock/unlock). */
+  isVaultUnlocked?: () => boolean
 }
 
 function assertTrustedSender(event: IpcMainInvokeEvent, trusted: TrustedContentsRegistry): void {
@@ -309,9 +316,23 @@ async function prepareClientInput(
 }
 
 export function registerIpcHandlers(deps: IpcHandlerDeps): void {
-  const { db, vault, certificates, sessions, trusted, broadcast, databasePath, isShuttingDown } =
-    deps
+  const {
+    db,
+    vault,
+    certificates,
+    sessions,
+    trusted,
+    broadcast,
+    databasePath,
+    isShuttingDown,
+    filesContainer,
+    isVaultUnlocked,
+  } = deps
   let brasilApiRefreshing = false
+  // Estado do cofre para os canais do módulo de arquivos; app:lock/unlock
+  // continuam com exatamente o mesmo comportamento de antes.
+  let vaultUnlocked = true
+  const vaultUnlockedNow = (): boolean => isVaultUnlocked?.() ?? vaultUnlocked
 
   const handle = <TInput, TResult>(
     channel: string,
@@ -1372,11 +1393,13 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       )
     }
     sessions.closeAll()
+    vaultUnlocked = false
     audit('app.locked', 'app', null, { reason: 'manual' })
     broadcast(IPC.events.appLocked, true)
     return undefined
   })
   handle(IPC.app.unlock, null, () => {
+    vaultUnlocked = true
     audit('app.unlocked', 'app', null)
     broadcast(IPC.events.appLocked, false)
     return undefined
@@ -1730,6 +1753,45 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       pdfSigning = false
     }
   })
+
+  // Módulo Arquivos e Automação Documental — todos os canais novos passam
+  // pelo mesmo `handle()` (sender confiável + Zod + envelope {ok,value}).
+  // Sem container não há handlers registrados: zero mudança nos fluxos atuais.
+  if (filesContainer) {
+    const filesHandle: FilesHandle = <TInput, TResult>(
+      channel: string,
+      schema: ZodType<TInput> | null,
+      fn: (input: TInput, event: unknown) => TResult | Promise<TResult>,
+    ) => {
+      handle(channel, schema, (input, event) => fn(input, event))
+    }
+    registerFilesHandlers({
+      handle: filesHandle,
+      db,
+      getSettings: () => getSettings(db),
+      container: filesContainer,
+      isVaultUnlocked: vaultUnlockedNow,
+      broadcast,
+      pickDirectory: async (rawEvent) => {
+        const event = rawEvent as IpcMainInvokeEvent
+        const parent = BrowserWindow.fromWebContents(event.sender) ?? undefined
+        const result = parent
+          ? await dialog.showOpenDialog(parent, { properties: ['openDirectory'] })
+          : await dialog.showOpenDialog({ properties: ['openDirectory'] })
+        return result.canceled || !result.filePaths[0] ? null : result.filePaths[0]
+      },
+      revealPath: (absolutePath) => {
+        assertFilesPathRevealed(absolutePath)
+        shell.showItemInFolder(absolutePath)
+      },
+      // A tabela document_mandates é a fonte primária (container.mandateIdFor).
+      // Este fallback existe apenas para dev/e2e herdados.
+      devMandateFallback:
+        process.env.NODE_ENV === 'production'
+          ? undefined
+          : () => process.env.AURUMBIT_FILES_MANDATE_ID?.trim() || null,
+    })
+  }
 }
 
 async function openDialogFor(

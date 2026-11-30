@@ -36,6 +36,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { ScreenSkeleton } from '@/components/ui/primitives'
 import { EmptyState } from '@/components/ui/empty-state'
 import {
   Dialog,
@@ -261,7 +262,7 @@ export default function AuditPage() {
       </div>
 
       {isLoading ? (
-        <div className="h-64 animate-pulse rounded-2xl border border-[var(--pv-border)] bg-[var(--pv-panel)]" />
+        <ScreenSkeleton variant="table" />
       ) : isError ? (
         <div
           className="rounded-2xl border border-[var(--pv-danger-border)] bg-[var(--pv-danger-soft)] p-6 text-center"

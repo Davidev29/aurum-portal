@@ -20,6 +20,11 @@ import { installCertificateSelectionHandler } from './sessions/selection'
 import { createCertificateTester } from './diagnostics/certificate-test'
 import { TrustedContentsRegistry } from './ipc/trusted'
 import { registerIpcHandlers } from './ipc/index'
+import { releaseDocumentJobLeases } from './documents/automation'
+import { startDocumentWatcher } from './documents/watcher'
+import { verifyChain } from './files/audit'
+import { createFilesContainer, type FilesContainer } from './files/container'
+import { startPurgeScheduler } from './files/purge'
 import { startObligationReminderScheduler } from './notifications/obligations-scheduler'
 import { logger, initLogger } from './logger'
 import { redactUrl } from './security/redaction'
@@ -116,6 +121,9 @@ if (!singleInstance) {
   let quitting = false
   let askingToClose = false
   let stopObligationReminders: (() => void) | null = null
+  let stopDocumentWatcherFn: (() => void) | null = null
+  let stopPurgeSchedulerFn: (() => void) | null = null
+  let filesContainer: FilesContainer | null = null
   const trusted = new TrustedContentsRegistry()
 
   const buildAppUrl = (route: string): string => {
@@ -186,6 +194,12 @@ if (!singleInstance) {
     quitting = true
     stopObligationReminders?.()
     stopObligationReminders = null
+    // Watcher, retenção e workers param ANTES do banco — nenhum evento pós-close.
+    stopDocumentWatcherFn?.()
+    stopDocumentWatcherFn = null
+    stopPurgeSchedulerFn?.()
+    stopPurgeSchedulerFn = null
+    filesContainer?.cancelActiveExtractions()
     manager?.closeAll()
     database?.close()
     database = null
@@ -204,6 +218,28 @@ if (!singleInstance) {
       database = createDatabase(databasePath)
       closeOrphanedSessions(database.db)
       seedBuiltins(database.db)
+      // Trilha aditiva (ADR 0009): verificação no boot NUNCA impede a abertura.
+      // Somente contagens/kinds entram na auditoria — nenhum caminho ou valor.
+      try {
+        const chain = verifyChain(database.db)
+        if (!chain.ok) {
+          const kinds: Record<string, number> = {}
+          for (const issue of chain.issues) kinds[issue.kind] = (kinds[issue.kind] ?? 0) + 1
+          appendAuditEvent(database.db, {
+            type: 'audit.chain_invalid',
+            entity: 'app',
+            entityId: null,
+            metadata: { checked: chain.checked, legacyCount: chain.legacyCount, kinds },
+          })
+          logger.warn('files.audit_chain_invalid', { checked: chain.checked, kinds })
+        }
+      } catch (error) {
+        // Banco recém-criado/sem tabelas da v12 não pode travar o boot.
+        logger.warn('files.audit_chain_check_failed', {
+          message: error instanceof Error ? error.message : String(error),
+        })
+      }
+      releaseDocumentJobLeases(database.db)
       // Portais personalizados que repetem a URL de um nativo (ex.: dois
       // "Portal do Simples Nacional") são duplicatas: consolidam-se no nativo,
       // preservando credenciais, sessões e a receita gravada de senha.
@@ -275,6 +311,14 @@ if (!singleInstance) {
       }
       const registry = new SessionContextRegistry()
       const db = database.db
+      // Módulo de arquivos: container com a mesma chave mestra do cofre para o
+      // HMAC de `resource`; a flag desligada mantém tudo inerte.
+      filesContainer = createFilesContainer({
+        db,
+        getSettings: () => getSettings(db),
+        broadcast,
+        masterKey,
+      })
 
       let certificateTester: ReturnType<typeof createCertificateTester> | null = null
       const certificates = new CertificateService({
@@ -343,6 +387,7 @@ if (!singleInstance) {
         broadcast,
         databasePath,
         isShuttingDown: () => quitting,
+        filesContainer: filesContainer ?? undefined,
       })
 
       // C4 — avisa sobre gravação interrompida por crash/kill (nada foi salvo).
@@ -374,6 +419,26 @@ if (!singleInstance) {
 
       await createMainWindow()
       installMainWindowLifecycle()
+
+      // Watcher SOMENTE com a flag ligada (D18/F-18); `startDocumentWatcher`
+      // devolve uma limpeza no-op quando desligada ou sem root configurado.
+      if (filesContainer && getSettings(db).filesModuleEnabled === true) {
+        stopDocumentWatcherFn = startDocumentWatcher(filesContainer.watcher)
+        // Política de retenção do dono: varredura diária, primeira em ~1 min.
+        stopPurgeSchedulerFn = startPurgeScheduler({
+          db,
+          getSettings: () => getSettings(db),
+          resource: filesContainer.resource,
+          audit: filesContainer.audit,
+          broadcast,
+          now: filesContainer.automation.now,
+          onError: (error) => {
+            logger.warn('files.purge_failed', {
+              message: error instanceof Error ? error.message : String(error),
+            })
+          },
+        })
+      }
 
       void certificates
         .refreshPresence()

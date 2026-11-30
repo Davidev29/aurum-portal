@@ -1,4 +1,24 @@
-import type { AuthMethod, CertificateStatus, ServiceCategory, SessionStatus } from './constants'
+import type {
+  AnchorConfidence,
+  AnchorStrategy,
+  AttentionReason,
+  AuditActorType,
+  AuditType,
+  AuditOutcome,
+  AuthMethod,
+  CertificateStatus,
+  DocumentAnchorType,
+  FileAuditEntity,
+  FileErrorCode,
+  FileJobKind,
+  FileJobStatus,
+  FileProtocolStatus,
+  FileReviewStatus,
+  FileStatus,
+  ProtocolDecision,
+  ServiceCategory,
+  SessionStatus,
+} from './constants'
 import type { RecipeDefinition } from './recipe'
 
 export type ClientType = 'PF' | 'PJ'
@@ -457,6 +477,19 @@ export interface AuditEvent {
   entityId: string | null
   metadata: Record<string, unknown>
   createdAt: string
+  /** Campos aditivos da trilha estendida (ADR 0009 §8.2). Opcionais: eventos
+   * anteriores à migração v12 não os possuem e continuam legíveis. */
+  actorId?: string | null
+  actorType?: AuditActorType
+  mandateId?: string | null
+  outcome?: AuditOutcome
+  correlationId?: string | null
+  resource?: string | null
+  errorCode?: string | null
+  durationMs?: number | null
+  seq?: number
+  hashPrev?: string | null
+  hash?: string | null
 }
 
 export interface AuditFilter {
@@ -575,6 +608,18 @@ export interface AppSettings {
   externalCnpjLookup: boolean
   signTsaUrl: string
   signStampReason: string
+  /** Raiz local validada; null até `files:setRoot`. Nunca absoluta no renderer. */
+  filesRoot: FilesRootConfig | null
+  /** Módulo habilitado por padrão (decisão do dono, 28/nov/2026). */
+  filesModuleEnabled: boolean
+  /** Teto de bytes por arquivo (padrão 50 MB). */
+  filesMaxBytes: number
+  /** Fallback global quando não há linha em `document_auto_protocol`. */
+  autoProtocolEnabledDefault: boolean
+  /** Dias até purgar originais/OCR (padrão 90). */
+  filesRetentionDays: number
+  /** Dias até purgar metadados/trilha (padrão 1825 = 5 anos). */
+  filesMetadataRetentionDays: number
   office: OfficeProfile
   letterhead: LetterheadSettings
 }
@@ -936,4 +981,328 @@ export interface ObligationMonthItem {
 export interface SetDeliveryResult {
   delivered: boolean
   completedAt: string | null
+}
+
+/* ---------------------------------------------------------------------------
+ * Módulo Arquivos e Automação Documental (ADR 0009 / plano §3.1).
+ * Nenhum tipo aqui contém caminho absoluto, CPF/CNPJ ou valor extraído
+ * destinado a log — `AnchorHit`/`ArchivePreview` trafegam só por IPC validado.
+ * ------------------------------------------------------------------------- */
+
+export type {
+  AnchorConfidence,
+  AnchorStrategy,
+  AttentionReason,
+  AuditActorType,
+  AuditOutcome,
+  DocumentAnchorType,
+  FileAuditEntity,
+  FileErrorCode,
+  FileJobKind,
+  FileJobStatus,
+  FileProtocolStatus,
+  FileReviewStatus,
+  FileStatus,
+  ProtocolDecision,
+} from './constants'
+
+// Reexportados para que A2/A3/A4 possam importar as constantes de qualquer
+// um dos dois módulos (tipos e schemas vivem em `contracts.ts`).
+export {
+  ANCHOR_CONFIDENCES,
+  ANCHOR_STRATEGIES,
+  AUDIT_ACTOR_TYPES,
+  AUDIT_OUTCOMES,
+  DOCUMENT_ANCHOR_TYPES,
+  FILE_AUDIT_ENTITIES,
+  FILE_ATTENTION_REASONS,
+  FILE_ERROR_CODES,
+  FILE_JOB_KINDS,
+  FILE_JOB_STATUSES,
+  FILE_PROTOCOL_STATUSES,
+  FILE_REVIEW_STATUSES,
+  FILE_STATUSES,
+  PROTOCOL_DECISIONS,
+  PROTOCOL_DECISIONS_INPUT,
+} from './constants'
+
+/** Bbox normalizado 0..1, origem superior-esquerda da página exibida. */
+export interface AnchorBbox {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/**
+ * Âncora = geometria + rótulo opcional + estratégia. Nunca contém o valor
+ * lido, competência, protocolo, CNPJ/CPF nem assinatura de documento.
+ */
+export interface DocumentAnchor {
+  page: number
+  bbox: AnchorBbox
+  anchorText?: string
+  fieldName: string
+  type: DocumentAnchorType
+  strategy: AnchorStrategy
+  pattern?: string
+  multiline: boolean
+  expectedFormat?: string
+  confidence: AnchorConfidence
+}
+
+/** Valor lido na extração — existe só em memória/IPC, nunca no template. */
+export interface AnchorHit {
+  fieldName: string
+  value: string
+  confidence: number
+  method: AnchorStrategy | 'manual'
+  bbox: AnchorBbox
+  strategy: AnchorStrategy
+}
+
+/** Região sugerida pelo detector de blocos para o editor (snap opcional). */
+export interface AnchorSuggestion {
+  fieldName: string
+  type: DocumentAnchorType
+  page: number
+  bbox: AnchorBbox
+  /** Prévia curta do texto detectado (máx. 200 chars, sem dados sensíveis). */
+  textPreview?: string
+  confidence: number
+}
+
+/** Dry-run de `jobs:submit` — nenhuma mutação de disco acontece aqui. */
+export interface ArchivePreview {
+  jobId: string
+  /** Relativo ao root/staging. NUNCA absoluto. */
+  sourcePath: string
+  targetRelativePath: string
+  clientId: string
+  obligationId: string
+  competence: string | null
+  documentType: string | null
+  protocolo: string | null
+  /** 0..100. */
+  confidence: number
+  templateVersion: number | null
+  sha256: string
+  warnings: string[]
+  autoProtocolEligible: boolean
+  attentionReason: AttentionReason | null
+}
+
+export interface DocumentTemplate {
+  id: string
+  name: string
+  version: number
+  serviceId: string | null
+  anchors: DocumentAnchor[]
+  /** Hash do texto-âncora + regime — nunca do valor extraído. */
+  layoutSignature: string
+  regime: string
+  createdBy: string
+  createdAt: string
+  updatedAt: string
+}
+
+/** Item do explorador — sem `absolutePath`, sem nome do cliente em claro. */
+export interface FileEntry {
+  id: string
+  clientId: string
+  obligationId: string | null
+  templateId: string | null
+  jobId: string | null
+  /** Relativo ao root configurado; nunca absoluto. */
+  relativePath: string
+  storedName: string
+  competence: string | null
+  documentType: string | null
+  protocolo: string | null
+  protocolStatus: FileProtocolStatus
+  protocolDecision: ProtocolDecision | null
+  parentFileId: string | null
+  deliveryId: string | null
+  attentionReason: AttentionReason | null
+  autoProtocolEligible: boolean
+  reviewStatus: FileReviewStatus
+  reviewedBy: string | null
+  reviewedAt: string | null
+  /** 0..100, inteiro — origem em `extraction_json`. */
+  confidence: number | null
+  sizeBytes: number | null
+  sha256: string | null
+  status: FileStatus
+  archivedAt: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface JobStatus {
+  id: string
+  idempotencyKey: string
+  kind: FileJobKind
+  clientId: string | null
+  obligationId: string | null
+  templateId: string | null
+  /** Relativo ao root/staging. */
+  sourcePath: string
+  sha256: string | null
+  status: FileJobStatus
+  attempts: number
+  leaseUntil: string | null
+  lastErrorCode: string | null
+  preview: ArchivePreview | null
+  createdAt: string
+  finishedAt: string | null
+}
+
+/** Cartão das faixas "Prontos" × "Atenção" da visão mensal (D20). */
+export interface DocumentPanelItem {
+  fileId: string
+  clientId: string
+  obligationId: string
+  competence: string
+  documentType: string | null
+  /** 0..100. */
+  confidence: number
+  protocolo: string | null
+  protocolStatus: FileProtocolStatus
+  status: FileStatus
+  reviewStatus: FileReviewStatus
+  attentionReason: AttentionReason | null
+  autoProtocolEligible: boolean
+  deliveryId: string | null
+  createdAt: string
+}
+
+export type AttentionReasonType = AttentionReason
+export type ProtocolDecisionType = ProtocolDecision
+
+export interface FilesRootConfig {
+  path: string
+  canonicalPath: string
+  /** UUID persistente, usado no HMAC de `resource`. */
+  rootId: string
+  validatedAt: string
+}
+
+export interface FilesProgressEvent {
+  jobId: string
+  stage: 'queued' | 'extracting' | 'archiving' | 'done' | 'failed'
+  pct?: number
+  etaMs?: number
+}
+
+export interface FilesWatcherDetectedEvent {
+  /** Relativo ao root/staging — nunca absoluto. */
+  relativePath: string
+  clientId: string | null
+  sizeBytes: number | null
+}
+
+export interface ObligationsDocumentsChangedEvent {
+  clientId: string
+  obligationId: string
+  competence: string
+}
+
+/** Evento de auditoria por allowlist — ver `buildFileAuditEvent`. */
+export interface FileAuditEvent {
+  type: AuditType
+  entity: FileAuditEntity
+  entityId: string
+  clientId: string | null
+  obligationId: string | null
+  templateId: string | null
+  /** YYYY-MM — nunca valores extraídos das âncoras. */
+  competence: string | null
+  /** `files:<rootId>:<hmac_path16>` — nunca basename/path/CPF. */
+  resource: string
+  sha256: string | null
+  outcome: AuditOutcome
+  /** Enum fechado; nunca stack ou mensagem livre. */
+  errorCode: FileErrorCode | null
+  correlationId: string
+  actorId: string | null
+  actorType: AuditActorType
+  mandateId: string | null
+  sessionId: string | null
+  durationMs: number | null
+}
+
+/** Linha 1:1 de `audit_event_meta` (metadados estendidos da trilha). */
+export interface AuditEventMeta {
+  eventId: string
+  actorId: string | null
+  actorType: AuditActorType
+  mandateId: string | null
+  outcome: AuditOutcome
+  correlationId: string
+  sessionId: string | null
+  resource: string | null
+  errorCode: string | null
+  durationMs: number | null
+}
+
+/** Linha de `audit_chain` (encadeamento sha256 canônico). */
+export interface AuditChainEntry {
+  eventId: string
+  seq: number
+  hashPrev: string | null
+  hash: string
+  ntpOffsetMs: number | null
+}
+
+export interface AuditChainIssue {
+  kind:
+    | 'gap'
+    | 'duplicate-seq'
+    | 'duplicate-event'
+    | 'hash-mismatch'
+    | 'prev-mismatch'
+    | 'missing-event'
+    | 'missing-meta'
+    | 'missing-chain'
+    | 'unexpected-first-seq'
+  seq: number | null
+  eventId: string | null
+}
+
+export interface AuditChainVerification {
+  ok: boolean
+  checked: number
+  /** Eventos anteriores à v12, sem linha em `audit_chain`. */
+  legacyCount: number
+  issues: AuditChainIssue[]
+}
+
+export interface AuditChainAppendResult {
+  event: AuditEvent
+  meta: AuditEventMeta
+  chain: AuditChainEntry
+}
+
+/**
+ * Mandato por par cliente/obligação — `mandate_id` nunca vem de env var ou
+ * de configuração global (decisão do dono, 28/nov/2026).
+ */
+export interface DocumentMandate {
+  id: string
+  clientId: string
+  obligationId: string
+  mandateId: string
+  finalidade: string | null
+  consentAt: string | null
+  active: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+/** Auto-protocol é por par cliente/obligação; settings é só fallback global. */
+export interface DocumentAutoProtocol {
+  clientId: string
+  obligationId: string
+  enabled: boolean
+  updatedAt: string
 }

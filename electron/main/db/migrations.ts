@@ -400,4 +400,176 @@ CREATE UNIQUE INDEX IF NOT EXISTS notifications_dedupe_unique
   WHERE obligation_id IS NOT NULL;
 `,
   },
+  {
+    version: 12,
+    name: 'document_files_automation',
+    sql: `
+-- Módulo Arquivos e Automação Documental (ADR 0009). Tudo IF NOT EXISTS:
+-- compatível com bancos já migrados até a v11. NENHUM ALTER/DROP em tabela
+-- existente: audit_events mantém os triggers RAISE(ABORT) intactos.
+CREATE TABLE IF NOT EXISTS document_templates (
+  id TEXT PRIMARY KEY NOT NULL,
+  name TEXT NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1,
+  service_id TEXT REFERENCES services(id) ON DELETE SET NULL,
+  anchors_json TEXT NOT NULL,
+  layout_signature TEXT NOT NULL,
+  regime TEXT NOT NULL DEFAULT 'generic',
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS doc_templates_name_version_unique ON document_templates(name, version);
+CREATE INDEX IF NOT EXISTS doc_templates_service_idx ON document_templates(service_id);
+
+CREATE TABLE IF NOT EXISTS document_template_clients (
+  template_id TEXT NOT NULL REFERENCES document_templates(id) ON DELETE CASCADE,
+  client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (template_id, client_id)
+);
+CREATE INDEX IF NOT EXISTS doc_template_clients_client_idx ON document_template_clients(client_id);
+
+CREATE TABLE IF NOT EXISTS document_jobs (
+  id TEXT PRIMARY KEY NOT NULL,
+  idempotency_key TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('extract', 'archive', 'replicate')),
+  client_id TEXT,
+  obligation_id TEXT,
+  template_id TEXT,
+  source_path TEXT NOT NULL,
+  sha256 TEXT,
+  status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'running', 'done', 'failed', 'dead')),
+  attempts INTEGER NOT NULL DEFAULT 0,
+  lease_until TEXT,
+  last_error_code TEXT,
+  preview_json TEXT,
+  created_at TEXT NOT NULL,
+  finished_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS doc_jobs_idempotency_unique ON document_jobs(idempotency_key);
+CREATE INDEX IF NOT EXISTS doc_jobs_status_lease_idx ON document_jobs(status, lease_until);
+
+CREATE TABLE IF NOT EXISTS document_files (
+  id TEXT PRIMARY KEY NOT NULL,
+  client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  obligation_id TEXT REFERENCES obligations(id) ON DELETE SET NULL,
+  template_id TEXT REFERENCES document_templates(id) ON DELETE SET NULL,
+  job_id TEXT REFERENCES document_jobs(id) ON DELETE SET NULL,
+  relative_path TEXT NOT NULL,
+  stored_name TEXT NOT NULL,
+  competence TEXT,
+  document_type TEXT,
+  protocolo TEXT,
+  protocol_status TEXT NOT NULL DEFAULT 'none' CHECK (protocol_status IN ('none', 'pending', 'registered', 'superseded', 'complemented')),
+  protocol_decision TEXT CHECK (protocol_decision IN ('replace', 'complement', 'keep')),
+  parent_file_id TEXT REFERENCES document_files(id) ON DELETE SET NULL,
+  delivery_id TEXT REFERENCES obligation_deliveries(id) ON DELETE SET NULL,
+  attention_reason TEXT CHECK (attention_reason IN ('no-template', 'template-mismatch', 'ambiguous-competence', 'missing-competence', 'invalid-month', 'low-confidence', 'protocol-missing', 'protocol-exists', 'duplicate', 'encrypted', 'corrupt')),
+  auto_protocol_eligible INTEGER NOT NULL DEFAULT 0,
+  review_status TEXT NOT NULL DEFAULT 'pending' CHECK (review_status IN ('pending', 'confirmed', 'rejected', 'direct')),
+  reviewed_by TEXT,
+  reviewed_at TEXT,
+  confidence INTEGER CHECK (confidence IS NULL OR (confidence BETWEEN 0 AND 100)),
+  size_bytes INTEGER,
+  sha256 TEXT,
+  status TEXT NOT NULL DEFAULT 'staged' CHECK (status IN ('staged', 'archived', 'quarantined', 'deleted')),
+  archived_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS doc_files_dest_unique ON document_files(client_id, obligation_id, competence, stored_name);
+CREATE INDEX IF NOT EXISTS doc_files_client_status_idx ON document_files(client_id, status);
+CREATE INDEX IF NOT EXISTS doc_files_sha_idx ON document_files(sha256);
+CREATE INDEX IF NOT EXISTS doc_files_obligation_panel_idx ON document_files(client_id, obligation_id, competence, protocol_status);
+
+CREATE TABLE IF NOT EXISTS audit_event_meta (
+  event_id TEXT PRIMARY KEY NOT NULL REFERENCES audit_events(id) ON DELETE CASCADE,
+  actor_id TEXT,
+  actor_type TEXT NOT NULL CHECK (actor_type IN ('operator', 'system')),
+  mandate_id TEXT,
+  outcome TEXT NOT NULL CHECK (outcome IN ('success', 'failure', 'denied')),
+  correlation_id TEXT NOT NULL,
+  session_id TEXT,
+  resource TEXT,
+  error_code TEXT,
+  duration_ms INTEGER
+);
+
+-- Sem FK: a linha genesis (seq 0) não tem evento correspondente em
+-- audit_events. Assim o módulo NÃO altera contagens/listagens existentes
+-- enquanto a feature flag estiver desligada; verifyChain valida o sentinela
+-- por constante canônica. Linhas seguintes são sempre acompanhadas de
+-- evento + meta gravados na mesma transação.
+CREATE TABLE IF NOT EXISTS audit_chain (
+  event_id TEXT PRIMARY KEY NOT NULL,
+  seq INTEGER NOT NULL,
+  hash_prev TEXT,
+  hash TEXT NOT NULL,
+  ntp_offset_ms INTEGER
+);
+CREATE UNIQUE INDEX IF NOT EXISTS audit_chain_seq_unique ON audit_chain(seq);
+
+-- BACKFILL: um único sentinela marca o início da cadeia. O hash canônico é
+-- calculado por computeAuditHash em electron/main/files/audit.ts.
+INSERT OR IGNORE INTO audit_chain (event_id, seq, hash_prev, hash, ntp_offset_ms)
+  VALUES ('audit-chain-bootstrap-v12', 0, NULL, 'ccbd9e4636b8febd5a98375ea380abdd0b5f6e6e6bb5f559706d2a71344ca662', NULL);
+`,
+  },
+  {
+    version: 13,
+    name: 'mandates_and_auto_protocol',
+    sql: `
+-- Decisão do dono (28/nov/2026): mandate_id e auto-protocol são por par
+-- cliente/obligação. Tudo IF NOT EXISTS, sem ALTER/DROP em tabela existente.
+CREATE TABLE IF NOT EXISTS document_mandates (
+  id TEXT PRIMARY KEY NOT NULL,
+  client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  obligation_id TEXT NOT NULL REFERENCES obligations(id) ON DELETE CASCADE,
+  mandate_id TEXT NOT NULL,
+  finalidade TEXT,
+  consent_at TEXT,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS document_mandates_pair_unique
+  ON document_mandates(client_id, obligation_id);
+CREATE INDEX IF NOT EXISTS document_mandates_client_idx
+  ON document_mandates(client_id);
+
+CREATE TABLE IF NOT EXISTS document_auto_protocol (
+  client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  obligation_id TEXT NOT NULL REFERENCES obligations(id) ON DELETE CASCADE,
+  enabled INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (client_id, obligation_id)
+);
+`,
+  },
+  {
+    version: 14,
+    name: 'client_partners',
+    sql: `
+-- Sócio PF de uma empresa PJ. Tabela aditiva, sem ALTER em tabelas existentes.
+-- O cliente PF permanece em 'clients' (para fingerprints, certificados e
+-- auditoria), mas sai da listagem principal enquanto estiver aqui dentro.
+CREATE TABLE IF NOT EXISTS client_partners (
+  id TEXT PRIMARY KEY NOT NULL,
+  company_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  partner_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  certificate_id TEXT REFERENCES certificates(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS client_partners_company_partner_unique
+  ON client_partners(company_id, partner_id);
+CREATE UNIQUE INDEX IF NOT EXISTS client_partners_partner_unique
+  ON client_partners(partner_id);
+CREATE INDEX IF NOT EXISTS client_partners_company_idx
+  ON client_partners(company_id);
+CREATE INDEX IF NOT EXISTS client_partners_certificate_idx
+  ON client_partners(certificate_id);
+`,
+  },
 ]

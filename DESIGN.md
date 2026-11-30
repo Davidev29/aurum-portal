@@ -283,6 +283,22 @@ Tela inicial ("Acessos", rota `/`). Mercury adaptado (ver §2). Regras do card:
   Metadados `xl+`, coluna Detalhes sempre visível) · Certificados (Origem `xl+`,
   Clientes `2xl+`). Identidade (Nome/Titular) sempre visível.
 
+### Skeleton de tela (`ui/primitives.tsx`, `.pv-skeleton`)
+- `ScreenSkeleton` — variantes `access`, `table`, `cards`, `matrix`, `signature`,
+  `settings`, `detail` e `list`, uma por arquétipo de tela de menu. Reserva a
+  altura mínima do conteúdo real para não causar layout shift; o `PageHeader`
+  continua real e montado fora do skeleton.
+- Uso: `{isLoading ? <ScreenSkeleton variant="table" /> : <conteúdo real />}`.
+  Cache quente (`staleTime` 30s + `keepPreviousData`) vence o skeleton: dados em
+  cache nunca são trocados por placeholder.
+- Acessibilidade: `role="status"` + `aria-busy="true"` + `<span class="sr-only">`
+  com “Carregando dados…”; barras individuais `aria-hidden="true"`.
+- Movimento: reusa o shimmer existente (`pv-shimmer`, 1.4s, `transform`) sobre
+  `--pv-panel-2`; a resolução entra com `pv-anim-fade-up` (≤ 220ms). Sob
+  `prefers-reduced-motion` o shimmer congela e o skeleton permanece visível.
+- Não usar `animate-pulse` ad-hoc nas telas de menu; não confundir com o
+  `BootLoader` da tela isolada `/session` (fora do escopo de menu).
+
 ### Feedback
 - Toasts (sonner): herdam `--pv-panel`, bordas/tint por tipo.
 - Dialog: `--pv-panel` 16px radius, overlay escuro + blur, `pv-dialog-in` spring.
@@ -381,6 +397,7 @@ diferente não se aplica entre origens). Regras globais de elemento vivem em
 - Não introduzir segundo acento decorativo (laranja, rosa, verde "só de enfeite").
 - Não usar `#000` no canvas nem `#fff` puro em painéis do claro.
 - Não usar `transition-all` (sempre propriedades explícitas) nem `outline-none`.
+- Não substituir skeleton de tela por spinner nem por bloco `animate-pulse` avulso.
 - Não usar regras globais sem camada (`@layer base` apenas).
 - Não pintar fundo de seção inteiro com lavanda; soft tints apenas (exceção:
   os fills tonais dos cards da tela Acessos — ver §2/§4 — são componentes, não seção).
@@ -432,7 +449,9 @@ Ao estender o sistema:
 
 1. **Antes de criar componente:** verifique `src/components/ui/*` e `ui/primitives.tsx`.
    Reutilize `Button`, `Card`, `Badge`, `EmptyState`, `Alert`, `Field`, `Toolbar`,
-   `StatCard`, `SectionTitle`, `SkeletonGrid`.
+   `StatCard`, `SectionTitle`, `SkeletonGrid`, `SkeletonTable`, `ScreenSkeleton`.
+   Para estado de carga de tela, use `ScreenSkeleton` com a variante do arquétipo —
+   nunca crie um `animate-pulse` novo.
 2. **Cor:** escolha o token mais semântico (`--pv-accent-soft` para item ativo,
    `--pv-warning-soft` para estado), nunca hex.
 3. **Texto destrutivo:** `text-[var(--pv-danger)]` + `pv-danger-surface` em blocos;
@@ -455,7 +474,9 @@ Ao estender o sistema:
 
 ---
 
-*Versão do sistema: 1.5.0 — revisado em 2026-11-13 (canvas: dark elevado
+*Versão do sistema: 1.6.0 — revisado em 2026-11-28 (skeleton de tela unificado
+`ScreenSkeleton` em todas as rotas de menu; shimmer reaproveitado; `role=status`/
+`aria-busy`; cache quente preservado). Anteriores: 1.5.0 em 2026-11-13 (canvas: dark elevado
 `#17171F` + ladder re-medida; textura mesh+grain nos dois temas; líquido
 "liquid glass" iOS 26 em repouso — véu + especular de 1px; `.pv-glass`
 (backdrop-blur) na sidebar/header/sessão/barra fixa; paleta clara intacta;

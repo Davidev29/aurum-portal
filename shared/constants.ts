@@ -48,6 +48,7 @@ export const BUILTIN_SERVICE_IDS = {
   simplesNacional: 'builtin-simples-nacional',
   registrato: 'builtin-registrato',
   dteSefazCe: 'builtin-dte-sefaz-ce',
+  speedgovParacuru: 'builtin-speedgov-paracuru',
 } as const
 
 export const AUDIT_TYPES = [
@@ -132,6 +133,30 @@ export const AUDIT_TYPES = [
   'holiday.added',
   'holiday.removed',
   'obligation.notifications_sent',
+  // Módulo Arquivos e Automação Documental (ADR 0009 / plano §8.2).
+  'file.detected',
+  'file.downloaded',
+  'file.extracted',
+  'file.archived',
+  'file.archived_failed',
+  'file.quarantined',
+  'file.removed',
+  'file.purged',
+  'file.revealed',
+  'file.protocol_undone',
+  'template.created',
+  'template.updated',
+  'template.replicated',
+  'template.replicate_failed',
+  'template.mismatch',
+  'delivery.protocol_recorded',
+  'files.root_validated',
+  'files.root_invalid',
+  'audit.chain_bootstrapped',
+  'audit.chain_invalid',
+  'mandate.created',
+  'mandate.updated',
+  'autoProtocol.updated',
 ] as const
 
 export type AuditType = (typeof AUDIT_TYPES)[number]
@@ -177,5 +202,134 @@ export const CERTIFICATE_STATUSES = [
   'missing_windows',
   'chain_incomplete',
 ] as const
+
+/* ---------------------------------------------------------------------------
+ * Módulo Arquivos e Automação Documental (ADR 0009, plano §3.1 e §8.1).
+ * Bloco aditivo: nenhuma constante existente foi alterada.
+ * ------------------------------------------------------------------------- */
+
+/** Tipos de âncora — a geometria é o dado, nunca o valor extraído. */
+export const DOCUMENT_ANCHOR_TYPES = [
+  'competence',
+  'documentType',
+  'protocol',
+  'partner',
+  'value',
+  'free',
+] as const
+export type DocumentAnchorType = (typeof DOCUMENT_ANCHOR_TYPES)[number]
+
+/** Estratégias de leitura: `region-text` funciona em QUALQUER tamanho (D19). */
+export const ANCHOR_STRATEGIES = [
+  'region-text',
+  'label-right',
+  'label-below',
+  'nearest',
+  'regex',
+] as const
+export type AnchorStrategy = (typeof ANCHOR_STRATEGIES)[number]
+
+export const ANCHOR_CONFIDENCES = ['high', 'medium', 'low'] as const
+export type AnchorConfidence = (typeof ANCHOR_CONFIDENCES)[number]
+
+export const FILE_ATTENTION_REASONS = [
+  'no-template',
+  'template-mismatch',
+  'ambiguous-competence',
+  'missing-competence',
+  'invalid-month',
+  'low-confidence',
+  'protocol-missing',
+  'protocol-exists',
+  'duplicate',
+  'encrypted',
+  'corrupt',
+] as const
+export type AttentionReason = (typeof FILE_ATTENTION_REASONS)[number]
+
+export const FILE_PROTOCOL_STATUSES = [
+  'none',
+  'pending',
+  'registered',
+  'superseded',
+  'complemented',
+] as const
+export type FileProtocolStatus = (typeof FILE_PROTOCOL_STATUSES)[number]
+
+/** Decisões persistidas em `document_files.protocol_decision` (D20). */
+export const PROTOCOL_DECISIONS = ['replace', 'complement', 'keep'] as const
+export type ProtocolDecision = (typeof PROTOCOL_DECISIONS)[number]
+/** Inclui `register` (protocolar direto/conferido), que não é persistido como decisão. */
+export const PROTOCOL_DECISIONS_INPUT = ['register', ...PROTOCOL_DECISIONS] as const
+export type ProtocolDecisionInput = (typeof PROTOCOL_DECISIONS_INPUT)[number]
+
+export const FILE_JOB_KINDS = ['extract', 'archive', 'replicate'] as const
+export type FileJobKind = (typeof FILE_JOB_KINDS)[number]
+
+export const FILE_JOB_STATUSES = ['queued', 'running', 'done', 'failed', 'dead'] as const
+export type FileJobStatus = (typeof FILE_JOB_STATUSES)[number]
+
+export const FILE_REVIEW_STATUSES = ['pending', 'confirmed', 'rejected', 'direct'] as const
+export type FileReviewStatus = (typeof FILE_REVIEW_STATUSES)[number]
+
+export const FILE_STATUSES = ['staged', 'archived', 'quarantined', 'deleted'] as const
+export type FileStatus = (typeof FILE_STATUSES)[number]
+
+export const FILE_AUDIT_ENTITIES = ['file', 'template', 'settings'] as const
+export type FileAuditEntity = (typeof FILE_AUDIT_ENTITIES)[number]
+export const AUDIT_ACTOR_TYPES = ['operator', 'system'] as const
+export type AuditActorType = (typeof AUDIT_ACTOR_TYPES)[number]
+export const AUDIT_OUTCOMES = ['success', 'failure', 'denied'] as const
+export type AuditOutcome = (typeof AUDIT_OUTCOMES)[number]
+
+/** Códigos de domínio estáveis em `details.code` (nunca mensagem livre/stack). */
+export const FILE_ERROR_CODES = [
+  'OUTSIDE_ROOT',
+  'REPARSE_POINT',
+  'FILE_TOO_LARGE',
+  'ENCRYPTED_PDF',
+  'INVALID_PDF',
+  'INVALID_MONTH',
+  'AMBIGUOUS_COMPETENCE',
+  'MISSING_COMPETENCE',
+  'TEMPLATE_MISMATCH',
+  'WORKER_TIMEOUT',
+  'MANDATE_REQUIRED',
+  'DUPLICATE_JOB',
+  'ANCHOR_INVALID_REGION',
+  'PROTOCOL_CONFLICT',
+  'AUTO_PROTOCOL_DISABLED',
+  'CONFIG_INVALID',
+] as const
+export type FileErrorCode = (typeof FILE_ERROR_CODES)[number]
+
+/**
+ * Confiança usa a escala 0..100 do banco (`document_files.confidence` é INTEGER
+ * 0..100, ver ADR 0009 §3.2 / plano §6.4 F-20: 89/90/91). As variantes
+ * `_RATIO` existem para consumidores que trabalham em 0..1 (plano §8.1).
+ */
+export const FILES_REVIEW_MIN_CONFIDENCE = 80
+export const FILES_REVIEW_MIN_CONFIDENCE_RATIO = 0.8
+export const AUTO_PROTOCOL_MIN_CONFIDENCE = 90
+export const AUTO_PROTOCOL_MIN_CONFIDENCE_RATIO = 0.9
+
+export const FILES_MAX_BYTES = 50 * 1024 * 1024
+export const FILES_MAX_DECOMPRESSED_BYTES = 200 * 1024 * 1024
+export const FILES_MAX_PAGES = 200
+export const FILES_MAX_PIXELS = 40 * 1_000_000
+export const FILES_WORKER_TIMEOUT_MS = 90_000
+export const FILES_OCR_WORKER_TIMEOUT_MS = 120_000
+export const FILES_UNDOM_MS = 5 * 60_000
+export const FILES_JOB_LEASE_MS = 60_000
+export const FILES_ANCHOR_MIN_RATIO = 0.0005
+export const FILES_ANCHOR_UNDO_STACK = 50
+
+/** Decisão do dono (28/nov/2026): originais/OCR por 90 dias, trilha por 5 anos. */
+export const FILES_RETENTION_DAYS = 90
+export const FILES_METADATA_RETENTION_DAYS = 1825
+/** Teto configurável para ambos os prazos (10 anos). */
+export const FILES_RETENTION_MAX_DAYS = 3650
+/** Tamanho máximo do `mandate_id` persistido por par cliente/obligação. */
+export const MANDATE_ID_MAX = 200
 
 export type CertificateStatus = (typeof CERTIFICATE_STATUSES)[number]

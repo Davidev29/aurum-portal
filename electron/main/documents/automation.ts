@@ -1,0 +1,788 @@
+import { randomUUID } from 'node:crypto'
+import { promises as fs } from 'node:fs'
+import path from 'node:path'
+import { FILES_JOB_LEASE_MS, FILES_REVIEW_MIN_CONFIDENCE } from '../../../shared/constants'
+import { archivePreviewSchema } from '../../../shared/contracts'
+import type {
+  AnchorHit,
+  AppSettings,
+  ArchivePreview,
+  AttentionReason,
+  DocumentAnchor,
+  DocumentTemplate,
+  FileEntry,
+} from '../../../shared/types'
+import {
+  acquireJob,
+  completeJob,
+  createJob,
+  failJob,
+  getJob,
+  getJobByIdempotencyKey,
+  releaseStaleLeases,
+  setJobPreview,
+} from '../db/repositories/document-jobs'
+import {
+  findConflictingProtocol,
+  listDocumentFiles,
+  upsertDocumentFile,
+} from '../db/repositories/document-files'
+import { computeLayoutSignature, getTemplate } from '../db/repositories/document-templates'
+import type { AppDatabase } from '../db/database'
+import { AppError, fileAppError } from '../errors'
+import type { FileAuditEventInput } from '../files/audit'
+import {
+  assertSafeRelativePath,
+  resolveVerified,
+  sanitizeFileName,
+  sha256Hex,
+  writeUniqueFile,
+} from '../files/storage'
+import type { ExtractionAdapter } from './extract-worker-client'
+import { evaluateAutoProtocolGuardrails } from './protocol'
+
+type ModuleSettings = Pick<
+  AppSettings,
+  'filesModuleEnabled' | 'filesRoot' | 'filesMaxBytes' | 'autoProtocolEnabledDefault'
+>
+
+export interface DocumentAutomationDeps {
+  db: AppDatabase
+  adapter: ExtractionAdapter
+  getSettings: () => ModuleSettings
+  /** Resource HMAC por allowlist — o caminho nunca entra na auditoria. */
+  resource: (relativePath: string) => string
+  audit: (event: FileAuditEventInput) => void
+  broadcast?: (channel: string, payload?: unknown) => void
+  now?: () => string
+  /** Seam de I/O para testes (padrão: fs.stat/fs.readFile no caminho verificado). */
+  statSource?: (absolutePath: string) => Promise<{ mtimeMs: number }>
+  readSource?: (absolutePath: string, maxBytes: number) => Promise<Buffer>
+}
+
+/* -------------------------------------------------------------------------- */
+/* Competência canônica (D9)                                                  */
+/* -------------------------------------------------------------------------- */
+
+const MONTH_ABBR: Record<string, string> = {
+  jan: '01',
+  fev: '02',
+  mar: '03',
+  abr: '04',
+  mai: '05',
+  jun: '06',
+  jul: '07',
+  ago: '08',
+  set: '09',
+  out: '10',
+  nov: '11',
+  dez: '12',
+}
+
+function inPlausibleYear(year: number, nowYear: number): boolean {
+  return Number.isInteger(year) && year >= 1990 && year <= nowYear + 5
+}
+
+function competenceOf(month: string, year: number, nowYear: number): string | null {
+  if (!MONTH_ABBR[month] && !/^(0[1-9]|1[0-2])$/.test(month)) return null
+  if (!inPlausibleYear(year, nowYear)) return null
+  return `${year}-${month.padStart(2, '0')}`
+}
+
+/** Interpreta os formatos declarados; `invalid` identifica mês/ano impossível. */
+export function parseCompetenceValue(
+  value: string,
+  nowYear = new Date().getFullYear(),
+): { competence: string; invalid: false } | { competence: null; invalid: boolean } {
+  const text = value.trim()
+  if (!text) return { competence: null, invalid: false }
+
+  // Abreviatura em pt-BR (jan..dez), com ponto/espaço/barra antes do ano.
+  const named = text.match(/\b([a-z]{3})[.\s/-]*((?:19|20)\d{2})\b/i)
+  if (named && MONTH_ABBR[named[1]!.toLowerCase()]) {
+    const competence = competenceOf(
+      MONTH_ABBR[named[1]!.toLowerCase()] ?? '',
+      Number(named[2]),
+      nowYear,
+    )
+    return competence ? { competence, invalid: false } : { competence: null, invalid: true }
+  }
+
+  const yyyyDashMm = text.match(/\b((?:19|20)\d{2})[./-](0[1-9]|1[0-2])\b/)
+  if (yyyyDashMm) {
+    const competence = competenceOf(yyyyDashMm[2]!, Number(yyyyDashMm[1]), nowYear)
+    return competence ? { competence, invalid: false } : { competence: null, invalid: true }
+  }
+
+  const mmSeparated = text.match(/\b(\d{1,2})[./-]((?:19|20)\d{2})\b/)
+  if (mmSeparated) {
+    const month = Number(mmSeparated[1])
+    const year = Number(mmSeparated[2])
+    return month >= 1 && month <= 12 && inPlausibleYear(year, nowYear)
+      ? { competence: `${year}-${String(month).padStart(2, '0')}`, invalid: false }
+      : { competence: null, invalid: true }
+  }
+
+  const sixDigits = text.match(/\b(\d{6})\b/)
+  if (sixDigits) {
+    const digits = sixDigits[1]!
+    const firstFour = Number(digits.slice(0, 4))
+    const lastFour = Number(digits.slice(2))
+    if (inPlausibleYear(firstFour, nowYear)) {
+      const month = Number(digits.slice(4))
+      return month >= 1 && month <= 12
+        ? { competence: `${firstFour}-${String(month).padStart(2, '0')}`, invalid: false }
+        : { competence: null, invalid: true }
+    }
+    if (inPlausibleYear(lastFour, nowYear)) {
+      const month = Number(digits.slice(0, 2))
+      return month >= 1 && month <= 12
+        ? { competence: `${lastFour}-${String(month).padStart(2, '0')}`, invalid: false }
+        : { competence: null, invalid: true }
+    }
+    return { competence: null, invalid: true }
+  }
+
+  const loose = text.match(/\b(\d{1,2})[./-](\d{4})\b/)
+  if (loose) return { competence: null, invalid: true }
+
+  return { competence: null, invalid: false }
+}
+
+export type CompetenceSource = 'protocol' | 'text' | 'ocr'
+
+export interface CompetenceCandidate {
+  value: string
+  source: CompetenceSource
+  fieldName?: string
+}
+
+export type CompetenceResolution =
+  | { status: 'ok'; competence: string; candidates: string[] }
+  | {
+      status: 'missing' | 'ambiguous' | 'invalid'
+      competence: null
+      candidates: string[]
+      errorCode: 'MISSING_COMPETENCE' | 'AMBIGUOUS_COMPETENCE' | 'INVALID_MONTH'
+    }
+
+const SOURCE_PRIORITY: CompetenceSource[] = ['protocol', 'text', 'ocr']
+
+/** Prioridade protocolo > texto > OCR; nunca mtime, nunca nome de arquivo. */
+export function resolveCompetence(
+  candidates: CompetenceCandidate[],
+  options: { nowYear?: number } = {},
+): CompetenceResolution {
+  const nowYear = options.nowYear ?? new Date().getFullYear()
+  const parsed = candidates.map((candidate) => ({
+    ...candidate,
+    result: parseCompetenceValue(candidate.value, nowYear),
+  }))
+  const allValues = parsed.map((item) => item.value)
+  let sawInvalid = false
+  for (const source of SOURCE_PRIORITY) {
+    const group = parsed.filter((item) => item.source === source)
+    const valid = group
+      .filter((item) => !item.result.invalid && item.result.competence)
+      .map((item) => item.result.competence!)
+    if (group.some((item) => item.result.invalid)) sawInvalid = true
+    if (valid.length === 0) continue
+    const distinct = [...new Set(valid)].sort()
+    if (distinct.length >= 2) {
+      return {
+        status: 'ambiguous',
+        competence: null,
+        candidates: distinct,
+        errorCode: 'AMBIGUOUS_COMPETENCE',
+      }
+    }
+    return { status: 'ok', competence: distinct[0]!, candidates: distinct }
+  }
+  if (sawInvalid) {
+    return {
+      status: 'invalid',
+      competence: null,
+      candidates: allValues,
+      errorCode: 'INVALID_MONTH',
+    }
+  }
+  return { status: 'missing', competence: null, candidates: [], errorCode: 'MISSING_COMPETENCE' }
+}
+
+export function candidatesFromHits(
+  hits: AnchorHit[],
+  extras: CompetenceCandidate[] = [],
+): CompetenceCandidate[] {
+  const fromHits = hits
+    .filter((hit) => hit.fieldName.toLowerCase().includes('compet'))
+    .map((hit) => ({
+      value: hit.value,
+      source: (hit.confidence >= FILES_REVIEW_MIN_CONFIDENCE ? 'text' : 'ocr') as CompetenceSource,
+      fieldName: hit.fieldName,
+    }))
+  return [...extras, ...fromHits]
+}
+
+/* -------------------------------------------------------------------------- */
+/* Classificação e layout                                                     */
+/* -------------------------------------------------------------------------- */
+
+export type CompetenceErrorCode = 'MISSING_COMPETENCE' | 'AMBIGUOUS_COMPETENCE' | 'INVALID_MONTH'
+
+export interface AttentionInput {
+  confidence: number
+  hasTemplate: boolean
+  layoutValid: boolean
+  competence: string | null
+  competenceErrorCode?: CompetenceErrorCode
+  protocolo: string | null
+  hasConflictingProtocol: boolean
+  mandateId: string | null | undefined
+  autoProtocolEnabled: boolean
+  encrypted?: boolean
+  corrupt?: boolean
+  duplicate?: boolean
+}
+
+export interface AttentionClassification {
+  attentionReason: AttentionReason | null
+  autoProtocolEligible: boolean
+  confidence: number
+}
+
+/** Preenche `attentionReason`/`autoProtocolEligible`/`confidence` (0..100). */
+export function classifyAttention(input: AttentionInput): AttentionClassification {
+  const confidence = Math.min(100, Math.max(0, Math.round(input.confidence)))
+  if (input.corrupt) return { attentionReason: 'corrupt', autoProtocolEligible: false, confidence }
+  if (input.encrypted)
+    return { attentionReason: 'encrypted', autoProtocolEligible: false, confidence }
+  if (input.duplicate)
+    return { attentionReason: 'duplicate', autoProtocolEligible: false, confidence }
+  if (!input.hasTemplate)
+    return { attentionReason: 'no-template', autoProtocolEligible: false, confidence }
+  if (!input.layoutValid) {
+    return { attentionReason: 'template-mismatch', autoProtocolEligible: false, confidence }
+  }
+  if (input.competenceErrorCode) {
+    const reasons: Record<string, AttentionReason> = {
+      MISSING_COMPETENCE: 'missing-competence',
+      AMBIGUOUS_COMPETENCE: 'ambiguous-competence',
+      INVALID_MONTH: 'invalid-month',
+    }
+    return {
+      attentionReason: reasons[input.competenceErrorCode] ?? 'missing-competence',
+      autoProtocolEligible: false,
+      confidence,
+    }
+  }
+  if (!input.competence) {
+    return { attentionReason: 'missing-competence', autoProtocolEligible: false, confidence }
+  }
+  if (confidence < FILES_REVIEW_MIN_CONFIDENCE) {
+    return { attentionReason: 'low-confidence', autoProtocolEligible: false, confidence }
+  }
+  const guardrails = evaluateAutoProtocolGuardrails({
+    confidence,
+    protocolo: input.protocolo,
+    hasConflictingProtocol: input.hasConflictingProtocol,
+    mandateId: input.mandateId,
+    autoProtocolEnabled: input.autoProtocolEnabled,
+  })
+  return guardrails.eligible
+    ? { attentionReason: null, autoProtocolEligible: true, confidence }
+    : { attentionReason: guardrails.attentionReason, autoProtocolEligible: false, confidence }
+}
+
+/** D10: assinatura + todas as âncoras presentes e únicas; divergência fecha. */
+export function validateLayout(template: DocumentTemplate, hits: AnchorHit[]): void {
+  const signature = computeLayoutSignature(template.anchors, template.regime)
+  if (signature !== template.layoutSignature) {
+    throw fileAppError('TEMPLATE_MISMATCH', 'Assinatura de layout divergente do modelo')
+  }
+  for (const anchor of template.anchors) {
+    const matches = hits.filter((hit) => hit.fieldName === anchor.fieldName)
+    if (matches.length !== 1 || !matches[0]!.value.trim()) {
+      throw fileAppError('TEMPLATE_MISMATCH', 'Âncora ausente ou duplicada no documento')
+    }
+  }
+}
+
+/**
+ * Nome lógico (banco/UI/auditoria): `<Obrigação> -> <MM.AAAA>.<ext>`.
+ * Windows não permite `>` no nome de arquivo: o nome FÍSICO em disco troca
+ * apenas o separador por ` - `; o rótulo lógico permanece exatamente com `->`.
+ */
+export function buildLogicalName(
+  obligationLabel: string,
+  competence: string | null,
+  extension: string,
+): string {
+  const period = competence
+    ? `${competence.slice(5)}.${competence.slice(0, 4)}`
+    : 'competencia-pendente'
+  const ext = extension.startsWith('.') ? extension : extension ? `.${extension}` : '.pdf'
+  return `${obligationLabel} -> ${period}${ext}`
+}
+
+/** Nome físico seguro: o `->` lógico vira ` - `; colisão recebe ` (2)`. */
+export function buildStoredName(
+  obligationLabel: string,
+  competence: string | null,
+  extension: string,
+): string {
+  return sanitizeFileName(
+    buildLogicalName(obligationLabel, competence, extension).replace(' -> ', ' - '),
+  )
+}
+
+function internalPreview(preview: ArchivePreview, mtimeMs: number, idempotencyKey: string) {
+  return { ...preview, mtimeMs, idempotencyKey }
+}
+
+/** Valida a prévia com o schema de A1 (competência canônica YYYY-MM, D9). */
+function validatedPreview(candidate: ArchivePreview): ArchivePreview {
+  const check = archivePreviewSchema.safeParse(candidate)
+  if (!check.success) {
+    throw fileAppError('VALIDATION', 'Prévia de arquivamento inválida')
+  }
+  return candidate
+}
+
+function settingsOf(deps: DocumentAutomationDeps): ModuleSettings {
+  const settings = deps.getSettings()
+  if (!settings.filesModuleEnabled) {
+    throw new AppError('UNAVAILABLE', 'Módulo de arquivos desativado')
+  }
+  if (!settings.filesRoot) {
+    throw fileAppError('CONFIG_INVALID', 'Diretório raiz dos arquivos não configurado')
+  }
+  return settings
+}
+
+/* -------------------------------------------------------------------------- */
+/* prepare / commit                                                           */
+/* -------------------------------------------------------------------------- */
+
+export interface PrepareArchiveInput {
+  clientId: string
+  obligationId: string
+  /** Relativo ao root/staging. */
+  sourcePath: string
+  templateId?: string
+  jobId?: string
+  /** Nomes de pasta já seguros; ausentes ⇒ usa os ids. */
+  clientFolder?: string
+  obligationFolder?: string
+  obligationLabel?: string
+  /** Período declarado no portal (prioridade mais alta). */
+  protocolCompetence?: string
+  /** Competência escolhida pelo operador (conferência). */
+  competenceOverride?: string
+  /** Candidato de OCR explícito (menor prioridade). */
+  ocrCompetence?: string
+  autoProtocolEnabled?: boolean
+  mandateId?: string | null
+  actorId?: string | null
+  sessionId?: string | null
+  correlationId?: string
+}
+
+export type PreparedArchive = ArchivePreview & { mtimeMs: number; idempotencyKey: string }
+
+/**
+ * Dry-run: lê/extrai/calcula destino e grava SOMENTE o job/preview.
+ * Nenhuma escrita acontece no diretório do cliente.
+ */
+export async function prepareArchive(
+  deps: DocumentAutomationDeps,
+  input: PrepareArchiveInput,
+): Promise<PreparedArchive> {
+  const settings = settingsOf(deps)
+  const root = settings.filesRoot!
+  const sourcePath = assertSafeRelativePath(input.sourcePath)
+  const absolute = await resolveVerified(root.path, sourcePath)
+  const stat = deps.statSource
+    ? await deps.statSource(absolute)
+    : { mtimeMs: (await fs.stat(absolute)).mtimeMs }
+  const maxBytes = settings.filesMaxBytes
+  if (stat.mtimeMs === undefined || !Number.isFinite(stat.mtimeMs)) {
+    throw fileAppError('INVALID_PDF', 'Não foi possível validar o arquivo de origem')
+  }
+  const bytes = deps.readSource
+    ? await deps.readSource(absolute, maxBytes)
+    : await fs.readFile(absolute)
+  if (bytes.length > maxBytes) {
+    bytes.fill(0)
+    throw fileAppError('FILE_TOO_LARGE', 'Arquivo excede o limite permitido')
+  }
+  const sha256 = sha256Hex(bytes)
+  bytes.fill(0)
+
+  const template = input.templateId ? getTemplate(deps.db, input.templateId) : null
+  const hasTemplate = Boolean(template && input.templateId)
+  const anchors: DocumentAnchor[] = template?.anchors ?? []
+  const hits = await deps.adapter.extract({ stagingPath: sourcePath, anchors })
+
+  const competenceResolution = resolveCompetence([
+    ...(input.protocolCompetence
+      ? [{ value: input.protocolCompetence, source: 'protocol' as const }]
+      : []),
+    ...(input.competenceOverride
+      ? [{ value: input.competenceOverride, source: 'protocol' as const }]
+      : []),
+    ...(input.ocrCompetence ? [{ value: input.ocrCompetence, source: 'ocr' as const }] : []),
+    ...hits
+      .filter((hit) => hit.fieldName.toLowerCase().includes('compet'))
+      .map((hit) => ({
+        value: hit.value,
+        source: (hit.confidence >= FILES_REVIEW_MIN_CONFIDENCE
+          ? 'text'
+          : 'ocr') as CompetenceSource,
+        fieldName: hit.fieldName,
+      })),
+  ])
+
+  let layoutValid = true
+  if (template) {
+    try {
+      validateLayout(template, hits)
+    } catch {
+      layoutValid = false
+    }
+  }
+
+  const competence = competenceResolution.status === 'ok' ? competenceResolution.competence : null
+  const protocolHit = hits.find((hit) => hit.fieldName.toLowerCase().includes('protocol'))
+  const protocolo = protocolHit?.value.trim() || null
+  const confidence = hits.length
+    ? Math.round(hits.reduce((sum, hit) => sum + hit.confidence, 0) / hits.length)
+    : 0
+  const hasConflictingProtocol = competence
+    ? Boolean(
+        findConflictingProtocol(deps.db, {
+          clientId: input.clientId,
+          obligationId: input.obligationId,
+          competence,
+        }),
+      )
+    : false
+  const classification = classifyAttention({
+    confidence,
+    hasTemplate,
+    layoutValid,
+    competence,
+    competenceErrorCode:
+      competenceResolution.status === 'ok' ? undefined : competenceResolution.errorCode,
+    protocolo,
+    hasConflictingProtocol,
+    mandateId: input.mandateId,
+    autoProtocolEnabled: input.autoProtocolEnabled ?? settings.autoProtocolEnabledDefault,
+  })
+
+  const extension = path.win32.extname(sourcePath) || '.pdf'
+  const logicalLabel =
+    input.obligationLabel ??
+    hits.find((hit) => hit.fieldName.toLowerCase().includes('tipo'))?.value ??
+    input.obligationFolder ??
+    input.obligationId
+  // Metadado lógico preserva o `->` pedido pelo dono; disco usa ` - `.
+  const documentType = buildLogicalName(logicalLabel, competence, extension)
+  const storedName = buildStoredName(
+    input.obligationFolder ?? input.obligationLabel ?? input.obligationId,
+    competence,
+    extension,
+  )
+  const clientFolder = sanitizeFileName(input.clientFolder ?? input.clientId)
+  const obligationFolder = sanitizeFileName(input.obligationFolder ?? input.obligationId)
+  const targetRelativePath = assertSafeRelativePath(
+    `${clientFolder}\\${obligationFolder}\\${storedName}`,
+  )
+
+  const idempotencyKey = [
+    'archive',
+    sha256,
+    root.rootId,
+    template?.version ?? 'none',
+    input.clientId,
+    input.obligationId,
+    competence ?? 'none',
+  ].join('|')
+
+  const existing = getJobByIdempotencyKey(deps.db, idempotencyKey)
+  if (existing?.preview) {
+    const stored = existing.preview as ArchivePreview & { mtimeMs?: number }
+    return internalPreview(existing.preview, stored.mtimeMs ?? stat.mtimeMs, idempotencyKey)
+  }
+
+  const jobIdForPreview = input.jobId ?? existing?.id ?? randomUUID()
+  const candidate = {
+    jobId: jobIdForPreview,
+    sourcePath,
+    targetRelativePath,
+    clientId: input.clientId,
+    obligationId: input.obligationId,
+    competence,
+    documentType,
+    protocolo,
+    confidence: classification.confidence,
+    templateVersion: template?.version ?? null,
+    sha256,
+    warnings: [
+      ...(hasTemplate ? [] : ['Nenhum template vinculado — conferência obrigatória']),
+      ...(layoutValid ? [] : ['Layout diverge do modelo — conferência obrigatória']),
+      ...(competenceResolution.status === 'ok'
+        ? []
+        : competenceResolution.candidates.map((value) => `Candidato de competência: ${value}`)),
+    ],
+    autoProtocolEligible: classification.autoProtocolEligible,
+    attentionReason: classification.attentionReason,
+  }
+  const preview = validatedPreview(candidate as ArchivePreview)
+  const job = createJob(deps.db, {
+    id: jobIdForPreview,
+    idempotencyKey,
+    kind: 'extract',
+    clientId: input.clientId,
+    obligationId: input.obligationId,
+    templateId: input.templateId ?? null,
+    sourcePath,
+    sha256,
+    preview: internalPreview(preview, stat.mtimeMs, idempotencyKey) as ArchivePreview,
+  })
+  if (!job.preview)
+    setJobPreview(
+      deps.db,
+      job.id,
+      internalPreview(preview, stat.mtimeMs, idempotencyKey) as ArchivePreview,
+    )
+
+  deps.audit({
+    type: 'file.extracted',
+    entity: 'file',
+    entityId: job.id,
+    clientId: input.clientId,
+    obligationId: input.obligationId,
+    templateId: input.templateId ?? null,
+    competence,
+    resource: deps.resource(sourcePath),
+    sha256,
+    outcome: 'success',
+    correlationId: input.correlationId ?? job.id,
+    actorId: input.actorId ?? null,
+    actorType: 'system',
+    mandateId: input.mandateId ?? null,
+    sessionId: input.sessionId ?? null,
+  })
+  deps.broadcast?.('files:progress', { jobId: job.id, stage: 'queued' })
+  return internalPreview(preview, stat.mtimeMs, idempotencyKey)
+}
+
+export interface CommitArchiveInput {
+  jobId: string
+  mode: 'review' | 'direct'
+  /** Correção humana da competência/ tipo / protocolo. */
+  competence?: string
+  documentType?: string
+  protocolo?: string
+  obligationLabel?: string
+  actorId?: string | null
+  mandateId?: string | null
+  sessionId?: string | null
+  autoProtocolEnabled?: boolean
+  hasConflictingProtocol?: boolean
+}
+
+/**
+ * Confirma o dry-run: revalida sha256+mtime, lease exclusivo, escrita `wx`
+ * com sufixo de colisão e registro em `document_files` + auditoria.
+ */
+export async function commitArchive(
+  deps: DocumentAutomationDeps,
+  input: CommitArchiveInput,
+): Promise<FileEntry> {
+  const settings = settingsOf(deps)
+  const root = settings.filesRoot!
+  const job = getJob(deps.db, input.jobId)
+  if (!job) throw fileAppError('NOT_FOUND', 'Job não encontrado')
+  if (!job.preview) throw fileAppError('VALIDATION', 'Job ainda não foi preparado')
+
+  if (job.status === 'done') {
+    const existing = listDocumentFiles(deps.db, { clientId: job.clientId ?? undefined }).items.find(
+      (file) => file.jobId === job.id,
+    )
+    if (existing) return existing
+    throw fileAppError('NOT_FOUND', 'Arquivo do job não encontrado')
+  }
+  if (job.status === 'dead') throw fileAppError('CONFLICT', 'Job cancelado ou morto')
+
+  const acquired = acquireJob(deps.db, job.id, { leaseMs: FILES_JOB_LEASE_MS })
+  if (!acquired) throw fileAppError('CONFLICT', 'Job já está em processamento')
+
+  const preview = job.preview as ArchivePreview & { mtimeMs?: number }
+  const absolute = await resolveVerified(root.path, job.sourcePath)
+  const stat = deps.statSource
+    ? await deps.statSource(absolute)
+    : { mtimeMs: (await fs.stat(absolute)).mtimeMs }
+  const bytes = deps.readSource
+    ? await deps.readSource(absolute, settings.filesMaxBytes)
+    : await fs.readFile(absolute)
+  const sha256 = sha256Hex(bytes)
+
+  const invalidToken =
+    sha256 !== preview.sha256 || (preview.mtimeMs !== undefined && stat.mtimeMs !== preview.mtimeMs)
+  if (invalidToken || bytes.length > settings.filesMaxBytes) {
+    bytes.fill(0)
+    failJob(deps.db, job.id, 'CONFLICT')
+    throw fileAppError('CONFLICT', 'O arquivo mudou desde a prévia — prepare novamente')
+  }
+
+  const competence = input.competence ?? preview.competence
+  const protocolo = input.protocolo ?? preview.protocolo
+  const hasConflict =
+    input.hasConflictingProtocol ??
+    Boolean(
+      competence &&
+      findConflictingProtocol(deps.db, {
+        clientId: preview.clientId,
+        obligationId: preview.obligationId,
+        competence,
+      }),
+    )
+  const guardrails = evaluateAutoProtocolGuardrails({
+    confidence: preview.confidence,
+    protocolo,
+    hasConflictingProtocol: hasConflict,
+    mandateId: input.mandateId,
+    autoProtocolEnabled: input.autoProtocolEnabled ?? settings.autoProtocolEnabledDefault,
+  })
+  if (input.mode === 'direct' && !guardrails.eligible) {
+    bytes.fill(0)
+    failJob(deps.db, job.id, guardrails.errorCode ?? 'PROTOCOL_CONFLICT')
+    deps.audit({
+      type: 'file.archived_failed',
+      entity: 'file',
+      entityId: job.id,
+      clientId: preview.clientId,
+      obligationId: preview.obligationId,
+      templateId: job.templateId,
+      competence,
+      resource: deps.resource(job.sourcePath),
+      sha256: preview.sha256,
+      outcome: 'denied',
+      errorCode: guardrails.errorCode ?? undefined,
+      correlationId: job.id,
+      actorId: input.actorId ?? null,
+      actorType: 'system',
+      mandateId: input.mandateId ?? null,
+      sessionId: input.sessionId ?? null,
+    })
+    throw fileAppError(
+      guardrails.errorCode ?? 'PROTOCOL_CONFLICT',
+      'Documento não é elegível para protocolar direto',
+    )
+  }
+
+  const directory = path.win32.dirname(preview.targetRelativePath)
+  const previousName = path.win32.basename(preview.targetRelativePath)
+  const extension = path.win32.extname(previousName) || '.pdf'
+  const overrideLabel =
+    input.obligationLabel ??
+    input.documentType?.split(' -> ')[0] ??
+    preview.documentType?.split(' -> ')[0] ??
+    previousName.split(' - ')[0] ??
+    previousName
+  const storedName =
+    input.competence && input.competence !== preview.competence
+      ? buildStoredName(overrideLabel, competence, extension)
+      : previousName
+  const documentType =
+    input.documentType ??
+    (input.competence && input.competence !== preview.competence
+      ? buildLogicalName(overrideLabel, competence, extension)
+      : preview.documentType)
+
+  try {
+    const written = await writeUniqueFile(root.path, directory, storedName, bytes, {
+      maxBytes: settings.filesMaxBytes,
+    })
+    const entry = upsertDocumentFile(deps.db, {
+      id: undefined,
+      clientId: preview.clientId,
+      obligationId: preview.obligationId,
+      templateId: job.templateId,
+      jobId: job.id,
+      relativePath: written.relativePath,
+      storedName: written.storedName,
+      competence,
+      documentType,
+      protocolo,
+      attentionReason: preview.attentionReason,
+      autoProtocolEligible: preview.autoProtocolEligible,
+      reviewStatus: input.mode === 'direct' ? 'direct' : 'confirmed',
+      reviewedBy: input.actorId ?? null,
+      reviewedAt: deps.now?.() ?? new Date().toISOString(),
+      confidence: preview.confidence,
+      sizeBytes: bytes.length,
+      sha256,
+      status: 'archived',
+      archivedAt: deps.now?.() ?? new Date().toISOString(),
+    })
+    completeJob(deps.db, job.id)
+    deps.audit({
+      type: 'file.archived',
+      entity: 'file',
+      entityId: entry.id,
+      clientId: entry.clientId,
+      obligationId: entry.obligationId,
+      templateId: entry.templateId,
+      competence: entry.competence,
+      resource: deps.resource(written.relativePath),
+      sha256: entry.sha256,
+      outcome: 'success',
+      correlationId: job.id,
+      actorId: input.actorId ?? null,
+      actorType: input.mode === 'direct' ? 'system' : 'operator',
+      mandateId: input.mandateId ?? null,
+      sessionId: input.sessionId ?? null,
+    })
+    deps.broadcast?.('files:changed', undefined)
+    deps.broadcast?.('files:progress', { jobId: job.id, stage: 'done' })
+    if (competence) {
+      deps.broadcast?.('obligations:documentsChanged', {
+        clientId: entry.clientId,
+        obligationId: entry.obligationId,
+        competence,
+      })
+    }
+    return entry
+  } catch (error) {
+    failJob(
+      deps.db,
+      job.id,
+      error instanceof AppError ? String(error.details?.code ?? 'INVALID_PDF') : 'INVALID_PDF',
+    )
+    deps.audit({
+      type: 'file.archived_failed',
+      entity: 'file',
+      entityId: job.id,
+      clientId: preview.clientId,
+      obligationId: preview.obligationId,
+      templateId: job.templateId,
+      competence,
+      resource: deps.resource(job.sourcePath),
+      sha256: preview.sha256,
+      outcome: 'failure',
+      errorCode: 'INVALID_PDF',
+      correlationId: job.id,
+      actorType: 'system',
+    })
+    throw error
+  } finally {
+    bytes.fill(0)
+  }
+}
+
+/** Libera jobs abandonados — A3 chama no bootstrap. */
+export function releaseDocumentJobLeases(db: AppDatabase, now?: string): number {
+  return releaseStaleLeases(db, now)
+}

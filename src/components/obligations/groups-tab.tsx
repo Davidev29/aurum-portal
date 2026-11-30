@@ -24,6 +24,7 @@ import { formatDocumentMasked } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Field, Input, Textarea } from '@/components/ui/input'
 import { EmptyState } from '@/components/ui/empty-state'
+import { ScreenSkeleton } from '@/components/ui/primitives'
 import {
   Dialog,
   DialogContent,
@@ -174,7 +175,7 @@ export function GroupsTab() {
       </div>
 
       {isLoading ? (
-        <p className="py-10 text-center text-sm text-[var(--pv-muted)]">Carregando grupos…</p>
+        <ScreenSkeleton variant="list" />
       ) : (groups ?? []).length === 0 ? (
         <EmptyState
           icon={<FolderOpen className="h-6 w-6" aria-hidden="true" />}
@@ -532,7 +533,9 @@ function ApplyGroupDialog({
           </div>
           <div className="max-h-64 overflow-y-auto rounded-xl border border-[var(--pv-border)] pv-scroll">
             {isLoading ? (
-              <p className="px-4 py-6 text-center text-xs text-[var(--pv-muted)]">Carregando…</p>
+              <div className="p-3">
+                <ScreenSkeleton variant="list" />
+              </div>
             ) : visible.length === 0 ? (
               <p className="px-4 py-6 text-center text-xs text-[var(--pv-muted)]">
                 Nenhum cliente ativo encontrado.

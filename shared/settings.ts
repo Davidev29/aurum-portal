@@ -1,5 +1,11 @@
 import { z } from 'zod'
 import type { AppSettings, LetterheadSettings, OfficeProfile } from './types'
+import {
+  FILES_METADATA_RETENTION_DAYS,
+  FILES_MAX_BYTES,
+  FILES_RETENTION_DAYS,
+  FILES_RETENTION_MAX_DAYS,
+} from './constants'
 import { DEFAULT_LETTERHEAD } from './letterhead'
 import { isValidCNPJ, isValidCPF, onlyDigits } from './validation'
 
@@ -21,6 +27,19 @@ export const DEFAULT_OFFICE_PROFILE: OfficeProfile = {
   logoBase64: null,
 }
 
+/**
+ * Raiz dos arquivos. `null` até o operador validar um diretório local no Main;
+ * um valor inválido é descartado na coerção (nunca derruba o boot).
+ */
+export const filesRootSchema = z
+  .object({
+    path: z.string().min(1).max(4096),
+    canonicalPath: z.string().min(1).max(4096),
+    rootId: z.string().min(1).max(120),
+    validatedAt: z.string().datetime(),
+  })
+  .nullable()
+
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'system',
   language: 'pt-BR',
@@ -38,6 +57,15 @@ export const DEFAULT_SETTINGS: AppSettings = {
   externalCnpjLookup: false,
   signTsaUrl: 'https://timestamp.digicert.com',
   signStampReason: 'Documento assinado digitalmente',
+  // Decisão do dono (28/nov/2026): módulo habilitado por padrão. A raiz
+  // continua nula até validação; sem raiz os handlers fail-closed (UNAVAILABLE).
+  filesRoot: null,
+  filesModuleEnabled: true,
+  filesMaxBytes: FILES_MAX_BYTES,
+  autoProtocolEnabledDefault: false,
+  // Purga: originais/OCR em 90 dias; metadados/trilha em 5 anos (1825 dias).
+  filesRetentionDays: FILES_RETENTION_DAYS,
+  filesMetadataRetentionDays: FILES_METADATA_RETENTION_DAYS,
   office: { ...DEFAULT_OFFICE_PROFILE },
   letterhead: { ...DEFAULT_LETTERHEAD },
 }
@@ -156,6 +184,12 @@ export const appSettingsSchema = z.object({
     .max(2048)
     .refine((value) => /^https?:$/.test(new URL(value).protocol), 'A TSA deve usar HTTP ou HTTPS'),
   signStampReason: z.string().trim().min(3).max(120),
+  filesRoot: filesRootSchema,
+  filesModuleEnabled: z.boolean(),
+  filesMaxBytes: z.number().int().min(1024).max(FILES_MAX_BYTES),
+  autoProtocolEnabledDefault: z.boolean(),
+  filesRetentionDays: z.number().int().min(1).max(FILES_RETENTION_MAX_DAYS),
+  filesMetadataRetentionDays: z.number().int().min(1).max(FILES_RETENTION_MAX_DAYS),
   office: officeProfileSchema,
   letterhead: letterheadSettingsSchema,
 })
@@ -167,6 +201,20 @@ export function coerceSettings(raw: unknown): AppSettings {
   }
   for (const key of Object.keys(DEFAULT_SETTINGS) as Array<keyof AppSettings>) {
     if (!(key in base) || base[key] === undefined) continue
+    if (key === 'filesRoot') {
+      // Config antiga (ou valor corrompido) nunca derruba o boot: descarta
+      // apenas a raiz inválida e mantém todas as outras preferências.
+      const parsedRoot = filesRootSchema.safeParse(base[key])
+      merged[key] = parsedRoot.success ? parsedRoot.data : DEFAULT_SETTINGS.filesRoot
+      continue
+    }
+    if (key === 'filesRetentionDays' || key === 'filesMetadataRetentionDays') {
+      // Prazo inválido é descartado isoladamente: nunca derruba o boot nem
+      // apaga as demais preferências do operador.
+      const parsedDays = z.number().int().min(1).max(FILES_RETENTION_MAX_DAYS).safeParse(base[key])
+      merged[key] = parsedDays.success ? parsedDays.data : DEFAULT_SETTINGS[key]
+      continue
+    }
     if (key === 'office' || key === 'letterhead') {
       // `office`/`letterhead` são objetos aninhados: mescla campo a campo
       // para não apagar os demais dados ao salvar apenas parte (ex.:

@@ -87,11 +87,13 @@ test.describe('AurumBit Portal - E2E', () => {
       await page.getByRole('link', { name: 'Clientes' }).first().click()
       await page.getByRole('button', { name: 'Novo cliente' }).click()
       const dialog = page.getByRole('dialog')
-      await dialog.locator('input').nth(0).fill('Cliente UI')
-      await dialog.locator('input').nth(1).fill(CLIENT_B)
+      // O formulário nasce como PJ; o CPF só é aceito após trocar o tipo para PF.
+      await dialog.getByLabel('Tipo').selectOption('PF')
+      await dialog.getByLabel('Nome completo').fill('Cliente UI')
+      await dialog.getByLabel('CPF').fill(CLIENT_B)
       await dialog.getByRole('checkbox').check()
       await dialog.getByRole('button', { name: 'Cadastrar cliente' }).click()
-      await expect(page.getByText('Cliente UI')).toBeVisible()
+      await expect(page.getByText('Cliente UI', { exact: true }).first()).toBeVisible()
     } finally {
       await app.close()
       removeUserDataDir(userData)
@@ -152,7 +154,8 @@ test.describe('AurumBit Portal - E2E', () => {
       })
       await sessionWindow.waitForLoadState('domcontentloaded')
 
-      await expect(sessionWindow.getByText(client.name)).toBeVisible()
+      // O nome aparece no cabeçalho e também no aviso "Conectando ao … em nome de …".
+      await expect(sessionWindow.getByText(client.name, { exact: true }).first()).toBeVisible()
 
       const layout = await app.evaluate(({ BrowserWindow }, currentSessionId) => {
         const win = BrowserWindow.getAllWindows().find((item) =>

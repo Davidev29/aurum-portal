@@ -1,4 +1,5 @@
 import { ZodError } from 'zod'
+import { FILE_ERROR_CODES, type FileErrorCode } from '../../shared/constants'
 
 export type AppErrorCode =
   | 'VALIDATION'
@@ -13,6 +14,11 @@ export type AppErrorCode =
   | 'CREDENTIAL_MISSING'
   | 'SESSION_LIMIT'
   | 'VAULT_UNAVAILABLE'
+  // Módulo de arquivos (aditivo — códigos anteriores intactos).
+  | 'ANCHOR_INVALID_REGION'
+  | 'PROTOCOL_CONFLICT'
+  | 'AUTO_PROTOCOL_DISABLED'
+  | 'MANDATE_REQUIRED'
   | 'INTERNAL'
 
 export class AppError extends Error {
@@ -80,6 +86,40 @@ export function asAppError(error: unknown): AppError {
     return new AppError('UNAVAILABLE', message, message)
   }
   return new AppError('INTERNAL', message, 'Nao foi possivel concluir a operacao.')
+}
+
+/**
+ * Erro de domínio do módulo de arquivos. O código estável vai em
+ * `details.code` (contrato §4.2) e o `AppErrorCode` classify a resposta IPC
+ * sem alterar o comportamento dos handlers existentes.
+ */
+export function fileAppError(
+  code: FileErrorCode | AppErrorCode,
+  message: string,
+  userMessageOrDetails?: string | Record<string, unknown>,
+  extraDetails?: Record<string, unknown>,
+): AppError {
+  const isDomainCode = (FILE_ERROR_CODES as readonly string[]).includes(code)
+  const category: AppErrorCode = isDomainCode
+    ? code === 'PROTOCOL_CONFLICT' || code === 'DUPLICATE_JOB'
+      ? 'CONFLICT'
+      : code === 'AUTO_PROTOCOL_DISABLED' ||
+          code === 'MANDATE_REQUIRED' ||
+          code === 'CONFIG_INVALID'
+        ? 'FORBIDDEN'
+        : code === 'WORKER_TIMEOUT'
+          ? 'UNAVAILABLE'
+          : 'VALIDATION'
+    : (code as AppErrorCode)
+  const userMessage = typeof userMessageOrDetails === 'string' ? userMessageOrDetails : message
+  const details: Record<string, unknown> = {
+    ...(typeof userMessageOrDetails === 'object' && userMessageOrDetails !== null
+      ? userMessageOrDetails
+      : {}),
+    ...extraDetails,
+  }
+  if (isDomainCode) details.code = code
+  return new AppError(category, message, userMessage, details)
 }
 
 export function assertFound<T>(value: T | null | undefined, message: string): T {

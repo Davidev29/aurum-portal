@@ -1,0 +1,303 @@
+import { randomUUID } from 'node:crypto'
+import { and, asc, desc, eq, isNull, lt, or } from 'drizzle-orm'
+import type {
+  AttentionReason,
+  DocumentPanelItem,
+  FileEntry,
+  FileProtocolStatus,
+  FileReviewStatus,
+  FileStatus,
+} from '../../../../shared/types'
+import type { AppDatabase } from '../database'
+import { AppError } from '../../errors'
+import { documentFiles, type DocumentFileRow } from '../schema'
+
+export function mapDocumentFile(row: DocumentFileRow): FileEntry {
+  return {
+    id: row.id,
+    clientId: row.clientId,
+    obligationId: row.obligationId,
+    templateId: row.templateId,
+    jobId: row.jobId,
+    relativePath: row.relativePath,
+    storedName: row.storedName,
+    competence: row.competence,
+    documentType: row.documentType,
+    protocolo: row.protocolo,
+    protocolStatus: row.protocolStatus,
+    protocolDecision: row.protocolDecision,
+    parentFileId: row.parentFileId,
+    deliveryId: row.deliveryId,
+    attentionReason: row.attentionReason,
+    autoProtocolEligible: row.autoProtocolEligible,
+    reviewStatus: row.reviewStatus,
+    reviewedBy: row.reviewedBy,
+    reviewedAt: row.reviewedAt,
+    confidence: row.confidence,
+    sizeBytes: row.sizeBytes,
+    sha256: row.sha256,
+    status: row.status,
+    archivedAt: row.archivedAt,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  }
+}
+
+export function mapDocumentPanelItem(row: DocumentFileRow): DocumentPanelItem {
+  return {
+    fileId: row.id,
+    clientId: row.clientId,
+    obligationId: row.obligationId ?? '',
+    competence: row.competence ?? '',
+    documentType: row.documentType,
+    confidence: row.confidence ?? 0,
+    protocolo: row.protocolo,
+    protocolStatus: row.protocolStatus,
+    status: row.status,
+    reviewStatus: row.reviewStatus,
+    attentionReason: row.attentionReason,
+    autoProtocolEligible: row.autoProtocolEligible,
+    deliveryId: row.deliveryId,
+    createdAt: row.createdAt,
+  }
+}
+
+/** Campos graváveis — o resto (`id`, `createdAt`) é gerenciado pelo repositório. */
+export interface DocumentFileInput {
+  clientId: string
+  obligationId?: string | null
+  templateId?: string | null
+  jobId?: string | null
+  relativePath: string
+  storedName: string
+  competence?: string | null
+  documentType?: string | null
+  protocolo?: string | null
+  protocolStatus?: FileProtocolStatus
+  protocolDecision?: 'replace' | 'complement' | 'keep' | null
+  parentFileId?: string | null
+  deliveryId?: string | null
+  attentionReason?: AttentionReason | null
+  autoProtocolEligible?: boolean
+  reviewStatus?: FileReviewStatus
+  reviewedBy?: string | null
+  reviewedAt?: string | null
+  confidence?: number | null
+  sizeBytes?: number | null
+  sha256?: string | null
+  status?: FileStatus
+  archivedAt?: string | null
+  id?: string
+}
+
+export type DocumentFilePatch = Partial<DocumentFileInput>
+
+function nowIso(): string {
+  return new Date().toISOString()
+}
+
+/** Chave de destino única — NULL precisa de `isNull` (SQLite compara NULL ≠ NULL). */
+function destinationCondition(
+  input: Pick<DocumentFileInput, 'clientId' | 'obligationId' | 'competence' | 'storedName'>,
+) {
+  return and(
+    eq(documentFiles.clientId, input.clientId),
+    input.obligationId
+      ? eq(documentFiles.obligationId, input.obligationId)
+      : isNull(documentFiles.obligationId),
+    input.competence
+      ? eq(documentFiles.competence, input.competence)
+      : isNull(documentFiles.competence),
+    eq(documentFiles.storedName, input.storedName),
+  )
+}
+
+export function findByDestination(
+  db: AppDatabase,
+  input: Pick<DocumentFileInput, 'clientId' | 'obligationId' | 'competence' | 'storedName'>,
+): DocumentFileRow | undefined {
+  return db.select().from(documentFiles).where(destinationCondition(input)).get()
+}
+
+function rowValues(input: DocumentFileInput, id: string, timestamp: string): DocumentFileRow {
+  return {
+    id,
+    clientId: input.clientId,
+    obligationId: input.obligationId ?? null,
+    templateId: input.templateId ?? null,
+    jobId: input.jobId ?? null,
+    relativePath: input.relativePath,
+    storedName: input.storedName,
+    competence: input.competence ?? null,
+    documentType: input.documentType ?? null,
+    protocolo: input.protocolo ?? null,
+    protocolStatus: input.protocolStatus ?? 'none',
+    protocolDecision: input.protocolDecision ?? null,
+    parentFileId: input.parentFileId ?? null,
+    deliveryId: input.deliveryId ?? null,
+    attentionReason: input.attentionReason ?? null,
+    autoProtocolEligible: input.autoProtocolEligible ?? false,
+    reviewStatus: input.reviewStatus ?? 'pending',
+    reviewedBy: input.reviewedBy ?? null,
+    reviewedAt: input.reviewedAt ?? null,
+    confidence: input.confidence ?? null,
+    sizeBytes: input.sizeBytes ?? null,
+    sha256: input.sha256 ?? null,
+    status: input.status ?? 'staged',
+    archivedAt: input.archivedAt ?? null,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  }
+}
+
+/** Inserts simples falham em colisão de destino (usa o índice único). */
+export function createDocumentFile(db: AppDatabase, input: DocumentFileInput): FileEntry {
+  const row = rowValues(input, input.id ?? randomUUID(), nowIso())
+  try {
+    db.insert(documentFiles).values(row).run()
+  } catch (error) {
+    if (error instanceof Error && /UNIQUE constraint failed/i.test(error.message)) {
+      throw new AppError('CONFLICT', 'Já existe arquivo neste destino')
+    }
+    throw error
+  }
+  return mapDocumentFile(row)
+}
+
+/** Upsert idempotente: mesma chave de destino atualiza metadados, sem duplicar. */
+export function upsertDocumentFile(db: AppDatabase, input: DocumentFileInput): FileEntry {
+  const existing = findByDestination(db, input)
+  if (!existing) return createDocumentFile(db, input)
+  const patch: DocumentFilePatch = { ...input }
+  delete patch.id
+  delete patch.clientId
+  delete patch.obligationId
+  delete patch.competence
+  delete patch.storedName
+  return updateDocumentFile(db, existing.id, patch)
+}
+
+export function getDocumentFile(db: AppDatabase, id: string): FileEntry | null {
+  const row = db.select().from(documentFiles).where(eq(documentFiles.id, id)).get()
+  return row ? mapDocumentFile(row) : null
+}
+
+export function updateDocumentFile(
+  db: AppDatabase,
+  id: string,
+  patch: DocumentFilePatch,
+): FileEntry {
+  const current = db.select().from(documentFiles).where(eq(documentFiles.id, id)).get()
+  if (!current) throw new AppError('NOT_FOUND', 'Arquivo não encontrado')
+  const allowed = { ...patch } as Record<string, unknown>
+  delete allowed.id
+  const values = { ...allowed, updatedAt: nowIso() } as Partial<DocumentFileRow>
+  db.update(documentFiles).set(values).where(eq(documentFiles.id, id)).run()
+  return mapDocumentFile({ ...current, ...values } as DocumentFileRow)
+}
+
+export interface ListDocumentFilesFilter {
+  clientId?: string
+  status?: FileStatus
+  cursor?: string
+  limit?: number
+}
+
+/** Cursor por id (índice de chave primária) — sem offset instável. */
+export function listDocumentFiles(
+  db: AppDatabase,
+  filter: ListDocumentFilesFilter = {},
+): { items: FileEntry[]; nextCursor?: string } {
+  const limit = Math.min(Math.max(filter.limit ?? 100, 1), 200)
+  const conditions = []
+  if (filter.clientId) conditions.push(eq(documentFiles.clientId, filter.clientId))
+  if (filter.status) conditions.push(eq(documentFiles.status, filter.status))
+  if (filter.cursor) conditions.push(lt(documentFiles.id, filter.cursor))
+  const rows = db
+    .select()
+    .from(documentFiles)
+    .where(conditions.length ? and(...conditions) : undefined)
+    .orderBy(desc(documentFiles.id))
+    .limit(limit + 1)
+    .all()
+  const items = rows.slice(0, limit).map(mapDocumentFile)
+  const nextCursor = rows.length > limit ? items[items.length - 1]?.id : undefined
+  return nextCursor ? { items, nextCursor } : { items }
+}
+
+/**
+ * Query do painel D20 — usa `doc_files_obligation_panel_idx`
+ * (clientId, obligationId, competence, protocolStatus). Nunca devolve
+ * caminhos absolutos.
+ */
+export function listByClientObligationCompetence(
+  db: AppDatabase,
+  input: { clientId: string; obligationId: string; competence: string },
+): DocumentPanelItem[] {
+  return db
+    .select()
+    .from(documentFiles)
+    .where(
+      and(
+        eq(documentFiles.clientId, input.clientId),
+        eq(documentFiles.obligationId, input.obligationId),
+        eq(documentFiles.competence, input.competence),
+      ),
+    )
+    .orderBy(asc(documentFiles.createdAt), asc(documentFiles.id))
+    .all()
+    .map(mapDocumentPanelItem)
+}
+
+/** Pairs competência/cliente com qualquer status, para contagens do calendário. */
+export function listByClientAndCompetence(
+  db: AppDatabase,
+  clientId: string,
+  competence: string,
+): DocumentPanelItem[] {
+  return db
+    .select()
+    .from(documentFiles)
+    .where(and(eq(documentFiles.clientId, clientId), eq(documentFiles.competence, competence)))
+    .orderBy(asc(documentFiles.id))
+    .all()
+    .map(mapDocumentPanelItem)
+}
+
+export function countDocumentFilesByStatus(
+  db: AppDatabase,
+  clientId?: string,
+): Array<{ status: FileStatus; count: number }> {
+  const rows = db
+    .select({ status: documentFiles.status, count: documentFiles.id })
+    .from(documentFiles)
+    .where(clientId ? eq(documentFiles.clientId, clientId) : undefined)
+    .all()
+  const counts = new Map<FileStatus, number>()
+  for (const row of rows) counts.set(row.status, (counts.get(row.status) ?? 0) + 1)
+  return [...counts.entries()].map(([status, count]) => ({ status, count }))
+}
+
+/** Ajuda a detectar protocolo anterior conflitante (D16/D20). */
+export function findConflictingProtocol(
+  db: AppDatabase,
+  input: { clientId: string; obligationId: string; competence: string },
+): DocumentFileRow | undefined {
+  return db
+    .select()
+    .from(documentFiles)
+    .where(
+      and(
+        eq(documentFiles.clientId, input.clientId),
+        eq(documentFiles.obligationId, input.obligationId),
+        eq(documentFiles.competence, input.competence),
+        or(
+          eq(documentFiles.protocolStatus, 'registered'),
+          eq(documentFiles.protocolStatus, 'pending'),
+        ),
+      ),
+    )
+    .orderBy(asc(documentFiles.createdAt))
+    .limit(1)
+    .get()
+}

@@ -43,6 +43,7 @@ import { certificateEffectiveValidToOf } from '@shared/certificate-renewal'
 import { AppShell } from '@/components/app-shell'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { ScreenSkeleton } from '@/components/ui/primitives'
 import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
@@ -185,7 +186,21 @@ export default function ClientDetailPage() {
   if (isLoading) {
     return (
       <AppShell>
-        <div className="h-72 animate-pulse rounded-2xl border border-[var(--pv-border)] bg-[var(--pv-panel)]" />
+        <Link
+          href="/clients"
+          className="mb-4 inline-flex items-center gap-1.5 text-xs font-medium text-[var(--pv-muted)] hover:text-[var(--pv-text)]"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+          Clientes
+        </Link>
+        <div className="mb-6 flex items-start gap-4">
+          <div className="pv-skeleton h-16 w-16 shrink-0 rounded-[var(--pv-radius)]" />
+          <div className="min-w-0 flex-1 space-y-3 pt-1">
+            <div className="pv-skeleton h-7 w-1/2 rounded-[var(--pv-radius-control)]" />
+            <div className="pv-skeleton h-3 w-1/3 rounded-full" />
+          </div>
+        </div>
+        <ScreenSkeleton variant="detail" />
       </AppShell>
     )
   }

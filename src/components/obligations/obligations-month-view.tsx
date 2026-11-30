@@ -36,11 +36,14 @@ import { useSettings } from '@/lib/queries'
 import { generateObligationsMonthReport } from '@/lib/pdf/obligation-reports'
 import { saveReportPdf } from '@/lib/pdf/save-report'
 import { cn, formatDocumentMasked } from '@/lib/utils'
-import { Avatar } from '@/components/ui/primitives'
+import { Avatar, ScreenSkeleton } from '@/components/ui/primitives'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { EmptyState } from '@/components/ui/empty-state'
 import { HolidayPresentationPicker } from '@/components/holiday-presentation-picker'
+import { useDocumentsForMonth } from '@/lib/obligation-documents-queries'
+import { ObligationDocumentsPanel } from './obligation-documents-panel'
+import { FilesSection } from '@/components/files/files-section'
 import {
   Dialog,
   DialogContent,
@@ -60,6 +63,15 @@ const WEEKDAY_FULL = [
   'sexta-feira',
   'sábado',
 ] as const
+
+interface DocumentsTarget {
+  clientId: string
+  obligationId: string
+  competence: string
+  clientName: string
+  obligationLabel: string
+  dueStatusLabel: string
+}
 
 interface MonthCursor {
   year: number
@@ -115,6 +127,8 @@ export function ObligationsMonthView() {
   const [expanded, setExpanded] = React.useState<ReadonlySet<string>>(new Set())
   const [selectedDay, setSelectedDay] = React.useState<string | null>(null)
   const [pendingKey, setPendingKey] = React.useState<string | null>(null)
+  const [documentsTarget, setDocumentsTarget] = React.useState<DocumentsTarget | null>(null)
+  const filesEnabled = settings?.filesModuleEnabled === true
 
   /* ---------------- Dados derivados ---------------- */
 
@@ -231,6 +245,47 @@ export function ObligationsMonthView() {
     [selectedDay, itemsByDay],
   )
 
+  /* ---------------- Documentos (feature flag desligada = zero chamadas) ---------------- */
+
+  const documentsInputs = React.useMemo(() => {
+    if (!filesEnabled) return []
+    const unique = new Map<string, { clientId: string; obligationId: string; competence: string }>()
+    for (const item of items ?? []) {
+      if (!item.dueDate) continue
+      const competence = item.dueDate.slice(0, 7)
+      const key = `${item.clientId}|${item.obligationId}|${competence}`
+      if (!unique.has(key))
+        unique.set(key, { clientId: item.clientId, obligationId: item.obligationId, competence })
+    }
+    return [...unique.values()]
+  }, [filesEnabled, items])
+
+  const documentResults = useDocumentsForMonth(documentsInputs, filesEnabled)
+  const documentCounts = React.useMemo(() => {
+    const map = new Map<string, { ready: number; attention: number }>()
+    documentsInputs.forEach((input, index) => {
+      const result = documentResults[index]
+      if (!result?.data) return
+      map.set(`${input.clientId}|${input.obligationId}|${input.competence}`, {
+        ready: result.data.ready.length,
+        attention: result.data.attention.length,
+      })
+    })
+    return map
+  }, [documentsInputs, documentResults])
+
+  const openDocuments = (item: ObligationMonthItem, status: string) => {
+    if (!item.dueDate) return
+    setDocumentsTarget({
+      clientId: item.clientId,
+      obligationId: item.obligationId,
+      competence: item.dueDate.slice(0, 7),
+      clientName: item.clientName,
+      obligationLabel: `${item.sigla} · ${item.obligationName}`,
+      dueStatusLabel: status,
+    })
+  }
+
   /* ---------------- Ações ---------------- */
 
   const shiftMonth = (delta: number) => {
@@ -340,12 +395,7 @@ export function ObligationsMonthView() {
   /* ---------------- Render ---------------- */
 
   if (!cursor || !today) {
-    return (
-      <div className="grid gap-4 xl:grid-cols-[minmax(280px,360px)_1fr]" aria-busy="true">
-        <div className="h-72 animate-pulse rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)]" />
-        <div className="h-96 animate-pulse rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)]" />
-      </div>
-    )
+    return <ScreenSkeleton variant="detail" />
   }
 
   const monthTitle = `${MONTH_LABELS[cursor.monthIndex0] ?? ''} de ${cursor.year}`
@@ -386,7 +436,7 @@ export function ObligationsMonthView() {
 
           <div className="pv-scroll max-h-[32rem] overflow-y-auto p-2">
             {isLoading && !items ? (
-              <p className="px-3 py-8 text-center text-sm text-[var(--pv-muted)]">Carregando…</p>
+              <ScreenSkeleton variant="list" />
             ) : groups.length === 0 ? (
               <EmptyState
                 icon={<CalendarDays className="h-6 w-6" aria-hidden="true" />}
@@ -629,6 +679,20 @@ export function ObligationsMonthView() {
               const allDelivered = count > 0 && delivered === count
               const hasOverdue =
                 count > 0 && dayItems.some((item) => !item.delivered && item.dueDate! < today)
+              const dayDocuments = filesEnabled
+                ? dayItems.reduce(
+                    (sum, item) => {
+                      const counts = documentCounts.get(
+                        `${item.clientId}|${item.obligationId}|${item.dueDate?.slice(0, 7) ?? ''}`,
+                      )
+                      return {
+                        ready: sum.ready + (counts?.ready ?? 0),
+                        attention: sum.attention + (counts?.attention ?? 0),
+                      }
+                    },
+                    { ready: 0, attention: 0 },
+                  )
+                : { ready: 0, attention: 0 }
 
               const content = (
                 <>
@@ -672,6 +736,21 @@ export function ObligationsMonthView() {
                       {count}
                     </span>
                   ) : null}
+                  {filesEnabled && dayDocuments.ready + dayDocuments.attention > 0 ? (
+                    <span
+                      className="mt-0.5 inline-flex w-fit items-center gap-1 rounded-md border border-[var(--pv-border)] bg-[var(--pv-panel)]/90 px-1 py-0.5 text-[10px] font-extrabold leading-none"
+                      aria-label={`${dayDocuments.ready} prontos e ${dayDocuments.attention} com atenção`}
+                    >
+                      <span className="text-[var(--pv-success)]">
+                        ● {dayDocuments.ready} prontos
+                      </span>
+                      {dayDocuments.attention > 0 ? (
+                        <span className="text-[var(--pv-warning)]">
+                          · ▲ {dayDocuments.attention} atenção
+                        </span>
+                      ) : null}
+                    </span>
+                  ) : null}
                 </>
               )
 
@@ -684,10 +763,14 @@ export function ObligationsMonthView() {
                 isToday && 'ring-1 ring-[var(--pv-accent)]',
               )
 
+              const docsLabel =
+                filesEnabled && dayDocuments.ready + dayDocuments.attention > 0
+                  ? ` · ${dayDocuments.ready} prontos, ${dayDocuments.attention} com atenção`
+                  : ''
               const dayAriaLabel =
                 count > 0
-                  ? `${count} ${count === 1 ? 'obrigação' : 'obrigações'} em ${formatDateBr(cell.date)} — abrir baixa do dia`
-                  : `Nenhuma obrigação em ${formatDateBr(cell.date)} — abrir o dia`
+                  ? `${count} ${count === 1 ? 'obrigação' : 'obrigações'} em ${formatDateBr(cell.date)}${docsLabel} — abrir baixa do dia`
+                  : `Nenhuma obrigação em ${formatDateBr(cell.date)}${docsLabel} — abrir o dia`
 
               return cell.inMonth ? (
                 <button
@@ -748,7 +831,24 @@ export function ObligationsMonthView() {
         onToggle={toggleDelivery}
         onAddHoliday={handleAddHoliday}
         onClose={() => setSelectedDay(null)}
+        filesEnabled={filesEnabled}
+        onDocuments={openDocuments}
       />
+
+      {documentsTarget ? (
+        <ObligationDocumentsPanel
+          open={documentsTarget !== null}
+          onOpenChange={(open) => {
+            if (!open) setDocumentsTarget(null)
+          }}
+          clientId={documentsTarget.clientId}
+          obligationId={documentsTarget.obligationId}
+          competence={documentsTarget.competence}
+          clientName={documentsTarget.clientName}
+          obligationLabel={documentsTarget.obligationLabel}
+          dueStatusLabel={documentsTarget.dueStatusLabel}
+        />
+      ) : null}
     </div>
   )
 }
@@ -761,6 +861,8 @@ function DayDeliveryDialog({
   onToggle,
   onAddHoliday,
   onClose,
+  filesEnabled,
+  onDocuments,
 }: {
   day: string | null
   items: ObligationMonthItem[]
@@ -774,7 +876,10 @@ function DayDeliveryDialog({
     color: string
   }) => Promise<void>
   onClose: () => void
+  filesEnabled: boolean
+  onDocuments: (item: ObligationMonthItem, status: string) => void
 }) {
+  const [attachFor, setAttachFor] = React.useState<ObligationMonthItem | null>(null)
   const deliveredCount = items.filter((item) => item.delivered).length
   const total = items.length
   const percent = total === 0 ? 0 : Math.round((deliveredCount / total) * 100)
@@ -786,6 +891,7 @@ function DayDeliveryDialog({
   const [savingHoliday, setSavingHoliday] = React.useState(false)
 
   React.useEffect(() => {
+    setAttachFor(null)
     setHolidayFormOpen(false)
     setHolidayName('')
     setHolidayIcon(EXTRA_HOLIDAY_ICON_DEFAULT)
@@ -1013,6 +1119,40 @@ function DayDeliveryDialog({
                         </span>
                       </span>
                     </button>
+                    {filesEnabled ? (
+                      <div className="flex flex-wrap items-center gap-2 border-t border-[var(--pv-border)]/60 px-3 py-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onDocuments(item, item.delivered ? 'Entregue' : 'Pendente')
+                          }
+                          className="min-h-11 rounded-lg px-2 text-xs font-bold text-[var(--pv-accent)] hover:bg-[var(--pv-accent-soft)] focus-visible:ring-2 focus-visible:ring-[var(--pv-accent-solid)]"
+                        >
+                          Documentos
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAttachFor(
+                              attachFor?.obligationId === item.obligationId ? null : item,
+                            )
+                          }
+                          className="min-h-11 rounded-lg px-2 text-xs font-bold text-[var(--pv-accent)] hover:bg-[var(--pv-accent-soft)] focus-visible:ring-2 focus-visible:ring-[var(--pv-accent-solid)]"
+                        >
+                          Anexar arquivo
+                        </button>
+                      </div>
+                    ) : null}
+                    {filesEnabled && attachFor?.obligationId === item.obligationId ? (
+                      <div className="border-t border-[var(--pv-border)] p-3">
+                        <FilesSection
+                          clientId={item.clientId}
+                          clientName={item.clientName}
+                          obligationId={item.obligationId}
+                          competence={item.dueDate?.slice(0, 7)}
+                        />
+                      </div>
+                    ) : null}
                   </li>
                 )
               })}

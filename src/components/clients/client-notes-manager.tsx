@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Textarea } from '@/components/ui/input'
+import { ScreenSkeleton } from '@/components/ui/primitives'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 
 export function ClientNotesManager({
@@ -98,11 +99,7 @@ export function ClientNotesManager({
       </CardHeader>
       <CardContent className="space-y-4">
         {isLoading ? (
-          <div
-            className="h-20 animate-pulse rounded-xl border border-[var(--pv-border)] bg-[var(--pv-panel-2)]"
-            aria-label="Carregando observações"
-            role="status"
-          />
+          <ScreenSkeleton variant="list" />
         ) : isError ? (
           <div className="space-y-2">
             <p role="alert" className="text-sm font-medium text-[var(--pv-danger)]">

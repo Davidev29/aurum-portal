@@ -141,8 +141,82 @@ function EventBridge() {
         if (result.status === 'available') toast.info(result.message)
       }),
     ]
+
+    // Módulo de arquivos (opcionais até A3). Nenhuma inscrição é feita quando
+    // o preload ainda não expõe os eventos — zero efeito nos fluxos atuais.
+    let detectedCount = 0
+    let detectedTimer: number | undefined
+    const sessionsActive = () => {
+      const sessions = queryClient.getQueryData(['sessions']) as Array<{ id: string }> | undefined
+      return (sessions?.length ?? 0) > 0
+    }
+    const invalidateFiles = () => {
+      void queryClient.invalidateQueries({ queryKey: ['files'] })
+      void queryClient.invalidateQueries({ queryKey: ['templates'] })
+    }
+
+    if (api.events.onFilesChanged) {
+      unsubscribers.push(api.events.onFilesChanged(invalidateFiles))
+    }
+    if (api.events.onTemplatesChanged) {
+      unsubscribers.push(api.events.onTemplatesChanged(invalidateFiles))
+    }
+    if (api.events.onFilesProgress) {
+      unsubscribers.push(
+        api.events.onFilesProgress((progress) => {
+          invalidateFiles()
+          if (progress.stage === 'done' && !sessionsActive()) {
+            toast.success('Arquivo processado e organizado.', { duration: 3000 })
+          }
+        }),
+      )
+    }
+    if (api.events.onFilesWatcherDetected) {
+      unsubscribers.push(
+        api.events.onFilesWatcherDetected(() => {
+          detectedCount += 1
+          if (sessionsActive() || detectedTimer) return
+          detectedTimer = window.setTimeout(() => {
+            detectedTimer = undefined
+            const count = detectedCount
+            detectedCount = 0
+            toast.info(
+              count === 1
+                ? '1 arquivo detectado — ainda não movido.'
+                : `${count} arquivos detectados — ainda não movidos.`,
+            )
+          }, 600)
+        }),
+      )
+    }
+    if (api.events.onObligationsDocumentsChanged) {
+      unsubscribers.push(
+        api.events.onObligationsDocumentsChanged((payload) => {
+          void queryClient.invalidateQueries({
+            queryKey: [
+              'obligationDocuments',
+              payload.clientId,
+              payload.obligationId,
+              payload.competence,
+            ],
+          })
+          void queryClient.invalidateQueries({ queryKey: ['obligations'] })
+        }),
+      )
+    }
+    if (api.events.onMandatesChanged) {
+      unsubscribers.push(
+        api.events.onMandatesChanged(() => {
+          void queryClient.invalidateQueries({ queryKey: ['mandates'] })
+          void queryClient.invalidateQueries({ queryKey: ['obligationDocuments'] })
+          void queryClient.invalidateQueries({ queryKey: ['obligations'] })
+        }),
+      )
+    }
+
     return () => {
       for (const unsubscribe of unsubscribers) unsubscribe()
+      if (detectedTimer) window.clearTimeout(detectedTimer)
     }
   }, [queryClient])
 

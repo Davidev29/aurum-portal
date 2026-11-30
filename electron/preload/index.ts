@@ -36,6 +36,13 @@ const events: AurumBitPortalEvents = {
   onObligationsChanged: (callback) => subscribe('obligations:changed', callback),
   onNotificationsChanged: (callback) => subscribe('notifications:changed', callback),
   onWizardProgress: (callback) => subscribe('wizard:progress', callback),
+  // Módulo Arquivos e Automação Documental — A3.
+  onFilesChanged: (callback) => subscribe('files:changed', callback),
+  onFilesProgress: (callback) => subscribe('files:progress', callback),
+  onTemplatesChanged: (callback) => subscribe('templates:changed', callback),
+  onFilesWatcherDetected: (callback) => subscribe('files:watcherDetected', callback),
+  onObligationsDocumentsChanged: (callback) => subscribe('obligations:documentsChanged', callback),
+  onMandatesChanged: (callback) => subscribe('mandates:changed', callback),
 }
 
 const api: AurumBitPortalApi = {
@@ -53,6 +60,9 @@ const api: AurumBitPortalApi = {
     createNote: (input) => call('clients:createNote', input),
     updateNote: (input) => call('clients:updateNote', input),
     deleteNote: (id) => call('clients:deleteNote', { id }),
+    listPartners: (filter) => call('clients:listPartners', filter),
+    addPartner: (input) => call('clients:addPartner', input),
+    removePartner: (id) => call('clients:removePartner', { id }),
   },
   credentials: {
     list: (filter) => call('credentials:list', filter),
@@ -178,6 +188,48 @@ const api: AurumBitPortalApi = {
     listHolidays: () => call('obligations:holidays:list'),
     addHoliday: (input) => call('obligations:holidays:add', input),
     removeHoliday: (id) => call('obligations:holidays:remove', { id }),
+    // Painel "Prontos × Atenção" na visão mensal (ADR 0009 / D20).
+    documents: (input) => call('obligations:documents', input),
+    protocol: (input) => call('obligations:protocol', input),
+    protocolBatch: (input) => call('obligations:protocolBatch', input),
+  },
+  files: {
+    pickRoot: () => call('files:pickRoot'),
+    setRoot: (input) => call('files:setRoot', input),
+    list: (input) => call('files:list', input),
+    reveal: (input) => call('files:reveal', input),
+    rename: (input) => call('files:rename', input),
+    move: (input) => call('files:move', input),
+    delete: (input) => call('files:delete', input),
+    restore: (input) => call('files:restore', input),
+    purgePreview: () => call('files:purgePreview'),
+    purge: () => call('files:purge'),
+  },
+  templates: {
+    create: (input) => call('templates:create', input),
+    list: (input) => call('templates:list', input),
+    get: (id) => call('templates:get', { id }),
+    update: (input) => call('templates:update', input),
+    replicate: (input) => call('templates:replicate', input),
+    preview: (input) => call('templates:preview', input),
+    suggestAnchors: (input) => call('templates:suggestAnchors', input),
+    extractPreview: (input) => call('templates:extractPreview', input),
+  },
+  jobs: {
+    submit: (input) => call('jobs:submit', input),
+    commit: (input) => call('jobs:commit', input),
+    status: (jobId) => call('jobs:status', { jobId }),
+    cancel: (jobId) => call('jobs:cancel', { jobId }),
+    retry: (jobId) => call('jobs:retry', { jobId }),
+    upload: (input) => call('jobs:upload', input),
+  },
+  mandates: {
+    get: (input) => call('mandates:get', input),
+    upsert: (input) => call('mandates:upsert', input),
+    list: (input) => call('mandates:list', input),
+    deactivate: (input) => call('mandates:deactivate', input),
+    getAutoProtocol: (input) => call('mandates:getAutoProtocol', input),
+    setAutoProtocol: (input) => call('mandates:setAutoProtocol', input),
   },
   app: {
     info: () => call('app:info'),

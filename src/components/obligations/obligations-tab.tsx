@@ -21,6 +21,7 @@ import { Field, Input, Textarea } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { EmptyState } from '@/components/ui/empty-state'
+import { ScreenSkeleton } from '@/components/ui/primitives'
 import {
   Dialog,
   DialogContent,
@@ -305,7 +306,7 @@ export function ObligationsTab() {
 
       {/* Tabela */}
       {isLoading ? (
-        <p className="py-10 text-center text-sm text-[var(--pv-muted)]">Carregando obrigações…</p>
+        <ScreenSkeleton variant="list" />
       ) : (obligations ?? []).length === 0 ? (
         <EmptyState
           icon={<CalendarClock className="h-6 w-6" aria-hidden="true" />}

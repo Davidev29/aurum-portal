@@ -17,6 +17,7 @@ import { holidayColorOf, holidayIconOf } from '@/lib/holiday-meta'
 import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { ScreenSkeleton } from '@/components/ui/primitives'
 import { HolidayPresentationPicker } from '@/components/holiday-presentation-picker'
 
 /**
@@ -127,7 +128,7 @@ export function HolidaysCard() {
       />
 
       {isLoading ? (
-        <p className="text-xs text-[var(--pv-muted)]">Carregando feriados…</p>
+        <ScreenSkeleton variant="list" />
       ) : (holidays ?? []).length === 0 ? (
         <p className="rounded-xl border border-dashed border-[var(--pv-border-strong)] px-4 py-3 text-xs text-[var(--pv-muted)]">
           Nenhum feriado extra cadastrado.

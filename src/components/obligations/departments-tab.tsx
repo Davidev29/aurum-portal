@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button'
 import { Field, Input, Textarea } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { EmptyState } from '@/components/ui/empty-state'
+import { ScreenSkeleton } from '@/components/ui/primitives'
 import {
   Dialog,
   DialogContent,
@@ -148,7 +149,7 @@ export function DepartmentsTab() {
       </div>
 
       {isLoading ? (
-        <p className="py-10 text-center text-sm text-[var(--pv-muted)]">Carregando…</p>
+        <ScreenSkeleton variant="list" />
       ) : filtered.length === 0 ? (
         <EmptyState
           icon={<Building2 className="h-6 w-6" aria-hidden="true" />}

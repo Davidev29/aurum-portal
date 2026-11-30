@@ -25,7 +25,7 @@ import {
 import { useClients } from '@/lib/queries'
 import { useObligationClipboard } from '@/lib/obligations-clipboard'
 import { cn, formatDocumentMasked } from '@/lib/utils'
-import { Avatar } from '@/components/ui/primitives'
+import { Avatar, ScreenSkeleton } from '@/components/ui/primitives'
 import { Select } from '@/components/ui/select'
 import { Input } from '@/components/ui/input'
 import { ConfirmDialog } from '@/components/confirm-dialog'
@@ -381,11 +381,8 @@ export function MatrixGrid() {
           <tbody>
             {isLoading ? (
               <tr>
-                <td
-                  colSpan={columns.length + 1}
-                  className="px-4 py-10 text-center text-sm text-[var(--pv-muted)]"
-                >
-                  Carregando matriz…
+                <td colSpan={columns.length + 1} className="px-4 py-6">
+                  <ScreenSkeleton variant="list" className="min-h-[160px]" />
                 </td>
               </tr>
             ) : rows.length === 0 ? (

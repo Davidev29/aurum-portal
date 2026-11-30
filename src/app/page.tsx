@@ -48,7 +48,7 @@ import { ServiceFormDialog } from '@/components/services/service-form-dialog'
 import { RecipeDialog } from '@/components/services/recipe-dialog'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Switch } from '@/components/ui/switch'
-import { SkeletonGrid, StatCard, Toolbar } from '@/components/ui/primitives'
+import { ScreenSkeleton, StatCard, Toolbar } from '@/components/ui/primitives'
 import { useSearchParam } from '@/lib/hooks'
 
 const GOV_BR_LOGO = '/portals/gov-br.png'
@@ -353,7 +353,7 @@ export default function AcessosPage() {
       </Toolbar>
 
       {isLoading ? (
-        <SkeletonGrid count={6} />
+        <ScreenSkeleton variant="access" />
       ) : servicesError ? (
         <Alert
           variant="danger"

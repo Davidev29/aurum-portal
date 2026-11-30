@@ -1,11 +1,30 @@
 import { z } from 'zod'
-import { SERVICE_CATEGORIES } from './constants'
+import {
+  ANCHOR_CONFIDENCES,
+  ANCHOR_STRATEGIES,
+  DOCUMENT_ANCHOR_TYPES,
+  FILES_ANCHOR_MIN_RATIO,
+  FILES_MAX_PAGES,
+  FILE_ATTENTION_REASONS,
+  FILE_ERROR_CODES,
+  FILE_JOB_KINDS,
+  FILE_JOB_STATUSES,
+  FILE_PROTOCOL_STATUSES,
+  FILES_RETENTION_MAX_DAYS,
+  MANDATE_ID_MAX,
+  FILE_REVIEW_STATUSES,
+  FILE_STATUSES,
+  PROTOCOL_DECISIONS_INPUT,
+  SERVICE_CATEGORIES,
+} from './constants'
 import { matchesDomainPattern } from './network'
-import { letterheadSettingsSchema, officeProfileSchema } from './settings'
+import { filesRootSchema, letterheadSettingsSchema, officeProfileSchema } from './settings'
 import { recipeDefinitionSchema } from './recipe'
 import { getDocumentType, isValidCNPJ, isValidCPF, isValidDocument } from './validation'
 import type { PickedPdfFile, PdfPreviewData, SignPdfResult, TsaTestResult } from './signature'
 import type {
+  AnchorHit,
+  AnchorSuggestion,
   AppInfo,
   AuditExportResult,
   AuditFilter,
@@ -13,6 +32,7 @@ import type {
   AppSettings,
   ApplyGroupInput,
   ApplyGroupResult,
+  ArchivePreview,
   Certificate,
   CertificateDetails,
   CertificateFilter,
@@ -29,6 +49,17 @@ import type {
   CredentialUpdateInput,
   CnpjLookupResult,
   Department,
+  DocumentAnchor,
+  DocumentAutoProtocol,
+  DocumentMandate,
+  DocumentPanelItem,
+  DocumentTemplate,
+  FileEntry,
+  FilesProgressEvent,
+  FilesRootConfig,
+  FilesWatcherDetectedEvent,
+  JobStatus,
+  ObligationsDocumentsChangedEvent,
   ExtraHoliday,
   GeneratedPassword,
   ImportProgressEvent,
@@ -77,6 +108,9 @@ export const IPC = {
     createNote: 'clients:createNote',
     updateNote: 'clients:updateNote',
     deleteNote: 'clients:deleteNote',
+    listPartners: 'clients:listPartners',
+    addPartner: 'clients:addPartner',
+    removePartner: 'clients:removePartner',
   },
   credentials: {
     list: 'credentials:list',
@@ -203,6 +237,50 @@ export const IPC = {
     listHolidays: 'obligations:holidays:list',
     addHoliday: 'obligations:holidays:add',
     removeHoliday: 'obligations:holidays:remove',
+    // Painel de documentos na visão mensal (D20).
+    documents: 'obligations:documents',
+    protocol: 'obligations:protocol',
+    protocolBatch: 'obligations:protocolBatch',
+  },
+  /** Módulo Arquivos e Automação Documental (ADR 0009). */
+  files: {
+    pickRoot: 'files:pickRoot',
+    setRoot: 'files:setRoot',
+    list: 'files:list',
+    reveal: 'files:reveal',
+    rename: 'files:rename',
+    move: 'files:move',
+    delete: 'files:delete',
+    restore: 'files:restore',
+    purgePreview: 'files:purgePreview',
+    purge: 'files:purge',
+  },
+  templates: {
+    create: 'templates:create',
+    list: 'templates:list',
+    get: 'templates:get',
+    update: 'templates:update',
+    replicate: 'templates:replicate',
+    preview: 'templates:preview',
+    suggestAnchors: 'templates:suggestAnchors',
+    extractPreview: 'templates:extractPreview',
+  },
+  jobs: {
+    submit: 'jobs:submit',
+    commit: 'jobs:commit',
+    status: 'jobs:status',
+    cancel: 'jobs:cancel',
+    retry: 'jobs:retry',
+    upload: 'jobs:upload',
+  },
+  /** Mandato e auto-protocol persistidos por par cliente/obligação. */
+  mandates: {
+    get: 'mandates:get',
+    upsert: 'mandates:upsert',
+    list: 'mandates:list',
+    deactivate: 'mandates:deactivate',
+    getAutoProtocol: 'mandates:getAutoProtocol',
+    setAutoProtocol: 'mandates:setAutoProtocol',
   },
   app: {
     info: 'app:info',
@@ -226,6 +304,12 @@ export const IPC = {
     obligationsChanged: 'obligations:changed',
     notificationsChanged: 'notifications:changed',
     wizardProgress: 'wizard:progress',
+    filesChanged: 'files:changed',
+    filesProgress: 'files:progress',
+    templatesChanged: 'templates:changed',
+    filesWatcherDetected: 'files:watcherDetected',
+    obligationsDocumentsChanged: 'obligations:documentsChanged',
+    mandatesChanged: 'mandates:changed',
   },
 } as const
 
@@ -733,6 +817,18 @@ export const settingsUpdateSchema = z
       .refine((value) => /^https?:$/.test(new URL(value).protocol), 'A TSA deve usar HTTP ou HTTPS')
       .optional(),
     signStampReason: z.string().trim().min(3).max(120).optional(),
+    // Módulo de arquivos (habilitado por padrão por decisão do dono).
+    filesRoot: filesRootSchema.optional(),
+    filesModuleEnabled: z.boolean().optional(),
+    filesMaxBytes: z
+      .number()
+      .int()
+      .min(1024)
+      .max(50 * 1024 * 1024)
+      .optional(),
+    autoProtocolEnabledDefault: z.boolean().optional(),
+    filesRetentionDays: z.number().int().min(1).max(FILES_RETENTION_MAX_DAYS).optional(),
+    filesMetadataRetentionDays: z.number().int().min(1).max(FILES_RETENTION_MAX_DAYS).optional(),
     // Perfil do escritório: aceita atualização parcial campo a campo.
     office: officeProfileSchema.partial(),
     // Timbrado: aceita atualização parcial campo a campo.
@@ -756,6 +852,500 @@ export const auditExportSchema = z.object({
   format: z.enum(['csv', 'json']),
   filter: auditFilterSchema,
 })
+
+/* ---------------------------------------------------------------------------
+ * Arquivos e Automação Documental — schemas compartilhados (plano §3.1/§4.1)
+ * ------------------------------------------------------------------------- */
+
+/** Detecta regex com risco de backtracking catastrófico antes de compilar. */
+export function isSafeRegex(pattern: string): boolean {
+  if (!pattern || pattern.length > 200) return false
+  // Quantificador aninhado: (a+)+, (a*)*, (a{2,})+ etc.
+  if (/\([^)]*(?:\+|\*|\{\d+(?:,\d*)?\})[^)]*\)(?:\+|\*|\{\d+(?:,\d*)?\})/.test(pattern)) {
+    return false
+  }
+  // Alternâncias aninhadas com repetição externa também são suspeitas.
+  if (/\([^)]*\|[^)]*\)(?:\+|\*)/.test(pattern)) return false
+  try {
+    new RegExp(pattern)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Windows: nomes reservados, caracteres proibidos, ponto/espaço no fim. */
+export const safeFileNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .refine(
+    (value) =>
+      !/[\\/:*?"<>|]/.test(value) &&
+      !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(value) &&
+      !/[.\s]$/.test(value),
+    'Nome de arquivo inválido no Windows',
+  )
+
+/**
+ * Caminho relativo: sem unidade, sem UNC/device path, sem barras iniciais.
+ * A validação definitiva (realpath/reparse) é feita no Main — daqui só sai
+ * a forma sintática, sem depender de `node:path` no renderer.
+ */
+export const safeRelativePathSchema = z
+  .string()
+  .min(1)
+  .max(4096)
+  .refine(
+    (value) => !/^[\\/]/.test(value) && !/^[A-Za-z]:[\\/]/.test(value) && !value.startsWith('\\\\'),
+    'Caminho deve ser relativo',
+  )
+
+export const competenceSchema = z
+  .string()
+  .regex(
+    /^(19|20)\d{2}-(0[1-9]|1[0-2])$/,
+    'Competência deve estar no formato AAAA-MM (ex.: 2026-10), com mês entre 01 e 12',
+  )
+
+export const anchorBboxSchema = z
+  .object({
+    x: z.number().min(0).max(1),
+    y: z.number().min(0).max(1),
+    width: z.number().min(FILES_ANCHOR_MIN_RATIO).max(1),
+    height: z.number().min(FILES_ANCHOR_MIN_RATIO).max(1),
+  })
+  .refine((box) => box.x + box.width <= 1.0001 && box.y + box.height <= 1.0001, {
+    message: 'A âncora ultrapassa os limites da página',
+  })
+
+export const documentAnchorSchema = z
+  .object({
+    page: z.number().int().min(1).max(FILES_MAX_PAGES),
+    bbox: anchorBboxSchema,
+    /** Opcional: região pura é válida (página inteira, tabela, rodapé). */
+    anchorText: z.string().trim().max(200).optional(),
+    fieldName: z.string().trim().min(1).max(80),
+    type: z.enum(DOCUMENT_ANCHOR_TYPES),
+    strategy: z.enum(ANCHOR_STRATEGIES).default('region-text'),
+    pattern: z.string().max(200).optional(),
+    multiline: z.boolean().default(true),
+    expectedFormat: z.string().max(60).optional(),
+    confidence: z.enum(ANCHOR_CONFIDENCES).default('medium'),
+  })
+  .superRefine((anchor, ctx) => {
+    if (anchor.strategy === 'regex' && (!anchor.pattern || !isSafeRegex(anchor.pattern))) {
+      ctx.addIssue({ code: 'custom', message: 'Regex inválida ou insegura', path: ['pattern'] })
+    }
+    if (anchor.strategy !== 'regex' && anchor.pattern) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'pattern só é usado com strategy=regex',
+        path: ['pattern'],
+      })
+    }
+  })
+
+export const anchorsSchema = z.array(documentAnchorSchema).min(1).max(200)
+
+export const anchorHitSchema = z.object({
+  fieldName: z.string().min(1).max(80),
+  value: z.string().max(4000),
+  confidence: z.number().int().min(0).max(100),
+  method: z.enum([...ANCHOR_STRATEGIES, 'manual']),
+  bbox: anchorBboxSchema,
+  strategy: z.enum(ANCHOR_STRATEGIES),
+})
+
+export const anchorSuggestionSchema = z.object({
+  fieldName: z.string().min(1).max(80),
+  type: z.enum(DOCUMENT_ANCHOR_TYPES),
+  page: z.number().int().min(1).max(FILES_MAX_PAGES),
+  bbox: anchorBboxSchema,
+  textPreview: z.string().max(200).optional(),
+  confidence: z.number().int().min(0).max(100),
+})
+
+export const filesRootConfigSchema = z.object({
+  path: z.string().min(1).max(4096),
+  canonicalPath: z.string().min(1).max(4096),
+  rootId: z.string().min(1).max(120),
+  validatedAt: z.string().datetime(),
+})
+
+export const archivePreviewSchema = z.object({
+  jobId: idSchema,
+  sourcePath: safeRelativePathSchema,
+  targetRelativePath: safeRelativePathSchema,
+  clientId: idSchema,
+  obligationId: idSchema,
+  competence: competenceSchema.nullable(),
+  documentType: z.string().trim().min(1).max(120).nullable(),
+  protocolo: z.string().trim().max(200).nullable(),
+  confidence: z.number().int().min(0).max(100),
+  templateVersion: z.number().int().min(1).nullable(),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/i),
+  warnings: z.array(z.string().max(200)).max(50),
+  autoProtocolEligible: z.boolean(),
+  attentionReason: z.enum(FILE_ATTENTION_REASONS).nullable(),
+})
+
+export const documentTemplateSchema = z.object({
+  id: idSchema,
+  name: nameSchema,
+  version: z.number().int().min(1),
+  serviceId: idSchema.nullable(),
+  anchors: anchorsSchema,
+  layoutSignature: z.string().min(1).max(200),
+  regime: z.string().trim().min(1).max(80),
+  createdBy: z.string().min(1).max(120),
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime(),
+})
+
+export const fileEntrySchema = z.object({
+  id: idSchema,
+  clientId: idSchema,
+  obligationId: idSchema.nullable(),
+  templateId: idSchema.nullable(),
+  jobId: idSchema.nullable(),
+  relativePath: safeRelativePathSchema,
+  storedName: safeFileNameSchema,
+  competence: competenceSchema.nullable(),
+  documentType: z.string().trim().max(120).nullable(),
+  protocolo: z.string().trim().max(200).nullable(),
+  protocolStatus: z.enum(FILE_PROTOCOL_STATUSES),
+  protocolDecision: z.enum(['replace', 'complement', 'keep']).nullable(),
+  parentFileId: idSchema.nullable(),
+  deliveryId: idSchema.nullable(),
+  attentionReason: z.enum(FILE_ATTENTION_REASONS).nullable(),
+  autoProtocolEligible: z.boolean(),
+  reviewStatus: z.enum(FILE_REVIEW_STATUSES),
+  reviewedBy: z.string().max(120).nullable(),
+  reviewedAt: z.string().datetime().nullable(),
+  confidence: z.number().int().min(0).max(100).nullable(),
+  sizeBytes: z.number().int().min(0).nullable(),
+  sha256: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/i)
+    .nullable(),
+  status: z.enum(FILE_STATUSES),
+  archivedAt: z.string().datetime().nullable(),
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime(),
+})
+
+export const jobStatusSchema = z.object({
+  id: idSchema,
+  idempotencyKey: z.string().min(1).max(300),
+  kind: z.enum(FILE_JOB_KINDS),
+  clientId: idSchema.nullable(),
+  obligationId: idSchema.nullable(),
+  templateId: idSchema.nullable(),
+  sourcePath: safeRelativePathSchema,
+  sha256: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/i)
+    .nullable(),
+  status: z.enum(FILE_JOB_STATUSES),
+  attempts: z.number().int().min(0),
+  leaseUntil: z.string().datetime().nullable(),
+  lastErrorCode: z.string().max(80).nullable(),
+  preview: archivePreviewSchema.nullable(),
+  createdAt: z.string().datetime(),
+  finishedAt: z.string().datetime().nullable(),
+})
+
+export const documentPanelItemSchema = z.object({
+  fileId: idSchema,
+  clientId: idSchema,
+  obligationId: idSchema,
+  competence: competenceSchema,
+  documentType: z.string().trim().max(120).nullable(),
+  confidence: z.number().int().min(0).max(100),
+  protocolo: z.string().trim().max(200).nullable(),
+  protocolStatus: z.enum(FILE_PROTOCOL_STATUSES),
+  status: z.enum(FILE_STATUSES),
+  reviewStatus: z.enum(FILE_REVIEW_STATUSES),
+  attentionReason: z.enum(FILE_ATTENTION_REASONS).nullable(),
+  autoProtocolEligible: z.boolean(),
+  deliveryId: idSchema.nullable(),
+  createdAt: z.string().datetime(),
+})
+
+/** Nada de basename, path, CPF ou valores extraídos entra neste schema. */
+export const fileAuditEventSchema = z.object({
+  type: z.string().min(1).max(120),
+  entity: z.enum(['file', 'template', 'settings']),
+  entityId: z.string().min(1).max(120),
+  clientId: idSchema.nullable(),
+  obligationId: idSchema.nullable(),
+  templateId: idSchema.nullable(),
+  competence: competenceSchema.nullable(),
+  resource: z.string().min(1).max(300),
+  sha256: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/i)
+    .nullable(),
+  outcome: z.enum(['success', 'failure', 'denied']),
+  errorCode: z.enum(FILE_ERROR_CODES).nullable(),
+  correlationId: z.string().min(1).max(120),
+  actorId: z.string().max(120).nullable(),
+  actorType: z.enum(['operator', 'system']),
+  mandateId: idSchema.nullable(),
+  sessionId: idSchema.nullable(),
+  durationMs: z.number().int().min(0).nullable(),
+})
+
+export const auditEventMetaSchema = z.object({
+  eventId: idSchema,
+  actorId: z.string().max(120).nullable(),
+  actorType: z.enum(['operator', 'system']),
+  mandateId: idSchema.nullable(),
+  outcome: z.enum(['success', 'failure', 'denied']),
+  correlationId: z.string().min(1).max(120),
+  sessionId: idSchema.nullable(),
+  resource: z.string().max(300).nullable(),
+  errorCode: z.string().max(80).nullable(),
+  durationMs: z.number().int().min(0).nullable(),
+})
+
+export const auditChainEntrySchema = z.object({
+  eventId: idSchema,
+  seq: z.number().int().min(0),
+  hashPrev: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/i)
+    .nullable(),
+  hash: z.string().regex(/^[a-f0-9]{64}$/i),
+  ntpOffsetMs: z.number().int().nullable(),
+})
+
+export const auditChainVerificationSchema = z.object({
+  ok: z.boolean(),
+  checked: z.number().int().min(0),
+  legacyCount: z.number().int().min(0),
+  issues: z.array(
+    z.object({
+      kind: z.enum([
+        'gap',
+        'duplicate-seq',
+        'duplicate-event',
+        'hash-mismatch',
+        'prev-mismatch',
+        'missing-event',
+        'missing-meta',
+        'missing-chain',
+        'unexpected-first-seq',
+      ]),
+      seq: z.number().int().nullable(),
+      eventId: idSchema.nullable(),
+    }),
+  ),
+})
+
+/* --- entradas IPC (§4.1) -------------------------------------------------- */
+
+export const filesSetRootSchema = z.object({ path: z.string().trim().min(1).max(4096) })
+export const filesListSchema = z
+  .object({
+    clientId: idSchema.optional(),
+    status: z.enum(FILE_STATUSES).optional(),
+    cursor: idSchema.optional(),
+    limit: z.number().int().min(1).max(200).default(100),
+  })
+  .optional()
+export const fileIdSchema = z.object({ id: idSchema })
+export const filesRenameSchema = z.object({ id: idSchema, storedName: safeFileNameSchema })
+export const filesMoveSchema = z.object({
+  id: idSchema,
+  clientId: idSchema,
+  obligationId: idSchema,
+})
+export const filesListResultSchema = z.object({
+  items: z.array(fileEntrySchema),
+  nextCursor: idSchema.optional(),
+})
+
+export const templatesCreateSchema = z.object({
+  name: nameSchema,
+  serviceId: idSchema.nullish(),
+  regime: z.string().trim().min(1).max(80).default('generic'),
+  anchors: anchorsSchema,
+  sourceHash: z.string().regex(/^[a-f0-9]{64}$/i),
+  createdBy: z.string().trim().min(1).max(120).optional(),
+})
+export const templatesListSchema = z.object({ clientId: idSchema.optional() }).optional()
+export const templatesGetSchema = z.object({ id: idSchema })
+export const templatesUpdateSchema = z
+  .object({
+    id: idSchema,
+    name: nameSchema.optional(),
+    regime: z.string().trim().min(1).max(80).optional(),
+    anchors: anchorsSchema.optional(),
+    sourceHash: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/i)
+      .optional(),
+    createdBy: z.string().trim().min(1).max(120).optional(),
+  })
+  .refine(
+    (value) =>
+      value.name !== undefined ||
+      value.regime !== undefined ||
+      value.anchors !== undefined ||
+      value.sourceHash !== undefined,
+    'Informe ao menos um campo para atualizar',
+  )
+export const templatesReplicateSchema = z.object({
+  templateId: idSchema,
+  clientIds: z.array(idSchema).min(1).max(500),
+})
+export const templatesPreviewSchema = z.object({
+  id: idSchema,
+})
+export const templatesPreviewResultSchema = z.object({
+  pages: z.number().int().min(1).max(FILES_MAX_PAGES),
+  anchors: anchorsSchema,
+})
+export const templatesSuggestAnchorsSchema = z.object({
+  stagingPath: safeRelativePathSchema,
+  page: z.number().int().min(1).max(FILES_MAX_PAGES).optional(),
+  textQuery: z.string().trim().max(200).optional(),
+})
+export const templatesExtractPreviewSchema = z.object({
+  stagingPath: safeRelativePathSchema,
+  anchors: anchorsSchema,
+})
+export const templatesExtractPreviewResultSchema = z.object({
+  values: z.array(anchorHitSchema),
+  confidence: z.number().int().min(0).max(100),
+})
+
+export const jobsSubmitSchema = z.object({
+  kind: z.enum(FILE_JOB_KINDS),
+  clientId: idSchema,
+  obligationId: idSchema,
+  templateId: idSchema.optional(),
+  sourcePath: safeRelativePathSchema,
+  /** true (padrão) ⇒ dry-run; nenhuma mutação de disco. */
+  preconfirm: z.boolean().default(true),
+})
+export const jobsCommitSchema = z.object({
+  jobId: idSchema,
+  mode: z.enum(['review', 'direct']),
+  competence: competenceSchema.optional(),
+  documentType: z.string().trim().min(1).max(120).optional(),
+})
+export const jobIdSchema = z.object({ jobId: idSchema })
+export const jobsUploadSchema = z.object({
+  fileName: safeFileNameSchema,
+  /** 50 MB em base64 ≈ 69,9 M caracteres. Magic bytes validados no Main. */
+  bytesBase64: z.string().min(8).max(70_000_000),
+})
+export const jobsUploadResultSchema = z.object({ stagingPath: safeRelativePathSchema })
+
+export const obligationsDocumentsSchema = z.object({
+  clientId: idSchema,
+  obligationId: idSchema,
+  competence: competenceSchema,
+})
+export const obligationsProtocolSchema = z.object({
+  fileId: idSchema,
+  decision: z.enum(PROTOCOL_DECISIONS_INPUT),
+  competence: competenceSchema.optional(),
+})
+export const obligationsProtocolResultSchema = z.object({
+  file: fileEntrySchema,
+  deliveryId: idSchema.optional(),
+})
+export const obligationsProtocolBatchSchema = z.object({
+  fileIds: z.array(idSchema).min(1).max(200),
+})
+export const obligationsProtocolBatchResultSchema = z.object({
+  done: z.number().int().min(0),
+  failed: z.array(z.object({ fileId: idSchema, errorCode: z.string().max(80) })),
+})
+export const obligationsDocumentsResultSchema = z.object({
+  ready: z.array(documentPanelItemSchema),
+  attention: z.array(documentPanelItemSchema),
+  delivery: z
+    .object({
+      id: idSchema,
+      completedAt: z.string().datetime(),
+    })
+    .optional(),
+})
+
+/* --- mandato e auto-protocol por par cliente/obligação --------------------- */
+
+export const documentMandateSchema = z.object({
+  id: idSchema,
+  clientId: idSchema,
+  obligationId: idSchema,
+  mandateId: z.string().trim().min(1).max(MANDATE_ID_MAX),
+  finalidade: z.string().trim().max(500).nullable(),
+  consentAt: z.string().datetime().nullable(),
+  active: z.boolean(),
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime(),
+})
+
+export const documentAutoProtocolSchema = z.object({
+  clientId: idSchema,
+  obligationId: idSchema,
+  enabled: z.boolean(),
+  updatedAt: z.string().datetime(),
+})
+
+export const mandatePairSchema = z.object({ clientId: idSchema, obligationId: idSchema })
+export const mandateUpsertSchema = mandatePairSchema.extend({
+  mandateId: z.string().trim().min(1).max(MANDATE_ID_MAX),
+  finalidade: z.string().trim().max(500).nullish(),
+  consentAt: z.string().datetime().nullish(),
+})
+export const mandateListSchema = z.object({ clientId: idSchema.optional() }).optional()
+export const autoProtocolSetSchema = mandatePairSchema.extend({ enabled: z.boolean() })
+
+/* --- retenção e purga (A1/retention.ts) ------------------------------------ */
+
+export const purgeReasonSchema = z.enum([
+  'documents-retention',
+  'metadata-retention',
+  'protocol-registered',
+  'within-retention',
+  'status-excluded',
+  'invalid-date',
+])
+export const purgeEntrySchema = z.object({
+  id: idSchema,
+  clientId: idSchema,
+  obligationId: idSchema.nullable(),
+  status: z.enum(FILE_STATUSES),
+  protocolStatus: z.enum(FILE_PROTOCOL_STATUSES),
+  archivedAt: z.string().datetime().nullable(),
+  createdAt: z.string().datetime(),
+  fileId: idSchema,
+  ageDays: z.number().int(),
+  reason: purgeReasonSchema,
+})
+export const purgePlanSchema = z.object({
+  generatedAt: z.string().datetime(),
+  retentionDays: z.number().int().min(1),
+  metadataRetentionDays: z.number().int().min(1),
+  documents: z.array(purgeEntrySchema),
+  metadata: z.array(purgeEntrySchema),
+  keep: z.array(purgeEntrySchema),
+})
+export const purgeResultSchema = z.object({
+  documentsPurged: z.number().int().min(0),
+  metadataPurged: z.number().int().min(0),
+  skipped: z.number().int().min(0),
+  plan: purgePlanSchema,
+})
+
+export { filesRootSchema }
 
 /* ---------------------------------------------------------------------------
  * Obrigações — schemas
@@ -940,6 +1530,15 @@ export interface AurumBitPortalEvents {
       gaps: number
     }) => void,
   ): () => void
+  // Opcionais até o preload ser estendido (A3).
+  onFilesChanged?(callback: () => void): () => void
+  onFilesProgress?(callback: (progress: FilesProgressEvent) => void): () => void
+  onTemplatesChanged?(callback: () => void): () => void
+  onFilesWatcherDetected?(callback: (event: FilesWatcherDetectedEvent) => void): () => void
+  onObligationsDocumentsChanged?(
+    callback: (payload: ObligationsDocumentsChangedEvent) => void,
+  ): () => void
+  onMandatesChanged?(callback: () => void): () => void
 }
 
 export interface AurumBitPortalApi {
@@ -1121,6 +1720,74 @@ export interface AurumBitPortalApi {
     listHolidays(): Promise<ExtraHoliday[]>
     addHoliday(input: z.input<typeof holidayInputSchema>): Promise<ExtraHoliday>
     removeHoliday(id: string): Promise<void>
+    documents?(input: z.input<typeof obligationsDocumentsSchema>): Promise<{
+      ready: DocumentPanelItem[]
+      attention: DocumentPanelItem[]
+      delivery?: { id: string; completedAt: string }
+    }>
+    protocol?(input: z.input<typeof obligationsProtocolSchema>): Promise<{
+      file: FileEntry
+      deliveryId?: string
+    }>
+    protocolBatch?(input: z.input<typeof obligationsProtocolBatchSchema>): Promise<{
+      done: number
+      failed: { fileId: string; errorCode: string }[]
+    }>
+  }
+  /** Todas as chamadas exigem cofre desbloqueado e `filesModuleEnabled`.
+   * Opcionais até o preload ser estendido (A3). */
+  files?: {
+    pickRoot(): Promise<FilesRootConfig | null>
+    setRoot(input: z.input<typeof filesSetRootSchema>): Promise<FilesRootConfig>
+    list(input?: z.input<typeof filesListSchema>): Promise<{
+      items: FileEntry[]
+      nextCursor?: string
+    }>
+    reveal(input: z.input<typeof fileIdSchema>): Promise<{ revealed: true }>
+    rename(input: z.input<typeof filesRenameSchema>): Promise<FileEntry>
+    move(input: z.input<typeof filesMoveSchema>): Promise<FileEntry>
+    delete(input: z.input<typeof fileIdSchema>): Promise<{ queuedForPurge: true }>
+    restore(input: z.input<typeof fileIdSchema>): Promise<FileEntry>
+    purgePreview(): Promise<z.output<typeof purgePlanSchema>>
+    purge(): Promise<z.output<typeof purgeResultSchema>>
+  }
+  templates?: {
+    create(input: z.input<typeof templatesCreateSchema>): Promise<DocumentTemplate>
+    list(input?: z.input<typeof templatesListSchema>): Promise<DocumentTemplate[]>
+    get(id: string): Promise<DocumentTemplate | null>
+    update(input: z.input<typeof templatesUpdateSchema>): Promise<DocumentTemplate>
+    replicate(input: z.input<typeof templatesReplicateSchema>): Promise<{
+      created: number
+      skipped: number
+    }>
+    preview(input: z.input<typeof templatesPreviewSchema>): Promise<{
+      pages: number
+      anchors: DocumentAnchor[]
+    }>
+    suggestAnchors(
+      input: z.input<typeof templatesSuggestAnchorsSchema>,
+    ): Promise<AnchorSuggestion[]>
+    extractPreview(input: z.input<typeof templatesExtractPreviewSchema>): Promise<{
+      values: AnchorHit[]
+      confidence: number
+    }>
+  }
+  jobs?: {
+    submit(input: z.input<typeof jobsSubmitSchema>): Promise<ArchivePreview | JobStatus>
+    commit(input: z.input<typeof jobsCommitSchema>): Promise<FileEntry>
+    status(jobId: string): Promise<JobStatus | null>
+    cancel(jobId: string): Promise<JobStatus>
+    retry(jobId: string): Promise<JobStatus>
+    upload(input: z.input<typeof jobsUploadSchema>): Promise<{ stagingPath: string }>
+  }
+  /** Opcional até A3 ligar os handlers/preload. */
+  mandates?: {
+    get(input: z.input<typeof mandatePairSchema>): Promise<DocumentMandate | null>
+    upsert(input: z.input<typeof mandateUpsertSchema>): Promise<DocumentMandate>
+    list(input?: z.input<typeof mandateListSchema>): Promise<DocumentMandate[]>
+    deactivate(input: z.input<typeof mandatePairSchema>): Promise<DocumentMandate | null>
+    getAutoProtocol(input: z.input<typeof mandatePairSchema>): Promise<DocumentAutoProtocol | null>
+    setAutoProtocol(input: z.input<typeof autoProtocolSetSchema>): Promise<DocumentAutoProtocol>
   }
   app: {
     info(): Promise<AppInfo>
@@ -1131,6 +1798,16 @@ export interface AurumBitPortalApi {
   }
   events: AurumBitPortalEvents
 }
+
+// Tipos do módulo de arquivos reexportados para quem importa só `contracts`.
+export type {
+  AnchorBbox,
+  AttentionReason,
+  AuditChainAppendResult,
+  AuditChainVerification,
+  AuditEventMeta,
+  FileAuditEvent,
+} from './types'
 
 // matchesDomainPattern/isAllowedHost vivem em ./network (única fonte de
 // verdade) e são reexportados aqui por compatibilidade com imports antigos.

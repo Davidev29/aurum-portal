@@ -17,6 +17,7 @@ import {
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
+import { ScreenSkeleton } from '@/components/ui/primitives'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 
 /**
@@ -98,7 +99,9 @@ export function ClientLinksDialog({
 
           <div className="max-h-[55vh] overflow-y-auto rounded-xl border border-[var(--pv-border)] pv-scroll">
             {isLoading ? (
-              <p className="px-4 py-8 text-center text-sm text-[var(--pv-muted)]">Carregando…</p>
+              <div className="p-3">
+                <ScreenSkeleton variant="list" />
+              </div>
             ) : sorted.length === 0 ? (
               <p className="px-4 py-8 text-center text-sm text-[var(--pv-muted)]">
                 Nenhum vínculo registrado. Use a matriz ou “Colar vínculos” para criar.

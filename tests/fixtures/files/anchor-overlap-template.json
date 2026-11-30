@@ -1,0 +1,37 @@
+{
+  "name": "Sobreposicao de regiao ampla e ancora pequena",
+  "version": 1,
+  "regime": "generic",
+  "anchors": [
+    {
+      "page": 1,
+      "bbox": {
+        "x": 0.05,
+        "y": 0.05,
+        "width": 0.9,
+        "height": 0.9
+      },
+      "fieldName": "tabela",
+      "type": "free",
+      "strategy": "region-text",
+      "multiline": true,
+      "confidence": "medium"
+    },
+    {
+      "page": 1,
+      "bbox": {
+        "x": 0.09,
+        "y": 0.085,
+        "width": 0.3,
+        "height": 0.04
+      },
+      "anchorText": "11/2026",
+      "fieldName": "competencia",
+      "type": "competence",
+      "strategy": "region-text",
+      "multiline": true,
+      "expectedFormat": "MM.AAAA",
+      "confidence": "high"
+    }
+  ]
+}

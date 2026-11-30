@@ -19,7 +19,12 @@ import {
   ShieldCheck,
   Trash2,
 } from 'lucide-react'
-import { APP_DISPLAY_NAME } from '@shared/constants'
+import {
+  APP_DISPLAY_NAME,
+  FILES_RETENTION_DAYS,
+  FILES_METADATA_RETENTION_DAYS,
+  FILES_RETENTION_MAX_DAYS,
+} from '@shared/constants'
 import type {
   AppSettings,
   LetterheadSettings,
@@ -33,6 +38,7 @@ import { cn, formatBytes, formatDateTime } from '@/lib/utils'
 import { AppShell } from '@/components/app-shell'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { ScreenSkeleton } from '@/components/ui/primitives'
 import { Field, Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
@@ -41,6 +47,7 @@ import { Alert } from '@/components/ui/alert'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { LetterheadEditor } from '@/components/settings/letterhead-editor'
 import { HolidaysCard } from '@/components/settings/holidays-card'
+import { executePurge, friendlyFileError, purgePreview, type PurgePlanView } from '@/lib/files-api'
 import { generateReportPdf } from '@/lib/pdf/report-document'
 import { saveReportPdf } from '@/lib/pdf/save-report'
 
@@ -56,6 +63,9 @@ export default function SettingsPage() {
   const [lookupBusy, setLookupBusy] = React.useState(false)
   const [logoError, setLogoError] = React.useState<string | null>(null)
   const [testPdfBusy, setTestPdfBusy] = React.useState(false)
+  const [purgePlan, setPurgePlan] = React.useState<PurgePlanView | null>(null)
+  const [purgeBusy, setPurgeBusy] = React.useState(false)
+  const [purgeConfirmOpen, setPurgeConfirmOpen] = React.useState(false)
   const logoInputRef = React.useRef<HTMLInputElement>(null)
 
   // Semeia o rascunho na primeira carga e, depois, faz merge a cada mudança
@@ -275,6 +285,23 @@ export default function SettingsPage() {
       toast.error('Uma cor do timbrado está inválida. Use o formato #RRGGBB.')
       return
     }
+    const retentionFields = [
+      { label: 'Retenção de documentos', value: draft.filesRetentionDays },
+      { label: 'Retenção de metadados', value: draft.filesMetadataRetentionDays },
+    ]
+    const badRetention = retentionFields.find(
+      ({ value }) => !Number.isInteger(value) || value < 1 || value > FILES_RETENTION_MAX_DAYS,
+    )
+    if (badRetention) {
+      toast.error(
+        `${badRetention.label}: informe um número inteiro entre 1 e ${FILES_RETENTION_MAX_DAYS} dias.`,
+      )
+      return
+    }
+    if (draft.filesMetadataRetentionDays < draft.filesRetentionDays) {
+      toast.error('A retenção de metadados não pode ser menor que a de documentos.')
+      return
+    }
     setSaving(true)
     try {
       await aurumBitPortal().settings.set(draft)
@@ -321,12 +348,53 @@ export default function SettingsPage() {
     }
   }
 
+  const previewPurge = async () => {
+    setPurgeBusy(true)
+    try {
+      const plan = await purgePreview()
+      setPurgePlan(plan)
+      toast.info('Prévia da purga calculada. Nenhum arquivo foi apagado.')
+    } catch (error) {
+      toast.error(friendlyFileError(error) || errorMessage(error))
+    } finally {
+      setPurgeBusy(false)
+    }
+  }
+
+  const runPurge = async () => {
+    setPurgeBusy(true)
+    try {
+      await executePurge()
+      setPurgeConfirmOpen(false)
+      setPurgePlan(null)
+      toast.success('Purga executada e registrada na auditoria.')
+      await invalidate.audit()
+    } catch (error) {
+      toast.error(friendlyFileError(error) || errorMessage(error))
+    } finally {
+      setPurgeBusy(false)
+    }
+  }
+
   if (!draft) {
     return (
       <AppShell>
-        <div className="mx-auto w-full max-w-[860px] space-y-4">
-          <div className="h-24 animate-pulse rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)]" />
-          <div className="h-72 animate-pulse rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)]" />
+        <div className="mx-auto w-full max-w-[980px]">
+          <header className="mb-8 flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--pv-radius-control)] border border-[var(--pv-accent-soft-border)] bg-[var(--pv-accent-soft)] text-[var(--pv-accent)]">
+              <Settings className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <div className="min-w-0">
+              <div className="pv-eyebrow">Sistema</div>
+              <h1 className="text-[19px] font-semibold leading-tight tracking-[-0.02em]">
+                Configurações
+              </h1>
+              <p className="mt-0.5 max-w-xl text-[13px] leading-relaxed text-[var(--pv-muted)]">
+                Preferências locais do aplicativo. Nenhuma sincronização com a nuvem.
+              </p>
+            </div>
+          </header>
+          <ScreenSkeleton variant="settings" />
         </div>
       </AppShell>
     )
@@ -786,7 +854,100 @@ export default function SettingsPage() {
             ) : null}
           </Section>
 
-          {/* Assinaturas digitais (PAdES-B-T / TSA) — oculto da UI; valores (signTsaUrl, signStampReason) preservados no draft. */}
+          {/* Arquivos e retenção (decisão do dono, 28/nov/2026) */}
+          <Section
+            icon={<FolderOpen className="h-4 w-4" aria-hidden="true" />}
+            title="Arquivos e retenção"
+            subtitle="Módulo ligado por padrão; mandato e protocolo direto são configurados por par cliente/obligação."
+          >
+            <ToggleRow
+              title="Módulo de arquivos"
+              description="Explorador, modelos de documento e painel de obrigações. Desligue para ocultar todos os fluxos."
+              checked={draft.filesModuleEnabled}
+              onCheckedChange={(checked) => patch('filesModuleEnabled', checked)}
+            />
+
+            <ToggleRow
+              title="Padrão global de protocolo direto"
+              description="Usado quando o par cliente/obligação não tem configuração própria; pode ser sobrescrito no painel de documentos."
+              checked={draft.autoProtocolEnabledDefault}
+              onCheckedChange={(checked) => patch('autoProtocolEnabledDefault', checked)}
+            />
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Field
+                label="Retenção de documentos (dias)"
+                hint={`Padrão: ${FILES_RETENTION_DAYS} dias. Originais e OCR.`}
+              >
+                <Input
+                  type="number"
+                  min={1}
+                  max={FILES_RETENTION_MAX_DAYS}
+                  value={draft.filesRetentionDays}
+                  onChange={(event) => patch('filesRetentionDays', Number(event.target.value))}
+                />
+              </Field>
+              <Field
+                label="Retenção de metadados (dias)"
+                hint={`Padrão: ${FILES_METADATA_RETENTION_DAYS} dias — Persistir por 5 anos.`}
+              >
+                <Input
+                  type="number"
+                  min={1}
+                  max={FILES_RETENTION_MAX_DAYS}
+                  value={draft.filesMetadataRetentionDays}
+                  onChange={(event) =>
+                    patch('filesMetadataRetentionDays', Number(event.target.value))
+                  }
+                />
+              </Field>
+            </div>
+
+            <Alert variant="info" title="Purga auditada">
+              A purga é registrada na auditoria e nunca apaga documentos com protocolo registrado
+              antes do fim da retenção de metadados. A prévia mostra apenas quantidades — nomes de
+              arquivos não são exibidos.
+            </Alert>
+
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="secondary"
+                className="min-h-11"
+                onClick={() => void previewPurge()}
+                disabled={purgeBusy}
+              >
+                Prévia da purga
+              </Button>
+              <Button
+                variant="destructive"
+                className="min-h-11"
+                onClick={() => {
+                  if (!purgePlan) {
+                    toast.error('Calcule a prévia da purga antes de executar.')
+                    return
+                  }
+                  setPurgeConfirmOpen(true)
+                }}
+                disabled={purgeBusy || !purgePlan}
+              >
+                Executar purga
+              </Button>
+            </div>
+
+            {purgePlan ? (
+              <ul
+                className="grid gap-2 rounded-lg border border-[var(--pv-border)] p-3 text-sm"
+                aria-live="polite"
+              >
+                <li>Documentos a purgar: {purgePlan.documents.length}</li>
+                <li>Metadados a purgar: {purgePlan.metadata.length}</li>
+                <li>
+                  Preservados: {purgePlan.keep.length} (inclui protocolos registrados no prazo)
+                </li>
+              </ul>
+            ) : null}
+          </Section>
+
           {/* Sobre */}
           <Section
             icon={<Info className="h-4 w-4" aria-hidden="true" />}
@@ -915,6 +1076,20 @@ export default function SettingsPage() {
         description="Tema, dados do escritório e responsável, limites de sessão, retenção de auditoria e demais preferências voltam ao padrão. Nenhum dado de cliente, certificado ou credencial é apagado."
         confirmLabel="Restaurar padrões"
         onConfirm={() => void reset()}
+      />
+
+      <ConfirmDialog
+        open={purgeConfirmOpen}
+        onOpenChange={setPurgeConfirmOpen}
+        title="Executar purga?"
+        description={
+          purgePlan
+            ? `${purgePlan.documents.length} documento(s) e ${purgePlan.metadata.length} metadado(s) serão apurados. ${purgePlan.keep.length} registro(s) serão preservados, incluindo protocolos registrados no prazo. Nomes de arquivos não são exibidos.`
+            : 'Calcule a prévia antes de executar.'
+        }
+        confirmLabel="Executar purga"
+        busy={purgeBusy}
+        onConfirm={() => void runPurge()}
       />
     </AppShell>
   )

@@ -93,6 +93,46 @@ describe('redacao de dados sensiveis', () => {
     expect(url).toContain('%5BREDACTED%5D')
   })
 
+  it('redige tokens também no fragmento e aliases de OIDC', () => {
+    const url = redactUrl(
+      'https://www.gov.br/empresas-e-negocios/loginunico_token?code=SEGREDO&state=XYZ#access_token=HASH&id_token=HASH2',
+    )
+    expect(url).not.toContain('SEGREDO')
+    expect(url).not.toContain('XYZ')
+    expect(url).not.toContain('HASH')
+    expect(url).not.toContain('HASH2')
+    expect(url).toContain('REDACTED')
+  })
+
+  it('redige aliases de sessão de SSOs estaduais no query', () => {
+    const url = redactUrl(
+      'https://sso.sefaz.ce.gov.br/cb?session_code=ABC&tab_id=T1&request_id=R1&auth_session=S1',
+    )
+    expect(url).not.toContain('ABC')
+    expect(url).not.toContain('tab_id=T1')
+    expect(url).not.toContain('R1')
+    expect(url).not.toContain('S1')
+    expect(url).toContain('session_code=')
+    expect(url).toContain('REDACTED')
+  })
+
+  it('redige aliases no fragmento mesmo quando prefixados por underscore', () => {
+    const url = redactUrl(
+      'https://portal.example.gov.br/cb#_session_code=ABC&tab_id=T1&access_token=HASH',
+    )
+    expect(url).not.toContain('ABC')
+    expect(url).not.toContain('T1')
+    expect(url).not.toContain('HASH')
+    expect(url).toContain('REDACTED')
+  })
+
+  it('mantém o delimitador do fragmento ao redigir (URL continua válida)', () => {
+    const url = redactUrl('https://portal.example.gov.br/cb?chave=1#access_token=SEGREDO&x=1')
+    expect(url).toContain('chave=1')
+    expect(url).not.toContain('SEGREDO')
+    expect(url).toContain('&x=1')
+  })
+
   it('redige credenciais embutidas na URL', () => {
     const url = redactUrl('https://user:pass@portal.gov.br/login')
     expect(url).not.toContain('user')
@@ -169,7 +209,18 @@ describe('redacao de dados sensiveis', () => {
     expect(safe.message).not.toContain('segredo')
     expect(safe.message).not.toContain('abc')
     expect(safe.message).toContain('[REDACTED]')
+    const oidc = safeErrorForAudit(new Error('callback code=abc state=xyz authorization_id=9'))
+    expect(oidc.message).not.toContain('abc')
+    expect(oidc.message).not.toContain('xyz')
+    expect(oidc.message).not.toContain('authorization_id=9')
     expect(safeErrorForAudit('texto').name).toBe('Error')
+    const aliases = safeErrorForAudit(
+      new Error('falha session_code=ABC tab_id=T1 request_id=R1 auth_session=S1'),
+    )
+    expect(aliases.message).not.toContain('ABC')
+    expect(aliases.message).not.toContain('T1')
+    expect(aliases.message).not.toContain('R1')
+    expect(aliases.message).not.toContain('S1')
     expect(safeErrorForAudit({}).message).toBe('[object Object]')
   })
 

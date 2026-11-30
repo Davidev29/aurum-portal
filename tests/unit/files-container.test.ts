@@ -1,0 +1,269 @@
+import { promises as fs } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { createDatabase, type DatabaseContext } from '../../electron/main/db/database'
+import { createClient } from '../../electron/main/db/repositories/clients'
+import {
+  createDocumentFile,
+  getDocumentFile,
+} from '../../electron/main/db/repositories/document-files'
+import { createTemplate } from '../../electron/main/db/repositories/document-templates'
+import {
+  createDepartment,
+  createObligation,
+  listMonthOverview,
+  setClientObligationLink,
+  updateLink,
+} from '../../electron/main/db/repositories/obligations'
+import { commitArchive, prepareArchive } from '../../electron/main/documents/automation'
+import { FakeExtractionAdapter } from '../../electron/main/documents/extract-worker-client'
+import { registerProtocol } from '../../electron/main/documents/protocol'
+import {
+  startDocumentWatcher,
+  type DocumentWatcherLike,
+} from '../../electron/main/documents/watcher'
+import { createFilesContainer } from '../../electron/main/files/container'
+import type { FileAuditEventInput } from '../../electron/main/files/audit'
+import type { AnchorHit, AppSettings, DocumentAnchor } from '../../shared/types'
+
+const CPF_A = '52998224725'
+const SHARED_HASH = 'b'.repeat(64)
+const COMPETENCE = '2026-11'
+
+const anchors: DocumentAnchor[] = [
+  {
+    page: 1,
+    bbox: { x: 0.1, y: 0.1, width: 0.4, height: 0.05 },
+    anchorText: 'COMPETÊNCIA',
+    fieldName: 'competencia',
+    type: 'competence',
+    strategy: 'region-text',
+    multiline: true,
+    confidence: 'high',
+  },
+  {
+    page: 1,
+    bbox: { x: 0.1, y: 0.2, width: 0.4, height: 0.05 },
+    anchorText: 'PROTOCOLO',
+    fieldName: 'protocolo',
+    type: 'protocol',
+    strategy: 'label-right',
+    multiline: false,
+    confidence: 'high',
+  },
+]
+
+const hits: AnchorHit[] = [
+  {
+    fieldName: 'competencia',
+    value: '11/2026',
+    confidence: 95,
+    method: 'region-text',
+    bbox: anchors[0]!.bbox,
+    strategy: 'region-text',
+  },
+  {
+    fieldName: 'protocolo',
+    value: 'PROTO-123456',
+    confidence: 94,
+    method: 'label-right',
+    bbox: anchors[1]!.bbox,
+    strategy: 'label-right',
+  },
+]
+
+const cleanups: Array<() => Promise<void>> = []
+
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0)) await cleanup()
+})
+
+async function setup(enabled = true) {
+  const context: DatabaseContext = createDatabase(':memory:')
+  const department = createDepartment(context.db, { name: 'Fiscal' })
+  const obligation = createObligation(context.db, {
+    name: 'PGDAS DEC',
+    sigla: 'PGDAS',
+    departmentId: department.id,
+    recurrence: 'mensal',
+    dueRule: 'dia_fixo',
+    diaFixo: 15,
+    diaUtil: null,
+    mesReferencia: null,
+    antecedenciaNotificacaoDias: 7,
+  })
+  const client = createClient(context.db, { type: 'PF', name: 'Cliente A', document: CPF_A })
+  const link = setClientObligationLink(context.db, {
+    clientId: client.id,
+    obligationId: obligation.id,
+    active: true,
+  })
+  updateLink(context.db, {
+    id: link.link.id,
+    dataInicio: '2026-01-01',
+    dataFim: null,
+    active: true,
+  })
+
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'aurumbit-container-'))
+  await fs.mkdir(path.join(root, 'staging'), { recursive: true })
+  await fs.writeFile(path.join(root, 'staging', 'doc.pdf'), '%PDF-1.4 conteudo de teste')
+  const template = createTemplate(context.db, {
+    name: 'PGDAS',
+    regime: 'simples',
+    anchors,
+    sourceHash: SHARED_HASH,
+  })
+
+  const settings = {
+    filesModuleEnabled: enabled,
+    filesRoot: {
+      path: root,
+      canonicalPath: root,
+      rootId: 'root-1',
+      validatedAt: '2026-11-28T00:00:00.000Z',
+    },
+    filesMaxBytes: 50 * 1024 * 1024,
+    autoProtocolEnabledDefault: true,
+  } as AppSettings
+  const audits: FileAuditEventInput[] = []
+  const broadcasts: Array<{ channel: string; payload?: unknown }> = []
+  const container = createFilesContainer({
+    db: context.db,
+    getSettings: () => settings,
+    adapter: new FakeExtractionAdapter({
+      hash: () => SHARED_HASH,
+      hitsByHash: { [SHARED_HASH]: hits },
+    }),
+    resource: () => 'files:root-1:abcdef0123456789',
+    audit: (event) => audits.push(event),
+    broadcast: (channel, payload) => broadcasts.push({ channel, payload }),
+  })
+
+  cleanups.push(async () => {
+    context.close()
+    await fs.rm(root, { recursive: true, force: true })
+  })
+  return {
+    context,
+    db: context.db,
+    client,
+    obligation,
+    root,
+    template,
+    settings,
+    audits,
+    broadcasts,
+    container,
+  }
+}
+
+describe('container de serviços de arquivos', () => {
+  it('monta deps e executa prepare → commit com fakes', async () => {
+    const s = await setup()
+    const prepared = await prepareArchive(s.container.automation, {
+      clientId: s.client.id,
+      obligationId: s.obligation.id,
+      sourcePath: 'staging\\doc.pdf',
+      templateId: s.template.id,
+      mandateId: 'mandate-1',
+    })
+    expect(prepared.competence).toBe(COMPETENCE)
+    expect(prepared.autoProtocolEligible).toBe(true)
+    expect(prepared.attentionReason).toBeNull()
+
+    const file = await commitArchive(s.container.automation, {
+      jobId: prepared.jobId,
+      mode: 'review',
+      mandateId: 'mandate-1',
+    })
+    expect(file.status).toBe('archived')
+    expect(file.relativePath).not.toContain(s.root)
+    expect(file.storedName).toContain('11.2026')
+    expect(s.audits.map((event) => event.type)).toEqual(
+      expect.arrayContaining(['file.extracted', 'file.archived']),
+    )
+    expect(s.broadcasts.map((event) => event.channel)).toEqual(
+      expect.arrayContaining(['files:progress', 'files:changed', 'obligations:documentsChanged']),
+    )
+  })
+
+  it('registerDelivery grava a baixa real em obligation_deliveries', async () => {
+    const s = await setup()
+    const delivery = s.container.registerDelivery({
+      clientId: s.client.id,
+      obligationId: s.obligation.id,
+      competence: COMPETENCE,
+      fileId: 'file-1',
+    })
+    expect(delivery.id).toBeTruthy()
+    expect(delivery.completedAt).toBeTruthy()
+    const month = listMonthOverview(s.db, COMPETENCE).find(
+      (item) => item.clientId === s.client.id && item.obligationId === s.obligation.id,
+    )
+    expect(month?.delivered).toBe(true)
+    expect(month?.deliveredAt).toBe(delivery.completedAt)
+  })
+
+  it('registerProtocol usa registerDelivery e devolve deliveryId', async () => {
+    const s = await setup()
+    const stored = createDocumentFile(s.db, {
+      clientId: s.client.id,
+      obligationId: s.obligation.id,
+      templateId: s.template.id,
+      relativePath: 'Cliente A\\PGDAS\\PGDAS - 11.2026.pdf',
+      storedName: 'PGDAS - 11.2026.pdf',
+      competence: COMPETENCE,
+      protocolo: 'PROTO-123456',
+      confidence: 95,
+      autoProtocolEligible: true,
+      reviewStatus: 'direct',
+      status: 'archived',
+    })
+    const result = registerProtocol(s.container.protocol, {
+      fileId: stored.id,
+      decision: 'register',
+      enforceGuardrails: true,
+      guardrails: {
+        hasConflictingProtocol: false,
+        mandateId: 'mandate-1',
+        autoProtocolEnabled: true,
+      },
+      mandateId: 'mandate-1',
+      actorType: 'system',
+    })
+    expect(result.deliveryId).toBeTruthy()
+    expect(result.file.protocolStatus).toBe('registered')
+    expect(getDocumentFile(s.db, stored.id)?.deliveryId).toBe(result.deliveryId)
+    expect(s.audits.at(-1)?.type).toBe('delivery.protocol_recorded')
+  })
+
+  it('respeita a flag no watcher e torna start/stop idempotente', async () => {
+    const disabled = await setup(false)
+    let opened = 0
+    const factory = (): DocumentWatcherLike => {
+      opened += 1
+      let closes = 0
+      return {
+        on: () => undefined,
+        close: async () => {
+          closes += 1
+          expect(closes).toBe(1)
+        },
+      }
+    }
+    const stopOff = startDocumentWatcher({ ...disabled.container.watcher, watch: factory })
+    expect(opened).toBe(0)
+    stopOff()
+    stopOff()
+
+    const enabled = await setup(true)
+    const stopOn = startDocumentWatcher({ ...enabled.container.watcher, watch: factory })
+    expect(opened).toBe(1)
+    stopOn()
+    stopOn()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(opened).toBe(1)
+  })
+})

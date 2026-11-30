@@ -10,13 +10,14 @@ import {
   ClipboardCheck,
   FileBadge,
   FilePenLine,
+  FolderOpen,
   ScrollText,
   SlidersHorizontal,
   Vault,
 } from 'lucide-react'
 import { APP_DISPLAY_NAME, APP_LOGO_URL } from '@shared/constants'
 import { cn } from '@/lib/utils'
-import { useSessions } from '@/lib/queries'
+import { useSessions, useSettings } from '@/lib/queries'
 import { Badge } from './ui/badge'
 import { LiveClock } from './live-clock'
 import { NotificationCenter } from './notification-center'
@@ -48,7 +49,8 @@ const navigation = [
   },
 ]
 
-const allItems = navigation.flatMap((group) => group.items)
+/** Item "Arquivos" existe apenas com a feature flag ligada (D18). */
+const filesNavItem = { href: '/arquivos', label: 'Arquivos', icon: FolderOpen }
 
 function isActive(pathname: string | null, href: string) {
   if (!pathname) return false
@@ -101,6 +103,18 @@ export function AppShell({
 }) {
   const pathname = usePathname()
   const { data: sessions } = useSessions()
+  const { data: settings } = useSettings()
+  const filesEnabled = settings?.filesModuleEnabled === true
+  const sections = React.useMemo(
+    () =>
+      navigation.map((group) =>
+        group.section === 'Trabalho' && filesEnabled
+          ? { ...group, items: [...group.items, filesNavItem] }
+          : group,
+      ),
+    [filesEnabled],
+  )
+  const allItems = React.useMemo(() => sections.flatMap((group) => group.items), [sections])
   const openSessions = sessions?.length ?? 0
   const current = allItems.find((item) => isActive(pathname, item.href))
 
@@ -140,7 +154,7 @@ export function AppShell({
           className="flex-1 space-y-6 overflow-y-auto px-3 py-4 pv-scroll"
           aria-label="Navegação principal"
         >
-          {navigation.map((group) => (
+          {sections.map((group) => (
             <div key={group.section} className="space-y-1">
               <div className="hidden px-3 pb-1.5 text-[10.5px] font-bold uppercase tracking-[0.14em] text-[var(--pv-faint)] lg:block">
                 {group.section}

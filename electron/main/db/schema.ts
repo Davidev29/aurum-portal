@@ -1,6 +1,14 @@
-import { index, integer, sqliteTable, text, uniqueIndex, primaryKey } from 'drizzle-orm/sqlite-core'
+import {
+  index,
+  integer,
+  sqliteTable,
+  text,
+  uniqueIndex,
+  primaryKey,
+  type AnySQLiteColumn,
+} from 'drizzle-orm/sqlite-core'
 import type { AuthMethod, CertificateStatus, SessionStatus } from '../../../shared/constants'
-import type { CredentialField } from '../../../shared/types'
+import type { ArchivePreview, CredentialField, DocumentAnchor } from '../../../shared/types'
 import type { RecipeDefinition } from '../../../shared/recipe'
 
 export const clients = sqliteTable(
@@ -421,6 +429,237 @@ export const auditEvents = sqliteTable(
   ],
 )
 
+/* ---------------------------------------------------------------------------
+ * Módulo Arquivos e Automação Documental (ADR 0009 / plano §3.2).
+ * Tabelas novas + duas tabelas aditivas de auditoria — NENHUM ALTER/DROP em
+ * tabelas existentes (migração v12).
+ * ------------------------------------------------------------------------- */
+
+export const documentTemplates = sqliteTable(
+  'document_templates',
+  {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    version: integer('version').notNull().default(1),
+    serviceId: text('service_id').references(() => services.id, { onDelete: 'set null' }),
+    anchors: text('anchors_json', { mode: 'json' }).$type<DocumentAnchor[]>().notNull(),
+    // Hash do texto-âncora + regime — nunca de valores extraídos.
+    layoutSignature: text('layout_signature').notNull(),
+    regime: text('regime').notNull().default('generic'),
+    createdBy: text('created_by').notNull(),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('doc_templates_name_version_unique').on(table.name, table.version),
+    index('doc_templates_service_idx').on(table.serviceId),
+  ],
+)
+
+export const documentTemplateClients = sqliteTable(
+  'document_template_clients',
+  {
+    templateId: text('template_id')
+      .notNull()
+      .references(() => documentTemplates.id, { onDelete: 'cascade' }),
+    clientId: text('client_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.templateId, table.clientId] }),
+    index('doc_template_clients_client_idx').on(table.clientId),
+  ],
+)
+
+export const documentJobs = sqliteTable(
+  'document_jobs',
+  {
+    id: text('id').primaryKey(),
+    idempotencyKey: text('idempotency_key').notNull(),
+    kind: text('kind', { enum: ['extract', 'archive', 'replicate'] }).notNull(),
+    clientId: text('client_id'),
+    obligationId: text('obligation_id'),
+    templateId: text('template_id'),
+    /** Relativo ao root/staging — nunca absoluto. */
+    sourcePath: text('source_path').notNull(),
+    sha256: text('sha256'),
+    status: text('status', { enum: ['queued', 'running', 'done', 'failed', 'dead'] })
+      .notNull()
+      .default('queued'),
+    attempts: integer('attempts').notNull().default(0),
+    leaseUntil: text('lease_until'),
+    lastErrorCode: text('last_error_code'),
+    preview: text('preview_json', { mode: 'json' }).$type<ArchivePreview | null>(),
+    createdAt: text('created_at').notNull(),
+    finishedAt: text('finished_at'),
+  },
+  (table) => [
+    uniqueIndex('doc_jobs_idempotency_unique').on(table.idempotencyKey),
+    index('doc_jobs_status_lease_idx').on(table.status, table.leaseUntil),
+  ],
+)
+
+export const documentFiles = sqliteTable(
+  'document_files',
+  {
+    id: text('id').primaryKey(),
+    clientId: text('client_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    obligationId: text('obligation_id').references(() => obligations.id, {
+      onDelete: 'set null',
+    }),
+    templateId: text('template_id').references(() => documentTemplates.id, {
+      onDelete: 'set null',
+    }),
+    jobId: text('job_id').references(() => documentJobs.id, { onDelete: 'set null' }),
+    /** Relativo ao root; nunca absoluto. */
+    relativePath: text('relative_path').notNull(),
+    storedName: text('stored_name').notNull(),
+    /** YYYY-MM canônico (nunca adivinhado por mtime/nome). */
+    competence: text('competence'),
+    documentType: text('document_type'),
+    protocolo: text('protocolo'),
+    protocolStatus: text('protocol_status', {
+      enum: ['none', 'pending', 'registered', 'superseded', 'complemented'],
+    })
+      .notNull()
+      .default('none'),
+    protocolDecision: text('protocol_decision', { enum: ['replace', 'complement', 'keep'] }),
+    /** Auto-referência: complemento aponta para o documento original. */
+    parentFileId: text('parent_file_id').references((): AnySQLiteColumn => documentFiles.id, {
+      onDelete: 'set null',
+    }),
+    deliveryId: text('delivery_id').references(() => obligationDeliveries.id, {
+      onDelete: 'set null',
+    }),
+    attentionReason: text('attention_reason', {
+      enum: [
+        'no-template',
+        'template-mismatch',
+        'ambiguous-competence',
+        'missing-competence',
+        'invalid-month',
+        'low-confidence',
+        'protocol-missing',
+        'protocol-exists',
+        'duplicate',
+        'encrypted',
+        'corrupt',
+      ],
+    }),
+    autoProtocolEligible: integer('auto_protocol_eligible', { mode: 'boolean' })
+      .notNull()
+      .default(false),
+    reviewStatus: text('review_status', { enum: ['pending', 'confirmed', 'rejected', 'direct'] })
+      .notNull()
+      .default('pending'),
+    reviewedBy: text('reviewed_by'),
+    reviewedAt: text('reviewed_at'),
+    /** Inteiro 0..100 — comparação direta com AUTO_PROTOCOL_MIN_CONFIDENCE. */
+    confidence: integer('confidence'),
+    sizeBytes: integer('size_bytes'),
+    sha256: text('sha256'),
+    status: text('status', { enum: ['staged', 'archived', 'quarantined', 'deleted'] })
+      .notNull()
+      .default('staged'),
+    archivedAt: text('archived_at'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('doc_files_dest_unique').on(
+      table.clientId,
+      table.obligationId,
+      table.competence,
+      table.storedName,
+    ),
+    index('doc_files_client_status_idx').on(table.clientId, table.status),
+    index('doc_files_sha_idx').on(table.sha256),
+    // Alimenta diretamente o painel da visão mensal (D20).
+    index('doc_files_obligation_panel_idx').on(
+      table.clientId,
+      table.obligationId,
+      table.competence,
+      table.protocolStatus,
+    ),
+  ],
+)
+
+/** Auditoria aditiva: 1:1 com `audit_events`, sem ALTER na tabela antiga. */
+export const auditEventMeta = sqliteTable('audit_event_meta', {
+  eventId: text('event_id')
+    .primaryKey()
+    .references(() => auditEvents.id, { onDelete: 'cascade' }),
+  actorId: text('actor_id'),
+  actorType: text('actor_type', { enum: ['operator', 'system'] }).notNull(),
+  mandateId: text('mandate_id'),
+  outcome: text('outcome', { enum: ['success', 'failure', 'denied'] }).notNull(),
+  correlationId: text('correlation_id').notNull(),
+  sessionId: text('session_id'),
+  /** `files:<rootId>:<hmac_path16>` — nunca basename/path/CPF. */
+  resource: text('resource'),
+  errorCode: text('error_code'),
+  durationMs: integer('duration_ms'),
+})
+
+export const auditChain = sqliteTable(
+  'audit_chain',
+  {
+    // Sem FK: a linha genesis (seq 0) não tem evento em `audit_events`, para
+    // não alterar contagens existentes com a feature flag desligada.
+    eventId: text('event_id').primaryKey(),
+    seq: integer('seq').notNull(),
+    /** null apenas no primeiro evento encadeado (sentinela da v12). */
+    hashPrev: text('hash_prev'),
+    hash: text('hash').notNull(),
+    ntpOffsetMs: integer('ntp_offset_ms'),
+  },
+  (table) => [uniqueIndex('audit_chain_seq_unique').on(table.seq)],
+)
+
+/** Mandato por par cliente/obligação (decisão do dono, 28/nov/2026). */
+export const documentMandates = sqliteTable(
+  'document_mandates',
+  {
+    id: text('id').primaryKey(),
+    clientId: text('client_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    obligationId: text('obligation_id')
+      .notNull()
+      .references(() => obligations.id, { onDelete: 'cascade' }),
+    mandateId: text('mandate_id').notNull(),
+    finalidade: text('finalidade'),
+    consentAt: text('consent_at'),
+    active: integer('active', { mode: 'boolean' }).notNull().default(true),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('document_mandates_pair_unique').on(table.clientId, table.obligationId),
+    index('document_mandates_client_idx').on(table.clientId),
+  ],
+)
+
+/** Auto-protocol por par cliente/obligação; settings é apenas fallback global. */
+export const documentAutoProtocol = sqliteTable(
+  'document_auto_protocol',
+  {
+    clientId: text('client_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    obligationId: text('obligation_id')
+      .notNull()
+      .references(() => obligations.id, { onDelete: 'cascade' }),
+    enabled: integer('enabled', { mode: 'boolean' }).notNull().default(false),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.clientId, table.obligationId] })],
+)
+
 export const settings = sqliteTable('settings', {
   key: text('key').primaryKey(),
   value: text('value_json', { mode: 'json' }).$type<unknown>().notNull(),
@@ -446,6 +685,14 @@ export const schema = {
   notifications,
   extraHolidays,
   auditEvents,
+  auditEventMeta,
+  auditChain,
+  documentTemplates,
+  documentTemplateClients,
+  documentJobs,
+  documentFiles,
+  documentMandates,
+  documentAutoProtocol,
   settings,
 }
 
@@ -467,7 +714,23 @@ export type ObligationDeliveryRow = typeof obligationDeliveries.$inferSelect
 export type NotificationRow = typeof notifications.$inferSelect
 export type ExtraHolidayRow = typeof extraHolidays.$inferSelect
 export type AuditEventRow = typeof auditEvents.$inferSelect
+export type AuditEventMetaRow = typeof auditEventMeta.$inferSelect
+export type AuditChainRow = typeof auditChain.$inferSelect
+export type DocumentTemplateRow = typeof documentTemplates.$inferSelect
+export type DocumentTemplateClientRow = typeof documentTemplateClients.$inferSelect
+export type DocumentJobRow = typeof documentJobs.$inferSelect
+export type DocumentFileRow = typeof documentFiles.$inferSelect
+export type DocumentMandateRow = typeof documentMandates.$inferSelect
+export type DocumentAutoProtocolRow = typeof documentAutoProtocol.$inferSelect
 export type SettingRow = typeof settings.$inferSelect
+export type NewAuditEventMetaRow = typeof auditEventMeta.$inferInsert
+export type NewAuditChainRow = typeof auditChain.$inferInsert
+export type NewDocumentTemplateRow = typeof documentTemplates.$inferInsert
+export type NewDocumentTemplateClientRow = typeof documentTemplateClients.$inferInsert
+export type NewDocumentJobRow = typeof documentJobs.$inferInsert
+export type NewDocumentFileRow = typeof documentFiles.$inferInsert
+export type NewDocumentMandateRow = typeof documentMandates.$inferInsert
+export type NewDocumentAutoProtocolRow = typeof documentAutoProtocol.$inferInsert
 export type NewClientRow = typeof clients.$inferInsert
 export type NewCertificateRow = typeof certificates.$inferInsert
 export type NewCredentialRow = typeof credentials.$inferInsert
