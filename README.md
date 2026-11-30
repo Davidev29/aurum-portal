@@ -100,7 +100,12 @@ baixa por competência** e **avisos de vencimento** na central de avisos (agenda
 Feriados nacionais e extras com apresentação personalizada (ícone e cor).
 
 ### Arquivos e Automação Documental (ligado por padrão)
-Item **Arquivos** em *Trabalho*: raiz local validada, editor de âncoras do tamanho de um
+Na escolha da raiz, o sistema **semeia uma arquitetura de pastas por cliente** —
+`ARMAZENAMENTO`, `DEPARTAMENTOS` (FISCAL/CONTABIL/PESSOAL), `DOCUMENTAÇÃO DA
+EMPRESA` (CONTRATOS SOCIAIS) e `DOCUMENTAÇÃO SOCIAL › sócios` — criando também
+a pasta de cada sócio vinculado ([detalhes](docs/ARQUITETURA_PASTAS_CLIENTES.md)).
+O modal de documentos do cliente permite anexar arquivos manualmente à pasta
+escolhida, com auditoria e sem sobrescrever. Item **Arquivos** em *Trabalho*: raiz local validada, editor de âncoras do tamanho de um
 caractere à página inteira (sobreposição permitida, gesto contínuo, prévia ao vivo),
 replicação idempotente por cliente, extração com `pdfjs-dist` em worker isolado e
 competência **nunca adivinhada**. A visão mensal ganha o painel **Documentos** com as
@@ -357,6 +362,7 @@ veredicto **APPROVED**.
 | [ADRs](docs/adr/README.md) | Decisões de arquitetura. |
 | [Sistema de cores](docs/COLOR_SYSTEM.md) · [Movimento](docs/motion-system.md) | Design system da interface. |
 | [Avaliação da proposta](docs/AVALIACAO_PROPOSTA_SISTEMA.md) | Avaliação completa (segurança, arquitetura, UX, QA, certificados) com veredito e plano P0/P1/P2. |
+| [Arquitetura de pastas por cliente](docs/ARQUITETURA_PASTAS_CLIENTES.md) | Árvore padrão semeada na raiz, gatilhos de sincronização, pastas de sócios e anexo manual. |
 | [Mídia promocional](media/README.md) | Vídeo promocional vertical 9:16 de 90 s (narração pt-BR, trilha e SFX) em `media/promocional-90s/`. |
 
 ---

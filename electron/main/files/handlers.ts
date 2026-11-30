@@ -10,8 +10,13 @@ import {
   autoProtocolSetSchema,
   documentAutoProtocolSchema,
   documentMandateSchema,
+  clientFoldersInputSchema,
+  clientFoldersViewSchema,
   fileEntrySchema,
   fileIdSchema,
+  filesAttachSchema,
+  filesEnsureFoldersResultSchema,
+  filesEnsureFoldersSchema,
   filesListResultSchema,
   filesListSchema,
   filesMoveSchema,
@@ -90,6 +95,7 @@ import {
   writeUniqueFile,
 } from './storage'
 import type { FilesContainer } from './container'
+import type { ClientFoldersService } from './client-folders'
 import type { FileAuditEventInput } from './audit'
 import { buildPurgePlan, executePurgePlan } from './purge'
 
@@ -116,6 +122,33 @@ export interface FilesHandlerDeps {
   revealPath: (absolutePath: string) => void
   /** Fallback APENAS em dev/e2e; a fonte primária é `document_mandates`. */
   devMandateFallback?: () => string | null
+  /** Estrutura padrão de pastas por cliente (opcional em testes legados). */
+  clientFolders?: ClientFoldersService
+}
+
+function requireClientFolders(deps: FilesHandlerDeps): ClientFoldersService {
+  if (!deps.clientFolders) {
+    throw new AppError('UNAVAILABLE', 'Sincronização de pastas indisponível')
+  }
+  return deps.clientFolders
+}
+
+/** Semeadura após trocar a raiz: falha é auditada, nunca desfaz a raiz salva. */
+async function seedClientFolders(deps: FilesHandlerDeps, rootId: string): Promise<void> {
+  if (!deps.clientFolders) return
+  try {
+    await deps.clientFolders.ensureAll()
+  } catch {
+    auditFile(deps, {
+      type: 'files.folders_seed_failed',
+      entity: 'settings',
+      entityId: rootId,
+      resource: deps.container.resource(rootId),
+      outcome: 'failure',
+      correlationId: rootId,
+      actorType: 'system',
+    })
+  }
 }
 
 function progress(deps: FilesHandlerDeps, event: FilesProgressEvent): void {
@@ -291,6 +324,7 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
       correlationId: config.rootId,
       actorType: 'operator',
     })
+    await seedClientFolders(deps, config.rootId)
     return filesRootConfigSchema.parse(config)
   })
 
@@ -308,6 +342,7 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
         correlationId: config.rootId,
         actorType: 'operator',
       })
+      await seedClientFolders(deps, config.rootId)
       return filesRootConfigSchema.parse(config)
     } catch (error) {
       const appError = asAppError(error)
@@ -329,6 +364,28 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
   handle(IPC.files.list, filesListSchema, (input) => {
     assertEnabled(deps)
     return filesListResultSchema.parse(listDocumentFiles(db, input ?? {}))
+  })
+
+  // Estrutura padrão de pastas — leitura sempre sincroniza (cria o que falta).
+  handle(IPC.files.clientFolders, clientFoldersInputSchema, async ({ clientId }) => {
+    assertEnabled(deps)
+    const folders = requireClientFolders(deps)
+    await folders.ensureClient(clientId)
+    return clientFoldersViewSchema.parse(await folders.view(clientId))
+  })
+
+  handle(IPC.files.ensureClientFolders, filesEnsureFoldersSchema, async (input) => {
+    assertEnabled(deps)
+    const folders = requireClientFolders(deps)
+    const report = input?.clientId
+      ? await folders.ensureClient(input.clientId)
+      : await folders.ensureAll()
+    return filesEnsureFoldersResultSchema.parse(report)
+  })
+
+  handle(IPC.files.attach, filesAttachSchema, async (input) => {
+    assertEnabled(deps)
+    return fileEntrySchema.parse(await requireClientFolders(deps).attach(input))
   })
 
   handle(IPC.files.reveal, fileIdSchema, async ({ id }) => {

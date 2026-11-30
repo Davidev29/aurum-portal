@@ -120,3 +120,9 @@ export type SuggestInput = Parameters<TemplatesApi['suggestAnchors']>[0]
 export type MandatePairInput = Parameters<MandatesApi['get']>[0]
 export type MandateUpsertInput = Parameters<MandatesApi['upsert']>[0]
 export type AutoProtocolSetInput = Parameters<MandatesApi['setAutoProtocol']>[0]
+export type ClientFoldersInput = Parameters<FilesApi['clientFolders']>[0]
+export type FilesAttachInput = Parameters<FilesApi['attach']>[0]
+export type FilesEnsureFoldersInput =
+  NonNullable<FilesApi['ensureClientFolders']> extends (input: infer TInput) => unknown
+    ? TInput
+    : never

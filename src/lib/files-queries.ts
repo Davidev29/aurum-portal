@@ -5,6 +5,9 @@ import {
   filesApi,
   jobsApi,
   templatesApi,
+  type ClientFoldersInput,
+  type FilesAttachInput,
+  type FilesEnsureFoldersInput,
   type FilesListInput,
   type FilesMoveInput,
   type FilesRenameInput,
@@ -25,6 +28,7 @@ export const filesKeys = {
   list: (input?: FilesListInput) => ['files', 'list', input ?? {}] as const,
   templates: (input?: TemplatesListInput) => ['files', 'templates', input ?? {}] as const,
   template: (id: string) => ['files', 'template', id] as const,
+  clientFolders: (input?: ClientFoldersInput) => ['files', 'clientFolders', input ?? {}] as const,
   preview: (id: string) => ['files', 'templatePreview', id] as const,
   job: (id: string) => ['files', 'job', id] as const,
 }
@@ -45,6 +49,16 @@ export function useTemplatesList(input?: TemplatesListInput, enabled = true) {
     queryKey: filesKeys.templates(input),
     queryFn: () => templatesApi().list(input),
     enabled,
+    staleTime: SHORT_STALE,
+  })
+}
+
+/** Árvore de pastas do cliente — a leitura já cria o que estiver faltando. */
+export function useClientFolders(input: ClientFoldersInput | null, enabled = true) {
+  return useQuery({
+    queryKey: filesKeys.clientFolders(input ?? undefined),
+    queryFn: () => filesApi().clientFolders(input as ClientFoldersInput),
+    enabled: enabled && Boolean(input?.clientId),
     staleTime: SHORT_STALE,
   })
 }
@@ -75,7 +89,31 @@ export function useInvalidateFiles() {
     all: () => queryClient.invalidateQueries({ queryKey: filesKeys.all }),
     list: () => queryClient.invalidateQueries({ queryKey: ['files', 'list'] }),
     templates: () => queryClient.invalidateQueries({ queryKey: ['files', 'templates'] }),
+    clientFolders: () => queryClient.invalidateQueries({ queryKey: ['files', 'clientFolders'] }),
   }
+}
+
+export function useEnsureClientFolders() {
+  const invalidate = useInvalidateFiles()
+  return useMutation({
+    mutationFn: async (input: FilesEnsureFoldersInput) => {
+      const ensure = filesApi().ensureClientFolders
+      if (!ensure) throw new Error('Sincronização de pastas indisponível nesta versão.')
+      return ensure(input)
+    },
+    onSuccess: () => {
+      invalidate.all()
+      invalidate.clientFolders()
+    },
+  })
+}
+
+export function useFileAttach() {
+  const invalidate = useInvalidateFiles()
+  return useMutation({
+    mutationFn: (input: FilesAttachInput) => filesApi().attach(input),
+    onSuccess: () => invalidate.all(),
+  })
 }
 
 export function useFileUpload() {

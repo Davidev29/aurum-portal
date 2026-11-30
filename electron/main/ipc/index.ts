@@ -210,6 +210,7 @@ import {
   type RegisterGeneratedInput,
 } from '../generated-artifacts/service'
 import { assertFilesPathRevealed, registerFilesHandlers } from '../files/handlers'
+import { createClientFoldersService } from '../files/client-folders'
 import type { FilesHandle } from '../files/handlers'
 
 const idSchema = z.string().min(1).max(200)
@@ -346,6 +347,29 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
   let vaultUnlocked = true
   const vaultUnlockedNow = (): boolean => isVaultUnlocked?.() ?? vaultUnlocked
 
+  /**
+   * Semeadura silenciosa: falha de disco nunca bloqueia o cadastro do cliente
+   * nem a edição — a raiz pode não existir ou o módulo pode estar desligado.
+   * O próximo `files:clientFolders` sincroniza novamente.
+   */
+  const seedFoldersForClient = async (clientId: string): Promise<void> => {
+    if (!filesContainer) return
+    const settings = getSettings(db)
+    if (settings.filesModuleEnabled !== true || !settings.filesRoot || !vaultUnlockedNow()) return
+    try {
+      const service = createClientFoldersService({
+        db,
+        getSettings: () => getSettings(db),
+        audit: (event) => filesContainer.audit(event),
+        resource: filesContainer.resource,
+        broadcast,
+      })
+      await service.ensureClient(clientId)
+    } catch {
+      // A arquitetura é idempotente; a próxima leitura tenta de novo.
+    }
+  }
+
   const handle = <TInput, TResult>(
     channel: string,
     schema: ZodType<TInput> | null,
@@ -434,15 +458,17 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       audit('client.consent_recorded', 'client', client.id, { source: 'creation' })
     }
     audit('client.created', 'client', client.id, { type: client.type })
+    await seedFoldersForClient(client.id)
     broadcast(IPC.events.clientsChanged, null)
     return client
   })
-  handle(IPC.clients.update, idInputSchema, ({ id, input }) => {
+  handle(IPC.clients.update, idInputSchema, async ({ id, input }) => {
     const client = updateClient(db, id, input)
     if (input.consent === true) {
       audit('client.consent_recorded', 'client', id, { source: 'update' })
     }
     audit('client.updated', 'client', id)
+    await seedFoldersForClient(id)
     broadcast(IPC.events.clientsChanged, null)
     return client
   })
@@ -581,7 +607,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
   handle(IPC.clients.listPartners, clientPartnerListSchema, (filter) =>
     listPartners(db, filter?.companyId),
   )
-  handle(IPC.clients.addPartner, clientPartnerCreateSchema, (input) => {
+  handle(IPC.clients.addPartner, clientPartnerCreateSchema, async (input) => {
     const { partner, createdClient } = linkPartner(db, {
       companyId: input.companyId,
       document: input.document,
@@ -597,13 +623,16 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     })
     broadcast(IPC.events.clientsChanged, null)
     broadcast(IPC.events.certificatesChanged, null)
+    await seedFoldersForClient(input.companyId)
     return partner
   })
-  handle(IPC.clients.removePartner, clientPartnerRemoveSchema, ({ id }) => {
+  handle(IPC.clients.removePartner, clientPartnerRemoveSchema, async ({ id }) => {
     const partner = unlinkPartner(db, id)
     audit('client.partner_unlinked', 'client', partner.companyId, {
       partnerId: partner.partnerId,
     })
+    // A pasta do sócio nunca é apagada: apenas deixa de ser semeada.
+    await seedFoldersForClient(partner.companyId)
     broadcast(IPC.events.clientsChanged, null)
     return undefined as void
   })
@@ -1846,12 +1875,23 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     ) => {
       handle(channel, schema, (input, event) => fn(input, event))
     }
+    const auditFileEvent = (event: Parameters<typeof filesContainer.audit>[0]): void => {
+      filesContainer.audit(event)
+    }
+    const clientFolders = createClientFoldersService({
+      db,
+      getSettings: () => getSettings(db),
+      audit: auditFileEvent,
+      resource: filesContainer.resource,
+      broadcast,
+    })
     registerFilesHandlers({
       handle: filesHandle,
       db,
       getSettings: () => getSettings(db),
       container: filesContainer,
       isVaultUnlocked: vaultUnlockedNow,
+      clientFolders,
       broadcast,
       pickDirectory: async (rawEvent) => {
         const event = rawEvent as IpcMainInvokeEvent

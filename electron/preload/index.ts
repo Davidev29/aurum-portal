@@ -208,6 +208,9 @@ const api: AurumBitPortalApi = {
     restore: (input) => call('files:restore', input),
     purgePreview: () => call('files:purgePreview'),
     purge: () => call('files:purge'),
+    clientFolders: (input) => call('files:clientFolders', input),
+    ensureClientFolders: (input) => call('files:ensureClientFolders', input),
+    attach: (input) => call('files:attach', input),
   },
   templates: {
     create: (input) => call('templates:create', input),

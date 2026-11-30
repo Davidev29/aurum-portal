@@ -92,6 +92,7 @@ import type {
   ClientBrasilApiRefreshReport,
   ClientBrasilApiRefreshProgress,
 } from './types'
+import type { ClientFoldersSeedReport, ClientFoldersView } from './client-folders'
 import { obligationRuleIssues, RECURRENCE_TYPES } from './obligation-rules'
 import { isDateOnly, EXTRA_HOLIDAY_ICONS } from './holidays'
 
@@ -260,6 +261,10 @@ export const IPC = {
     restore: 'files:restore',
     purgePreview: 'files:purgePreview',
     purge: 'files:purge',
+    /** Estrutura padrão de pastas por cliente (semeada na raiz). */
+    clientFolders: 'files:clientFolders',
+    ensureClientFolders: 'files:ensureClientFolders',
+    attach: 'files:attach',
   },
   templates: {
     create: 'templates:create',
@@ -1174,6 +1179,36 @@ export const filesListResultSchema = z.object({
   nextCursor: idSchema.optional(),
 })
 
+/** Estrutura padrão de pastas — contratos usados pela árvore e pelo anexo manual. */
+export const clientFolderInfoSchema = z.object({
+  relativePath: safeRelativePathSchema,
+  relativeToClient: safeRelativePathSchema,
+  label: z.string().min(1).max(300),
+  kind: z.enum(['default', 'partner']),
+  partnerId: idSchema.nullable(),
+})
+export const clientFoldersViewSchema = z.object({
+  clientId: idSchema,
+  clientFolder: safeFileNameSchema,
+  folders: z.array(clientFolderInfoSchema).max(500),
+})
+export const clientFoldersInputSchema = z.object({ clientId: idSchema })
+export const filesEnsureFoldersSchema = z.object({ clientId: idSchema.optional() }).optional()
+export const filesEnsureFoldersResultSchema = z.object({
+  clients: z.number().int().min(0),
+  created: z.number().int().min(0),
+  alreadyPresent: z.number().int().min(0),
+  renamed: z.number().int().min(0),
+  skipped: z.number().int().min(0),
+})
+export const filesAttachSchema = z.object({
+  clientId: idSchema,
+  /** Uma das pastas devolvidas por `files:clientFolders` (relativa à raiz). */
+  relativeDir: safeRelativePathSchema,
+  fileName: safeFileNameSchema,
+  bytesBase64: z.string().min(8).max(70_000_000),
+})
+
 export const templatesCreateSchema = z.object({
   name: nameSchema,
   serviceId: idSchema.nullish(),
@@ -1781,6 +1816,11 @@ export interface AurumBitPortalApi {
     restore(input: z.input<typeof fileIdSchema>): Promise<FileEntry>
     purgePreview(): Promise<z.output<typeof purgePlanSchema>>
     purge(): Promise<z.output<typeof purgeResultSchema>>
+    clientFolders(input: z.input<typeof clientFoldersInputSchema>): Promise<ClientFoldersView>
+    ensureClientFolders?(
+      input?: z.input<typeof filesEnsureFoldersSchema>,
+    ): Promise<ClientFoldersSeedReport>
+    attach(input: z.input<typeof filesAttachSchema>): Promise<FileEntry>
   }
   templates?: {
     create(input: z.input<typeof templatesCreateSchema>): Promise<DocumentTemplate>

@@ -8,13 +8,14 @@ import { PageHeader } from '@/components/page-header'
 import { FILES_UI_STRINGS, filesApi, friendlyFileError } from '@/lib/files-api'
 import { errorMessage } from '@/lib/api'
 import { useSettings } from '@/lib/queries'
-import { useInvalidateFiles, useTemplatesList } from '@/lib/files-queries'
+import { useEnsureClientFolders, useInvalidateFiles, useTemplatesList } from '@/lib/files-queries'
 import { FilesExplorer } from '@/components/files/files-explorer'
 import { TemplateDialog } from '@/components/files/template-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ScreenSkeleton } from '@/components/ui/primitives'
 import type { FilesRootConfig } from '@shared/types'
+import type { ClientFoldersSeedReport } from '@shared/client-folders'
 
 export default function ArquivosPage() {
   const { data: settings, isLoading } = useSettings()
@@ -23,11 +24,27 @@ export default function ArquivosPage() {
   const [root, setRoot] = React.useState<FilesRootConfig | null>(settings?.filesRoot ?? null)
   const [validating, setValidating] = React.useState(false)
   const [templateOpen, setTemplateOpen] = React.useState(false)
+  const [seedReport, setSeedReport] = React.useState<ClientFoldersSeedReport | null>(null)
+  const syncFolders = useEnsureClientFolders()
   const { data: templates } = useTemplatesList(undefined, enabled)
 
   React.useEffect(() => {
     setRoot(settings?.filesRoot ?? null)
   }, [settings?.filesRoot])
+
+  const syncClientFolders = async () => {
+    try {
+      const report = await syncFolders.mutateAsync({})
+      setSeedReport(report ?? null)
+      toast.success('Estrutura de pastas sincronizada.', {
+        description: report
+          ? `${report.clients} cliente(s) • ${report.created} pasta(s) criada(s) • ${report.alreadyPresent} já existiam`
+          : undefined,
+      })
+    } catch (error) {
+      toast.error(friendlyFileError(error) || errorMessage(error))
+    }
+  }
 
   const pickRoot = async () => {
     setValidating(true)
@@ -98,6 +115,36 @@ export default function ArquivosPage() {
               disabled={validating}
             >
               {validating ? 'Validando…' : FILES_UI_STRINGS.validateRoot}
+            </Button>
+          </section>
+
+          <section
+            aria-label="Arquitetura padrão de pastas por cliente"
+            className="flex flex-wrap items-center gap-3 rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-4"
+          >
+            <FolderOpen className="h-5 w-5 text-[var(--pv-accent)]" aria-hidden="true" />
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-bold">Arquitetura de pastas por cliente</p>
+              <p className="mt-0.5 text-xs text-[var(--pv-muted)]">
+                Cada cliente recebe ARMAZENAMENTO, DEPARTAMENTOS (FISCAL, CONTABIL, PESSOAL),
+                DOCUMENTAÇÃO DA EMPRESA (CONTRATOS SOCIAIS) e DOCUMENTAÇÃO SOCIAL › sócios — com uma
+                pasta por sócio vinculado. Nada é apagado na sincronização.
+              </p>
+              {seedReport ? (
+                <p className="mt-1 text-[11px] text-[var(--pv-muted)]">
+                  Última sincronização: {seedReport.clients} cliente(s), {seedReport.created}{' '}
+                  criada(s), {seedReport.alreadyPresent} já existiam, {seedReport.renamed}{' '}
+                  renomeada(s).
+                </p>
+              ) : null}
+            </div>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => void syncClientFolders()}
+              disabled={syncFolders.isPending}
+            >
+              {syncFolders.isPending ? 'Sincronizando…' : 'Sincronizar pastas'}
             </Button>
           </section>
 

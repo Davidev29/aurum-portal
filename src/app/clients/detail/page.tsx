@@ -19,6 +19,7 @@ import {
   Users,
   FileClock,
   Sparkles,
+  FolderOpen,
 } from 'lucide-react'
 import type { Certificate, Credential, Service } from '@shared/types'
 import { aurumBitPortal, errorMessage } from '@/lib/api'
@@ -29,6 +30,7 @@ import {
   useCredentials,
   useInvalidate,
   useServices,
+  useSettings,
 } from '@/lib/queries'
 import { useSearchParam } from '@/lib/hooks'
 import {
@@ -70,6 +72,7 @@ import { CredentialRevealDialog } from '@/components/credentials/credential-reve
 import { CertificateImportWizard } from '@/components/certificates/certificate-import-wizard'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { LaunchDialog } from '@/components/sessions/launch-dialog'
+import { ClientDocumentsDialog } from '@/components/files/client-documents-dialog'
 
 export default function ClientDetailPage() {
   const id = useSearchParam('id')
@@ -108,6 +111,8 @@ export default function ClientDetailPage() {
   const [unlinkCertificate, setUnlinkCertificate] = React.useState<Certificate | null>(null)
   const [deletingCredential, setDeletingCredential] = React.useState<Credential | null>(null)
   const [launchService, setLaunchService] = React.useState<Service | null>(null)
+  const [documentsOpen, setDocumentsOpen] = React.useState(false)
+  const { data: settings } = useSettings()
   const [busy, setBusy] = React.useState(false)
 
   const events = (auditPage?.events ?? []).filter(
@@ -295,6 +300,10 @@ export default function ClientDetailPage() {
           <Button variant="secondary" onClick={() => setReportOpen(true)}>
             <FileText className="h-4 w-4" />
             Relatório
+          </Button>
+          <Button variant="secondary" onClick={() => setDocumentsOpen(true)}>
+            <FolderOpen className="h-4 w-4" />
+            Documentos
           </Button>
           <Button variant="secondary" onClick={() => setImportOpen(true)}>
             <ShieldCheck className="h-4 w-4" />
@@ -770,6 +779,12 @@ export default function ClientDetailPage() {
         }}
         service={launchService}
         presetClientId={client.id}
+      />
+      <ClientDocumentsDialog
+        open={documentsOpen}
+        onOpenChange={setDocumentsOpen}
+        client={client}
+        enabled={settings?.filesModuleEnabled === true}
       />
       <ConfirmDialog
         open={Boolean(unlinkCertificate)}

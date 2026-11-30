@@ -137,6 +137,26 @@ export const clientPartners = sqliteTable(
 )
 
 /**
+ * Mapeamento cliente → pasta semeada na raiz do módulo Arquivos. Guardar o
+ * caminho (e o nome de origem) torna a sincronização idempotente e permite
+ * renomear a pasta quando a razão social muda, sem perder os documentos.
+ */
+export const clientFolders = sqliteTable(
+  'client_folders',
+  {
+    clientId: text('client_id')
+      .primaryKey()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    /** Pasta do cliente relativa à raiz dos arquivos (separadores '\'). */
+    relativePath: text('relative_path').notNull(),
+    /** Razão social usada para gerar `relative_path` — detecta renomeação. */
+    sourceName: text('source_name').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [index('client_folders_path_idx').on(table.relativePath)],
+)
+
+/**
  * Saídas geradas pelo sistema: PDFs timbrados e listagens CSV/JSON.
  * O mesmo `tracking_code` do QR/código de barras do PDF é a chave de busca na
  * aba "Arquivos gerados" da auditoria. Nunca guarda caminho absoluto.

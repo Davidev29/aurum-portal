@@ -603,4 +603,21 @@ CREATE INDEX IF NOT EXISTS generated_artifacts_client_idx
   ON generated_artifacts(client_id);
 `,
   },
+  {
+    version: 16,
+    name: 'client_folders',
+    sql: `
+-- Mapeamento cliente → pasta semeada no raiz do módulo Arquivos. A tabela é
+-- aditiva: nenhum dado existente é alterado. A coluna source_name guarda a
+-- razão social de origem, usada para detectar renomeação na sincronização.
+CREATE TABLE IF NOT EXISTS client_folders (
+  client_id TEXT PRIMARY KEY NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  relative_path TEXT NOT NULL,
+  source_name TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS client_folders_path_idx
+  ON client_folders(relative_path);
+`,
+  },
 ]
