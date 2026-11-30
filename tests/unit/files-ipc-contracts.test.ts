@@ -167,6 +167,7 @@ const ALL_CHANNELS = [
   IPC.files.clientFolders,
   IPC.files.ensureClientFolders,
   IPC.files.attach,
+  IPC.files.foldersTree,
   IPC.templates.create,
   IPC.templates.list,
   IPC.templates.get,
@@ -200,7 +201,8 @@ describe('contrato IPC do módulo de arquivos (A3)', () => {
       if (
         channel !== IPC.files.pickRoot &&
         channel !== IPC.files.purgePreview &&
-        channel !== IPC.files.purge
+        channel !== IPC.files.purge &&
+        channel !== IPC.files.foldersTree
       ) {
         expect(h.handlers.get(channel)?.schema, channel).toBeTruthy()
       }

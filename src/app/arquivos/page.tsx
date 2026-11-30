@@ -6,63 +6,166 @@ import { FolderCog, FolderOpen, Plus } from 'lucide-react'
 import { AppShell } from '@/components/app-shell'
 import { PageHeader } from '@/components/page-header'
 import { FILES_UI_STRINGS, filesApi, friendlyFileError } from '@/lib/files-api'
-import { errorMessage } from '@/lib/api'
-import { useSettings } from '@/lib/queries'
-import { useEnsureClientFolders, useInvalidateFiles, useTemplatesList } from '@/lib/files-queries'
+import { aurumBitPortal, errorMessage } from '@/lib/api'
+import { useInvalidate, useSettings } from '@/lib/queries'
+import {
+  useEnsureClientFolders,
+  useFoldersTree,
+  useInvalidateFiles,
+  useTemplatesList,
+} from '@/lib/files-queries'
 import { FilesExplorer } from '@/components/files/files-explorer'
+import { FoldersTree } from '@/components/files/folders-tree'
+import { FoldersSeedingPanel, type SeedingStep } from '@/components/files/folders-seeding-panel'
 import { TemplateDialog } from '@/components/files/template-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ScreenSkeleton } from '@/components/ui/primitives'
 import type { FilesRootConfig } from '@shared/types'
-import type { ClientFoldersSeedReport } from '@shared/client-folders'
+import { clientFolderSegments } from '@shared/client-folders'
+import type { ClientFoldersProgressEvent, ClientFoldersSeedReport } from '@shared/client-folders'
+
+const SETTLED_HOLD_MS = 1200
 
 export default function ArquivosPage() {
   const { data: settings, isLoading } = useSettings()
   const enabled = settings?.filesModuleEnabled === true
   const invalidate = useInvalidateFiles()
+  const invalidateApp = useInvalidate()
   const [root, setRoot] = React.useState<FilesRootConfig | null>(settings?.filesRoot ?? null)
   const [validating, setValidating] = React.useState(false)
   const [templateOpen, setTemplateOpen] = React.useState(false)
   const [seedReport, setSeedReport] = React.useState<ClientFoldersSeedReport | null>(null)
   const syncFolders = useEnsureClientFolders()
+  const { data: tree, isLoading: treeLoading } = useFoldersTree(enabled && Boolean(root))
   const { data: templates } = useTemplatesList(undefined, enabled)
+
+  const [seeding, setSeeding] = React.useState(false)
+  const [settled, setSettled] = React.useState(false)
+  const [seedProgress, setSeedProgress] = React.useState<ClientFoldersProgressEvent | null>(null)
+  const [seedSteps, setSeedSteps] = React.useState<SeedingStep[]>([])
+  const [freshFolders, setFreshFolders] = React.useState<Set<string>>(new Set())
+  const settleTimer = React.useRef<number | undefined>(undefined)
+  const panelRef = React.useRef<HTMLDivElement>(null)
+  const invalidateRef = React.useRef(invalidate)
+  invalidateRef.current = invalidate
+  const invalidateAppRef = React.useRef(invalidateApp)
+  invalidateAppRef.current = invalidateApp
 
   React.useEffect(() => {
     setRoot(settings?.filesRoot ?? null)
   }, [settings?.filesRoot])
 
-  const syncClientFolders = async () => {
+  React.useEffect(() => {
+    const api = aurumBitPortal().events
+    if (!api.onFilesFoldersProgress) return
+    return api.onFilesFoldersProgress((event) => {
+      setSeedProgress(event)
+      if (event.phase === 'start') {
+        setSeedSteps([])
+        setFreshFolders(new Set())
+        return
+      }
+      if (event.phase === 'client') {
+        setSeedSteps((current) => [
+          ...current,
+          {
+            clientName: event.clientName ?? 'Cliente',
+            clientFolder: event.clientFolder,
+            foldersCreated: event.foldersCreated,
+          },
+        ])
+        if (event.clientFolder) {
+          const paths = clientFolderSegments().map(
+            (segments) => `${event.clientFolder}\\${segments.join('\\')}`,
+          )
+          setFreshFolders((current) => new Set([...current, ...paths]))
+        }
+        return
+      }
+      if (event.phase === 'done' || event.phase === 'error') {
+        setSettled(true)
+        void invalidateAppRef.current.settings()
+        void invalidateRef.current.foldersTree()
+        if (settleTimer.current) window.clearTimeout(settleTimer.current)
+        settleTimer.current = window.setTimeout(() => {
+          setSeeding(false)
+          setSettled(false)
+          setFreshFolders(new Set())
+        }, SETTLED_HOLD_MS)
+      }
+    })
+  }, [])
+
+  React.useEffect(
+    () => () => {
+      if (settleTimer.current) window.clearTimeout(settleTimer.current)
+    },
+    [],
+  )
+
+  /** Executa uma operação que semeia pastas e anima o fluxo na própria tela. */
+  const withSeeding = async (action: () => Promise<void>): Promise<void> => {
+    if (settleTimer.current) window.clearTimeout(settleTimer.current)
+    setSeeding(true)
+    setSettled(false)
+    setSeedProgress(null)
+    setSeedSteps([])
+    setFreshFolders(new Set())
+    window.requestAnimationFrame(() => {
+      panelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    })
     try {
-      const report = await syncFolders.mutateAsync({})
-      setSeedReport(report ?? null)
-      toast.success('Estrutura de pastas sincronizada.', {
-        description: report
-          ? `${report.clients} cliente(s) • ${report.created} pasta(s) criada(s) • ${report.alreadyPresent} já existiam`
-          : undefined,
-      })
-    } catch (error) {
-      toast.error(friendlyFileError(error) || errorMessage(error))
+      await action()
+    } finally {
+      // Garante o fechamento mesmo se o Main não emitir `done` (erro antes do start).
+      if (settleTimer.current) window.clearTimeout(settleTimer.current)
+      settleTimer.current = window.setTimeout(() => {
+        setSeeding(false)
+        setSettled(false)
+        setFreshFolders(new Set())
+      }, SETTLED_HOLD_MS)
     }
+  }
+
+  const syncClientFolders = async () => {
+    await withSeeding(async () => {
+      try {
+        const report = await syncFolders.mutateAsync({})
+        setSeedReport(report ?? null)
+        toast.success('Estrutura de pastas sincronizada.', {
+          description: report
+            ? `${report.clients} cliente(s) • ${report.created} pasta(s) criada(s) • ${report.alreadyPresent} já existiam`
+            : undefined,
+        })
+      } catch (error) {
+        toast.error(friendlyFileError(error) || errorMessage(error))
+      }
+    })
   }
 
   const pickRoot = async () => {
     setValidating(true)
-    try {
-      const picked = await filesApi().pickRoot()
-      if (!picked) {
-        toast.info('Nenhum diretório foi escolhido.')
-        return
+    await withSeeding(async () => {
+      try {
+        const picked = await filesApi().pickRoot()
+        if (!picked) {
+          toast.info('Nenhum diretório foi escolhido.')
+          return
+        }
+        // `pickRoot` já validou, salvou e semeou no Main — não chamar `setRoot`
+        // de novo evita uma segunda semeadura (e passos duplicados na animação).
+        setRoot(picked)
+        await invalidateApp.settings()
+        await invalidate.all()
+        await invalidate.foldersTree()
+        setSeedReport(null)
+        toast.success('Diretório validado e pastas criadas para todos os clientes.')
+      } catch (error) {
+        toast.error(friendlyFileError(error) || errorMessage(error))
       }
-      const saved = await filesApi().setRoot({ path: picked.path })
-      setRoot(saved)
-      await invalidate.all()
-      toast.success('Diretório validado e salvo. Nada foi movido.')
-    } catch (error) {
-      toast.error(friendlyFileError(error) || errorMessage(error))
-    } finally {
-      setValidating(false)
-    }
+    })
+    setValidating(false)
   }
 
   return (
@@ -112,11 +215,17 @@ export default function ArquivosPage() {
               size="sm"
               variant="secondary"
               onClick={() => void pickRoot()}
-              disabled={validating}
+              disabled={validating || seeding}
             >
               {validating ? 'Validando…' : FILES_UI_STRINGS.validateRoot}
             </Button>
           </section>
+
+          <div ref={panelRef}>
+            {seeding ? (
+              <FoldersSeedingPanel progress={seedProgress} steps={seedSteps} settled={settled} />
+            ) : null}
+          </div>
 
           <section
             aria-label="Arquitetura padrão de pastas por cliente"
@@ -142,11 +251,28 @@ export default function ArquivosPage() {
               size="sm"
               variant="secondary"
               onClick={() => void syncClientFolders()}
-              disabled={syncFolders.isPending}
+              disabled={syncFolders.isPending || seeding}
             >
               {syncFolders.isPending ? 'Sincronizando…' : 'Sincronizar pastas'}
             </Button>
           </section>
+
+          {root ? (
+            <section aria-label="Pastas dos clientes" className="space-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-bold">Pastas dos clientes</h2>
+                <Badge variant="secondary">{tree?.length ?? 0} cliente(s)</Badge>
+                {treeLoading ? (
+                  <span className="text-xs text-[var(--pv-muted)]">Carregando árvore…</span>
+                ) : null}
+              </div>
+              <FoldersTree
+                items={tree ?? []}
+                activeClientId={seeding ? (seedProgress?.clientId ?? null) : null}
+                freshFolders={seeding ? freshFolders : undefined}
+              />
+            </section>
+          ) : null}
 
           {templates && templates.length > 0 ? (
             <section

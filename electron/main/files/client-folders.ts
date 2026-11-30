@@ -6,7 +6,9 @@ import {
   CLIENT_FOLDER_NAMES,
   clientFolderSegments,
   EMPTY_FOLDER_SEED_REPORT,
+  type ClientFoldersProgressEvent,
   type ClientFoldersSeedReport,
+  type ClientFoldersTreeItem,
   type ClientFoldersView,
   type ClientFolderInfo,
 } from '../../../shared/client-folders'
@@ -46,10 +48,14 @@ export interface AttachDocumentInput {
   bytesBase64: string
 }
 
+export type ClientFoldersProgress = (event: ClientFoldersProgressEvent) => void
+
 export interface ClientFoldersService {
-  ensureAll(): Promise<ClientFoldersSeedReport>
+  ensureAll(onProgress?: ClientFoldersProgress): Promise<ClientFoldersSeedReport>
   ensureClient(clientId: string): Promise<ClientFoldersSeedReport>
   view(clientId: string): Promise<ClientFoldersView>
+  /** Árvore já semeada de todos os clientes — somente leitura, sem I/O de escrita. */
+  tree(): Promise<ClientFoldersTreeItem[]>
   attach(input: AttachDocumentInput): Promise<FileEntry>
 }
 
@@ -204,20 +210,10 @@ function rewriteTrackedPaths(
 export function createClientFoldersService(deps: ClientFoldersDeps): ClientFoldersService {
   const db = deps.db
 
-  const view = async (clientId: string): Promise<ClientFoldersView> => {
-    const { root } = assertReady(deps)
-    const client = getClient(db, clientId)
-    if (!client) throw new AppError('NOT_FOUND', 'Cliente não encontrado')
-
-    let row = db.select().from(clientFolders).where(eq(clientFolders.clientId, clientId)).get()
-    if (!row) {
-      await service.ensureClient(clientId)
-      row = db.select().from(clientFolders).where(eq(clientFolders.clientId, clientId)).get()
-    }
-    if (!row) throw new AppError('CONFLICT', 'Não foi possível localizar a pasta do cliente')
-
+  /** Monta a árvore a partir do mapeamento persistido — sem tocar no disco. */
+  const buildView = (clientId: string, clientFolder: string): ClientFoldersView => {
     const folders: ClientFolderInfo[] = clientFolderSegments().map((segments) => ({
-      relativePath: joinSegments([row!.relativePath, ...segments]),
+      relativePath: joinSegments([clientFolder, ...segments]),
       relativeToClient: joinSegments(segments),
       label: segments.join(' › '),
       kind: 'default',
@@ -235,17 +231,48 @@ export function createClientFoldersService(deps: ClientFoldersDeps): ClientFolde
         names.get(partner.id) ?? sanitizeFileName(partner.partnerName),
       ]
       folders.push({
-        relativePath: joinSegments([row!.relativePath, ...segments]),
+        relativePath: joinSegments([clientFolder, ...segments]),
         relativeToClient: joinSegments(segments),
-        label: `${segments.join(' › ')}`,
+        label: segments.join(' › '),
         kind: 'partner',
         partnerId: partner.id,
       })
     }
 
-    // A raiz é usada apenas para validar a configuração antes de devolver a árvore.
-    void root
-    return { clientId, clientFolder: row.relativePath, folders }
+    return { clientId, clientFolder, folders }
+  }
+
+  const view = async (clientId: string): Promise<ClientFoldersView> => {
+    assertReady(deps)
+    const client = getClient(db, clientId)
+    if (!client) throw new AppError('NOT_FOUND', 'Cliente não encontrado')
+
+    let row = db.select().from(clientFolders).where(eq(clientFolders.clientId, clientId)).get()
+    if (!row) {
+      await service.ensureClient(clientId)
+      row = db.select().from(clientFolders).where(eq(clientFolders.clientId, clientId)).get()
+    }
+    if (!row) throw new AppError('CONFLICT', 'Não foi possível localizar a pasta do cliente')
+
+    return buildView(clientId, row.relativePath)
+  }
+
+  /** Árvore completa para o explorador — clients já semeados, sem escrita. */
+  const tree = async (): Promise<ClientFoldersTreeItem[]> => {
+    assertReady(deps)
+    const partnerIds = new Set(listPartnerClientIds(db))
+    const result: ClientFoldersTreeItem[] = []
+    for (const client of listClients(db, { status: 'all' })) {
+      if (partnerIds.has(client.id)) continue
+      const row = db.select().from(clientFolders).where(eq(clientFolders.clientId, client.id)).get()
+      if (!row) continue
+      result.push({
+        ...buildView(client.id, row.relativePath),
+        clientName: client.name,
+        status: client.status,
+      })
+    }
+    return result
   }
 
   const ensureClient = async (clientId: string): Promise<ClientFoldersSeedReport> => {
@@ -306,19 +333,66 @@ export function createClientFoldersService(deps: ClientFoldersDeps): ClientFolde
     }
   }
 
-  const ensureAll = async (): Promise<ClientFoldersSeedReport> => {
+  const ensureAll = async (
+    onProgress?: ClientFoldersProgress,
+  ): Promise<ClientFoldersSeedReport> => {
     const { root } = assertReady(deps)
     const report: ClientFoldersSeedReport = { ...EMPTY_FOLDER_SEED_REPORT }
     const partnerIds = new Set(listPartnerClientIds(db))
-    for (const client of listClients(db, { status: 'all' })) {
-      if (partnerIds.has(client.id)) continue
-      const one = await ensureClient(client.id)
-      report.clients += one.clients
-      report.created += one.created
-      report.alreadyPresent += one.alreadyPresent
-      report.renamed += one.renamed
-      report.skipped += one.skipped
+    const clients = listClients(db, { status: 'all' }).filter(
+      (client) => !partnerIds.has(client.id),
+    )
+    const total = clients.length
+    onProgress?.({
+      phase: 'start',
+      clientId: null,
+      clientName: null,
+      clientFolder: null,
+      current: 0,
+      total,
+      foldersCreated: 0,
+      created: 0,
+    })
+
+    try {
+      for (const [index, client] of clients.entries()) {
+        const one = await ensureClient(client.id)
+        report.clients += one.clients
+        report.created += one.created
+        report.alreadyPresent += one.alreadyPresent
+        report.renamed += one.renamed
+        report.skipped += one.skipped
+        const mapping = db
+          .select()
+          .from(clientFolders)
+          .where(eq(clientFolders.clientId, client.id))
+          .get()
+        onProgress?.({
+          phase: 'client',
+          clientId: client.id,
+          clientName: client.name,
+          clientFolder: mapping?.relativePath ?? null,
+          current: index + 1,
+          total,
+          foldersCreated: one.created,
+          created: report.created,
+        })
+      }
+    } catch (error) {
+      onProgress?.({
+        phase: 'error',
+        clientId: null,
+        clientName: null,
+        clientFolder: null,
+        current: report.clients,
+        total,
+        foldersCreated: 0,
+        created: report.created,
+        message: error instanceof Error ? error.message.slice(0, 300) : undefined,
+      })
+      throw error
     }
+
     deps.audit({
       type: 'files.folders_seeded',
       entity: 'settings',
@@ -327,6 +401,16 @@ export function createClientFoldersService(deps: ClientFoldersDeps): ClientFolde
       outcome: 'success',
       correlationId: root.rootId,
       actorType: 'system',
+    })
+    onProgress?.({
+      phase: 'done',
+      clientId: null,
+      clientName: null,
+      clientFolder: null,
+      current: total,
+      total,
+      foldersCreated: 0,
+      created: report.created,
     })
     deps.broadcast?.(IPC.events.filesChanged, undefined)
     return report
@@ -390,6 +474,6 @@ export function createClientFoldersService(deps: ClientFoldersDeps): ClientFolde
     }
   }
 
-  const service: ClientFoldersService = { ensureAll, ensureClient, view, attach }
+  const service: ClientFoldersService = { ensureAll, ensureClient, view, tree, attach }
   return service
 }

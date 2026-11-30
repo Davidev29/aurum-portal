@@ -365,6 +365,19 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         broadcast,
       })
       await service.ensureClient(clientId)
+      const client = getClient(db, clientId)
+      const changed = {
+        phase: 'client' as const,
+        clientId,
+        clientName: client?.name ?? null,
+        clientFolder: null,
+        current: 1,
+        total: 1,
+        foldersCreated: 0,
+        created: 0,
+      }
+      broadcast(IPC.events.filesFoldersProgress, changed)
+      broadcast(IPC.events.filesFoldersProgress, { ...changed, phase: 'done' })
     } catch {
       // A arquitetura é idempotente; a próxima leitura tenta de novo.
     }

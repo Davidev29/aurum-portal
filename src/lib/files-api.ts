@@ -126,3 +126,4 @@ export type FilesEnsureFoldersInput =
   NonNullable<FilesApi['ensureClientFolders']> extends (input: infer TInput) => unknown
     ? TInput
     : never
+export type FoldersTree = Awaited<ReturnType<FilesApi['foldersTree']>>

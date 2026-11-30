@@ -11,6 +11,7 @@ import {
   documentAutoProtocolSchema,
   documentMandateSchema,
   clientFoldersInputSchema,
+  clientFoldersTreeResultSchema,
   clientFoldersViewSchema,
   fileEntrySchema,
   fileIdSchema,
@@ -52,6 +53,7 @@ import {
   templatesUpdateSchema,
 } from '../../../shared/contracts'
 import type { AppSettings, FileEntry, FilesProgressEvent } from '../../../shared/types'
+import type { ClientFoldersProgressEvent } from '../../../shared/client-folders'
 import type { AppDatabase } from '../db/database'
 import { getClient } from '../db/repositories/clients'
 import {
@@ -137,7 +139,7 @@ function requireClientFolders(deps: FilesHandlerDeps): ClientFoldersService {
 async function seedClientFolders(deps: FilesHandlerDeps, rootId: string): Promise<void> {
   if (!deps.clientFolders) return
   try {
-    await deps.clientFolders.ensureAll()
+    await deps.clientFolders.ensureAll((event) => foldersProgress(deps, event))
   } catch {
     auditFile(deps, {
       type: 'files.folders_seed_failed',
@@ -153,6 +155,11 @@ async function seedClientFolders(deps: FilesHandlerDeps, rootId: string): Promis
 
 function progress(deps: FilesHandlerDeps, event: FilesProgressEvent): void {
   deps.broadcast(IPC.events.filesProgress, event)
+}
+
+/** Progresso da semeadura enviado ao renderer para a animação da árvore. */
+function foldersProgress(deps: FilesHandlerDeps, event: ClientFoldersProgressEvent): void {
+  deps.broadcast(IPC.events.filesFoldersProgress, event)
 }
 
 function documentsChanged(
@@ -379,13 +386,18 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
     const folders = requireClientFolders(deps)
     const report = input?.clientId
       ? await folders.ensureClient(input.clientId)
-      : await folders.ensureAll()
+      : await folders.ensureAll((event) => foldersProgress(deps, event))
     return filesEnsureFoldersResultSchema.parse(report)
   })
 
   handle(IPC.files.attach, filesAttachSchema, async (input) => {
     assertEnabled(deps)
     return fileEntrySchema.parse(await requireClientFolders(deps).attach(input))
+  })
+
+  handle(IPC.files.foldersTree, null, async () => {
+    assertEnabled(deps)
+    return clientFoldersTreeResultSchema.parse(await requireClientFolders(deps).tree())
   })
 
   handle(IPC.files.reveal, fileIdSchema, async ({ id }) => {

@@ -153,6 +153,9 @@ function EventBridge() {
     const invalidateFiles = () => {
       void queryClient.invalidateQueries({ queryKey: ['files'] })
       void queryClient.invalidateQueries({ queryKey: ['templates'] })
+      // A raiz e a flag do módulo vivem em settings: qualquer mudança de
+      // arquivos pode tê-las alterado em outra tela/janela.
+      void queryClient.invalidateQueries({ queryKey: ['settings'] })
     }
 
     if (api.events.onFilesChanged) {
@@ -170,6 +173,9 @@ function EventBridge() {
           }
         }),
       )
+    }
+    if (api.events.onFilesFoldersProgress) {
+      unsubscribers.push(api.events.onFilesFoldersProgress(invalidateFiles))
     }
     if (api.events.onFilesWatcherDetected) {
       unsubscribers.push(

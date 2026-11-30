@@ -29,6 +29,7 @@ export const filesKeys = {
   templates: (input?: TemplatesListInput) => ['files', 'templates', input ?? {}] as const,
   template: (id: string) => ['files', 'template', id] as const,
   clientFolders: (input?: ClientFoldersInput) => ['files', 'clientFolders', input ?? {}] as const,
+  foldersTree: ['files', 'foldersTree'] as const,
   preview: (id: string) => ['files', 'templatePreview', id] as const,
   job: (id: string) => ['files', 'job', id] as const,
 }
@@ -63,6 +64,16 @@ export function useClientFolders(input: ClientFoldersInput | null, enabled = tru
   })
 }
 
+/** Árvore de pastas de todos os clientes — reflexo da semeadura na tela. */
+export function useFoldersTree(enabled = true) {
+  return useQuery({
+    queryKey: filesKeys.foldersTree,
+    queryFn: () => filesApi().foldersTree(),
+    enabled,
+    staleTime: SHORT_STALE,
+  })
+}
+
 export function useTemplatePreview(id: string | null, enabled = true) {
   return useQuery({
     queryKey: filesKeys.preview(id ?? ''),
@@ -90,6 +101,7 @@ export function useInvalidateFiles() {
     list: () => queryClient.invalidateQueries({ queryKey: ['files', 'list'] }),
     templates: () => queryClient.invalidateQueries({ queryKey: ['files', 'templates'] }),
     clientFolders: () => queryClient.invalidateQueries({ queryKey: ['files', 'clientFolders'] }),
+    foldersTree: () => queryClient.invalidateQueries({ queryKey: filesKeys.foldersTree }),
   }
 }
 
@@ -104,6 +116,7 @@ export function useEnsureClientFolders() {
     onSuccess: () => {
       invalidate.all()
       invalidate.clientFolders()
+      invalidate.foldersTree()
     },
   })
 }

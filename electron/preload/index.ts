@@ -39,6 +39,7 @@ const events: AurumBitPortalEvents = {
   // Módulo Arquivos e Automação Documental — A3.
   onFilesChanged: (callback) => subscribe('files:changed', callback),
   onFilesProgress: (callback) => subscribe('files:progress', callback),
+  onFilesFoldersProgress: (callback) => subscribe('files:foldersProgress', callback),
   onTemplatesChanged: (callback) => subscribe('templates:changed', callback),
   onFilesWatcherDetected: (callback) => subscribe('files:watcherDetected', callback),
   onObligationsDocumentsChanged: (callback) => subscribe('obligations:documentsChanged', callback),
@@ -211,6 +212,7 @@ const api: AurumBitPortalApi = {
     clientFolders: (input) => call('files:clientFolders', input),
     ensureClientFolders: (input) => call('files:ensureClientFolders', input),
     attach: (input) => call('files:attach', input),
+    foldersTree: () => call('files:foldersTree'),
   },
   templates: {
     create: (input) => call('templates:create', input),

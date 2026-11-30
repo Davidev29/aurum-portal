@@ -1,0 +1,70 @@
+import { test, expect } from '@playwright/test'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { createUserDataDir, launchAurumBitPortal, removeUserDataDir } from './helpers/app'
+
+let userData: string
+let rootPath: string
+
+test.beforeEach(() => {
+  userData = createUserDataDir()
+  rootPath = mkdtempSync(path.join(os.tmpdir(), 'aurumbit-folders-tree-'))
+})
+
+test.afterEach(() => {
+  removeUserDataDir(userData)
+  rmSync(rootPath, { recursive: true, force: true })
+})
+
+test('sincronizar pastas cria a árvore e reflete imediatamente na tela', async () => {
+  const { app, page } = await launchAurumBitPortal({ userData })
+  try {
+    const ready = await page.evaluate(
+      async ({ root }) => {
+        const api = (globalThis as any).aurumBitPortal
+        if (!api?.files?.setRoot || !api?.files?.foldersTree) return false
+        await api.settings.set({ filesModuleEnabled: true })
+        await api.clients.create({
+          type: 'PJ',
+          name: 'Empresa Alfa LTDA',
+          document: '11222333000181',
+          consent: true,
+        })
+        // Canal real: valida, salva e semeia — emite os eventos que a tela usa.
+        await api.files.setRoot({ path: root })
+        return true
+      },
+      { root: rootPath },
+    )
+    expect(ready).toBe(true)
+
+    expect(existsSync(path.join(rootPath, 'Empresa Alfa LTDA', 'ARMAZENAMENTO'))).toBe(true)
+    expect(
+      existsSync(path.join(rootPath, 'Empresa Alfa LTDA', 'DOCUMENTAÇÃO SOCIAL', 'sócios')),
+    ).toBe(true)
+
+    await page.getByRole('link', { name: 'Arquivos' }).click()
+    await expect(page.getByRole('heading', { name: 'Meus Arquivos' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Pastas dos clientes' })).toBeVisible()
+    await expect(page.getByText('Empresa Alfa LTDA').first()).toBeVisible()
+    await expect(page.getByText('ARMAZENAMENTO').first()).toBeVisible()
+
+    const tree = await page.evaluate(async () => {
+      const api = (globalThis as any).aurumBitPortal
+      return api.files.foldersTree()
+    })
+    expect(tree).toHaveLength(1)
+    expect(tree[0].folders.length).toBeGreaterThanOrEqual(9)
+
+    // O botão de sincronização é idempotente e mantém a árvore na tela.
+    await page.getByRole('button', { name: 'Sincronizar pastas' }).click()
+    await expect(page.getByLabel('Andamento da criação das pastas')).toBeVisible()
+    await page.screenshot({ path: 'test-results/folders-tree-seeding.png' })
+    await expect(page.getByText('Arquitetura de pastas pronta')).toBeVisible()
+    await expect(page.getByText('Empresa Alfa LTDA').first()).toBeVisible()
+    await page.screenshot({ path: 'test-results/folders-tree-ready.png' })
+  } finally {
+    await app.close()
+  }
+})

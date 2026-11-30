@@ -35,7 +35,23 @@ recebem sufixo `(2)`, `(3)`… e o resultado é persistido na tabela
 | `clients:create` / `clients:update` | Cria a pasta do cliente e a árvore; renomeia a pasta se a razão social mudar. |
 | `clients:addPartner` / `clients:removePartner` | Cria/atualiza a pasta do sócio em `DOCUMENTAÇÃO SOCIAL › sócios`. |
 | `files:clientFolders` | Leitura sempre sincroniza o que estiver faltando antes de devolver a árvore. |
+| `files:foldersTree` | Devolve a árvore já semeada de todos os clientes para o explorador da tela. |
 | Botão **Sincronizar pastas** em *Trabalho › Meus Arquivos* | Reexecução manual com relatório (`created`, `alreadyPresent`, `renamed`). |
+
+### Reflexo imediato e animação
+
+Durante a semeadura o Main emite `files:foldersProgress` (`start` → `client` por
+cliente → `done`/`error`). A página **Meus Arquivos** usa esses eventos para:
+
+- mostrar um painel animado com barra de progresso, spinner e cada cliente
+  entrando na lista com check ao ser processado;
+- destacar com `pv-anim-pop` as pastas recém-criadas na árvore;
+- rolar automaticamente até o painel e invalidar `settings`, `files` e
+  `files:foldersTree` ao concluir, para a árvore aparecer na hora.
+
+O canal `files:pickRoot` já valida, salva e semeia — a tela usa a configuração
+devolvida por ele, sem uma segunda chamada a `files:setRoot` (o que geraria
+passos duplicados na animação).
 
 Regras de segurança:
 

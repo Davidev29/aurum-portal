@@ -149,6 +149,29 @@ export interface ClientFoldersSeedReport {
   skipped: number
 }
 
+/** Evento emitido pelo Main enquanto a arquitetura está sendo semeada. */
+export interface ClientFoldersProgressEvent {
+  phase: 'start' | 'client' | 'done' | 'error'
+  clientId: string | null
+  clientName: string | null
+  /** Pasta do cliente já alocada, relativa à raiz. */
+  clientFolder: string | null
+  /** Índice (1-based) do cliente atual. */
+  current: number
+  total: number
+  /** Pastas criadas para o cliente atual. */
+  foldersCreated: number
+  /** Total acumulado de pastas criadas. */
+  created: number
+  message?: string
+}
+
+/** Árvore de um cliente pronta para exibição no explorador. */
+export interface ClientFoldersTreeItem extends ClientFoldersView {
+  clientName: string
+  status: 'active' | 'archived'
+}
+
 export const EMPTY_FOLDER_SEED_REPORT: ClientFoldersSeedReport = {
   clients: 0,
   created: 0,

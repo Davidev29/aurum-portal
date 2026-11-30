@@ -92,7 +92,12 @@ import type {
   ClientBrasilApiRefreshReport,
   ClientBrasilApiRefreshProgress,
 } from './types'
-import type { ClientFoldersSeedReport, ClientFoldersView } from './client-folders'
+import type {
+  ClientFoldersProgressEvent,
+  ClientFoldersSeedReport,
+  ClientFoldersTreeItem,
+  ClientFoldersView,
+} from './client-folders'
 import { obligationRuleIssues, RECURRENCE_TYPES } from './obligation-rules'
 import { isDateOnly, EXTRA_HOLIDAY_ICONS } from './holidays'
 
@@ -265,6 +270,7 @@ export const IPC = {
     clientFolders: 'files:clientFolders',
     ensureClientFolders: 'files:ensureClientFolders',
     attach: 'files:attach',
+    foldersTree: 'files:foldersTree',
   },
   templates: {
     create: 'templates:create',
@@ -317,6 +323,8 @@ export const IPC = {
     wizardProgress: 'wizard:progress',
     filesChanged: 'files:changed',
     filesProgress: 'files:progress',
+    /** Progresso da semeadura da arquitetura de pastas por cliente. */
+    filesFoldersProgress: 'files:foldersProgress',
     templatesChanged: 'templates:changed',
     filesWatcherDetected: 'files:watcherDetected',
     obligationsDocumentsChanged: 'obligations:documentsChanged',
@@ -1208,6 +1216,22 @@ export const filesAttachSchema = z.object({
   fileName: safeFileNameSchema,
   bytesBase64: z.string().min(8).max(70_000_000),
 })
+export const clientFoldersTreeItemSchema = clientFoldersViewSchema.extend({
+  clientName: nameSchema,
+  status: z.enum(['active', 'archived']),
+})
+export const clientFoldersTreeResultSchema = z.array(clientFoldersTreeItemSchema).max(500)
+export const clientFoldersProgressSchema = z.object({
+  phase: z.enum(['start', 'client', 'done', 'error']),
+  clientId: idSchema.nullable(),
+  clientName: nameSchema.nullable(),
+  clientFolder: safeRelativePathSchema.nullable(),
+  current: z.number().int().min(0),
+  total: z.number().int().min(0),
+  foldersCreated: z.number().int().min(0),
+  created: z.number().int().min(0),
+  message: z.string().max(300).optional(),
+})
 
 export const templatesCreateSchema = z.object({
   name: nameSchema,
@@ -1594,6 +1618,7 @@ export interface AurumBitPortalEvents {
   // Opcionais até o preload ser estendido (A3).
   onFilesChanged?(callback: () => void): () => void
   onFilesProgress?(callback: (progress: FilesProgressEvent) => void): () => void
+  onFilesFoldersProgress?(callback: (progress: ClientFoldersProgressEvent) => void): () => void
   onTemplatesChanged?(callback: () => void): () => void
   onFilesWatcherDetected?(callback: (event: FilesWatcherDetectedEvent) => void): () => void
   onObligationsDocumentsChanged?(
@@ -1821,6 +1846,7 @@ export interface AurumBitPortalApi {
       input?: z.input<typeof filesEnsureFoldersSchema>,
     ): Promise<ClientFoldersSeedReport>
     attach(input: z.input<typeof filesAttachSchema>): Promise<FileEntry>
+    foldersTree(): Promise<ClientFoldersTreeItem[]>
   }
   templates?: {
     create(input: z.input<typeof templatesCreateSchema>): Promise<DocumentTemplate>

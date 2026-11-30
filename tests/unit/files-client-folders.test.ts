@@ -8,6 +8,7 @@ import {
   CLIENT_FOLDER_NAMES,
   clientAttachableNodes,
   clientFolderSegments,
+  type ClientFoldersProgressEvent,
 } from '../../shared/client-folders'
 import { createDatabase } from '../../electron/main/db/database'
 import { createClient, updateClient } from '../../electron/main/db/repositories/clients'
@@ -170,6 +171,32 @@ describe('semeadura da arquitetura no diretório raiz', () => {
     await expect(fs.stat(path.join(root, 'Empresa Antiga LTDA'))).rejects.toThrow()
     const tracked = listDocumentFiles(h.context.db, { clientId: company.id }).items
     expect(tracked[0]?.relativePath).toBe('Empresa Nova LTDA\\ARMAZENAMENTO\\contrato.pdf')
+    h.context.close()
+  })
+
+  it('emite progresso por cliente e um evento final de conclusão', async () => {
+    const h = harness()
+    createClient(h.context.db, pj('Empresa Alfa LTDA', '11222333000181'))
+    createClient(h.context.db, pj('Empresa Beta LTDA', '22233344472000'))
+    const events: ClientFoldersProgressEvent[] = []
+
+    await h.service.ensureAll((event) => events.push(event))
+
+    expect(events[0]).toMatchObject({ phase: 'start', current: 0, total: 2 })
+    expect(events.filter((event) => event.phase === 'client')).toHaveLength(2)
+    expect(events.at(-1)).toMatchObject({ phase: 'done', current: 2, total: 2, created: 18 })
+    h.context.close()
+  })
+
+  it('devolve a árvore pronta para o explorador sem criar pastas', async () => {
+    const h = harness()
+    const company = createClient(h.context.db, pj('Empresa Alfa LTDA', '11222333000181'))
+    await h.service.ensureAll()
+    const tree = await h.service.tree()
+
+    expect(tree).toHaveLength(1)
+    expect(tree[0]).toMatchObject({ clientId: company.id, clientName: company.name })
+    expect(tree[0]?.folders).toHaveLength(9)
     h.context.close()
   })
 
