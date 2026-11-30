@@ -371,6 +371,9 @@ export function listCertificates(
     if (filter.status && filter.status !== 'all' && certificate.status !== filter.status) {
       return false
     }
+    if (filter.documentType && certificate.documentType !== filter.documentType) {
+      return false
+    }
     if (!search) return true
     return [
       certificate.holderName,

@@ -3,7 +3,7 @@ import { SERVICE_CATEGORIES } from './constants'
 import { matchesDomainPattern } from './network'
 import { letterheadSettingsSchema, officeProfileSchema } from './settings'
 import { recipeDefinitionSchema } from './recipe'
-import { getDocumentType, isValidCNPJ, isValidDocument } from './validation'
+import { getDocumentType, isValidCNPJ, isValidCPF, isValidDocument } from './validation'
 import type { PickedPdfFile, PdfPreviewData, SignPdfResult, TsaTestResult } from './signature'
 import type {
   AppInfo,
@@ -20,6 +20,7 @@ import type {
   Client,
   ClientFilter,
   ClientNote,
+  ClientPartner,
   ClientObligation,
   Credential,
   CredentialCreateInput,
@@ -295,11 +296,42 @@ export const clientNoteUpdateSchema = z.object({
 export const clientNoteListSchema = z.object({ clientId: idSchema })
 export const clientNoteDeleteSchema = z.object({ id: idSchema })
 
+/** Lista de sócios: sem filtro traz todos; com companyId traz os de uma PJ. */
+export const clientPartnerListSchema = z.object({ companyId: idSchema.optional() }).optional()
+
+/**
+ * Vincula um CPF (sócio) a um CNPJ (empresa). O nome é opcional quando o
+ * certificado A1 existente already traz o titular — nesse caso o backend
+ * preenche a partir do certificado.
+ */
+export const clientPartnerCreateSchema = z
+  .object({
+    companyId: idSchema,
+    document: documentSchema
+      .refine((value) => value.length === 11, 'Informe os 11 dígitos de um CPF')
+      .refine(isValidCPF, 'CPF invalido'),
+    name: nameSchema.optional().nullable(),
+    certificateId: idSchema.optional().nullable(),
+    consent: z
+      .boolean()
+      .refine(
+        (value) => value === true,
+        'Confirme a autorização do titular para vincular o CPF como sócio',
+      ),
+  })
+  .refine((input) => Boolean(input.name?.trim() || input.certificateId), {
+    message: 'Informe o nome do sócio ou selecione um certificado A1 existente',
+    path: ['name'],
+  })
+
+export const clientPartnerRemoveSchema = z.object({ id: idSchema })
+
 export const clientFilterSchema = z
   .object({
     search: z.string().max(200).optional(),
     status: z.enum(['active', 'archived', 'all']).optional(),
     tag: z.string().max(40).optional(),
+    includePartners: z.boolean().optional(),
   })
   .optional()
 
@@ -381,6 +413,8 @@ export const certificateFilterSchema = z
       ])
       .optional(),
     search: z.string().max(200).optional(),
+    /** Titular pessoa física (CPF) ou jurídica (CNPJ). */
+    documentType: z.enum(['CPF', 'CNPJ', 'OTHER']).optional(),
     // Interno: inclui certificados históricos já renovados (arquivados pela
     // renovação). Sem isso, a listagem traz apenas o certificado atual de
     // cada CPF/CNPJ.
@@ -923,6 +957,10 @@ export interface AurumBitPortalApi {
     createNote(input: z.input<typeof clientNoteCreateSchema>): Promise<ClientNote>
     updateNote(input: z.input<typeof clientNoteUpdateSchema>): Promise<ClientNote>
     deleteNote(id: string): Promise<void>
+    /** Sócios (PF) vinculados a uma PJ. Sem companyId devolve todos. */
+    listPartners(filter?: { companyId?: string }): Promise<ClientPartner[]>
+    addPartner(input: z.input<typeof clientPartnerCreateSchema>): Promise<ClientPartner>
+    removePartner(id: string): Promise<void>
   }
   credentials: {
     list(filter?: CredentialFilter): Promise<Credential[]>

@@ -35,6 +35,10 @@ import {
   unlinkClientFromCertificate,
 } from '../db/repositories/certificates'
 import { createClient, findClientByDocument } from '../db/repositories/clients'
+import {
+  attachCertificateToPartner,
+  findPartnerByDocument,
+} from '../db/repositories/client-partners'
 import { lookupCompanyByCnpj } from '../integrations/brasil-api'
 import type { CompanyLookupFn } from '../clients/enrichment'
 import { fetchCompanyByCnpj } from '../clients/enrichment'
@@ -584,6 +588,12 @@ export class CertificateService {
         source: 'pfx',
       })
     }
+    if (attachCertificateToPartner(this.deps.db, parsed.document, row.id)) {
+      this.record('client.partner_certificate_attached', row.id, {
+        document: parsed.document ? maskDocument(parsed.document) : null,
+        source: 'pfx',
+      })
+    }
     this.record('certificate.imported', row.id, {
       // holderName (nome civil ICP-Brasil) não entra na auditoria; a
       // identidade do titular já fica registrada pelo ID do certificado.
@@ -633,6 +643,8 @@ export class CertificateService {
    * Cadastro/reaproveitamento a partir do certificado (PFX ou Windows).
    *
    * O portão `decideCertificateRegistration` decide antes de qualquer efeito:
+   * - CPF cadastrado como **sócio de uma PJ**: o certificado é vinculado à
+   *   empresa (a empresa é o cliente "dono" do A1, por cuenta do CPF do sócio);
    * - cliente com o mesmo documento: **apenas reutiliza** — nenhuma consulta
    *   à Brasil API, nenhuma alteração de nome/tags/status/vínculos;
    * - CNPJ novo: consulta a Brasil API (somente os 14 dígitos saem da estação),
@@ -643,6 +655,15 @@ export class CertificateService {
     document: string,
     holderName: string,
   ): Promise<string | null> {
+    const partner = findPartnerByDocument(this.deps.db, document)
+    if (partner) {
+      this.record('client.certificate_reused', partner.companyId, {
+        document: maskDocument(document),
+        source: 'certificate_import',
+        reason: 'partner_cpf',
+      })
+      return partner.companyId
+    }
     const existing = findClientByDocument(this.deps.db, document)
     const decision = decideCertificateRegistration({
       document,
@@ -925,6 +946,12 @@ export class CertificateService {
               clientIds: inheritedClientIds,
               source: 'windows',
               jobId,
+            })
+          }
+          if (attachCertificateToPartner(this.deps.db, record.document, row.id)) {
+            this.record('client.partner_certificate_attached', row.id, {
+              document: record.document ? maskDocument(record.document) : null,
+              source: 'windows',
             })
           }
           if (!touched.includes(row.id)) touched.push(row.id)

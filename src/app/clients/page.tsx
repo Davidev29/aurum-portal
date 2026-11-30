@@ -24,7 +24,7 @@ import type {
   Certificate,
 } from '@shared/types'
 import { aurumBitPortal, errorMessage } from '@/lib/api'
-import { useClients, useInvalidate, useCertificates } from '@/lib/queries'
+import { useClients, useInvalidate, useCertificates, useClientPartners } from '@/lib/queries'
 import { useDebouncedValue as useDebounce } from '@/lib/hooks'
 import { formatDocumentMasked, formatDate, initials } from '@/lib/utils'
 import { validateClientDraft } from '@shared/client-registration-gate'
@@ -43,9 +43,11 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { ScreenSkeleton } from '@/components/ui/primitives'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Alert } from '@/components/ui/alert'
 import { ClientFormDialog } from '@/components/clients/client-form-dialog'
+import { ClientPartnersDialog } from '@/components/clients/client-partners-dialog'
 import { ClientsReportDialog } from '@/components/clients/clients-report-dialog'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import {
@@ -138,6 +140,15 @@ export default function ClientsPage() {
     }
     return map
   }, [certificates])
+  const { data: partners } = useClientPartners()
+  const partnersByCompany = React.useMemo(() => {
+    const map = new Map<string, number>()
+    for (const partner of partners ?? []) {
+      map.set(partner.companyId, (map.get(partner.companyId) ?? 0) + 1)
+    }
+    return map
+  }, [partners])
+  const [partnersCompany, setPartnersCompany] = React.useState<Client | null>(null)
   const [formOpen, setFormOpen] = React.useState(false)
   const [reportOpen, setReportOpen] = React.useState(false)
   const [archiving, setArchiving] = React.useState<Client | null>(null)
@@ -354,7 +365,7 @@ export default function ClientsPage() {
       </div>
 
       {isLoading ? (
-        <div className="h-64 animate-pulse rounded-2xl border border-[var(--pv-border)] bg-[var(--pv-panel)]" />
+        <ScreenSkeleton variant="table" />
       ) : isError ? (
         <div
           className="rounded-2xl border border-[var(--pv-danger-border)] bg-[var(--pv-danger-soft)] p-6 text-center"
@@ -399,6 +410,7 @@ export default function ClientsPage() {
                 <TableHead className="hidden lg:table-cell">Contato</TableHead>
                 <TableHead className="hidden 2xl:table-cell">Tags</TableHead>
                 <TableHead className="hidden lg:table-cell">Certificado</TableHead>
+                <TableHead className="hidden lg:table-cell">Sócios</TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead className="hidden 2xl:table-cell">Criado</TableHead>
                 <TableHead className="w-[104px] text-right">Ações</TableHead>
@@ -458,6 +470,24 @@ export default function ClientsPage() {
                       )
                     })()}
                   </TableCell>
+                  <TableCell className="hidden lg:table-cell">
+                    {client.type === 'PJ' ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setPartnersCompany(client)}
+                        title="Gerenciar sócios (CPFs vinculados a esta empresa)"
+                        aria-label={`Gerenciar sócios de ${client.name}`}
+                      >
+                        <Users className="h-4 w-4" />
+                        {(partnersByCompany.get(client.id) ?? 0) > 0
+                          ? `${partnersByCompany.get(client.id)} sócio(s)`
+                          : 'Vincular'}
+                      </Button>
+                    ) : (
+                      <span className="text-xs text-[var(--pv-muted)]">—</span>
+                    )}
+                  </TableCell>
                   <TableCell>
                     <Badge variant={client.status === 'active' ? 'success' : 'secondary'}>
                       {client.status === 'active' ? 'Ativo' : 'Arquivado'}
@@ -509,6 +539,13 @@ export default function ClientsPage() {
         </div>
       )}
 
+      <ClientPartnersDialog
+        open={Boolean(partnersCompany)}
+        onOpenChange={(open) => {
+          if (!open) setPartnersCompany(null)
+        }}
+        company={partnersCompany}
+      />
       <ClientFormDialog open={formOpen} onOpenChange={setFormOpen} />
       <ClientsReportDialog
         clients={clients ?? []}

@@ -30,6 +30,9 @@ import {
   clientNoteDeleteSchema,
   clientNoteListSchema,
   clientNoteUpdateSchema,
+  clientPartnerCreateSchema,
+  clientPartnerListSchema,
+  clientPartnerRemoveSchema,
   cnpjLookupSchema,
   credentialCreateSchema,
   credentialFilterSchema,
@@ -119,6 +122,7 @@ import {
   updateClient,
   updateClientNote,
 } from '../db/repositories/clients'
+import { linkPartner, listPartners, unlinkPartner } from '../db/repositories/client-partners'
 import {
   createCredential,
   deleteCredential,
@@ -513,6 +517,38 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     }
     deleteClientNote(db, id)
     audit('client.note_deleted', 'client', existing.clientId, { noteId: id })
+    broadcast(IPC.events.clientsChanged, null)
+    return undefined as void
+  })
+
+  // Sócios (PF dentro de uma PJ). O cliente PF continua no banco, mas sai da
+  // listagem principal e passa a ser gerenciado pelo modal da empresa.
+  handle(IPC.clients.listPartners, clientPartnerListSchema, (filter) =>
+    listPartners(db, filter?.companyId),
+  )
+  handle(IPC.clients.addPartner, clientPartnerCreateSchema, (input) => {
+    const { partner, createdClient } = linkPartner(db, {
+      companyId: input.companyId,
+      document: input.document,
+      name: input.name,
+      certificateId: input.certificateId,
+      consent: input.consent,
+    })
+    audit('client.partner_linked', 'client', partner.companyId, {
+      partnerId: partner.partnerId,
+      document: maskDocument(partner.document),
+      certificateId: partner.certificateId,
+      createdClient,
+    })
+    broadcast(IPC.events.clientsChanged, null)
+    broadcast(IPC.events.certificatesChanged, null)
+    return partner
+  })
+  handle(IPC.clients.removePartner, clientPartnerRemoveSchema, ({ id }) => {
+    const partner = unlinkPartner(db, id)
+    audit('client.partner_unlinked', 'client', partner.companyId, {
+      partnerId: partner.partnerId,
+    })
     broadcast(IPC.events.clientsChanged, null)
     return undefined as void
   })

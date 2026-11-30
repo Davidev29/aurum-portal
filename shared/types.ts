@@ -34,6 +34,35 @@ export interface ClientNote {
   updatedAt: string
 }
 
+/**
+ * Sócio de um cliente PJ. O CPF (pessoa física) passa a viver dentro da
+ * empresa — não aparece na listagem principal de clientes — e qualquer
+ * certificado A1 importado depois com esse mesmo CPF é vinculado à empresa.
+ */
+export interface ClientPartner {
+  id: string
+  companyId: string
+  companyName: string
+  partnerId: string
+  partnerName: string
+  /** CPF do sócio, apenas dígitos. */
+  document: string
+  certificateId: string | null
+  certificateLabel: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface ClientPartnerInput {
+  companyId: string
+  /** CPF do sócio (máscara ou apenas dígitos). */
+  document: string
+  name?: string | null
+  /** Certificado A1 já existente no cofre para o mesmo CPF, quando houver. */
+  certificateId?: string | null
+  consent: boolean
+}
+
 export interface CertificateClientLink {
   id: string
   name: string
@@ -385,6 +414,12 @@ export interface ClientFilter {
   search?: string
   status?: ClientStatus | 'all'
   tag?: string
+  /**
+   * Por padrão a listagem principal oculta os clientes PF que sócios de uma
+   * PJ (vínculo em `client_partners`). Use `true` em fluxos que precisam do
+   * universo completo (ex.: auditoria, relatórios).
+   */
+  includePartners?: boolean
 }
 
 export interface CredentialFilter {
@@ -397,6 +432,8 @@ export interface CertificateFilter {
   clientId?: string
   status?: CertificateStatus | 'all'
   search?: string
+  /** Filtra por tipo de documento do titular (CPF = certificado de pessoa física). */
+  documentType?: 'CPF' | 'CNPJ' | 'OTHER'
   /**
    * Interno: inclui os certificados históricos já renovados ("arquivados" pela
    * renovação) no resultado. Por padrão a listagem traz apenas o certificado

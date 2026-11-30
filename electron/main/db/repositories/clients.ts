@@ -5,7 +5,7 @@ import { clientInputSchema, clientUpdateSchema } from '../../../../shared/contra
 import { onlyDigits } from '../../../../shared/validation'
 import type { AppDatabase } from '../database'
 import { AppError } from '../../errors'
-import { clients, clientNotes, type ClientRow, type ClientNoteRow } from '../schema'
+import { clients, clientNotes, clientPartners, type ClientRow, type ClientNoteRow } from '../schema'
 import { emptyToNull } from '../../security/redaction'
 
 export function mapClient(row: ClientRow): Client {
@@ -26,8 +26,25 @@ export function mapClient(row: ClientRow): Client {
   }
 }
 
+/** IDs dos clientes PF vinculados como sócio de uma PJ (vivos dentro do modal). */
+function partnerClientIds(db: AppDatabase): Set<string> {
+  return new Set(
+    db
+      .select({ partnerId: clientPartners.partnerId })
+      .from(clientPartners)
+      .all()
+      .map((row) => row.partnerId),
+  )
+}
+
 export function listClients(db: AppDatabase, filter: ClientFilter = {}): Client[] {
-  const rows = db.select().from(clients).all().map(mapClient)
+  const hidden = filter.includePartners ? new Set<string>() : partnerClientIds(db)
+  const rows = db
+    .select()
+    .from(clients)
+    .all()
+    .filter((row) => !hidden.has(row.id))
+    .map(mapClient)
   const search = filter.search?.trim().toLowerCase()
   return rows
     .filter((client) => {
@@ -142,7 +159,7 @@ export function setClientStatus(
 }
 
 export function clientsForCsv(db: AppDatabase): Client[] {
-  return db.select().from(clients).all().map(mapClient)
+  return listClients(db, { status: 'all' })
 }
 
 export function mapClientNote(row: ClientNoteRow): ClientNote {

@@ -96,6 +96,38 @@ export const certificateClients = sqliteTable(
   ],
 )
 
+/**
+ * Sócio (PF) de uma empresa (PJ). O cliente PF continua existindo, mas sai da
+ * listagem principal de clientes e passa a ser exibido dentro do modal da PJ.
+ * `certificate_id` registra o A1 escolhido no momento do vínculo (ou o primeiro
+ * importado depois para o mesmo CPF).
+ */
+export const clientPartners = sqliteTable(
+  'client_partners',
+  {
+    id: text('id').primaryKey(),
+    companyId: text('company_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    partnerId: text('partner_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    certificateId: text('certificate_id').references(() => certificates.id, {
+      onDelete: 'set null',
+    }),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('client_partners_company_partner_unique').on(table.companyId, table.partnerId),
+    // Um CPF é sócio de no máximo uma empresa: evita o mesmo titular aparecer
+    // como sócio de várias PJ e ambiguidade no vínculo por CPF na importação.
+    uniqueIndex('client_partners_partner_unique').on(table.partnerId),
+    index('client_partners_company_idx').on(table.companyId),
+    index('client_partners_certificate_idx').on(table.certificateId),
+  ],
+)
+
 export const services = sqliteTable(
   'services',
   {
@@ -400,6 +432,7 @@ export const schema = {
   clientNotes,
   certificates,
   certificateClients,
+  clientPartners,
   services,
   credentials,
   recipes,
@@ -420,6 +453,7 @@ export type ClientRow = typeof clients.$inferSelect
 export type ClientNoteRow = typeof clientNotes.$inferSelect
 export type CertificateRow = typeof certificates.$inferSelect
 export type CertificateClientRow = typeof certificateClients.$inferSelect
+export type ClientPartnerRow = typeof clientPartners.$inferSelect
 export type ServiceRow = typeof services.$inferSelect
 export type CredentialRow = typeof credentials.$inferSelect
 export type RecipeRow = typeof recipes.$inferSelect

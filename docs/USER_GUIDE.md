@@ -67,6 +67,15 @@ O CPF/CNPJ ?? ??nico. Se precisar corrigir um documento, edite o cadastro; n??o 
 
 Antes de arquivar, feche as sess??es e avalie se o certificado deve ser removido do Windows.
 
+### Sócios (PF dentro de uma empresa)
+
+Na lista de clientes, a coluna **Sócios** existe para empresas (PJ). Clique em **Vincular** para abrir o modal da empresa e marcar a flag **Vincular sócio**:
+
+- se o sócio já tiver certificado A1 de pessoa física no cofre, escolha o certificado na lista — nome e CPF são preenchidos automaticamente e o A1 passa a atender a empresa;
+- se não houver certificado, informe **Nome** e **CPF** e confirme a autorização do titular.
+
+O CPF vinculado deixa de aparecer na listagem principal e passa a viver dentro do modal da empresa. Ao importar futuramente um A1 com esse mesmo CPF, o certificado é vinculado à empresa automaticamente. Para devolver o CPF à listagem principal, use **Desvincular sócio** no modal.
+
 ## 4. Certificados A1
 
 ### Formas de importa????o
@@ -390,6 +399,26 @@ O aplicativo confere diariamente (ao abrir e a cada 6 horas enquanto aberto) qua
 
 Em **Configurações → Feriados e dias não úteis**, adicione feriados municipais/estaduais escolhendo **ícone e cor** próprios (bandeira, bolo, igreja, palmeira…) — eles aparecem assim no calendário de Obrigações. Os nacionais (incluindo Carnaval, Sexta-feira da Paixão e Corpus Christi) são calculados automaticamente. Todos valem para o cálculo do N-ésimo dia útil. Também é possível cadastrar um feriado diretamente pelo **modal de um dia** no calendário ("Adicionar feriado"), com os mesmos seletores.
 
+
+## 11.1 Arquivos e automação documental (ligado por padrão)
+
+O item **Arquivos** aparece no menu **Trabalho** somente quando a feature flag está ligada em Configurações. Primeiro uso:
+
+1. Escolha **Validar e salvar diretório**. O aplicativo cria e remove um arquivo temporário para provar permissão de escrita; nada é movido. UNC, unidades de rede e junções são recusados.
+2. Em **Novo modelo**, importe um PDF/PNG de exemplo e arraste sobre a página para marcar âncoras. A região vai de um caractere à página inteira; você pode sobrepor âncoras, redimensionar pelas alças e desligar o snap. A prévia ao vivo mostra o que será lido antes de salvar.
+3. Ao anexar um documento a uma obrigação, o sistema faz **dry-run**: mostra origem, destino, competência, confiança e avisos. Nada é movido até você confirmar. Limite por arquivo: **50 MB**.
+4. A confirmação grava em `<raiz>/<Cliente>/<Obrigação>/` com o nome `<Obrigação> - MM.AAAA.ext` no disco; rótulo lógico `<Obrigação> -> MM.AAAA.ext` no banco/UI. Colisões recebem ` (2)`, ` (3)`… — nunca sobrescreve. **Desfazer** funciona por 5 minutos.
+5. Na visão mensal de Obrigações, o painel **Documentos** separa **Prontos para protocolar** de **Atenção necessária**. Itens prontos podem ser protocolados em um clique; itens âmbar exigem decisão humana (informar competência, parametrizar, conferir). Se já existe protocolo, escolha **Substituir**, **Complementar** ou **Manter atual**.
+
+Competência nunca é adivinhada: o sistema usa o período declarado e exige escolha quando há duas candidatas. Arquivos suspeitos (criptografado, corrompido, grande demais) vão para quarentena e **nunca** são apagados pelo fluxo normal. A auditoria registra cada ação em nome do operador; nenhum CPF/CNPJ, caminho absoluto ou valor extraído aparece nos eventos.
+
+### Mandato e "Protocolar direto"
+
+No painel **Documentos** de cada par cliente/obligação, a seção **Mandato para esta obrigação** mostra o estado do mandato. Informe o **ID do mandato**, a finalidade e a data de consentimento, e salve — sem mandato ativo o documento cai em **Atenção necessária** com `MANDATE_REQUIRED`. O interruptor **Protocolar direto** vale somente para aquele par e sobrescreve o padrão global de Configurações; desligue-o para exigir conferência. O mandato fica no banco (tabela `document_mandates`); a variável de ambiente só é aceita em desenvolvimento, nunca na build distribuída.
+
+### Purga e retenção
+
+Em **Configurações → Arquivos e retenção** ajuste **Retenção de documentos** (padrão 90 dias) e **Retenção de metadados** (padrão 1825 dias = 5 anos). **Prévia da purga** mostra apenas quantidades e motivos — nenhum nome de arquivo. **Executar purga** pede confirmação e registra `file.purged`. Documentos com protocolo registrado são preservados até completar 5 anos. O aplicativo também executa a purga diariamente e encerra o agendador ao fechar; nenhuma tarefa fica pendente no `before-quit`.
 
 ## 12. Backup e migra????o
 
