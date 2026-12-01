@@ -578,6 +578,11 @@ export async function prepareArchive(
     `${clientFolder}\\${obligationFolder}\\${storedName}`,
   )
 
+  // Chave curta: mandateId pode ter 200 chars e estouraria o max 300 do contrato.
+  const mandateKey =
+    input.mandateId && input.mandateId !== 'none'
+      ? `m:${input.mandateId.slice(0, 32)}:${input.mandateId.length}`
+      : 'none'
   const idempotencyKey = [
     'archive',
     sha256,
@@ -587,7 +592,7 @@ export async function prepareArchive(
     input.clientId,
     input.obligationId,
     competence ?? 'none',
-    input.mandateId ?? 'none',
+    mandateKey,
     (input.autoProtocolEnabled ?? settings.autoProtocolEnabledDefault) ? 'auto-on' : 'auto-off',
     conflictingProtocol?.id ?? 'no-protocolled-duplicate',
   ].join('|')

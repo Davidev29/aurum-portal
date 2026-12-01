@@ -12,7 +12,7 @@ import {
   ScanSearch,
   Trash2,
 } from 'lucide-react'
-import { errorMessage } from '@/lib/api'
+import { errorCode as apiErrorCode, errorMessage } from '@/lib/api'
 import {
   documentsApi,
   friendlyFileError,
@@ -64,6 +64,18 @@ import { DocumentReviewDialog } from './document-review-dialog'
  */
 const FILES_PER_BATCH = 10
 const AUTO_DETECT_TEMPLATES = 12
+
+const GENERIC_QUEUE_ERROR = 'Não foi possível concluir a operação.'
+
+/** Mostra a causa real quando o amigável é genérico — sem isso o verde vira “falha muda”. */
+function describeQueueError(error: unknown): string {
+  const friendly = friendlyFileError(error)
+  const original = errorMessage(error)
+  const code = apiErrorCode(error)
+  if (friendly !== GENERIC_QUEUE_ERROR) return code ? `${friendly} [${code}]` : friendly
+  if (code && original && original !== GENERIC_QUEUE_ERROR) return `${original} [${code}]`
+  return original || friendly
+}
 
 function hitForRole(
   template: DocumentTemplate,
@@ -372,9 +384,11 @@ export function ConferenceDropzone() {
           await runAutoDetect(id, uploaded.stagingPath, runRef.current.get(id) ?? 0)
         } catch (error) {
           if (runRef.current.get(id) === undefined) return
+          const detail = describeQueueError(error)
+          console.error('[conferencia] anexar falhou', { detail, code: apiErrorCode(error) })
           patch(id, {
             status: 'failed',
-            errorCode: friendlyFileError(error) || errorMessage(error),
+            errorCode: detail,
           })
         }
       })
@@ -786,9 +800,16 @@ export function ConferenceDropzone() {
         } catch (error) {
           if (!isCurrent(item.id, run)) return
           if (fromBatch) batchQueueRef.current = []
+          const detail = describeQueueError(error)
+          console.error('[conferencia] protocolo arquivado falhou', {
+            fileName: item.fileName,
+            detail,
+            code: apiErrorCode(error),
+          })
+          if (!fromBatch) toast.error(detail)
           patch(item.id, {
             status: 'attention',
-            errorCode: friendlyFileError(error) || errorMessage(error),
+            errorCode: detail,
           })
         }
       })
@@ -913,9 +934,18 @@ export function ConferenceDropzone() {
         } catch (protocolError) {
           if (!isCurrent(item.id, run)) return
           if (fromBatch) batchQueueRef.current = []
+          const detail = describeQueueError(protocolError)
+          console.error('[conferencia] register apos review falhou', {
+            fileName: item.fileName,
+            detail,
+            code: apiErrorCode(protocolError),
+          })
+          if (!fromBatch) toast.error(detail)
+          // Mantém verde para retry em lote — vermelho só para duplicidade.
+          const stillGreen = isRecognizedQueueItem(item) && !conferenceQueueDuplicateReason(item)
           patch(item.id, {
-            status: 'attention',
-            errorCode: friendlyFileError(protocolError) || errorMessage(protocolError),
+            status: stillGreen ? 'ready' : 'attention',
+            errorCode: detail,
           })
           return
         }
@@ -928,9 +958,17 @@ export function ConferenceDropzone() {
       } catch (error) {
         if (!isCurrent(item.id, run)) return
         if (fromBatch) batchQueueRef.current = []
+        const detail = describeQueueError(error)
+        console.error('[conferencia] protocolo falhou', {
+          fileName: item.fileName,
+          detail,
+          code: apiErrorCode(error),
+        })
+        if (!fromBatch) toast.error(detail)
+        const stillGreen = isRecognizedQueueItem(item) && !conferenceQueueDuplicateReason(item)
         patch(item.id, {
-          status: 'failed',
-          errorCode: friendlyFileError(error) || errorMessage(error),
+          status: stillGreen ? 'ready' : 'failed',
+          errorCode: detail,
         })
       }
     })
@@ -953,7 +991,7 @@ export function ConferenceDropzone() {
         invalidateFiles.all()
         invalidateObligations.all()
       } catch (error) {
-        toast.error(friendlyFileError(error) || errorMessage(error))
+        toast.error(describeQueueError(error))
         return
       }
     }
@@ -1390,11 +1428,21 @@ export function ConferenceDropzone() {
                                 ) : null}
                               </div>
                             ) : item.status === 'ready' ? (
-                              <Badge variant="success">
-                                {directReady
-                                  ? '100% · pronto para protocolar'
-                                  : 'Reconhecido · pronto'}
-                              </Badge>
+                              <div className="max-w-48">
+                                <Badge variant="success">
+                                  {directReady
+                                    ? '100% · pronto para protocolar'
+                                    : 'Reconhecido · pronto'}
+                                </Badge>
+                                {item.errorCode ? (
+                                  <p
+                                    className="mt-0.5 truncate text-[10px] text-[var(--pv-warning)]"
+                                    title={item.errorCode}
+                                  >
+                                    {item.errorCode}
+                                  </p>
+                                ) : null}
+                              </div>
                             ) : item.status === 'protocol-review' ? (
                               <Badge variant="success">Aguardando protocolo</Badge>
                             ) : item.status === 'attention' || item.status === 'failed' ? (
