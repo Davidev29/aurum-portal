@@ -17,6 +17,7 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
+  Home,
   Info,
   Pencil,
   RefreshCw,
@@ -484,6 +485,16 @@ export function DiskExplorer({ enabled, tree }: { enabled: boolean; tree: Folder
 
   const onKeyDown = (event: React.KeyboardEvent): void => {
     const isMod = event.ctrlKey || event.metaKey
+    if (event.altKey && event.key === 'ArrowLeft') {
+      event.preventDefault()
+      goBack()
+      return
+    }
+    if (event.altKey && event.key === 'ArrowRight') {
+      event.preventDefault()
+      goForward()
+      return
+    }
     // Setas movem o foco na grade; Shift estende a seleção.
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
       if (!entries.length) return
@@ -581,6 +592,15 @@ export function DiskExplorer({ enabled, tree }: { enabled: boolean; tree: Folder
         event.preventDefault()
         setRenaming(single)
       }
+    }
+  }
+
+  const copyCurrentPath = async (): Promise<void> => {
+    try {
+      await navigator.clipboard.writeText(dir || 'Raiz')
+      toast.success('Caminho copiado.', { description: dir || 'Raiz' })
+    } catch {
+      toast.error('Não foi possível copiar o caminho neste contexto.')
     }
   }
 
@@ -749,52 +769,66 @@ export function DiskExplorer({ enabled, tree }: { enabled: boolean; tree: Folder
 
       <nav
         aria-label="Caminho do explorador"
-        className="flex min-w-0 shrink-0 flex-wrap items-center gap-1 rounded-lg border border-[var(--pv-border)] bg-[var(--pv-panel-2)] px-3 py-2 text-xs"
+        className="flex min-w-0 shrink-0 flex-wrap items-center gap-1.5 rounded-lg border border-[var(--pv-border)] bg-[var(--pv-panel-2)] px-3 py-2 text-xs"
       >
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={historyIndex <= 0}
-          onClick={goBack}
-          aria-label="Voltar"
-          title="Voltar"
-        >
-          <ChevronLeft className="h-3.5 w-3.5" />
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={historyIndex >= history.length - 1}
-          onClick={goForward}
-          aria-label="Avançar"
-          title="Avançar"
-        >
-          <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={!dir}
-          onClick={goUp}
-          aria-label="Pasta acima (Backspace)"
-          title="Pasta acima"
-        >
-          <ArrowUp className="h-3.5 w-3.5" />
-        </Button>
-        <button
-          type="button"
-          className="font-bold text-[var(--pv-accent)]"
-          onClick={() => navigate('')}
-          aria-current={!dir ? 'page' : undefined}
-        >
-          Raiz
-        </button>
+        <span role="group" aria-label="Navegação" className="flex items-center gap-1">
+          <Button
+            size="sm"
+            variant="secondary"
+            className="h-8 w-8 !px-0"
+            disabled={historyIndex <= 0}
+            onClick={goBack}
+            aria-label="Voltar"
+            title="Voltar (Alt+←)"
+          >
+            <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            className="h-8 w-8 !px-0"
+            disabled={historyIndex >= history.length - 1}
+            onClick={goForward}
+            aria-label="Avançar"
+            title="Avançar (Alt+→)"
+          >
+            <ChevronRight className="h-4 w-4" aria-hidden="true" />
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            className="h-8 w-8 !px-0"
+            disabled={!dir}
+            onClick={goUp}
+            aria-label="Pasta acima"
+            title="Pasta acima (Backspace)"
+          >
+            <ArrowUp className="h-4 w-4" aria-hidden="true" />
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            className="h-8"
+            onClick={() => navigate('')}
+            aria-current={!dir ? 'page' : undefined}
+            title="Voltar para a raiz"
+          >
+            <Home className="h-4 w-4" aria-hidden="true" />
+            Raiz
+          </Button>
+        </span>
+        <span aria-hidden="true" className="mx-1 hidden h-5 w-px bg-[var(--pv-border)] sm:inline" />
         {segments.map((segment, index) => (
           <React.Fragment key={`${segment}-${index}`}>
-            <ChevronRight className="h-3.5 w-3.5 text-[var(--pv-muted)]" aria-hidden="true" />
+            {index > 0 ? (
+              <ChevronRight
+                className="h-3.5 w-3.5 shrink-0 text-[var(--pv-muted)]"
+                aria-hidden="true"
+              />
+            ) : null}
             <button
               type="button"
-              className="max-w-[220px] truncate"
+              className="max-w-[220px] truncate rounded-md px-1.5 py-1 font-medium hover:bg-[var(--pv-panel)] hover:text-[var(--pv-accent)]"
               title={segment}
               aria-current={index === segments.length - 1 ? 'page' : undefined}
               onClick={() => navigate(segments.slice(0, index + 1).join('\\'))}
@@ -803,6 +837,32 @@ export function DiskExplorer({ enabled, tree }: { enabled: boolean; tree: Folder
             </button>
           </React.Fragment>
         ))}
+        <span className="ml-auto flex items-center gap-1">
+          <Button
+            size="sm"
+            variant="secondary"
+            className="h-8 w-8 !px-0"
+            onClick={() => void copyCurrentPath()}
+            aria-label="Copiar caminho da pasta atual"
+            title="Copiar caminho da pasta atual"
+          >
+            <Copy className="h-4 w-4" aria-hidden="true" />
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            className="h-8 w-8 !px-0"
+            disabled={busy}
+            onClick={() => void refetch()}
+            aria-label="Atualizar pasta"
+            title="Atualizar pasta"
+          >
+            <RefreshCw
+              className={`h-4 w-4 ${isFetching ? 'animate-spin' : ''}`}
+              aria-hidden="true"
+            />
+          </Button>
+        </span>
       </nav>
 
       {!allowed ? (
@@ -810,7 +870,7 @@ export function DiskExplorer({ enabled, tree }: { enabled: boolean; tree: Folder
           Navegue até uma pasta de cliente para criar, colar, recortar e anexar. A raiz e as áreas
           reservadas são somente leitura. Atalhos: duplo-clique abre · Enter abre · F2 renomeia ·
           Ctrl+A seleciona tudo · Ctrl+C/X/V copiar/recortar/colar · Delete quarentena · Backspace
-          volta.
+          volta · Alt+←/→ volta e avança.
         </p>
       ) : null}
 
