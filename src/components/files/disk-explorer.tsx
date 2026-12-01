@@ -831,20 +831,6 @@ export function DiskExplorer({ enabled, tree }: { enabled: boolean; tree: Folder
           className="pv-scroll hidden min-h-0 w-60 shrink-0 overflow-y-auto rounded-lg border border-[var(--pv-border)] bg-[var(--pv-panel)] p-1.5 md:block"
         >
           <ul role="tree" aria-label="Pastas">
-            <li role="treeitem" aria-level={1} aria-selected={!dir}>
-              <button
-                type="button"
-                onClick={() => navigate('')}
-                onDoubleClick={() => navigate('')}
-                className={`flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-[var(--pv-panel-2)] ${!dir ? 'bg-[var(--pv-accent-soft)] font-bold' : ''}`}
-              >
-                <FolderOpen
-                  className="h-4 w-4 shrink-0 text-[var(--pv-accent)]"
-                  aria-hidden="true"
-                />
-                <span className="min-w-0 flex-1 truncate">Raiz</span>
-              </button>
-            </li>
             {tree.map((client) => {
               const isActive =
                 dir === client.clientFolder || dir.startsWith(`${client.clientFolder}\\`)
@@ -881,12 +867,12 @@ export function DiskExplorer({ enabled, tree }: { enabled: boolean; tree: Folder
                     >
                       {isActive ? (
                         <FolderOpen
-                          className="h-4 w-4 shrink-0 text-[var(--pv-accent)]"
+                          className="h-5 w-5 shrink-0 text-[var(--pv-accent)]"
                           aria-hidden="true"
                         />
                       ) : (
                         <Folder
-                          className="h-4 w-4 shrink-0 text-[var(--pv-accent)]"
+                          className="h-5 w-5 shrink-0 text-[var(--pv-accent)]"
                           aria-hidden="true"
                         />
                       )}
@@ -911,7 +897,7 @@ export function DiskExplorer({ enabled, tree }: { enabled: boolean; tree: Folder
                             className={`flex w-full items-center gap-1.5 rounded-md py-1 pr-2 text-left text-[11px] transition-colors hover:bg-[var(--pv-panel-2)] ${dir === folder.relativePath ? 'bg-[var(--pv-accent-soft)] font-bold' : 'text-[var(--pv-muted)]'}`}
                           >
                             <Folder
-                              className="h-3.5 w-3.5 shrink-0 text-[var(--pv-accent)]"
+                              className="h-4 w-4 shrink-0 text-[var(--pv-accent)]"
                               aria-hidden="true"
                             />
                             <span className="min-w-0 flex-1 truncate">{folder.label}</span>
