@@ -144,7 +144,10 @@ describe('resolveContainedPath / resolveVerified', () => {
     await fs.mkdir(path.join(root, 'Cliente'), { recursive: true })
     const file = path.join(root, 'Cliente', 'arquivo.pdf')
     await fs.writeFile(file, 'pdf')
-    await expect(resolveVerified(root, 'Cliente\\arquivo.pdf')).resolves.toBe(file)
+    // CI Windows: tmpdir vem em 8.3 (RUNNER~1) e o realpath canônico difere em
+    // caixa/nome longo — comparar os dois lados canonicalizados.
+    const expected = await fs.realpath(file)
+    await expect(resolveVerified(root, 'Cliente\\arquivo.pdf')).resolves.toBe(expected)
   })
 
   it('assertNoReparsePoints detecta symlink em cada componente', async () => {
