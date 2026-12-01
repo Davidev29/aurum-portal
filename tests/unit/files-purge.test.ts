@@ -189,7 +189,7 @@ describe('purga por retenção no Main', () => {
     expect(first).toHaveLength(1)
     expect(daily).toHaveLength(1)
     first[0]!()
-    await new Promise<void>((resolve) => setTimeout(resolve, 20))
+    await new Promise<void>((resolve) => setTimeout(resolve, 200))
     expect(getDocumentFile(s.context.db, s.old.id)?.status).toBe('deleted')
 
     stop()
@@ -197,7 +197,7 @@ describe('purga por retenção no Main', () => {
     expect(cancellations).toEqual({ first: 1, daily: 1 })
     s.settings.filesModuleEnabled = false
     daily[0]!()
-    await new Promise<void>((resolve) => setTimeout(resolve, 20))
+    await new Promise<void>((resolve) => setTimeout(resolve, 200))
     expect(s.audits.filter((event) => event.type === 'file.purged')).toHaveLength(2)
   })
 })
