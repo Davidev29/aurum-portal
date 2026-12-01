@@ -149,6 +149,10 @@ export interface ExplorerEntry {
   relativePath: string
   kind: 'dir' | 'file'
   sizeBytes: number | null
+  /** ISO da última modificação; null quando indisponível. */
+  modifiedAt: string | null
+  /** Extensão minúscula sem ponto (pdf, txt, …); null para pastas. */
+  extension: string | null
   fileId: string | null
   clientId: string | null
   status: string | null
@@ -156,6 +160,15 @@ export interface ExplorerEntry {
   canPaste: boolean
   canRename: boolean
   canDelete: boolean
+}
+
+/** Consulta do explorador: busca textual + filtro por tipo + ordenação. */
+export interface ExplorerListQuery {
+  dir: string
+  query?: string
+  kind?: 'all' | 'dir' | 'file'
+  sortBy?: 'name' | 'size' | 'modified' | 'kind'
+  sortOrder?: 'asc' | 'desc'
 }
 
 export type ClientFolderKind = 'default' | 'partner'

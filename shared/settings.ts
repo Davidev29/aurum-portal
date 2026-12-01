@@ -5,6 +5,7 @@ import {
   FILES_MAX_BYTES,
   FILES_RETENTION_DAYS,
   FILES_RETENTION_MAX_DAYS,
+  FILES_ROBOT_CONCURRENCY_MAX,
 } from './constants'
 import { DEFAULT_LETTERHEAD } from './letterhead'
 import { isValidCNPJ, isValidCPF, onlyDigits } from './validation'
@@ -62,6 +63,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   filesRoot: null,
   filesModuleEnabled: true,
   filesMaxBytes: FILES_MAX_BYTES,
+  filesRobotConcurrency: 5,
+  filesDuplicateMode: 'strict',
   autoProtocolEnabledDefault: false,
   // Purga: originais/OCR em 90 dias; metadados/trilha em 5 anos (1825 dias).
   filesRetentionDays: FILES_RETENTION_DAYS,
@@ -187,6 +190,8 @@ export const appSettingsSchema = z.object({
   filesRoot: filesRootSchema,
   filesModuleEnabled: z.boolean(),
   filesMaxBytes: z.number().int().min(1024).max(FILES_MAX_BYTES),
+  filesRobotConcurrency: z.number().int().min(1).max(FILES_ROBOT_CONCURRENCY_MAX),
+  filesDuplicateMode: z.enum(['strict', 'hash-obligation-competence']),
   autoProtocolEnabledDefault: z.boolean(),
   filesRetentionDays: z.number().int().min(1).max(FILES_RETENTION_MAX_DAYS),
   filesMetadataRetentionDays: z.number().int().min(1).max(FILES_RETENTION_MAX_DAYS),

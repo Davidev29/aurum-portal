@@ -649,6 +649,10 @@ export interface AppSettings {
   filesModuleEnabled: boolean
   /** Teto de bytes por arquivo (padrão 50 MB). */
   filesMaxBytes: number
+  /** Concorrência do robô/dropzone (padrão 5, teto 8). */
+  filesRobotConcurrency: number
+  /** Regra de duplicidade: strict exige hash+obrigação+competência+departamento. */
+  filesDuplicateMode: 'strict' | 'hash-obligation-competence'
   /** Fallback global quando não há linha em `document_auto_protocol`. */
   autoProtocolEnabledDefault: boolean
   /** Dias até purgar originais/OCR (padrão 90). */

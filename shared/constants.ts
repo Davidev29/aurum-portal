@@ -163,6 +163,11 @@ export const AUDIT_TYPES = [
   'file.pasted',
   'file.explorer_renamed',
   'file.explorer_quarantined',
+  'file.read',
+  'file.exported',
+  'file.moved',
+  'file.canonical_saved',
+  'file.properties_viewed',
   'audit.chain_bootstrapped',
   'audit.chain_invalid',
   'mandate.created',
@@ -339,6 +344,18 @@ export const FILES_WORKER_TIMEOUT_MS = 90_000
 export const FILES_OCR_WORKER_TIMEOUT_MS = 120_000
 export const FILES_UNDOM_MS = 5 * 60_000
 export const FILES_JOB_LEASE_MS = 60_000
+/** Concorrência padrão do robô/dropzone: 5 uploads simultâneos, fila até 100. */
+export const FILES_ROBOT_CONCURRENCY_DEFAULT = 5
+export const FILES_ROBOT_CONCURRENCY_MAX = 8
+export const FILES_ROBOT_BATCH_MAX = 100
+/** Detecção de duplicidade: hash + obrigação + competência + departamento. */
+export const DUPLICATE_CHECK_FIELDS = [
+  'sha256',
+  'obligationId',
+  'competence',
+  'departmentId',
+] as const
+export type DuplicateCheckField = (typeof DUPLICATE_CHECK_FIELDS)[number]
 export const FILES_ANCHOR_MIN_RATIO = 0.0005
 export const FILES_ANCHOR_UNDO_STACK = 50
 

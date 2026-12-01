@@ -79,15 +79,21 @@ export function DocumentReviewDialog({
 
   React.useEffect(() => {
     if (!item) return
+    const hitValue = (names: string[]): string => {
+      const hit = (hits ?? []).find((candidate) =>
+        names.some((name) => candidate.fieldName.toLowerCase().includes(name)),
+      )
+      return hit?.value.trim() ?? ''
+    }
     setFields({
       competence: formatCompetenceBr(item.competence),
-      documentType: item.documentType ?? '',
-      protocolo: item.protocolo ?? '',
-      partner: '',
-      value: '',
+      documentType: item.documentType ?? hitValue(['tipo', 'document']) ?? '',
+      protocolo: item.protocolo ?? hitValue(['protocol']) ?? '',
+      partner: hitValue(['partner', 'soci', 'fornecedor', 'cliente']),
+      value: hitValue(['value', 'valor', 'total']),
     })
     setHistory([])
-  }, [item])
+  }, [item, hits])
 
   const update = (key: keyof ReviewFields, value: string) => {
     setHistory((current) => [...current.slice(-49), fields])

@@ -220,6 +220,50 @@ export function withCollisionSuffix(fileName: string, occurrence: number): strin
   return `${stem} (${occurrence})${extension}`
 }
 
+/** MM.AAAA a partir de AAAA-MM canônico; null quando inválido. */
+export function formatCompetenceFolder(competence: string | null | undefined): string | null {
+  if (!competence) return null
+  const match = /^(19|20)\d{2}-(0[1-9]|1[0-2])$/.exec(competence.trim())
+  if (!match) return null
+  return `${competence.slice(5)}.${competence.slice(0, 4)}`
+}
+
+/** Nome do arquivo canônico: `<Nome da Obrigação>.pdf|txt`, sanitizado. */
+export function buildCanonicalFileName(obligationName: string, extension: string): string {
+  const ext = extension.startsWith('.') ? extension : `.${extension || 'pdf'}`
+  const base = obligationName.trim() || 'documento'
+  return sanitizeFileName(`${base}${ext.toLowerCase()}`)
+}
+
+/**
+ * Caminho canônico pós-protocolo:
+ * `<Cliente>\<Obrigação>\<MM.AAAA>\<Nome da Obrigação>.pdf`
+ * Nunca absoluto, sempre relativo e sanitizado. Colisão resolvida com (2).
+ */
+export function buildCanonicalRelativePath(input: {
+  clientFolder: string
+  obligationName: string
+  competence: string | null
+  extension: string
+}): string {
+  const client = sanitizeFileName(input.clientFolder)
+  const obligation = sanitizeFileName(input.obligationName)
+  const folder = formatCompetenceFolder(input.competence) ?? 'competencia-pendente'
+  const file = buildCanonicalFileName(input.obligationName, input.extension)
+  return assertSafeRelativePath(`${client}\\${obligation}\\${folder}\\${file}`)
+}
+
+/** MIME mínimo por extensão para prévia interna (sem sniff pesado). */
+export function mimeForExtension(extension: string | null | undefined): string {
+  const ext = (extension ?? '').toLowerCase().replace(/^\./, '')
+  if (ext === 'pdf') return 'application/pdf'
+  if (ext === 'txt' || ext === 'csv' || ext === 'log') return 'text/plain'
+  if (ext === 'png') return 'image/png'
+  if (ext === 'jpg' || ext === 'jpeg') return 'image/jpeg'
+  if (ext === 'webp') return 'image/webp'
+  return 'application/octet-stream'
+}
+
 export function sha256Hex(data: Buffer | string): string {
   return createHash('sha256').update(data).digest('hex')
 }

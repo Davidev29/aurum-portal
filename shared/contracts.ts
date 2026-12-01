@@ -281,6 +281,9 @@ export const IPC = {
       rename: 'files:explorer:rename',
       remove: 'files:explorer:remove',
       reveal: 'files:explorer:reveal',
+      read: 'files:explorer:read',
+      stat: 'files:explorer:stat',
+      download: 'files:explorer:download',
     },
   },
   templates: {
@@ -857,6 +860,8 @@ export const settingsUpdateSchema = z
       .max(50 * 1024 * 1024)
       .optional(),
     autoProtocolEnabledDefault: z.boolean().optional(),
+    filesRobotConcurrency: z.number().int().min(1).max(8).optional(),
+    filesDuplicateMode: z.enum(['strict', 'hash-obligation-competence']).optional(),
     filesRetentionDays: z.number().int().min(1).max(FILES_RETENTION_MAX_DAYS).optional(),
     filesMetadataRetentionDays: z.number().int().min(1).max(FILES_RETENTION_MAX_DAYS).optional(),
     // Perfil do escritório: aceita atualização parcial campo a campo.
@@ -1264,11 +1269,20 @@ export const rootPreviewSchema = z.object({
 
 /** Operações do explorador de disco. `dir`/`relativePath` são relativos à raiz. */
 export const explorerDirSchema = z.object({ dir: z.string().max(4096).default('') })
+export const explorerListSchema = z.object({
+  dir: z.string().max(4096).default(''),
+  query: z.string().trim().max(200).optional(),
+  kind: z.enum(['all', 'dir', 'file']).default('all'),
+  sortBy: z.enum(['name', 'size', 'modified', 'kind']).default('name'),
+  sortOrder: z.enum(['asc', 'desc']).default('asc'),
+})
 export const explorerEntrySchema = z.object({
   name: safeFileNameSchema,
   relativePath: safeRelativePathSchema,
   kind: z.enum(['dir', 'file']),
   sizeBytes: z.number().int().min(0).nullable(),
+  modifiedAt: z.string().datetime().nullable(),
+  extension: z.string().max(12).nullable(),
   fileId: idSchema.nullable(),
   clientId: idSchema.nullable(),
   status: z.string().max(40).nullable(),
@@ -1280,6 +1294,7 @@ export const explorerEntrySchema = z.object({
 export const explorerListResultSchema = z.object({
   rootId: z.string().max(120),
   dir: z.string().max(4096),
+  total: z.number().int().min(0),
   entries: z.array(explorerEntrySchema).max(1000),
 })
 export const explorerCreateFolderSchema = z.object({
@@ -1289,6 +1304,8 @@ export const explorerCreateFolderSchema = z.object({
 export const explorerPasteSchema = z.object({
   sources: z.array(safeRelativePathSchema).min(1).max(200),
   targetDir: z.string().max(4096),
+  /** copy (padrão) duplica; move recorta — nunca sobrescreve, usa sufixo (2). */
+  mode: z.enum(['copy', 'move']).default('copy'),
 })
 export const explorerPasteResultSchema = z.object({
   done: z.array(safeRelativePathSchema).max(500),
@@ -1314,6 +1331,37 @@ export const explorerRemoveResultSchema = z.object({
     .max(200),
 })
 export const explorerRevealSchema = z.object({ relativePath: safeRelativePathSchema })
+/** Leitura para prévia interna: até 10 MB, auditada, sem caminho absoluto. */
+export const explorerReadSchema = z.object({ relativePath: safeRelativePathSchema })
+export const explorerReadResultSchema = z.object({
+  name: safeFileNameSchema,
+  mime: z.string().max(120),
+  sizeBytes: z.number().int().min(0),
+  /** base64 do conteúdo (teto 10 MB); txt exibe inline, pdf via blob. */
+  bytesBase64: z.string().max(15_000_000),
+  truncated: z.boolean(),
+})
+/** Propriedades para o painel de detalhes: tamanho, datas, hash, vínculo. */
+export const explorerStatSchema = z.object({ relativePath: safeRelativePathSchema })
+export const explorerStatResultSchema = z.object({
+  name: safeFileNameSchema,
+  relativePath: safeRelativePathSchema,
+  kind: z.enum(['dir', 'file']),
+  sizeBytes: z.number().int().min(0).nullable(),
+  modifiedAt: z.string().datetime().nullable(),
+  fileId: idSchema.nullable(),
+  clientId: idSchema.nullable(),
+  clientName: z.string().max(200).nullable(),
+  obligationId: idSchema.nullable(),
+  obligationLabel: z.string().max(200).nullable(),
+  competence: competenceSchema.nullable(),
+  protocolo: z.string().max(200).nullable(),
+  protocolStatus: z.string().max(40).nullable(),
+  sha256: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/i)
+    .nullable(),
+})
 
 export const clientFoldersProgressSchema = z.object({
   phase: z.enum(['start', 'client', 'done', 'error']),
@@ -1414,6 +1462,8 @@ export const obligationsProtocolSchema = z.object({
   fileId: idSchema,
   decision: z.enum(PROTOCOL_DECISIONS_INPUT),
   competence: competenceSchema.optional(),
+  /** Protocolo digitado pelo operador; validado como oficial antes de registrar. */
+  protocolo: z.string().trim().max(40).optional(),
 })
 export const obligationsProtocolResultSchema = z.object({
   file: fileEntrySchema,
@@ -1944,7 +1994,7 @@ export interface AurumBitPortalApi {
     rootPreview(input: z.input<typeof filesSetRootSchema>): Promise<RootPreview>
     explorer?: {
       list(
-        input?: z.input<typeof explorerDirSchema>,
+        input?: z.input<typeof explorerListSchema>,
       ): Promise<z.output<typeof explorerListResultSchema>>
       createFolder(
         input: z.input<typeof explorerCreateFolderSchema>,
@@ -1959,6 +2009,15 @@ export interface AurumBitPortalApi {
         input: z.input<typeof explorerRemoveSchema>,
       ): Promise<z.output<typeof explorerRemoveResultSchema>>
       reveal(input: z.input<typeof explorerRevealSchema>): Promise<{ revealed: true }>
+      read(
+        input: z.input<typeof explorerReadSchema>,
+      ): Promise<z.output<typeof explorerReadResultSchema>>
+      stat(
+        input: z.input<typeof explorerStatSchema>,
+      ): Promise<z.output<typeof explorerStatResultSchema>>
+      download(
+        input: z.input<typeof explorerReadSchema>,
+      ): Promise<z.output<typeof explorerReadResultSchema>>
     }
   }
   templates?: {

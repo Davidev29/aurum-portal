@@ -263,14 +263,21 @@ export function ObligationDocumentsPanel({
 
   const confirmProtocol = async () => {
     if (!protocolTarget || !protocolValue.trim()) return
+    const typed = protocolValue.trim()
+    if (typed.length < 6 || typed.length > 40 || (typed.match(/\d/g) ?? []).length < 4) {
+      toast.error('Protocolo inválido — use o número oficial com ao menos 4 dígitos.')
+      return
+    }
     try {
       await protocol.mutateAsync({
         fileId: protocolTarget.fileId,
         decision: 'register',
         competence: protocolTarget.competence,
+        protocolo: typed,
       })
       setProtocolTarget(null)
-      toast.success('Protocolo informado e registrado.')
+      setProtocolValue('')
+      toast.success('Protocolo informado e registrado. Arquivo movido para a pasta canônica.')
     } catch (error) {
       toast.error(friendlyFileError(error) || errorMessage(error))
     }
@@ -456,6 +463,12 @@ export function ObligationDocumentsPanel({
                       className="space-y-3 rounded-xl border border-[var(--pv-success-border)] bg-[var(--pv-success-soft)]/40 p-3"
                     >
                       <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          role="img"
+                          aria-label="Documento parametrizado com sucesso"
+                          title="Parametrizado com sucesso — pronto para protocolar"
+                          className="inline-block h-2.5 w-2.5 rounded-full bg-[var(--pv-success)]"
+                        />
                         <FileText className="h-4 w-4 text-[var(--pv-success)]" aria-hidden="true" />
                         <span className="text-sm font-bold">
                           {item.documentType ?? 'Documento'}
@@ -514,13 +527,33 @@ export function ObligationDocumentsPanel({
                   {attention.map((item) => {
                     const reason = item.attentionReason ?? 'low-confidence'
                     const action = ATTENTION_ACTIONS[reason]
+                    const isDuplicate = reason === 'duplicate' || reason === 'protocol-exists'
                     return (
                       <li
                         key={item.fileId}
-                        className="space-y-3 rounded-xl border border-[var(--pv-warning-border)] bg-[var(--pv-warning-soft)]/40 p-3"
+                        className={`space-y-3 rounded-xl border p-3 ${isDuplicate ? 'border-[var(--pv-danger-border)] bg-[var(--pv-danger-soft)]/30' : 'border-[var(--pv-warning-border)] bg-[var(--pv-warning-soft)]/40'}`}
                       >
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <Badge variant="warning">{ATTENTION_LABELS[reason]}</Badge>
+                          {isDuplicate ? (
+                            <button
+                              type="button"
+                              role="img"
+                              aria-label="Duplicidade detectada — clique para ver opções"
+                              title="Duplicidade: já enviado. Clique para Sobrescrever, Complementar ou Cancelar."
+                              onClick={() => setConflictItem(item)}
+                              className="inline-block h-2.5 w-2.5 rounded-full bg-[var(--pv-danger)] ring-2 ring-[var(--pv-danger-border)]"
+                            />
+                          ) : (
+                            <span
+                              role="img"
+                              aria-label="Atenção necessária — confiança baixa ou dado faltante"
+                              title="Atenção necessária"
+                              className="inline-block h-2.5 w-2.5 rounded-full bg-[var(--pv-warning)]"
+                            />
+                          )}
+                          <Badge variant={isDuplicate ? 'danger' : 'warning'}>
+                            {ATTENTION_LABELS[reason]}
+                          </Badge>
                           <span className="text-xs text-[var(--pv-muted)]">
                             {item.documentType ?? 'Documento'} · {item.confidence}%
                           </span>
@@ -569,6 +602,8 @@ export function ObligationDocumentsPanel({
         onOpenChange={(open) => !open && setConflictItem(null)}
         item={conflictItem}
         busy={protocol.isPending}
+        clientName={clientName}
+        obligationLabel={obligationLabel}
         onDecide={(decision) => conflictItem && void doProtocol(conflictItem, decision)}
       />
       <TemplateDialog

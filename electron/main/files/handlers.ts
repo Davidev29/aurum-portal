@@ -13,16 +13,20 @@ import {
   clientFoldersInputSchema,
   clientFoldersTreeResultSchema,
   explorerCreateFolderSchema,
-  explorerDirSchema,
   explorerEntrySchema,
   explorerListResultSchema,
+  explorerListSchema,
   explorerPasteResultSchema,
   explorerPasteSchema,
+  explorerReadResultSchema,
+  explorerReadSchema,
   explorerRemoveResultSchema,
   explorerRemoveSchema,
   explorerRenameResultSchema,
   explorerRenameSchema,
   explorerRevealSchema,
+  explorerStatResultSchema,
+  explorerStatSchema,
   clientFoldersViewSchema,
   fileEntrySchema,
   fileIdSchema,
@@ -96,11 +100,12 @@ import { obligationDeliveries } from '../db/schema'
 import { saveSettings } from '../db/seed'
 import { commitArchive, prepareArchive } from '../documents/automation'
 import { assertNotEncrypted, detectMagic } from '../documents/extract-worker-client'
-import { registerProtocol } from '../documents/protocol'
+import { registerProtocol, isOfficialProtocol } from '../documents/protocol'
 import { AppError, asAppError, fileAppError } from '../errors'
 import {
   assertNoReparsePoints,
   assertSafeRelativePath,
+  buildCanonicalRelativePath,
   resolveContainedPath,
   resolveVerified,
   sanitizeFileName,
@@ -270,6 +275,53 @@ function fileFolderNames(
   }
 }
 
+/**
+ * Salvamento canônico pós-protocolo:
+ * `<Cliente>\<Obrigação>\<MM.AAAA>\<Nome da Obrigação>.ext`
+ * Atômico (rename), nunca sobrescreve, idempotente (já-canônico = noop).
+ */
+async function moveToCanonical(deps: FilesHandlerDeps, file: FileEntry): Promise<FileEntry | null> {
+  if (!file.obligationId || !file.competence) return null
+  const settings = deps.getSettings()
+  const root = settings.filesRoot
+  if (!root) return null
+  const client = getClient(deps.db, file.clientId)
+  const obligation = getObligationRow(deps.db, file.obligationId)
+  if (!client || !obligation) return null
+  const ext = path.win32.extname(file.storedName) || '.pdf'
+  const canonical = buildCanonicalRelativePath({
+    clientFolder: client.name,
+    obligationName: obligation.sigla || obligation.name,
+    competence: file.competence,
+    extension: ext,
+  })
+  if (canonical.toUpperCase() === file.relativePath.toUpperCase()) return null
+  try {
+    const moved = await moveWithinRoot(root.path, file.relativePath, canonical)
+    const updated = updateDocumentFile(deps.db, file.id, {
+      relativePath: moved.relativePath,
+      storedName: moved.storedName,
+    })
+    auditFile(deps, {
+      type: 'file.canonical_saved',
+      entity: 'file',
+      entityId: updated.id,
+      clientId: updated.clientId,
+      obligationId: updated.obligationId,
+      competence: updated.competence,
+      resource: deps.container.resource(updated.relativePath),
+      sha256: updated.sha256,
+      outcome: 'success',
+      correlationId: file.id,
+      actorType: 'system',
+    })
+    return fileEntrySchema.parse(updated)
+  } catch {
+    // Canônico é melhor-esforço: nunca falha o protocolo por causa do move.
+    return null
+  }
+}
+
 /** Todos os canais novos: flag desligada ⇒ UNAVAILABLE; cofre fechado ⇒ FORBIDDEN. */
 function assertEnabled(deps: FilesHandlerDeps): AppSettings {
   const settings = deps.getSettings()
@@ -418,9 +470,18 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
     return clientFoldersTreeResultSchema.parse(await requireClientFolders(deps).tree())
   })
 
-  handle(IPC.files.explorer.list, explorerDirSchema, async (input) => {
+  handle(IPC.files.explorer.list, explorerListSchema, async (input) => {
     assertEnabled(deps)
-    return explorerListResultSchema.parse(await requireExplorer(deps).list(input?.dir ?? ''))
+    const parsed = explorerListSchema.parse(input ?? { dir: '' })
+    return explorerListResultSchema.parse(
+      await requireExplorer(deps).list({
+        dir: parsed.dir ?? '',
+        query: parsed.query,
+        kind: parsed.kind,
+        sortBy: parsed.sortBy,
+        sortOrder: parsed.sortOrder,
+      }),
+    )
   })
   handle(IPC.files.explorer.createFolder, explorerCreateFolderSchema, async (input) => {
     assertEnabled(deps)
@@ -430,7 +491,11 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
   })
   handle(IPC.files.explorer.paste, explorerPasteSchema, async (input) => {
     assertEnabled(deps)
-    const result = await requireExplorer(deps).paste(input.sources, input.targetDir)
+    const result = await requireExplorer(deps).paste(
+      input.sources,
+      input.targetDir,
+      input.mode ?? 'copy',
+    )
     deps.broadcast(IPC.events.filesChanged, undefined)
     return explorerPasteResultSchema.parse(result)
   })
@@ -449,6 +514,44 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
   handle(IPC.files.explorer.reveal, explorerRevealSchema, async (input) => {
     assertEnabled(deps)
     return requireExplorer(deps).reveal(input.relativePath)
+  })
+  handle(IPC.files.explorer.read, explorerReadSchema, async (input) => {
+    assertEnabled(deps)
+    return explorerReadResultSchema.parse(await requireExplorer(deps).read(input.relativePath))
+  })
+  handle(IPC.files.explorer.stat, explorerStatSchema, async (input) => {
+    assertEnabled(deps)
+    const result = await requireExplorer(deps).stat(input.relativePath)
+    // Enriquece com nomes (sem vazar caminho absoluto).
+    try {
+      const client = result.clientId ? getClient(deps.db, result.clientId) : null
+      const obligation = result.obligationId ? getObligationRow(deps.db, result.obligationId) : null
+      return explorerStatResultSchema.parse({
+        ...result,
+        clientName: client?.name ?? null,
+        obligationLabel: obligation ? obligation.sigla || obligation.name : null,
+      })
+    } catch {
+      return explorerStatResultSchema.parse({
+        ...result,
+        clientName: null,
+        obligationLabel: null,
+      })
+    }
+  })
+  handle(IPC.files.explorer.download, explorerReadSchema, async (input) => {
+    assertEnabled(deps)
+    const result = await requireExplorer(deps).read(input.relativePath)
+    auditFile(deps, {
+      type: 'file.exported',
+      entity: 'file',
+      entityId: randomUUID(),
+      resource: deps.container.resource(input.relativePath),
+      outcome: 'success',
+      correlationId: randomUUID(),
+      actorType: 'operator',
+    })
+    return explorerReadResultSchema.parse(result)
   })
 
   handle(IPC.files.reveal, fileIdSchema, async ({ id }) => {
@@ -871,9 +974,19 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
     return obligationsDocumentsResultSchema.parse({ ready, attention, delivery })
   })
 
-  handle(IPC.obligations.protocol, obligationsProtocolSchema, (input) => {
+  handle(IPC.obligations.protocol, obligationsProtocolSchema, async (input) => {
     assertEnabled(deps)
-    const file = requireFile(deps, input.fileId)
+    let file = requireFile(deps, input.fileId)
+    // Protocolo digitado: valida como oficial e persiste antes de registrar.
+    if (input.protocolo !== undefined) {
+      const typed = input.protocolo.trim()
+      if (typed && !isOfficialProtocol(typed)) {
+        throw fileAppError('VALIDATION', 'Protocolo inválido — use o número oficial com dígitos')
+      }
+      if (typed && typed !== (file.protocolo ?? '')) {
+        file = fileEntrySchema.parse(updateDocumentFile(deps.db, file.id, { protocolo: typed }))
+      }
+    }
     const { mandateId, autoProtocolEnabled } = pairGuardrails(deps, file)
     const eligible = file.autoProtocolEligible && !file.attentionReason
     const result = registerProtocol(container.protocol, {
@@ -889,19 +1002,22 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
       mandateId,
       actorType: eligible ? 'system' : 'operator',
     })
-    documentsChanged(deps, result.file)
+    // Salvamento canônico pós-protocolo (melhor-esforço, idempotente).
+    const canonical = await moveToCanonical(deps, result.file)
+    const finalFile = canonical ?? result.file
+    documentsChanged(deps, finalFile)
     deps.broadcast(IPC.events.filesChanged, undefined)
     return obligationsProtocolResultSchema.parse({
-      file: result.file,
+      file: finalFile,
       deliveryId: result.deliveryId ?? undefined,
     })
   })
 
-  handle(IPC.obligations.protocolBatch, obligationsProtocolBatchSchema, (input) => {
+  handle(IPC.obligations.protocolBatch, obligationsProtocolBatchSchema, async (input) => {
     assertEnabled(deps)
     let done = 0
     const failed: Array<{ fileId: string; errorCode: string }> = []
-    for (const fileId of input.fileIds) {
+    for (const fileId of input.fileIds.slice(0, 200)) {
       try {
         const file = requireFile(deps, fileId)
         if (!file.autoProtocolEligible || file.attentionReason || file.status !== 'archived') {
@@ -920,7 +1036,8 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
           mandateId,
           actorType: 'system',
         })
-        documentsChanged(deps, result.file)
+        const canonical = await moveToCanonical(deps, result.file)
+        documentsChanged(deps, canonical ?? result.file)
         done += 1
       } catch (error) {
         const appError = asAppError(error)

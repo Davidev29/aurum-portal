@@ -221,6 +221,9 @@ const api: AurumBitPortalApi = {
       rename: (input) => call('files:explorer:rename', input),
       remove: (input) => call('files:explorer:remove', input),
       reveal: (input) => call('files:explorer:reveal', input),
+      read: (input) => call('files:explorer:read', input),
+      stat: (input) => call('files:explorer:stat', input),
+      download: (input) => call('files:explorer:download', input),
     },
   },
   templates: {

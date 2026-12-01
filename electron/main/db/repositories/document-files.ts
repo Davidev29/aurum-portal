@@ -318,3 +318,35 @@ export function findConflictingProtocol(
     .limit(1)
     .get()
 }
+
+/**
+ * Duplicidade real: hash + obrigação + competência (+ departamento via obrigação).
+ * `excludeId` ignora o próprio arquivo (reprocessamento idempotente).
+ * Regra configurável: strict exige os 4; fallback ignora departamento.
+ */
+export function findDuplicateDocument(
+  db: AppDatabase,
+  input: {
+    sha256: string | null
+    clientId: string
+    obligationId: string | null
+    competence: string | null
+    excludeId?: string
+  },
+): DocumentFileRow | undefined {
+  if (!input.sha256 || !input.obligationId || !input.competence) return undefined
+  const rows = db
+    .select()
+    .from(documentFiles)
+    .where(
+      and(
+        eq(documentFiles.sha256, input.sha256),
+        eq(documentFiles.clientId, input.clientId),
+        eq(documentFiles.obligationId, input.obligationId),
+        eq(documentFiles.competence, input.competence),
+      ),
+    )
+    .orderBy(asc(documentFiles.createdAt))
+    .all()
+  return rows.find((row) => row.id !== input.excludeId && row.status !== 'quarantined')
+}

@@ -20,6 +20,8 @@ export interface ProtocolConflictDialogProps {
   onOpenChange: (open: boolean) => void
   item: DocumentPanelItem | null
   busy?: boolean
+  clientName?: string
+  obligationLabel?: string
   onDecide: (decision: ProtocolDecision) => void
 }
 
@@ -29,6 +31,8 @@ export function ProtocolConflictDialog({
   onOpenChange,
   item,
   busy,
+  clientName,
+  obligationLabel,
   onDecide,
 }: ProtocolConflictDialogProps) {
   return (
@@ -36,30 +40,67 @@ export function ProtocolConflictDialog({
       <DialogContent className="max-w-xl">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <AlertTriangle className="h-5 w-5 text-[var(--pv-warning)]" aria-hidden="true" />
-            Protocolo existente
+            <span
+              role="img"
+              aria-label="Duplicidade detectada"
+              className="inline-block h-3 w-3 rounded-full bg-[var(--pv-danger)]"
+            />
+            <AlertTriangle className="h-5 w-5 text-[var(--pv-danger)]" aria-hidden="true" />
+            Duplicidade — documento já enviado
           </DialogTitle>
-          <DialogDescription>{FILES_UI_STRINGS.conflict}</DialogDescription>
+          <DialogDescription>
+            {FILES_UI_STRINGS.conflict} Escolha Sobrescrever (apaga/substitui com histórico),
+            Complementar (mantém e registra 2º protocolo) ou Cancelar.
+          </DialogDescription>
         </DialogHeader>
 
-        <div className="rounded-xl border border-[var(--pv-warning-border)] bg-[var(--pv-warning-soft)] p-4 text-sm">
+        <div className="rounded-xl border border-[var(--pv-danger-border)] bg-[var(--pv-danger-soft)]/40 p-4 text-sm">
           <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="danger">Duplicidade</Badge>
             <Badge variant="warning">{item?.documentType ?? 'Documento'}</Badge>
             <Badge variant="secondary">{item?.competence ?? ''}</Badge>
-            {item?.protocolo ? (
-              <span className="font-mono text-xs">Protocolo atual: {item.protocolo}</span>
-            ) : (
-              <span className="text-xs">Protocolo anterior já registrado nesta competência.</span>
-            )}
           </div>
+          <dl className="mt-3 grid gap-1.5 text-xs">
+            <div className="flex justify-between gap-2">
+              <dt className="text-[var(--pv-muted)]">Arquivo existente</dt>
+              <dd className="truncate font-medium">{item?.documentType ?? '—'}</dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-[var(--pv-muted)]">Cliente</dt>
+              <dd className="truncate">{clientName ?? item?.clientId ?? '—'}</dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-[var(--pv-muted)]">Obrigação</dt>
+              <dd className="truncate">{obligationLabel ?? item?.obligationId ?? '—'}</dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-[var(--pv-muted)]">Competência</dt>
+              <dd>{item?.competence ?? '—'}</dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-[var(--pv-muted)]">Data</dt>
+              <dd>{item?.createdAt ? new Date(item.createdAt).toLocaleString('pt-BR') : '—'}</dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-[var(--pv-muted)]">Protocolo</dt>
+              <dd className="font-mono">{item?.protocolo ?? 'registrado sem número'}</dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-[var(--pv-muted)]">Status</dt>
+              <dd>
+                <Badge variant="secondary">{item?.protocolStatus ?? '—'}</Badge>
+              </dd>
+            </div>
+          </dl>
           <p className="mt-3 text-xs text-[var(--pv-muted)]">
-            Substituir marca o protocolo antigo como superado. Complementar mantém o antigo e liga
-            este documento a ele. Manter atual não registra baixa.
+            1. Sobrescrever: apaga/substitui o existente, mantém histórico e auditoria. 2.
+            Complementar: mantém o existente e registra um segundo protocolo. 3. Cancelar: nada
+            muda.
           </p>
         </div>
 
         <DialogFooter>
-          <Button variant="secondary" onClick={() => onOpenChange(false)}>
+          <Button variant="secondary" onClick={() => onOpenChange(false)} disabled={busy}>
             Cancelar
           </Button>
           <Button variant="outline" disabled={busy} onClick={() => onDecide('keep')}>
@@ -68,7 +109,7 @@ export function ProtocolConflictDialog({
           <Button variant="secondary" disabled={busy} onClick={() => onDecide('complement')}>
             {FILES_UI_STRINGS.complement}
           </Button>
-          <Button disabled={busy} onClick={() => onDecide('replace')}>
+          <Button variant="destructive" disabled={busy} onClick={() => onDecide('replace')}>
             {FILES_UI_STRINGS.replace}
           </Button>
         </DialogFooter>

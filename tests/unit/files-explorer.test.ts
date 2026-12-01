@@ -34,6 +34,8 @@ function harness() {
       validatedAt: '2026-12-01T00:00:00.000Z',
     },
     filesMaxBytes: 50 * 1024 * 1024,
+    filesRobotConcurrency: 5,
+    filesDuplicateMode: 'strict',
   } as AppSettings
   const audits: string[] = []
   const common = {
@@ -169,6 +171,131 @@ describe('copiar/colar, renomear e quarentena', () => {
     const absolute = path.resolve(h.revealed[0]!)
     expect(() => assertExplorerPathRevealed(absolute)).not.toThrow()
     expect(() => assertExplorerPathRevealed(absolute)).toThrow()
+    h.context.close()
+  })
+})
+
+describe('explorador unificado — busca, ordenação, leitura, corte e propriedades', () => {
+  it('filtra por texto, tipo e ordena por nome/tamanho', async () => {
+    const h = harness()
+    const client = createClient(h.context.db, pj())
+    await h.folders.ensureClient(client.id)
+    const dir = `${client.name}\\ARMAZENAMENTO`
+    await fs.writeFile(path.join(root, `${dir}\\b.txt`), 'bb')
+    await fs.writeFile(path.join(root, `${dir}\\a.txt`), 'a')
+    await fs.mkdir(path.join(root, `${dir}\\PASTA`))
+
+    const filtered = await h.explorer.list({
+      dir,
+      query: 'a',
+      kind: 'file',
+      sortBy: 'name',
+      sortOrder: 'asc',
+    })
+    expect(filtered.total).toBe(1)
+    expect(filtered.entries[0]?.name).toBe('a.txt')
+    expect(filtered.entries[0]?.extension).toBe('txt')
+    expect(typeof filtered.entries[0]?.modifiedAt).toBe('string')
+
+    const dirsOnly = await h.explorer.list({ dir, kind: 'dir', sortBy: 'name', sortOrder: 'asc' })
+    expect(dirsOnly.entries.every((entry) => entry.kind === 'dir')).toBe(true)
+
+    const bySize = await h.explorer.list({ dir, kind: 'file', sortBy: 'size', sortOrder: 'desc' })
+    expect(bySize.entries[0]?.name).toBe('b.txt')
+    h.context.close()
+  })
+
+  it('lê arquivo para prévia e expõe propriedades sem caminho absoluto', async () => {
+    const h = harness()
+    const client = createClient(h.context.db, pj())
+    await h.folders.ensureClient(client.id)
+    const relative = `${client.name}\\ARMAZENAMENTO\\nota.txt`
+    await fs.writeFile(path.join(root, relative), 'conteúdo interno')
+    const read = await h.explorer.read(relative)
+    expect(read.mime).toBe('text/plain')
+    expect(Buffer.from(read.bytesBase64, 'base64').toString('utf8')).toBe('conteúdo interno')
+    expect(h.audits).toContain('file.read')
+
+    const stat = await h.explorer.stat(relative)
+    expect(stat.name).toBe('nota.txt')
+    expect(stat.kind).toBe('file')
+    expect(stat.clientId).toBe(client.id)
+    expect(JSON.stringify(stat)).not.toContain(root)
+    h.context.close()
+  })
+
+  it('cortar move sem duplicar e audita como moved', async () => {
+    const h = harness()
+    const client = createClient(h.context.db, pj())
+    await h.folders.ensureClient(client.id)
+    const source = `${client.name}\\ARMAZENAMENTO\\mover.txt`
+    await fs.writeFile(path.join(root, source), 'mover')
+    const targetDir = `${client.name}\\DEPARTAMENTOS\\FISCAL`
+    const result = await h.explorer.paste([source], targetDir, 'move')
+    expect(result.failed).toHaveLength(0)
+    expect(existsSync(path.join(root, source))).toBe(false)
+    expect(existsSync(path.join(root, `${targetDir}\\mover.txt`))).toBe(true)
+    expect(h.audits).toContain('file.moved')
+    h.context.close()
+  })
+})
+
+describe('canônico pós-protocolo e duplicidade', () => {
+  it('constrói caminho canônico sanitizado sem sobrescrever', async () => {
+    const { buildCanonicalRelativePath } = await import('../../electron/main/files/storage')
+    const canonical = buildCanonicalRelativePath({
+      clientFolder: 'Empresa Alfa LTDA',
+      obligationName: 'PGDAS DEC',
+      competence: '2026-01',
+      extension: '.pdf',
+    })
+    expect(canonical).toBe('Empresa Alfa LTDA\\PGDAS DEC\\01.2026\\PGDAS DEC.pdf')
+  })
+
+  it('detecta duplicidade por hash + obrigação + competência', async () => {
+    const h = harness()
+    const { createDocumentFile, findDuplicateDocument } =
+      await import('../../electron/main/db/repositories/document-files')
+    const { createDepartment, createObligation } =
+      await import('../../electron/main/db/repositories/obligations')
+    const client = createClient(h.context.db, pj())
+    const department = createDepartment(h.context.db, { name: 'Fiscal' })
+    const obligation = createObligation(h.context.db, {
+      name: 'PGDAS',
+      sigla: 'PGDAS',
+      departmentId: department.id,
+      recurrence: 'mensal',
+      dueRule: 'dia_fixo',
+      diaFixo: 10,
+      diaUtil: null,
+      mesReferencia: null,
+      antecedenciaNotificacaoDias: 5,
+    })
+    const created = createDocumentFile(h.context.db, {
+      clientId: client.id,
+      obligationId: obligation.id,
+      relativePath: `${client.name}\\ARMAZENAMENTO\\doc.pdf`,
+      storedName: 'doc.pdf',
+      competence: '2026-01',
+      sha256: 'a'.repeat(64),
+      status: 'archived',
+    })
+    const duplicate = findDuplicateDocument(h.context.db, {
+      sha256: 'a'.repeat(64),
+      clientId: client.id,
+      obligationId: obligation.id,
+      competence: '2026-01',
+      excludeId: 'outro',
+    })
+    expect(duplicate?.id).toBe(created.id)
+    const self = findDuplicateDocument(h.context.db, {
+      sha256: 'a'.repeat(64),
+      clientId: client.id,
+      obligationId: obligation.id,
+      competence: '2026-01',
+      excludeId: created.id,
+    })
+    expect(self).toBeUndefined()
     h.context.close()
   })
 })

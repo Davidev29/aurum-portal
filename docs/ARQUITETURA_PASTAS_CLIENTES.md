@@ -100,24 +100,65 @@ atualiza o mapeamento para o nome real encontrado e só então a semeadura cria 
 que falta. Nada é sobrescrito, nenhuma pasta é duplicada e nenhuma pasta de
 sócio é apagada.
 
-## Explorador de pastas
+## Explorador de arquivos (unificado)
 
 A página **Meus Arquivos** traz um explorador funcional sobre o disco real:
 
-- navegação por breadcrumb e duplo clique em pastas;
-- menu de contexto (botão direito) com **Copiar**, **Colar**, **Nova pasta**,
-  **Renomear** e **Excluir**; `Ctrl+C`/`Ctrl+V` também funcionam;
+- navegação por breadcrumb com Voltar, `aria-current` e clique único/Enter;
+- busca textual com debounce, filtro por tipo (pastas/arquivos), ordenação
+  nome/tamanho/modificado, toggle lista/grade, contagem `aria-live`;
+- seleção múltipla (checkbox, `Ctrl+A`, `Shift/Ctrl+clique`), bulk copiar/cortar/
+  baixar/quarentena;
+- menu de contexto (botão direito e `Shift+F10`) com **Visualizar no sistema**,
+  **Parametrizar**, **Copiar (Ctrl+C)**, **Cortar (Ctrl+X)**, **Colar (Ctrl+V)**,
+  **Nova pasta**, **Renomear (F2)**, **Baixar/Exportar**, **Propriedades** e
+  **Excluir (Delete)**;
+- drag-and-drop interno (mover; `Ctrl` = copiar) e externo (arrastar do Windows
+  anexa via `files:attach` na pasta do cliente, até 100 arquivos/lote);
+- prévia interna (`files:explorer:read`, teto 10 MB, txt/pdf/imagem) e painel de
+  propriedades (`files:explorer:stat` com cliente/obrigação/competência/protocolo/
+  hash, sem caminho absoluto);
 - **criar pasta é permitido somente dentro da árvore de um cliente** — raiz,
   `staging` e `.quarantine` são somente leitura (bloqueio também no Main);
 - copiar/colagem recursiva com limite de profundidade/nós/bytes, proteção contra
-  ciclos (copiar para dentro da origem) e sufixo `(2)` em colisões;
-- arquivos copiados são indexados em `document_files` como `manual` para o
-  cliente de destino (fora do protocolo automático), com hash e auditoria;
-- excluir **move para `.quarantine`** — nunca `unlink`/apagamento direto.
+  ciclos e sufixo `(2)`; recorte move atomicamente e reindexa;
+- arquivos copiados são indexados como `manual` (fora do protocolo automático);
+- excluir **move para `.quarantine`** — nunca `unlink`.
 
 Todas as operações passam por Zod, usam `resolveVerified` +
 `assertNoReparsePoints`, revalidam o destino antes de cada escrita e registram
-eventos opacos (`files:<rootId>:<hmac16>`), sem caminho absoluto ou CPF.
+eventos opacos (`files:<rootId>:<hmac16>`).
+
+## Salvamento canônico pós-protocolo
+
+Ao protocolar (`register|replace`), o Main move o arquivo para:
+
+`<Cliente>\<Obrigação>\<MM.AAAA>\<Nome da Obrigação>.pdf|txt`
+
+Sanitizado, com sufixo `(2)` em colisão, atômico via `rename`, idempotente
+(já-canônico = noop), melhor-esforço (nunca falha o protocolo). Auditoria
+`file.canonical_saved`.
+
+## Robô de leitura (Obrigações › Robô)
+
+- Área dedicada: escolher cliente + obrigação + competência opcional, arrastar/
+  colar PDFs (até 100/lote), concorrência configurável
+  (`filesRobotConcurrency`, padrão 5, teto 8).
+- Fila visível com `queued/uploading/submitted/done/failed/dead`, backpressure
+  por lotes, retry (3x) e DLQ com reprocessamento manual.
+- Idempotente: reenviar o mesmo arquivo não duplica (`idempotencyKey` + chave
+  `sha256+obrigação+competência`).
+- Baixa automática só com mandato + auto-protocolo; senão vai para conferência.
+
+## Duplicidade e bolinhas
+
+- Chave: `sha256 + obligationId + competence (+ departmentId via obrigação)`.
+  Modo configurável (`filesDuplicateMode`: `strict` padrão).
+- `●verde` = pronto (`ready`, confiança ≥90, sem conflito); `●vermelha` clicável =
+  `duplicate`/`protocol-exists`; âmbar = demais atenções.
+- Popup da vermelha mostra nome, cliente, obrigação, competência, data, protocolo
+  e status, com **Sobrescrever** (antigo → `superseded` + quarentena),
+  **Complementar** (2º protocolo linkado) e **Cancelar**.
 
 ## Contratos
 

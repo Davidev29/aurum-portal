@@ -31,7 +31,13 @@ export const filesKeys = {
   template: (id: string) => ['files', 'template', id] as const,
   clientFolders: (input?: ClientFoldersInput) => ['files', 'clientFolders', input ?? {}] as const,
   foldersTree: ['files', 'foldersTree'] as const,
-  explorer: (dir: string) => ['files', 'explorer', dir] as const,
+  explorer: (input: {
+    dir: string
+    query?: string
+    kind?: string
+    sortBy?: string
+    sortOrder?: string
+  }) => ['files', 'explorer', input] as const,
   preview: (id: string) => ['files', 'templatePreview', id] as const,
   job: (id: string) => ['files', 'job', id] as const,
 }
@@ -76,10 +82,20 @@ export function useFoldersTree(enabled = true) {
   })
 }
 
-export function useExplorerList(dir: string, enabled = true) {
+export interface ExplorerListParams {
+  dir: string
+  query?: string
+  kind?: 'all' | 'dir' | 'file'
+  sortBy?: 'name' | 'size' | 'modified' | 'kind'
+  sortOrder?: 'asc' | 'desc'
+}
+
+export function useExplorerList(params: ExplorerListParams, enabled = true) {
+  const { dir, query, kind, sortBy, sortOrder } = params
   return useQuery({
-    queryKey: filesKeys.explorer(dir),
-    queryFn: (): Promise<ExplorerListResult> => filesApi().explorer!.list({ dir }),
+    queryKey: filesKeys.explorer({ dir, query, kind, sortBy, sortOrder }),
+    queryFn: (): Promise<ExplorerListResult> =>
+      filesApi().explorer!.list({ dir, query, kind, sortBy, sortOrder }),
     enabled,
     staleTime: SHORT_STALE,
   })

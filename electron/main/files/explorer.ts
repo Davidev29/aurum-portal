@@ -17,6 +17,7 @@ import { rewriteTrackedPaths } from './client-folders'
 import {
   assertNoReparsePoints,
   assertSafeRelativePath,
+  mimeForExtension,
   resolveContainedPath,
   resolveVerified,
   sanitizeFileName,
@@ -205,12 +206,20 @@ export function createExplorerService(deps: ExplorerDeps) {
   const audit = (event: FileAuditEventInput): void => deps.audit(event)
 
   const list = async (
-    dir: string,
+    input:
+      string | { dir?: string; query?: string; kind?: string; sortBy?: string; sortOrder?: string },
   ): Promise<{
     rootId: string
     dir: string
+    total: number
     entries: ExplorerEntry[]
   }> => {
+    const params = typeof input === 'string' ? { dir: input } : (input ?? {})
+    const dir = params.dir ?? ''
+    const query = (params.query ?? '').trim().toLowerCase()
+    const kindFilter = params.kind ?? 'all'
+    const sortBy = params.sortBy ?? 'name'
+    const sortOrder = params.sortOrder === 'desc' ? -1 : 1
     const { root } = requireSettings(deps)
     let target: string
     if (!dir) {
@@ -226,25 +235,43 @@ export function createExplorerService(deps: ExplorerDeps) {
 
     const raw = await fs.readdir(target, { withFileTypes: true })
     const entries: ExplorerEntry[] = []
-    for (const dirent of raw.slice(0, MAX_ENTRIES)) {
+    for (const dirent of raw) {
       if (dirent.isSymbolicLink()) continue
-      const relative = dir ? `${dir}\\${dirent.name}` : dirent.name
       const kind = dirent.isDirectory() ? 'dir' : 'file'
+      if (kindFilter !== 'all' && kind !== kindFilter) continue
+      if (query && !dirent.name.toLowerCase().includes(query)) continue
+      const relative = dir ? `${dir}\\${dirent.name}` : dirent.name
       const inTree = kind === 'dir' ? clientIdFor(db, relative) : clientIdFor(db, dir)
       const indexed = kind === 'file' ? findDocumentFileByPath(db, relative) : undefined
       let sizeBytes: number | null = null
+      let modifiedAt: string | null = null
       if (kind === 'file') {
         try {
-          sizeBytes = (await fs.stat(path.win32.join(target, dirent.name))).size
+          const st = await fs.stat(path.win32.join(target, dirent.name))
+          sizeBytes = st.size
+          modifiedAt = st.mtime.toISOString()
         } catch {
           sizeBytes = null
         }
+      } else {
+        try {
+          const st = await fs.stat(path.win32.join(target, dirent.name))
+          modifiedAt = st.mtime.toISOString()
+        } catch {
+          modifiedAt = null
+        }
       }
+      const extension =
+        kind === 'file'
+          ? path.win32.extname(dirent.name).replace(/^\./, '').toLowerCase() || null
+          : null
       entries.push({
         name: dirent.name,
         relativePath: relative,
         kind,
         sizeBytes,
+        modifiedAt,
+        extension,
         fileId: indexed?.id ?? null,
         clientId: indexed?.clientId ?? inTree?.clientId ?? null,
         status: indexed?.status ?? null,
@@ -253,12 +280,20 @@ export function createExplorerService(deps: ExplorerDeps) {
         canRename: Boolean(inTree) && !isReserved(relative),
         canDelete: Boolean(inTree) && !isReserved(relative),
       })
+      if (entries.length >= MAX_ENTRIES) break
     }
+    const total = entries.length
     entries.sort((a, b) => {
-      if (a.kind !== b.kind) return a.kind === 'dir' ? -1 : 1
-      return a.name.localeCompare(b.name, 'pt-BR')
+      let cmp = 0
+      if (sortBy === 'size') cmp = (a.sizeBytes ?? -1) - (b.sizeBytes ?? -1)
+      else if (sortBy === 'modified') cmp = (a.modifiedAt ?? '').localeCompare(b.modifiedAt ?? '')
+      else if (sortBy === 'kind') cmp = a.kind.localeCompare(b.kind)
+      else if (a.kind !== b.kind) cmp = a.kind === 'dir' ? -1 : 1
+      else cmp = a.name.localeCompare(b.name, 'pt-BR')
+      if (sortBy !== 'name' && cmp === 0) cmp = a.name.localeCompare(b.name, 'pt-BR')
+      return cmp * sortOrder
     })
-    return { rootId: root.rootId, dir, entries }
+    return { rootId: root.rootId, dir, total, entries }
   }
 
   const createFolder = async (dir: string, name: string): Promise<ExplorerEntry> => {
@@ -289,6 +324,8 @@ export function createExplorerService(deps: ExplorerDeps) {
       relativePath: relative,
       kind: 'dir',
       sizeBytes: null,
+      modifiedAt: new Date().toISOString(),
+      extension: null,
       fileId: null,
       clientId: owner.clientId,
       status: null,
@@ -302,6 +339,7 @@ export function createExplorerService(deps: ExplorerDeps) {
   const paste = async (
     sources: string[],
     targetDir: string,
+    mode: 'copy' | 'move' = 'copy',
   ): Promise<{ done: string[]; failed: Array<{ relativePath: string; errorCode: string }> }> => {
     const { root, maxBytes } = requireSettings(deps)
     const owner = assertInsideClientTree(deps, targetDir)
@@ -371,7 +409,7 @@ export function createExplorerService(deps: ExplorerDeps) {
 
     for (const source of sources) {
       const safe = assertSafeRelativePath(source)
-      assertInsideClientTree(deps, safe)
+      const sourceOwner = assertInsideClientTree(deps, safe)
       if (
         sameName(safe, targetDir) ||
         targetDir.toUpperCase().startsWith(`${safe.toUpperCase()}\\`)
@@ -381,7 +419,26 @@ export function createExplorerService(deps: ExplorerDeps) {
       }
       try {
         await resolveVerified(root.path, targetDir)
-        await copyNode(safe, `${targetDir}\\${path.win32.basename(safe)}`, 0)
+        if (mode === 'move') {
+          // Recortar: move atômico sem sobrescrever; reindexa o que for rastreado.
+          const desired = `${targetDir}\\${path.win32.basename(safe)}`
+          const sourceAbs = await resolveVerified(root.path, safe)
+          const isDir = (await fs.lstat(sourceAbs)).isDirectory()
+          const finalRelative = await moveUnique(root.path, safe, desired, isDir ? 'dir' : 'file')
+          if (isDir) {
+            rewriteTrackedPaths(db, sourceOwner.clientId, safe, finalRelative)
+          } else {
+            const indexed = findDocumentFileByPath(db, safe)
+            if (indexed)
+              updateDocumentFile(db, indexed.id, {
+                relativePath: finalRelative,
+                storedName: path.win32.basename(finalRelative),
+              })
+          }
+          done.push(finalRelative)
+        } else {
+          await copyNode(safe, `${targetDir}\\${path.win32.basename(safe)}`, 0)
+        }
       } catch (error) {
         const appError = error as Error & { details?: { code?: string }; name?: string }
         failed.push({
@@ -392,7 +449,7 @@ export function createExplorerService(deps: ExplorerDeps) {
     }
 
     audit({
-      type: 'file.pasted',
+      type: mode === 'move' ? 'file.moved' : 'file.pasted',
       entity: 'file',
       entityId: correlationId,
       clientId: owner.clientId,
@@ -504,5 +561,103 @@ export function createExplorerService(deps: ExplorerDeps) {
     return { revealed: true as const }
   }
 
-  return { list, createFolder, paste, rename, remove, reveal }
+  /** Leitura para visualização interna: até 10 MB, auditada. */
+  const read = async (
+    relative: string,
+  ): Promise<{
+    name: string
+    mime: string
+    sizeBytes: number
+    bytesBase64: string
+    truncated: boolean
+  }> => {
+    const { root, maxBytes } = requireSettings(deps)
+    assertInsideClientTree(deps, relative)
+    const absolute = await resolveVerified(root.path, relative)
+    const stat = await fs.lstat(absolute)
+    if (stat.isSymbolicLink() || stat.isDirectory()) {
+      throw fileAppError('VALIDATION', 'Somente arquivos podem ser visualizados')
+    }
+    const capped = Math.min(stat.size, 10 * 1024 * 1024, maxBytes)
+    const handle = await fs.open(absolute, 'r')
+    try {
+      const buffer = Buffer.alloc(capped)
+      await handle.read(buffer, 0, capped, 0)
+      const name = path.win32.basename(relative)
+      const extension = path.win32.extname(name).replace(/^\./, '').toLowerCase() || null
+      audit({
+        type: 'file.read',
+        entity: 'file',
+        entityId: randomUUID(),
+        resource: deps.resource(relative),
+        outcome: 'success',
+        correlationId: randomUUID(),
+        actorType: 'operator',
+      })
+      return {
+        name,
+        mime: mimeForExtension(extension),
+        sizeBytes: stat.size,
+        bytesBase64: buffer.toString('base64'),
+        truncated: stat.size > capped,
+      }
+    } finally {
+      await handle.close()
+    }
+  }
+
+  /** Propriedades para o painel de detalhes, com vínculo cliente/obrigação. */
+  const stat = async (
+    relative: string,
+  ): Promise<{
+    name: string
+    relativePath: string
+    kind: 'dir' | 'file'
+    sizeBytes: number | null
+    modifiedAt: string | null
+    fileId: string | null
+    clientId: string | null
+    clientName: string | null
+    obligationId: string | null
+    obligationLabel: string | null
+    competence: string | null
+    protocolo: string | null
+    protocolStatus: string | null
+    sha256: string | null
+  }> => {
+    const { root } = requireSettings(deps)
+    assertInsideClientTree(deps, relative)
+    const absolute = await resolveVerified(root.path, relative)
+    const st = await fs.lstat(absolute)
+    const kind = st.isDirectory() ? 'dir' : 'file'
+    const indexed = kind === 'file' ? findDocumentFileByPath(db, relative) : undefined
+    audit({
+      type: 'file.properties_viewed',
+      entity: 'file',
+      entityId: indexed?.id ?? randomUUID(),
+      clientId: indexed?.clientId ?? null,
+      resource: deps.resource(relative),
+      outcome: 'success',
+      correlationId: randomUUID(),
+      actorType: 'operator',
+    })
+    return {
+      name: path.win32.basename(relative),
+      relativePath: relative,
+      kind,
+      sizeBytes: kind === 'file' ? st.size : null,
+      modifiedAt: st.mtime.toISOString(),
+      fileId: indexed?.id ?? null,
+      clientId: indexed?.clientId ?? clientIdFor(db, relative)?.clientId ?? null,
+      clientName: null,
+      obligationId: indexed?.obligationId ?? null,
+      obligationLabel: null,
+      competence: indexed?.competence ?? null,
+      protocolo: indexed?.protocolo ?? null,
+      protocolStatus: indexed?.protocolStatus ?? null,
+      sha256: indexed?.sha256 ?? null,
+    }
+  }
+
+  return { list, createFolder, paste, rename, remove, reveal, read, stat }
 }

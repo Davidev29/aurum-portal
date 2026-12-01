@@ -112,6 +112,8 @@ function harness(
       validatedAt: '2026-11-28T00:00:00.000Z',
     },
     filesMaxBytes: 50 * 1024 * 1024,
+    filesRobotConcurrency: 5,
+    filesDuplicateMode: 'strict',
     autoProtocolEnabledDefault: true,
   } as AppSettings
   const broadcasts: Array<{ channel: string; payload?: unknown }> = []
@@ -175,6 +177,9 @@ const ALL_CHANNELS = [
   IPC.files.explorer.rename,
   IPC.files.explorer.remove,
   IPC.files.explorer.reveal,
+  IPC.files.explorer.read,
+  IPC.files.explorer.stat,
+  IPC.files.explorer.download,
   IPC.templates.create,
   IPC.templates.list,
   IPC.templates.get,
