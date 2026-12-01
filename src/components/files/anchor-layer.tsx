@@ -42,6 +42,10 @@ export interface AnchorLayerProps {
   hits: AnchorHit[]
   liveRef: React.RefObject<HTMLDivElement | null>
   readOnly?: boolean
+  /** Âncoras de outras etapas: visíveis, mas sem interação. */
+  lockedIds?: ReadonlySet<string>
+  /** Alt+arraste sobre uma âncora começa uma nova seleção no canvas. */
+  allowOverlapSelection?: boolean
   onSelect: (id: string | null) => void
   onUpdateBbox: (gesture: AnchorGesture, bbox: DocumentAnchor['bbox']) => void
   onRemove: (id: string) => void
@@ -63,6 +67,8 @@ export function AnchorLayer({
   hits,
   liveRef,
   readOnly = false,
+  lockedIds,
+  allowOverlapSelection = false,
   onSelect,
   onUpdateBbox,
   onRemove,
@@ -104,6 +110,7 @@ export function AnchorLayer({
         const id = anchorKey(anchor)
         const rect = normToScreen(anchor.bbox, view)
         const selected = selectedId === id
+        const locked = lockedIds?.has(id) ?? false
         const hit = hits.find((value) => value.fieldName === anchor.fieldName)
         const tone =
           hit && hit.confidence >= 90
@@ -117,14 +124,26 @@ export function AnchorLayer({
           <div
             key={id}
             role="button"
-            tabIndex={readOnly ? -1 : 0}
-            aria-label={`Âncora ${index + 1} de ${visible.length}, página ${anchor.page}, ${TYPE_LABELS[anchor.type]}, ${regionLabel(anchor.bbox)}${hit ? `, leitura: ${hit.value}` : ''}`}
+            tabIndex={readOnly || locked ? -1 : 0}
+            aria-label={`Âncora ${index + 1} de ${visible.length}, página ${anchor.page}, ${TYPE_LABELS[anchor.type]}, ${regionLabel(anchor.bbox)}${hit ? `, leitura: ${hit.value}` : ''}${locked ? ', bloqueada nesta etapa' : ''}`}
             aria-pressed={selected}
-            onFocus={() => onSelect(id)}
+            aria-disabled={locked || undefined}
+            onFocus={() => {
+              if (!locked) onSelect(id)
+            }}
             onKeyDown={(event) => {
-              if (!readOnly) handleKeyDown(event, anchor)
+              if (!readOnly && !locked) handleKeyDown(event, anchor)
             }}
             onPointerDown={(event) => {
+              if (locked) {
+                // Visível, mas sem interação: nem seleciona, nem inicia gesto.
+                event.stopPropagation()
+                event.preventDefault()
+                return
+              }
+              // Permite começar uma nova área mesmo sobre uma âncora ativa.
+              // O evento sobe até o canvas, que inicia o gesto de criação.
+              if (allowOverlapSelection && event.altKey) return
               if (readOnly) {
                 onSelect(id)
                 return
@@ -132,9 +151,12 @@ export function AnchorLayer({
               onAnchorPointerDown(event, anchor, 'move')
             }}
             className={cn(
-              'pointer-events-auto absolute rounded-md border-2 transition-[box-shadow] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pv-accent-solid)]',
+              'pointer-events-auto absolute cursor-move rounded-md border-2 transition-[box-shadow] hover:shadow-[0_0_0_2px_var(--pv-accent-solid)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pv-accent-solid)]',
               tone,
               selected && 'shadow-[0_0_0_2px_var(--pv-accent-soft-border)]',
+              // O bloqueio não pode capturar o ponteiro: uma seleção nova
+              // pode começar/terminar sobreposta à caixa antiga.
+              locked && 'pointer-events-none cursor-not-allowed opacity-60 saturate-50',
             )}
             style={{
               transform: `translate3d(${rect.x}px, ${rect.y}px, 0)`,
@@ -147,7 +169,7 @@ export function AnchorLayer({
               {anchor.fieldName}
               {hit ? ` · ${hit.confidence}%` : ''}
             </span>
-            {selected && !readOnly
+            {selected && !readOnly && !locked
               ? HANDLES.map((handle) => (
                   <span
                     key={handle.id}

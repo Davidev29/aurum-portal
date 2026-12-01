@@ -1378,6 +1378,8 @@ export const clientFoldersProgressSchema = z.object({
 export const templatesCreateSchema = z.object({
   name: nameSchema,
   serviceId: idSchema.nullish(),
+  /** Obrigação vinculada ao molde (global, vale para todos os clientes). */
+  obligationId: idSchema.nullish(),
   regime: z.string().trim().min(1).max(80).default('generic'),
   anchors: anchorsSchema,
   sourceHash: z.string().regex(/^[a-f0-9]{64}$/i),
@@ -1389,6 +1391,7 @@ export const templatesUpdateSchema = z
   .object({
     id: idSchema,
     name: nameSchema.optional(),
+    obligationId: idSchema.nullish(),
     regime: z.string().trim().min(1).max(80).optional(),
     anchors: anchorsSchema.optional(),
     sourceHash: z
@@ -1402,7 +1405,8 @@ export const templatesUpdateSchema = z
       value.name !== undefined ||
       value.regime !== undefined ||
       value.anchors !== undefined ||
-      value.sourceHash !== undefined,
+      value.sourceHash !== undefined ||
+      value.obligationId !== undefined,
     'Informe ao menos um campo para atualizar',
   )
 export const templatesReplicateSchema = z.object({

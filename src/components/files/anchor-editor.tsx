@@ -16,7 +16,7 @@ import { AnchorInspector } from './anchor-inspector'
 import type { PickedPdfFile, PdfPreviewData } from '@shared/signature'
 import type { AnchorHit, AnchorSuggestion, DocumentAnchor } from '@shared/types'
 import { documentAnchorSchema } from '@shared/contracts'
-import { FILES_ANCHOR_UNDO_STACK } from '@shared/constants'
+import { FILES_ANCHOR_UNDO_STACK, FILES_MAX_BYTES } from '@shared/constants'
 
 const MIN_ZOOM = 0.5
 const MAX_ZOOM = 4
@@ -34,7 +34,22 @@ export interface AnchorEditorProps {
   initialAnchors?: DocumentAnchor[]
   draftId?: string
   readOnly?: boolean
+  /** `hidden` remove a coluna do meio (inspetor/sugestões) — o wizard mostra só o valor lido. */
+  inspectorMode?: 'full' | 'hidden'
+  /** Chaves (página:campo) bloqueadas: visíveis, sem clique/arrasto/teclado. */
+  lockedAnchorKeys?: ReadonlySet<string>
+  /** Permite Alt+arraste para criar uma área que se sobrepõe a outra. */
+  allowOverlapSelection?: boolean
+  /** Classifica uma marcação nova síncronamente no instante do pointer-up. */
+  onCreateAnchor?: (
+    candidate: DocumentAnchor,
+    currentAnchors: readonly DocumentAnchor[],
+  ) => DocumentAnchor | null
   onAnchorsChange?: (anchors: DocumentAnchor[]) => void
+  /** Replica a prévia viva para o hospedeiro (evita extração duplicada). */
+  onExtractPreview?: (result: { values: AnchorHit[]; confidence: number | null }) => void
+  /** Marca selecionada no canvas (para o wizard oferecer "usar esta marcação"). */
+  onSelectionChange?: (anchor: DocumentAnchor | null) => void
   onFilePrepared?: (info: {
     stagingPath: string
     sourceHash: string
@@ -55,14 +70,17 @@ interface PdfJsDocument {
   destroy(): Promise<void>
 }
 
-function toBase64(buffer: ArrayBuffer): string {
+/** Base64 com respiro da thread: evita congelar a UI em PDFs grandes. */
+async function toBase64Yielding(buffer: ArrayBuffer): Promise<string> {
   const bytes = new Uint8Array(buffer)
-  let binary = ''
+  const parts: string[] = []
   const chunk = 0x8000
   for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunk))
+    parts.push(String.fromCharCode(...bytes.subarray(i, i + chunk)))
+    // Cede a thread a cada ~1 MB para a UI continuar responsiva.
+    if (i % (0x8000 * 32) === 0) await new Promise((resolve) => setTimeout(resolve, 0))
   }
-  return window.btoa(binary)
+  return window.btoa(parts.join(''))
 }
 
 async function sha256Hex(buffer: ArrayBuffer): Promise<string> {
@@ -82,7 +100,13 @@ export function AnchorEditor({
   initialAnchors,
   draftId,
   readOnly = false,
+  inspectorMode = 'full',
+  lockedAnchorKeys,
+  allowOverlapSelection = false,
+  onCreateAnchor,
   onAnchorsChange,
+  onExtractPreview,
+  onSelectionChange,
   onFilePrepared,
 }: AnchorEditorProps) {
   const [anchors, setAnchors] = React.useState<DocumentAnchor[]>(initialAnchors ?? [])
@@ -107,6 +131,8 @@ export function AnchorEditor({
 
   const anchorsRef = React.useRef(anchors)
   anchorsRef.current = anchors
+  const createAnchorRef = React.useRef(onCreateAnchor)
+  createAnchorRef.current = onCreateAnchor
   const surfaceRef = React.useRef<HTMLDivElement>(null)
   const canvasRef = React.useRef<HTMLCanvasElement | HTMLImageElement>(null)
   const liveRef = React.useRef<HTMLDivElement>(null)
@@ -145,24 +171,43 @@ export function AnchorEditor({
   const commit = React.useCallback(
     (gesture: AnchorGesture, bbox: DocumentAnchor['bbox']) => {
       if (readOnly) return
+      // Segunda barreira: gesto em âncora bloqueada nunca altera geometria.
+      if (
+        (gesture.mode === 'move' || gesture.mode === 'resize') &&
+        gesture.anchorId &&
+        lockedAnchorKeys?.has(gesture.anchorId)
+      ) {
+        return
+      }
       if (gesture.mode === 'create') {
+        // Clique simples no vazio não cria marcação (só desseleciona).
+        if (bbox.width < 0.004 || bbox.height < 0.004) return
         const wide = isWideRegion(bbox)
+        // Nome único e nunca reutilizado: apagar e remarcar não pode duplicar
+        // (chave duplicada fazia o React renderizar só uma das caixas).
+        let suffix = anchorsRef.current.length + 1
+        while (anchorsRef.current.some((anchor) => anchor.fieldName === `campo_${suffix}`)) {
+          suffix += 1
+        }
         const next: DocumentAnchor = {
           page: currentPage,
           bbox,
-          fieldName: `campo_${anchorsRef.current.length + 1}`,
+          fieldName: `campo_${suffix}`,
           type: 'free',
           strategy: wide ? 'region-text' : 'label-right',
           multiline: true,
           confidence: 'medium',
         }
-        const parsed = documentAnchorSchema.safeParse(next)
+        const transform = createAnchorRef.current
+        const classified = transform ? transform(next, anchorsRef.current) : next
+        if (!classified) return
+        const parsed = documentAnchorSchema.safeParse(classified)
         if (!parsed.success) {
           toast.error(parsed.error.issues[0]?.message ?? 'Âncora inválida.')
           return
         }
-        mutate([...anchorsRef.current, next])
-        setSelectedId(anchorKey(next))
+        mutate([...anchorsRef.current, classified])
+        setSelectedId(anchorKey(classified))
         return
       }
       const id = gesture.anchorId
@@ -173,11 +218,13 @@ export function AnchorEditor({
         ),
       )
     },
-    [currentPage, mutate, readOnly],
+    [currentPage, lockedAnchorKeys, mutate, readOnly],
   )
 
   const suggestionsQuery = useTemplateSuggestions(
-    snapEnabled && stagingPath ? { stagingPath, page: currentPage } : null,
+    snapEnabled && !readOnly && inspectorMode !== 'hidden' && stagingPath
+      ? { stagingPath, page: currentPage }
+      : null,
   )
   const suggestions = React.useMemo(
     () => (suggestionsQuery.data ?? []) as AnchorSuggestion[],
@@ -257,10 +304,16 @@ export function AnchorEditor({
 
   /* ---------------- Prévia ao vivo (debounce 300 ms) ---------------- */
 
+  const extractPreviewRef = React.useRef(onExtractPreview)
+  extractPreviewRef.current = onExtractPreview
+  const selectionRef = React.useRef(onSelectionChange)
+  selectionRef.current = onSelectionChange
+
   React.useEffect(() => {
     if (!stagingPath || anchors.length === 0) {
       setHits([])
       setConfidence(null)
+      extractPreviewRef.current?.({ values: [], confidence: null })
       return
     }
     let cancelled = false
@@ -272,11 +325,13 @@ export function AnchorEditor({
           if (cancelled) return
           setHits(result.values)
           setConfidence(result.confidence)
+          extractPreviewRef.current?.({ values: result.values, confidence: result.confidence })
         })
         .catch(() => {
           if (!cancelled) {
             setHits([])
             setConfidence(null)
+            extractPreviewRef.current?.({ values: [], confidence: null })
           }
         })
         .finally(() => {
@@ -303,7 +358,14 @@ export function AnchorEditor({
         const loadingTask = pdfjs.getDocument({ data: localPreview.data.slice(0) })
         const doc = (await loadingTask.promise) as unknown as PdfJsDocument
         if (cancelled) {
-          await doc.destroy().catch(() => undefined)
+          const stale = doc as unknown as { destroy?: unknown } | null
+          if (stale && typeof stale.destroy === 'function') {
+            try {
+              await (stale.destroy as () => Promise<unknown>)()
+            } catch {
+              // prévia descartada — nada a fazer
+            }
+          }
           return
         }
         const previous = renderTaskRef.current
@@ -316,7 +378,14 @@ export function AnchorEditor({
           }
           renderTaskRef.current = null
         }
-        await docRef.current?.destroy().catch(() => undefined)
+        const previousDoc = docRef.current as unknown as { destroy?: unknown } | null
+        if (previousDoc && typeof previousDoc.destroy === 'function') {
+          try {
+            await (previousDoc.destroy as () => Promise<unknown>)()
+          } catch {
+            // troca de documento — segue com o novo
+          }
+        }
         docRef.current = doc
         setDocVersion((value) => value + 1)
         setPageCount(doc.numPages)
@@ -333,8 +402,15 @@ export function AnchorEditor({
   React.useEffect(() => {
     return () => {
       renderTaskRef.current?.cancel()
-      void docRef.current?.destroy().catch(() => undefined)
+      const doc = docRef.current as unknown as { destroy?: unknown } | null
       docRef.current = null
+      if (doc && typeof doc.destroy === 'function') {
+        try {
+          void (doc.destroy as () => Promise<unknown>)().catch(() => undefined)
+        } catch {
+          // prévia descartada junto com o editor — nada a fazer
+        }
+      }
       const token = previewTokenRef.current
       if (token) {
         previewTokenRef.current = null
@@ -473,10 +549,15 @@ export function AnchorEditor({
     try {
       const api = aurumBitPortal()
       const pickedFile = await api.pdf.pickFile()
+      if (pickedFile.sizeBytes > FILES_MAX_BYTES) {
+        throw new Error(
+          `Arquivo de ${(pickedFile.sizeBytes / 1048576).toFixed(1)} MB excede o limite de ${FILES_MAX_BYTES / 1048576} MB.`,
+        )
+      }
       const data = await api.pdf.loadPreview(pickedFile.token)
       const upload = await jobsApi().upload({
         fileName: pickedFile.fileName,
-        bytesBase64: toBase64(data.data),
+        bytesBase64: await toBase64Yielding(data.data),
       })
       setPrepared(pickedFile)
       previewTokenRef.current = data.token
@@ -503,11 +584,16 @@ export function AnchorEditor({
     setPreparing(true)
     setError(null)
     try {
+      if (file.size > FILES_MAX_BYTES) {
+        throw new Error(
+          `Arquivo de ${(file.size / 1048576).toFixed(1)} MB excede o limite de ${FILES_MAX_BYTES / 1048576} MB.`,
+        )
+      }
       const buffer = await file.arrayBuffer()
       const hash = await sha256Hex(buffer)
       const upload = await jobsApi().upload({
         fileName: file.name,
-        bytesBase64: toBase64(buffer),
+        bytesBase64: await toBase64Yielding(buffer),
       })
       setLocalImage(URL.createObjectURL(file))
       setLocalPreview(null)
@@ -536,7 +622,18 @@ export function AnchorEditor({
   const selectedHit = selected
     ? hits.find((hit) => hit.fieldName === selected.fieldName)
     : undefined
+
+  /* Bloqueio por etapa: seleção de outra etapa é desfeita na troca. */
+  React.useEffect(() => {
+    if (selectedId && lockedAnchorKeys?.has(selectedId)) setSelectedId(null)
+  }, [selectedId, lockedAnchorKeys])
+
+  React.useEffect(() => {
+    selectionRef.current?.(selected)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedId, anchors])
   const activeSuggestions = suggestions.filter((suggestion) => suggestion.page === currentPage)
+  const hideInspector = inspectorMode === 'hidden'
 
   const addSuggestion = (suggestion: AnchorSuggestion) => {
     if (readOnly) return
@@ -665,7 +762,9 @@ export function AnchorEditor({
         {savedAt
           ? `Rascunho salvo há ${Math.max(0, Math.round((Date.now() - savedAt) / 1000))} s`
           : FILES_UI_STRINGS.dragToMark}
-        {' · '}Ctrl+scroll zoom · Espaço+arrastar move a página · Setas movem 1% (Shift 10%)
+        {' · '}Ctrl+scroll zoom · Espaço+arrastar move a página
+        {allowOverlapSelection ? ' · Alt+arrastar cria área sobreposta' : ''}
+        {' · '}Setas movem 1% (Shift 10%)
       </p>
       {error ? (
         <p role="alert" className="text-sm font-semibold text-[var(--pv-danger)]">
@@ -673,12 +772,14 @@ export function AnchorEditor({
         </p>
       ) : null}
 
-      <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_320px]">
+      <div
+        className={hideInspector ? 'grid gap-2' : 'grid gap-3 lg:grid-cols-[minmax(0,1fr)_320px]'}
+      >
         <div
           ref={surfaceRef}
           tabIndex={0}
           aria-label="Página do documento com âncoras"
-          className="pv-scroll relative min-h-[420px] overflow-auto rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)] p-4 focus-visible:ring-2 focus-visible:ring-[var(--pv-accent-solid)]"
+          className="pv-scroll relative h-[440px] cursor-crosshair overflow-auto rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)] p-4 focus-visible:ring-2 focus-visible:ring-[var(--pv-accent-solid)] lg:h-[540px]"
           onPointerDown={pointer.onSurfacePointerDown}
           onPointerMove={pointer.onPointerMove}
           onPointerUp={pointer.onPointerUp}
@@ -725,6 +826,8 @@ export function AnchorEditor({
                 hits={hits}
                 liveRef={liveRef}
                 readOnly={readOnly}
+                lockedIds={lockedAnchorKeys}
+                allowOverlapSelection={allowOverlapSelection}
                 onSelect={setSelectedId}
                 onUpdateBbox={(gesture, bbox) => commit(gesture, bbox)}
                 onRemove={(id) =>
@@ -742,8 +845,8 @@ export function AnchorEditor({
           )}
         </div>
 
-        <div className="space-y-3">
-          <div className="flex flex-wrap items-center gap-2">
+        {hideInspector ? (
+          <div className="flex items-center justify-center gap-1 text-xs">
             <Button
               size="icon-sm"
               variant="ghost"
@@ -753,8 +856,8 @@ export function AnchorEditor({
             >
               ‹
             </Button>
-            <span className="text-xs font-bold tabular-nums">
-              Página {currentPage} de {pageCount}
+            <span className="font-bold tabular-nums text-[var(--pv-muted)]">
+              {currentPage}/{pageCount}
             </span>
             <Button
               size="icon-sm"
@@ -766,49 +869,75 @@ export function AnchorEditor({
               ›
             </Button>
           </div>
-          <div className="pv-scroll flex max-h-28 gap-2 overflow-auto" aria-label="Miniaturas">
-            {Array.from({ length: pageCount }, (_, index) => index + 1)
-              .filter((page) => Math.abs(page - currentPage) <= 3)
-              .map((page) => (
-                <button
-                  key={page}
-                  type="button"
-                  onClick={() => setCurrentPage(page)}
-                  aria-label={`Ir para a página ${page}`}
-                  aria-current={page === currentPage ? 'page' : undefined}
-                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border text-xs font-bold ${
-                    page === currentPage
-                      ? 'border-[var(--pv-accent-solid)] bg-[var(--pv-accent-soft)] text-[var(--pv-accent)]'
-                      : 'border-[var(--pv-border)] bg-[var(--pv-panel)] text-[var(--pv-muted)]'
-                  }`}
-                >
-                  {page}
-                </button>
-              ))}
+        ) : (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                onClick={() => setCurrentPage((page) => Math.max(1, page - 1))}
+                disabled={currentPage <= 1}
+                aria-label="Página anterior"
+              >
+                ‹
+              </Button>
+              <span className="text-xs font-bold tabular-nums">
+                Página {currentPage} de {pageCount}
+              </span>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                onClick={() => setCurrentPage((page) => Math.min(pageCount, page + 1))}
+                disabled={currentPage >= pageCount}
+                aria-label="Próxima página"
+              >
+                ›
+              </Button>
+            </div>
+            <div className="pv-scroll flex max-h-28 gap-2 overflow-auto" aria-label="Miniaturas">
+              {Array.from({ length: pageCount }, (_, index) => index + 1)
+                .filter((page) => Math.abs(page - currentPage) <= 3)
+                .map((page) => (
+                  <button
+                    key={page}
+                    type="button"
+                    onClick={() => setCurrentPage(page)}
+                    aria-label={`Ir para a página ${page}`}
+                    aria-current={page === currentPage ? 'page' : undefined}
+                    className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border text-xs font-bold ${
+                      page === currentPage
+                        ? 'border-[var(--pv-accent-solid)] bg-[var(--pv-accent-soft)] text-[var(--pv-accent)]'
+                        : 'border-[var(--pv-border)] bg-[var(--pv-panel)] text-[var(--pv-muted)]'
+                    }`}
+                  >
+                    {page}
+                  </button>
+                ))}
+            </div>
+            <AnchorInspector
+              anchor={selected}
+              hit={selectedHit}
+              suggestions={activeSuggestions}
+              snapEnabled={snapEnabled}
+              onSnapChange={setSnapEnabled}
+              onChange={(next) =>
+                mutate(
+                  anchorsRef.current.map((item) =>
+                    anchorKey(item) === anchorKey(next) ? next : item,
+                  ),
+                )
+              }
+              onRemove={() =>
+                selected &&
+                mutate(anchorsRef.current.filter((item) => anchorKey(item) !== anchorKey(selected)))
+              }
+              onAddSuggestion={addSuggestion}
+              onApplyTo={applyTo}
+              currentPage={currentPage}
+              pageCount={pageCount}
+            />
           </div>
-          <AnchorInspector
-            anchor={selected}
-            hit={selectedHit}
-            suggestions={activeSuggestions}
-            snapEnabled={snapEnabled}
-            onSnapChange={setSnapEnabled}
-            onChange={(next) =>
-              mutate(
-                anchorsRef.current.map((item) =>
-                  anchorKey(item) === anchorKey(next) ? next : item,
-                ),
-              )
-            }
-            onRemove={() =>
-              selected &&
-              mutate(anchorsRef.current.filter((item) => anchorKey(item) !== anchorKey(selected)))
-            }
-            onAddSuggestion={addSuggestion}
-            onApplyTo={applyTo}
-            currentPage={currentPage}
-            pageCount={pageCount}
-          />
-        </div>
+        )}
       </div>
     </div>
   )

@@ -2,14 +2,12 @@
 
 import * as React from 'react'
 import { toast } from 'sonner'
-import { Copy, Save } from 'lucide-react'
+import { Save } from 'lucide-react'
 import { anchorsSchema } from '@shared/contracts'
 import { errorMessage } from '@/lib/api'
-import { FILES_UI_STRINGS, friendlyFileError } from '@/lib/files-api'
-import { useClients } from '@/lib/queries'
-import { useTemplateCreate, useTemplateReplicate, useTemplateUpdate } from '@/lib/files-queries'
+import { friendlyFileError } from '@/lib/files-api'
+import { useTemplateCreate, useTemplateUpdate } from '@/lib/files-queries'
 import { AnchorEditor } from './anchor-editor'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
@@ -43,13 +41,10 @@ export function TemplateDialog({
   const [anchors, setAnchors] = React.useState<DocumentAnchor[]>(template?.anchors ?? [])
   const [sourceHash, setSourceHash] = React.useState('')
   const [stagingPath, setStagingPath] = React.useState('')
-  const [replicateClientId, setReplicateClientId] = React.useState('')
   const [saving, setSaving] = React.useState(false)
 
   const create = useTemplateCreate()
   const update = useTemplateUpdate()
-  const replicate = useTemplateReplicate()
-  const { data: clients } = useClients()
 
   React.useEffect(() => {
     if (!open) return
@@ -105,31 +100,17 @@ export function TemplateDialog({
     }
   }
 
-  const doReplicate = async () => {
-    if (!template || !replicateClientId) return
-    try {
-      const result = await replicate.mutateAsync({
-        templateId: template.id,
-        clientIds: [replicateClientId],
-      })
-      toast.success(`Modelo replicado: ${result.created} criado(s), ${result.skipped} ignorado(s).`)
-    } catch (error) {
-      toast.error(friendlyFileError(error) || errorMessage(error))
-    }
-  }
-
-  const selectableClients = (clients ?? []).filter((client) => client.status === 'active')
-
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[94vh] max-w-6xl">
         <DialogHeader>
           <DialogTitle>
-            {template ? `Editar modelo — ${template.name}` : FILES_UI_STRINGS.importTemplate}
+            {template ? `Editar molde global — ${template.name}` : 'Novo molde global'}
           </DialogTitle>
           <DialogDescription>
-            Arraste para marcar campos de qualquer tamanho: de um caractere à página inteira.
-            {template ? ` Versão atual: ${template.version}.` : ''}
+            Molde único para todos os clientes: arraste para marcar campos de qualquer tamanho, de
+            um caractere à página inteira.
+            {template ? ` Versão atual: ${template.version} (salvar cria nova versão).` : ''}
           </DialogDescription>
         </DialogHeader>
 
@@ -171,34 +152,6 @@ export function TemplateDialog({
             setSourceHash(info.sourceHash)
           }}
         />
-
-        {template ? (
-          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--pv-border)] p-3">
-            <Badge variant="secondary">Usado por clientes — salvar como nova versão</Badge>
-            <Select
-              value={replicateClientId}
-              onChange={(event) => setReplicateClientId(event.target.value)}
-              aria-label="Cliente para replicar o modelo"
-              className="min-w-56"
-            >
-              <option value="">Selecione o cliente</option>
-              {selectableClients.map((client) => (
-                <option key={client.id} value={client.id}>
-                  {client.name}
-                </option>
-              ))}
-            </Select>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => void doReplicate()}
-              disabled={!replicateClientId || replicate.isPending}
-            >
-              <Copy className="h-4 w-4" aria-hidden="true" />
-              Replicar
-            </Button>
-          </div>
-        ) : null}
 
         <DialogFooter>
           <span className="mr-auto text-[11px] text-[var(--pv-faint)]">

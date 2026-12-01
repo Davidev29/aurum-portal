@@ -491,6 +491,9 @@ export const documentTemplates = sqliteTable(
     name: text('name').notNull(),
     version: integer('version').notNull().default(1),
     serviceId: text('service_id').references(() => services.id, { onDelete: 'set null' }),
+    obligationId: text('obligation_id').references(() => obligations.id, {
+      onDelete: 'set null',
+    }),
     anchors: text('anchors_json', { mode: 'json' }).$type<DocumentAnchor[]>().notNull(),
     // Hash do texto-âncora + regime — nunca de valores extraídos.
     layoutSignature: text('layout_signature').notNull(),
@@ -502,6 +505,7 @@ export const documentTemplates = sqliteTable(
   (table) => [
     uniqueIndex('doc_templates_name_version_unique').on(table.name, table.version),
     index('doc_templates_service_idx').on(table.serviceId),
+    index('doc_templates_obligation_idx').on(table.obligationId),
   ],
 )
 

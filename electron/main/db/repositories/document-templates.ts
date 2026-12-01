@@ -18,6 +18,7 @@ export function mapDocumentTemplate(row: DocumentTemplateRow): DocumentTemplate 
     name: row.name,
     version: row.version,
     serviceId: row.serviceId,
+    obligationId: row.obligationId ?? null,
     anchors: row.anchors,
     layoutSignature: row.layoutSignature,
     regime: row.regime,
@@ -59,6 +60,7 @@ export function createTemplate(db: AppDatabase, input: CreateTemplateInput): Doc
     name: parsed.name,
     version: 1,
     serviceId: parsed.serviceId ?? null,
+    obligationId: parsed.obligationId ?? null,
     anchors: parsed.anchors,
     layoutSignature: computeLayoutSignature(parsed.anchors, parsed.regime),
     regime: parsed.regime,
@@ -145,6 +147,10 @@ export function updateTemplateVersion(
     name,
     version: nextVersion,
     serviceId: current.serviceId,
+    obligationId:
+      parsed.obligationId !== undefined
+        ? (parsed.obligationId ?? null)
+        : (current.obligationId ?? null),
     anchors,
     layoutSignature:
       parsed.anchors || parsed.regime

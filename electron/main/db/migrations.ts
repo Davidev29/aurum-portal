@@ -620,4 +620,14 @@ CREATE INDEX IF NOT EXISTS client_folders_path_idx
   ON client_folders(relative_path);
 `,
   },
+  {
+    version: 17,
+    name: 'document_templates_obligation',
+    sql: `
+-- Robô global: molde vinculado a UMA obrigação (vale para todos os clientes).
+-- Aditiva: só ADD COLUMN + índice; moldes antigos ficam com NULL (sem vínculo).
+ALTER TABLE document_templates ADD COLUMN obligation_id TEXT REFERENCES obligations(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS doc_templates_obligation_idx ON document_templates(obligation_id);
+`,
+  },
 ]

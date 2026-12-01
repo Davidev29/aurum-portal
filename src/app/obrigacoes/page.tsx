@@ -1,6 +1,5 @@
 'use client'
 
-import * as React from 'react'
 import {
   CalendarDays,
   ClipboardCheck,
@@ -9,6 +8,7 @@ import {
   FolderOpen,
   CalendarClock,
   Bot,
+  ScanSearch,
 } from 'lucide-react'
 import { AppShell } from '@/components/app-shell'
 import { PageHeader } from '@/components/page-header'
@@ -18,32 +18,28 @@ import { ObligationsTab } from '@/components/obligations/obligations-tab'
 import { DepartmentsTab } from '@/components/obligations/departments-tab'
 import { GroupsTab } from '@/components/obligations/groups-tab'
 import { ObligationsMonthView } from '@/components/obligations/obligations-month-view'
-import { RobotDropzone } from '@/components/obligations/robot-dropzone'
-import { useClients } from '@/lib/queries'
-import { Select } from '@/components/ui/select'
+import { ConferenceDropzone } from '@/components/obligations/conference-dropzone'
+import { RobotTemplatesTab } from '@/components/obligations/robot-templates-tab'
 
 export default function ObrigacoesPage() {
-  const { data: clients } = useClients()
-  const [robotClientId, setRobotClientId] = React.useState('')
-  const robotClient = (clients ?? []).find((client) => client.id === robotClientId)
   return (
     <AppShell>
       <PageHeader
         eyebrow="Rotinas recorrentes"
         title="Obrigações"
-        description="Calendário do mês com as obrigações de cada cliente e baixa de entregas por dia; catálogo de obrigações, matriz de vínculos, grupos, departamentos e avisos de vencimento na central de avisos."
+        description="Conferência com reconhecimento automático pelo molde global, calendário do mês com baixa por dia, catálogo, matriz de vínculos, grupos, departamentos e avisos de vencimento. O Robô é a parametrização global de guias (última aba) — um molde serve para todos os clientes."
         icon={<ClipboardCheck className="h-6 w-6" aria-hidden="true" />}
       />
 
-      <Tabs defaultValue="obrigacoes">
+      <Tabs defaultValue="conferencia">
         <TabsList aria-label="Seções de obrigações" className="mx-auto w-fit flex-wrap">
+          <TabsTrigger value="conferencia">
+            <ScanSearch className="h-4 w-4" aria-hidden="true" />
+            Área de conferência
+          </TabsTrigger>
           <TabsTrigger value="obrigacoes">
             <CalendarDays className="h-4 w-4" aria-hidden="true" />
             Obrigações
-          </TabsTrigger>
-          <TabsTrigger value="robo">
-            <Bot className="h-4 w-4" aria-hidden="true" />
-            Robô de leitura
           </TabsTrigger>
           <TabsTrigger value="matriz">
             <CalendarClock className="h-4 w-4" aria-hidden="true" />
@@ -61,37 +57,17 @@ export default function ObrigacoesPage() {
             <FolderOpen className="h-4 w-4" aria-hidden="true" />
             Grupos de obrigações
           </TabsTrigger>
+          <TabsTrigger value="robo">
+            <Bot className="h-4 w-4" aria-hidden="true" />
+            Robô
+          </TabsTrigger>
         </TabsList>
 
+        <TabsContent value="conferencia">
+          <ConferenceDropzone />
+        </TabsContent>
         <TabsContent value="obrigacoes">
           <ObligationsMonthView />
-        </TabsContent>
-        <TabsContent value="robo">
-          <div className="space-y-3">
-            <label className="grid max-w-md gap-1 text-xs font-bold">
-              Cliente do lote
-              <Select
-                value={robotClientId}
-                onChange={(event) => setRobotClientId(event.target.value)}
-                aria-label="Cliente do lote do robô"
-              >
-                <option value="">Selecione o cliente…</option>
-                {(clients ?? []).map((client) => (
-                  <option key={client.id} value={client.id}>
-                    {client.name}
-                  </option>
-                ))}
-              </Select>
-            </label>
-            {robotClient ? (
-              <RobotDropzone clientId={robotClient.id} clientName={robotClient.name} />
-            ) : (
-              <p className="rounded-xl border border-dashed p-4 text-xs text-[var(--pv-muted)]">
-                Escolha o cliente para ativar a área do robô. Arraste/cole PDFs, acompanhe a fila e
-                trate duplicidades (bolinha vermelha) no painel da obrigação.
-              </p>
-            )}
-          </div>
         </TabsContent>
         <TabsContent value="matriz">
           <MatrixGrid />
@@ -104,6 +80,9 @@ export default function ObrigacoesPage() {
         </TabsContent>
         <TabsContent value="grupos">
           <GroupsTab />
+        </TabsContent>
+        <TabsContent value="robo">
+          <RobotTemplatesTab />
         </TabsContent>
       </Tabs>
     </AppShell>

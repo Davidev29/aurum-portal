@@ -1136,6 +1136,8 @@ export interface DocumentTemplate {
   name: string
   version: number
   serviceId: string | null
+  /** Obrigação vinculada ao molde (global, vale para todos os clientes). */
+  obligationId: string | null
   anchors: DocumentAnchor[]
   /** Hash do texto-âncora + regime — nunca do valor extraído. */
   layoutSignature: string
