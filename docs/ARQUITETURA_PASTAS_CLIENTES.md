@@ -100,7 +100,13 @@ atualiza o mapeamento para o nome real encontrado e só então a semeadura cria 
 que falta. Nada é sobrescrito, nenhuma pasta é duplicada e nenhuma pasta de
 sócio é apagada.
 
-## Explorador de arquivos (unificado)
+## Explorador de arquivos (único, tela cheia)
+
+A página **Meus Arquivos** mostra só o explorador, sem scroll de página —
+apenas a área das pastas rola internamente (`AppShell fullHeight` + coluna flex
+com `overflow-y: auto`). Diretório raiz, arquitetura, sincronização e modelos
+ficam em **Configurações → Diretório e pastas dos clientes**
+(`src/components/settings/files-storage-card.tsx`):
 
 A página **Meus Arquivos** traz um explorador funcional sobre o disco real:
 

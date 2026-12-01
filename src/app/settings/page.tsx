@@ -47,6 +47,7 @@ import { Alert } from '@/components/ui/alert'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { LetterheadEditor } from '@/components/settings/letterhead-editor'
 import { HolidaysCard } from '@/components/settings/holidays-card'
+import { FilesStorageCard } from '@/components/settings/files-storage-card'
 import { executePurge, friendlyFileError, purgePreview, type PurgePlanView } from '@/lib/files-api'
 import { generateReportPdf } from '@/lib/pdf/report-document'
 import { saveReportPdf } from '@/lib/pdf/save-report'
@@ -946,6 +947,15 @@ export default function SettingsPage() {
                 </li>
               </ul>
             ) : null}
+          </Section>
+
+          {/* Diretório raiz, arquitetura de pastas e modelos (antes em Arquivos) */}
+          <Section
+            icon={<FolderOpen className="h-4 w-4" aria-hidden="true" />}
+            title="Diretório e pastas dos clientes"
+            subtitle="Valide o diretório raiz, sincronize a arquitetura de pastas e gerencie os modelos de documento. A página Arquivos fica só com o explorador."
+          >
+            <FilesStorageCard />
           </Section>
 
           {/* Sobre */}

@@ -47,7 +47,6 @@ test('explorador cria pasta, copia/cola e a troca de raiz confere pastas existen
     expect(ready).toBe(true)
 
     await page.getByRole('link', { name: 'Arquivos' }).click()
-    await expect(page.getByRole('heading', { name: 'Meus Arquivos' })).toBeVisible()
     const explorer = page.getByRole('region', { name: 'Explorador de arquivos' })
     await expect(explorer).toBeVisible()
 
@@ -65,9 +64,15 @@ test('explorador cria pasta, copia/cola e a troca de raiz confere pastas existen
 
     const list = explorer.getByTestId('explorer-list')
 
-    // Navega até a pasta semeada do cliente (clique único abre).
-    await explorer.getByText(clientFolder, { exact: true }).click()
-    await list.getByText('ARMAZENAMENTO', { exact: true }).click()
+    // Navega até a pasta semeada do cliente (duplo-clique no ícone, padrão do explorador).
+    await list.getByText(clientFolder, { exact: true }).dblclick()
+    await expect(page.getByRole('navigation', { name: 'Caminho do explorador' })).toContainText(
+      clientFolder,
+    )
+    await list.getByText('ARMAZENAMENTO', { exact: true }).dblclick()
+    await expect(page.getByRole('navigation', { name: 'Caminho do explorador' })).toContainText(
+      'ARMAZENAMENTO',
+    )
 
     // Menu de contexto: criar pasta dentro do cliente.
     await list.getByText('doc.pdf', { exact: true }).click({ button: 'right' })
@@ -79,7 +84,7 @@ test('explorador cria pasta, copia/cola e a troca de raiz confere pastas existen
     // Copiar/colar com colisão: sufixo (2), sem sobrescrever.
     await list.getByText('doc.pdf', { exact: true }).click({ button: 'right' })
     await page.getByRole('menuitem', { name: /Copiar/ }).click()
-    await list.getByText('E2E', { exact: true }).click()
+    await list.getByText('E2E', { exact: true }).dblclick()
     const pasteButton = explorer.getByRole('button', { name: /Colar/ })
     await pasteButton.first().click()
     await expect(list.getByText('doc.pdf', { exact: true })).toBeVisible()

@@ -4,19 +4,21 @@ import * as React from 'react'
 import { toast } from 'sonner'
 import {
   ArrowUp,
+  ChevronDown,
+  ChevronLeft,
   ChevronRight,
   ClipboardPaste,
   Copy,
   Download,
   Eye,
+  FileArchive,
+  FileImage,
+  FileSpreadsheet,
   FileText,
   Folder,
   FolderOpen,
   FolderPlus,
-  Grid3X3,
   Info,
-  List,
-  MoreHorizontal,
   Pencil,
   RefreshCw,
   Scissors,
@@ -90,6 +92,27 @@ function formatDate(iso: string | null): string {
   }
 }
 
+/** Ícone por extensão — pastas usam Folder/FolderOpen no corpo do card. */
+function FileKindIcon({ entry, open }: { entry: ExplorerEntryView; open?: boolean }) {
+  if (entry.kind === 'dir') {
+    return open ? (
+      <FolderOpen className="h-10 w-10 text-[var(--pv-accent)]" aria-hidden="true" />
+    ) : (
+      <Folder className="h-10 w-10 text-[var(--pv-accent)]" aria-hidden="true" />
+    )
+  }
+  const ext = (entry.extension ?? '').toLowerCase()
+  if (['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(ext))
+    return <FileImage className="h-10 w-10 text-[var(--pv-info)]" aria-hidden="true" />
+  if (['xls', 'xlsx', 'csv'].includes(ext))
+    return <FileSpreadsheet className="h-10 w-10 text-[var(--pv-success)]" aria-hidden="true" />
+  if (['zip', 'rar', '7z'].includes(ext))
+    return <FileArchive className="h-10 w-10 text-[var(--pv-warning)]" aria-hidden="true" />
+  if (entry.name.toLowerCase().endsWith('.pdf'))
+    return <FileText className="h-10 w-10 text-[var(--pv-danger)]" aria-hidden="true" />
+  return <FileText className="h-10 w-10 text-[var(--pv-muted)]" aria-hidden="true" />
+}
+
 interface MenuState {
   x: number
   y: number
@@ -113,7 +136,6 @@ export function DiskExplorer({ enabled, tree }: { enabled: boolean; tree: Folder
   const [kind, setKind] = React.useState<'all' | 'dir' | 'file'>('all')
   const [sortBy, setSortBy] = React.useState<'name' | 'size' | 'modified' | 'kind'>('name')
   const [sortOrder, setSortOrder] = React.useState<'asc' | 'desc'>('asc')
-  const [view, setView] = React.useState<'list' | 'grid'>('list')
   const [selected, setSelected] = React.useState<Set<string>>(new Set())
   const [clipboard, setClipboard] = React.useState<ClipboardState | null>(null)
   const [menu, setMenu] = React.useState<MenuState | null>(null)
@@ -142,6 +164,13 @@ export function DiskExplorer({ enabled, tree }: { enabled: boolean; tree: Folder
   const [paramCompetence, setParamCompetence] = React.useState('')
   const [busy, setBusy] = React.useState(false)
   const [dragOver, setDragOver] = React.useState(false)
+  // Histórico de navegação (voltar/avançar) — padrão do explorador convencional.
+  const [history, setHistory] = React.useState<string[]>([''])
+  const [historyIndex, setHistoryIndex] = React.useState(0)
+  const [sidebarOpen, setSidebarOpen] = React.useState<Set<string>>(new Set())
+  const [focusIndex, setFocusIndex] = React.useState(0)
+  const lastClickRef = React.useRef<{ path: string; time: number } | null>(null)
+  const openedRef = React.useRef<{ path: string; time: number } | null>(null)
   const [uploadProgress, setUploadProgress] = React.useState<{
     total: number
     done: number
@@ -211,13 +240,81 @@ export function DiskExplorer({ enabled, tree }: { enabled: boolean; tree: Folder
     })
   }
 
-  const openEntry = (entry: ExplorerEntryView): void => {
-    if (entry.kind === 'dir') {
-      setDir(entry.relativePath)
+  const navigate = (next: string): void => {
+    setDir(next)
+    setSelected(new Set())
+    setFocusIndex(0)
+    const sliced = history.slice(0, historyIndex + 1)
+    if (sliced[sliced.length - 1] === next) {
       listRef.current?.focus()
+      return
+    }
+    const updated = [...sliced, next].slice(-50)
+    setHistory(updated)
+    setHistoryIndex(updated.length - 1)
+    listRef.current?.focus()
+  }
+
+  const goBack = (): void => {
+    if (historyIndex <= 0) return
+    const next = historyIndex - 1
+    setHistoryIndex(next)
+    setDir(history[next] ?? '')
+    setSelected(new Set())
+  }
+
+  const goForward = (): void => {
+    if (historyIndex >= history.length - 1) return
+    const next = historyIndex + 1
+    setHistoryIndex(next)
+    setDir(history[next] ?? '')
+    setSelected(new Set())
+  }
+
+  const goUp = (): void => {
+    if (!dir) return
+    navigate(dir.split('\\').slice(0, -1).join('\\'))
+  }
+
+  const openEntry = (entry: ExplorerEntryView): void => {
+    // Dedupe: clique manual duplo + dblclick nativo podem disparar juntos.
+    const now = Date.now()
+    const lastOpened = openedRef.current
+    if (lastOpened && lastOpened.path === entry.relativePath && now - lastOpened.time < 800) {
+      return
+    }
+    openedRef.current = { path: entry.relativePath, time: now }
+    if (entry.kind === 'dir') {
+      navigate(entry.relativePath)
     } else {
       void doPreview(entry)
     }
+  }
+
+  /**
+   * Duplo-clique detectado manualmente: o segundo clique simples no mesmo item
+   * (janela de 450ms) abre — imune a re-render entre os cliques, que pode fazer
+   * o navegador não disparar o evento `dblclick` nativo.
+   */
+  const handleCardClick = (entry: ExplorerEntryView, additive: boolean): void => {
+    if (!additive) {
+      const now = Date.now()
+      const last = lastClickRef.current
+      if (last && last.path === entry.relativePath && now - last.time < 450) {
+        lastClickRef.current = null
+        openEntry(entry)
+        return
+      }
+      lastClickRef.current = { path: entry.relativePath, time: now }
+    }
+    handleSelect(entry, additive)
+  }
+
+  /** Clique único apenas seleciona — abrir é só com duplo-clique/Enter. */
+  const handleSelect = (entry: ExplorerEntryView, additive: boolean): void => {
+    toggleSelect(entry.relativePath, additive)
+    const index = entries.findIndex((item) => item.relativePath === entry.relativePath)
+    if (index >= 0) setFocusIndex(index)
   }
 
   const toggleSelect = (relativePath: string, additive: boolean): void => {
@@ -226,6 +323,15 @@ export function DiskExplorer({ enabled, tree }: { enabled: boolean; tree: Folder
       if (additive && current.has(relativePath)) next.delete(relativePath)
       else next.add(relativePath)
       if (!additive && current.size === 1 && current.has(relativePath)) return new Set()
+      return next
+    })
+  }
+
+  const toggleSidebar = (key: string): void => {
+    setSidebarOpen((current) => {
+      const next = new Set(current)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
       return next
     })
   }
@@ -389,6 +495,53 @@ export function DiskExplorer({ enabled, tree }: { enabled: boolean; tree: Folder
 
   const onKeyDown = (event: React.KeyboardEvent): void => {
     const isMod = event.ctrlKey || event.metaKey
+    // Setas movem o foco na grade; Shift estende a seleção.
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
+      if (!entries.length) return
+      event.preventDefault()
+      const columns = 4
+      let next = focusIndex
+      if (event.key === 'ArrowRight') next = Math.min(entries.length - 1, focusIndex + 1)
+      if (event.key === 'ArrowLeft') next = Math.max(0, focusIndex - 1)
+      if (event.key === 'ArrowDown') next = Math.min(entries.length - 1, focusIndex + columns)
+      if (event.key === 'ArrowUp') next = Math.max(0, focusIndex - columns)
+      setFocusIndex(next)
+      const target = entries[next]
+      if (target && event.shiftKey) toggleSelect(target.relativePath, true)
+      document.getElementById(`explorer-card-${next}`)?.focus()
+      return
+    }
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      const target = entries[focusIndex] ?? selectedEntries[0] ?? menu?.entry
+      if (target) openEntry(target)
+      return
+    }
+    if (event.key === ' ') {
+      event.preventDefault()
+      const target = entries[focusIndex]
+      if (target) toggleSelect(target.relativePath, true)
+      return
+    }
+    if (event.key === 'Escape') {
+      if (menu) {
+        setMenu(null)
+        return
+      }
+      setSelected(new Set())
+      return
+    }
+    if (event.shiftKey && event.key === 'F10') {
+      event.preventDefault()
+      const target = entries[focusIndex] ?? selectedEntries[0]
+      const rect = document.getElementById(`explorer-card-${focusIndex}`)?.getBoundingClientRect()
+      setMenu({
+        x: Math.min((rect?.left ?? 200) + 40, window.innerWidth - 260),
+        y: Math.min((rect?.top ?? 200) + 40, window.innerHeight - 360),
+        entry: target ?? null,
+      })
+      return
+    }
     if (isMod && event.key.toLowerCase() === 'a') {
       event.preventDefault()
       selectAll()
@@ -419,12 +572,17 @@ export function DiskExplorer({ enabled, tree }: { enabled: boolean; tree: Folder
       void doPaste()
       return
     }
-    if (event.key === 'Delete' || event.key === 'Backspace') {
+    if (event.key === 'Delete') {
       const targets = entries.filter((entry) => selected.has(entry.relativePath))
       if (targets.length && allowed) {
         event.preventDefault()
         setDeleting(targets)
       }
+      return
+    }
+    if (event.key === 'Backspace') {
+      event.preventDefault()
+      goUp()
       return
     }
     if (event.key === 'F2') {
@@ -512,8 +670,8 @@ export function DiskExplorer({ enabled, tree }: { enabled: boolean; tree: Folder
   }, [parameterizeEntry, paramObligationId, paramCompetence])
 
   return (
-    <section aria-label="Explorador de arquivos" className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
+    <section aria-label="Explorador de arquivos" className="flex min-h-0 flex-1 flex-col gap-3">
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
         <h2 className="text-sm font-bold">Explorador de arquivos</h2>
         <Badge variant="secondary" aria-live="polite">
           {total} item(ns)
@@ -571,15 +729,6 @@ export function DiskExplorer({ enabled, tree }: { enabled: boolean; tree: Folder
           <Button
             size="sm"
             variant="secondary"
-            onClick={() => setView(view === 'list' ? 'grid' : 'list')}
-            aria-label={view === 'list' ? 'Ver em grade' : 'Ver em lista'}
-            aria-pressed={view === 'grid'}
-          >
-            {view === 'list' ? <Grid3X3 className="h-4 w-4" /> : <List className="h-4 w-4" />}
-          </Button>
-          <Button
-            size="sm"
-            variant="secondary"
             disabled={!allowed || busy}
             onClick={() => setCreating('')}
             title={
@@ -611,21 +760,42 @@ export function DiskExplorer({ enabled, tree }: { enabled: boolean; tree: Folder
 
       <nav
         aria-label="Caminho do explorador"
-        className="flex min-w-0 flex-wrap items-center gap-1 rounded-lg border border-[var(--pv-border)] bg-[var(--pv-panel-2)] px-3 py-2 text-xs"
+        className="flex min-w-0 shrink-0 flex-wrap items-center gap-1 rounded-lg border border-[var(--pv-border)] bg-[var(--pv-panel-2)] px-3 py-2 text-xs"
       >
         <Button
           size="sm"
           variant="ghost"
+          disabled={historyIndex <= 0}
+          onClick={goBack}
+          aria-label="Voltar"
+          title="Voltar"
+        >
+          <ChevronLeft className="h-3.5 w-3.5" />
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={historyIndex >= history.length - 1}
+          onClick={goForward}
+          aria-label="Avançar"
+          title="Avançar"
+        >
+          <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
           disabled={!dir}
-          onClick={() => setDir(dir.split('\\').slice(0, -1).join('\\'))}
-          aria-label="Voltar uma pasta (Backspace)"
+          onClick={goUp}
+          aria-label="Pasta acima (Backspace)"
+          title="Pasta acima"
         >
           <ArrowUp className="h-3.5 w-3.5" />
         </Button>
         <button
           type="button"
           className="font-bold text-[var(--pv-accent)]"
-          onClick={() => setDir('')}
+          onClick={() => navigate('')}
           aria-current={!dir ? 'page' : undefined}
         >
           Raiz
@@ -638,7 +808,7 @@ export function DiskExplorer({ enabled, tree }: { enabled: boolean; tree: Folder
               className="max-w-[220px] truncate"
               title={segment}
               aria-current={index === segments.length - 1 ? 'page' : undefined}
-              onClick={() => setDir(segments.slice(0, index + 1).join('\\'))}
+              onClick={() => navigate(segments.slice(0, index + 1).join('\\'))}
             >
               {segment}
             </button>
@@ -647,226 +817,281 @@ export function DiskExplorer({ enabled, tree }: { enabled: boolean; tree: Folder
       </nav>
 
       {!allowed ? (
-        <p className="rounded-lg border border-dashed border-[var(--pv-border)] px-3 py-2 text-xs text-[var(--pv-muted)]">
+        <p className="shrink-0 rounded-lg border border-dashed border-[var(--pv-border)] px-3 py-2 text-xs text-[var(--pv-muted)]">
           Navegue até uma pasta de cliente para criar, colar, recortar e anexar. A raiz e as áreas
-          reservadas são somente leitura. Atalhos: Enter abre · F2 renomeia · Ctrl+A seleciona tudo
-          · Ctrl+C/X/V copiar/recortar/colar · Delete quarentena.
+          reservadas são somente leitura. Atalhos: duplo-clique abre · Enter abre · F2 renomeia ·
+          Ctrl+A seleciona tudo · Ctrl+C/X/V copiar/recortar/colar · Delete quarentena · Backspace
+          volta.
         </p>
       ) : null}
 
-      <div
-        ref={listRef}
-        data-testid="explorer-list"
-        role="listbox"
-        aria-label="Conteúdo da pasta"
-        aria-multiselectable="true"
-        tabIndex={0}
-        onKeyDown={onKeyDown}
-        onContextMenu={(event) => openMenu(event, null)}
-        onDragOver={(event) => {
-          event.preventDefault()
-          setDragOver(true)
-        }}
-        onDragLeave={() => setDragOver(false)}
-        onDrop={(event) => {
-          event.preventDefault()
-          setDragOver(false)
-          if (event.dataTransfer.files?.length) void onDropExternal(event.dataTransfer.files)
-        }}
-        className={`min-h-[220px] rounded-lg border bg-[var(--pv-panel)] p-2 outline-none focus-visible:ring-2 focus-visible:ring-[var(--pv-accent)] pv-scroll ${dragOver ? 'border-[var(--pv-accent)] bg-[var(--pv-accent-soft)]' : 'border-[var(--pv-border)]'} ${isFetching ? 'opacity-70' : ''}`}
-      >
-        {isLoading && !data ? (
-          <ScreenSkeleton variant="list" />
-        ) : isError ? (
-          <div role="alert" className="space-y-2 py-10 text-center">
-            <p className="text-sm font-bold">Não foi possível carregar esta pasta.</p>
-            <Button size="sm" variant="secondary" onClick={() => void refetch()}>
-              Tentar de novo
-            </Button>
-          </div>
-        ) : entries.length === 0 ? (
-          <div className="space-y-2 py-10 text-center">
-            <p className="text-xs text-[var(--pv-muted)]">
-              {debouncedQuery
-                ? `Nada encontrado para “${debouncedQuery}”.`
-                : 'Esta pasta está vazia.'}
-            </p>
-            <div className="flex justify-center gap-2">
-              {debouncedQuery ? (
-                <Button size="sm" variant="secondary" onClick={() => setQuery('')}>
-                  Limpar busca
-                </Button>
-              ) : allowed ? (
-                <Button size="sm" variant="secondary" onClick={() => setCreating('')}>
-                  <FolderPlus className="h-4 w-4" /> Criar pasta
-                </Button>
-              ) : null}
-            </div>
-            {allowed ? (
-              <p className="text-[11px] text-[var(--pv-faint)]">
-                Arraste arquivos do Windows para cá para anexar na pasta do cliente.
-              </p>
-            ) : null}
-          </div>
-        ) : view === 'list' ? (
-          <ul className="grid gap-1">
-            <li className="flex items-center gap-2 px-2 py-1 text-[11px] font-bold text-[var(--pv-muted)]">
-              <input
-                type="checkbox"
-                checked={selected.size > 0 && selected.size === entries.length}
-                onChange={() =>
-                  selected.size === entries.length ? setSelected(new Set()) : selectAll()
-                }
-                aria-label="Selecionar todos"
-              />
-              <span className="flex-1">Nome</span>
-              <span className="hidden w-20 text-right sm:inline">Tamanho</span>
-              <span className="hidden w-36 text-right md:inline">Modificado</span>
+      <div className="flex min-h-0 flex-1 gap-3">
+        <nav
+          aria-label="Árvore de pastas"
+          className="pv-scroll hidden min-h-0 w-60 shrink-0 overflow-y-auto rounded-lg border border-[var(--pv-border)] bg-[var(--pv-panel)] p-1.5 md:block"
+        >
+          <ul role="tree" aria-label="Pastas">
+            <li role="treeitem" aria-level={1} aria-selected={!dir}>
+              <button
+                type="button"
+                onClick={() => navigate('')}
+                onDoubleClick={() => navigate('')}
+                className={`flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-[var(--pv-panel-2)] ${!dir ? 'bg-[var(--pv-accent-soft)] font-bold' : ''}`}
+              >
+                <FolderOpen
+                  className="h-4 w-4 shrink-0 text-[var(--pv-accent)]"
+                  aria-hidden="true"
+                />
+                <span className="min-w-0 flex-1 truncate">Raiz</span>
+              </button>
             </li>
-            {entries.map((entry) => {
-              const isSelected = selected.has(entry.relativePath)
+            {tree.map((client) => {
+              const isActive =
+                dir === client.clientFolder || dir.startsWith(`${client.clientFolder}\\`)
+              const expanded = sidebarOpen.has(client.clientId) || isActive
               return (
-                <li key={entry.relativePath}>
-                  <div
-                    role="option"
-                    aria-selected={isSelected}
-                    tabIndex={-1}
-                    className={`flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs transition-colors hover:bg-[var(--pv-panel-2)] ${isSelected ? 'bg-[var(--pv-accent-soft)]' : ''}`}
-                    onClick={(event) => {
-                      if ((event.target as HTMLElement).closest('input,a,button')) return
-                      if (event.shiftKey || event.ctrlKey || event.metaKey)
-                        toggleSelect(entry.relativePath, true)
-                      else openEntry(entry)
-                    }}
-                    onDoubleClick={() => openEntry(entry)}
-                    onContextMenu={(event) => openMenu(event, entry)}
-                    draggable
-                    onDragStart={(event) => {
-                      event.dataTransfer.setData(
-                        'text/explorer-paths',
-                        JSON.stringify([entry.relativePath]),
-                      )
-                    }}
-                    onDragOver={(event) => event.preventDefault()}
-                    onDrop={(event) => {
-                      event.preventDefault()
-                      event.stopPropagation()
-                      const raw = event.dataTransfer.getData('text/explorer-paths')
-                      if (!raw || entry.kind !== 'dir') return
-                      try {
-                        const paths = JSON.parse(raw) as string[]
-                        void filesApi()
-                          .explorer!.paste({
-                            sources: paths,
-                            targetDir: entry.relativePath,
-                            mode: event.ctrlKey ? 'copy' : 'move',
-                          })
-                          .then(() => {
-                            toast.success('Movido com arraste.')
-                            invalidate.all()
-                            void refetch()
-                          })
-                          .catch((error: unknown) => toast.error(errorMessage(error)))
-                      } catch {
-                        // ignora payload inválido
-                      }
-                    }}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={isSelected}
-                      onChange={(event) => {
-                        event.stopPropagation()
-                        toggleSelect(entry.relativePath, true)
-                      }}
-                      onClick={(event) => event.stopPropagation()}
-                      aria-label={`Selecionar ${entry.name}`}
-                    />
-                    {entry.kind === 'dir' ? (
-                      <Folder
-                        className="h-4 w-4 shrink-0 text-[var(--pv-accent)]"
-                        aria-hidden="true"
-                      />
-                    ) : (
-                      <FileText
-                        className="h-4 w-4 shrink-0 text-[var(--pv-muted)]"
-                        aria-hidden="true"
-                      />
-                    )}
-                    <span className="min-w-0 flex-1 truncate font-medium" title={entry.name}>
-                      {entry.name}
-                    </span>
-                    <span className="hidden w-20 shrink-0 text-right text-[var(--pv-muted)] sm:inline">
-                      {entry.kind === 'file' ? formatBytes(entry.sizeBytes) : '—'}
-                    </span>
-                    <span className="hidden w-36 shrink-0 text-right text-[var(--pv-muted)] md:inline">
-                      {formatDate(entry.modifiedAt)}
-                    </span>
-                    {entry.status ? <Badge variant="secondary">{entry.status}</Badge> : null}
+                <li
+                  key={client.clientId}
+                  role="treeitem"
+                  aria-level={1}
+                  aria-expanded={expanded}
+                  aria-selected={isActive}
+                >
+                  <div className="flex w-full items-center">
                     <button
                       type="button"
-                      aria-label={`Ações de ${entry.name} (Shift+F10)`}
-                      className="rounded p-1 hover:bg-[var(--pv-accent-soft)]"
-                      onClick={(event) => openMenu(event, entry)}
-                      onKeyDown={(event) => {
-                        if (event.shiftKey && event.key === 'F10') {
-                          event.preventDefault()
-                          openMenu(event as unknown as React.MouseEvent, entry)
-                        }
-                        if (event.key === 'Enter') openEntry(entry)
-                      }}
+                      onClick={() => toggleSidebar(client.clientId)}
+                      aria-label={
+                        expanded ? `Recolher ${client.clientName}` : `Expandir ${client.clientName}`
+                      }
+                      className="shrink-0 rounded p-1 text-[var(--pv-faint)] hover:bg-[var(--pv-panel-2)]"
                     >
-                      <MoreHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                      {expanded ? (
+                        <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                      ) : (
+                        <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigate(client.clientFolder)}
+                      onDoubleClick={() => navigate(client.clientFolder)}
+                      title={client.clientName}
+                      className={`flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left text-xs transition-colors hover:bg-[var(--pv-panel-2)] ${isActive && dir === client.clientFolder ? 'bg-[var(--pv-accent-soft)] font-bold' : ''}`}
+                    >
+                      {isActive ? (
+                        <FolderOpen
+                          className="h-4 w-4 shrink-0 text-[var(--pv-accent)]"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <Folder
+                          className="h-4 w-4 shrink-0 text-[var(--pv-accent)]"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span className="min-w-0 flex-1 truncate">{client.clientName}</span>
                     </button>
                   </div>
+                  {expanded ? (
+                    <ul role="group" aria-label={client.clientName}>
+                      {client.folders.map((folder) => (
+                        <li
+                          key={folder.relativePath}
+                          role="treeitem"
+                          aria-level={2}
+                          aria-selected={dir === folder.relativePath}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => navigate(folder.relativePath)}
+                            onDoubleClick={() => navigate(folder.relativePath)}
+                            title={folder.label}
+                            style={{ paddingLeft: 30 }}
+                            className={`flex w-full items-center gap-1.5 rounded-md py-1 pr-2 text-left text-[11px] transition-colors hover:bg-[var(--pv-panel-2)] ${dir === folder.relativePath ? 'bg-[var(--pv-accent-soft)] font-bold' : 'text-[var(--pv-muted)]'}`}
+                          >
+                            <Folder
+                              className="h-3.5 w-3.5 shrink-0 text-[var(--pv-accent)]"
+                              aria-hidden="true"
+                            />
+                            <span className="min-w-0 flex-1 truncate">{folder.label}</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
                 </li>
               )
             })}
           </ul>
-        ) : (
-          <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
-            {entries.map((entry) => {
-              const isSelected = selected.has(entry.relativePath)
-              return (
-                <li key={entry.relativePath}>
-                  <button
-                    type="button"
-                    aria-pressed={isSelected}
-                    title={entry.name}
-                    className={`flex min-h-24 w-full flex-col items-center gap-1 rounded-xl border p-3 text-center transition-colors hover:bg-[var(--pv-panel-2)] ${isSelected ? 'border-[var(--pv-accent)] bg-[var(--pv-accent-soft)]' : 'border-[var(--pv-border)]'}`}
-                    onClick={(event) => {
-                      if (event.ctrlKey || event.metaKey || event.shiftKey)
-                        toggleSelect(entry.relativePath, true)
-                      else openEntry(entry)
-                    }}
-                    onContextMenu={(event) => openMenu(event, entry)}
-                  >
-                    {entry.kind === 'dir' ? (
-                      <Folder className="h-8 w-8 text-[var(--pv-accent)]" aria-hidden="true" />
-                    ) : (
-                      <FileText className="h-8 w-8 text-[var(--pv-muted)]" aria-hidden="true" />
-                    )}
-                    <span className="line-clamp-2 w-full break-words text-[11px] font-medium">
-                      {entry.name}
-                    </span>
-                    <span className="text-[10px] text-[var(--pv-muted)]">
-                      {entry.kind === 'file'
-                        ? formatBytes(entry.sizeBytes)
-                        : formatDate(entry.modifiedAt)}
-                    </span>
-                  </button>
-                </li>
-              )
-            })}
-          </ul>
-        )}
-      </div>
+        </nav>
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div
+            ref={listRef}
+            data-testid="explorer-list"
+            role="listbox"
+            aria-label="Conteúdo da pasta"
+            aria-multiselectable="true"
+            tabIndex={0}
+            onKeyDown={onKeyDown}
+            onContextMenu={(event) => openMenu(event, null)}
+            onDragOver={(event) => {
+              event.preventDefault()
+              setDragOver(true)
+            }}
+            onDragLeave={() => setDragOver(false)}
+            onDrop={(event) => {
+              event.preventDefault()
+              setDragOver(false)
+              if (event.dataTransfer.files?.length) void onDropExternal(event.dataTransfer.files)
+            }}
+            className={`flex min-h-0 flex-1 overflow-y-auto rounded-lg border bg-[var(--pv-panel)] p-2 outline-none focus-visible:ring-2 focus-visible:ring-[var(--pv-accent)] pv-scroll ${dragOver ? 'border-[var(--pv-accent)] bg-[var(--pv-accent-soft)]' : 'border-[var(--pv-border)]'} ${isFetching ? 'opacity-70' : ''}`}
+          >
+            {isLoading && !data ? (
+              <ScreenSkeleton variant="list" />
+            ) : isError ? (
+              <div role="alert" className="space-y-2 py-10 text-center">
+                <p className="text-sm font-bold">Não foi possível carregar esta pasta.</p>
+                <Button size="sm" variant="secondary" onClick={() => void refetch()}>
+                  Tentar de novo
+                </Button>
+              </div>
+            ) : entries.length === 0 ? (
+              <div className="space-y-2 py-10 text-center">
+                <p className="text-xs text-[var(--pv-muted)]">
+                  {debouncedQuery
+                    ? `Nada encontrado para “${debouncedQuery}”.`
+                    : 'Esta pasta está vazia.'}
+                </p>
+                <div className="flex justify-center gap-2">
+                  {debouncedQuery ? (
+                    <Button size="sm" variant="secondary" onClick={() => setQuery('')}>
+                      Limpar busca
+                    </Button>
+                  ) : allowed ? (
+                    <Button size="sm" variant="secondary" onClick={() => setCreating('')}>
+                      <FolderPlus className="h-4 w-4" /> Criar pasta
+                    </Button>
+                  ) : null}
+                </div>
+                {allowed ? (
+                  <p className="text-[11px] text-[var(--pv-faint)]">
+                    Arraste arquivos do Windows para cá para anexar na pasta do cliente.
+                  </p>
+                ) : null}
+              </div>
+            ) : (
+              <ul className="grid grid-cols-[repeat(auto-fill,minmax(96px,1fr))] gap-1.5">
+                {entries.map((entry, index) => {
+                  const isSelected = selected.has(entry.relativePath)
+                  return (
+                    <li key={entry.relativePath}>
+                      <button
+                        type="button"
+                        id={`explorer-card-${index}`}
+                        role="option"
+                        aria-selected={isSelected}
+                        tabIndex={index === focusIndex ? 0 : -1}
+                        title={entry.name}
+                        draggable
+                        onDragStart={(event) => {
+                          event.dataTransfer.setData(
+                            'text/explorer-paths',
+                            JSON.stringify(
+                              selected.has(entry.relativePath)
+                                ? [...selected]
+                                : [entry.relativePath],
+                            ),
+                          )
+                        }}
+                        onDragOver={(event) => event.preventDefault()}
+                        onDrop={(event) => {
+                          event.preventDefault()
+                          event.stopPropagation()
+                          if (event.dataTransfer.files?.length) return
+                          const raw = event.dataTransfer.getData('text/explorer-paths')
+                          if (!raw || entry.kind !== 'dir') return
+                          try {
+                            const paths = JSON.parse(raw) as string[]
+                            void filesApi()
+                              .explorer!.paste({
+                                sources: paths,
+                                targetDir: entry.relativePath,
+                                mode: event.ctrlKey ? 'copy' : 'move',
+                              })
+                              .then(() => {
+                                toast.success(event.ctrlKey ? 'Copiado.' : 'Movido com arraste.')
+                                invalidate.all()
+                                void refetch()
+                              })
+                              .catch((error: unknown) => toast.error(errorMessage(error)))
+                          } catch {
+                            // ignora payload inválido
+                          }
+                        }}
+                        className={`group relative flex min-h-[108px] w-full flex-col items-center gap-1 rounded-[var(--pv-radius-sm)] border p-2 text-center transition-[background-color,border-color,box-shadow] duration-[var(--pv-dur-fast)] hover:border-[var(--pv-border-strong)] hover:bg-[var(--pv-panel-2)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--pv-accent-solid)] active:scale-[0.97] ${isSelected ? 'border-[var(--pv-accent-soft-border)] bg-[var(--pv-accent-soft)]' : 'border-transparent'}`}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          handleCardClick(entry, event.ctrlKey || event.metaKey || event.shiftKey)
+                        }}
+                        onDoubleClick={() => openEntry(entry)}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter') {
+                            event.preventDefault()
+                            event.stopPropagation()
+                            openEntry(entry)
+                          }
+                        }}
+                        onContextMenu={(event) => openMenu(event, entry)}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          tabIndex={-1}
+                          onChange={() => toggleSelect(entry.relativePath, true)}
+                          onClick={(event) => event.stopPropagation()}
+                          aria-label={`Selecionar ${entry.name}`}
+                          className={`absolute left-1.5 top-1.5 h-4 w-4 accent-[var(--pv-accent-solid)] transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 ${isSelected ? 'opacity-100' : 'opacity-0'}`}
+                        />
+                        <span className="flex h-10 w-10 items-center justify-center rounded-[var(--pv-radius-xs)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)]">
+                          <FileKindIcon entry={entry} open={isSelected} />
+                        </span>
+                        <span className="line-clamp-2 w-full break-words text-[11px] font-medium leading-tight">
+                          {entry.name}
+                        </span>
+                        <span className="pv-num text-[10px] text-[var(--pv-faint)]">
+                          {entry.kind === 'file'
+                            ? formatBytes(entry.sizeBytes)
+                            : formatDate(entry.modifiedAt)}
+                        </span>
+                        {entry.status ? (
+                          <span className="absolute right-1 top-1">
+                            <Badge variant="secondary">{entry.status}</Badge>
+                          </span>
+                        ) : null}
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </div>
 
-      <p className="text-[11px] text-[var(--pv-faint)]" aria-live="polite">
-        {selected.size > 0
-          ? `${selected.size} selecionado(s). Enter abre · F2 renomeia · Delete quarentena · Ctrl+C/X/V.`
-          : 'Dica: arraste arquivos do Windows para anexar; arraste entre pastas para mover (Ctrl = copiar).'}
-      </p>
+          <div
+            className="mt-2 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-[var(--pv-border)] bg-[var(--pv-panel-2)] px-3 py-1.5 text-[11px] text-[var(--pv-muted)]"
+            aria-live="polite"
+          >
+            <span>
+              {total} item(ns)
+              {selected.size > 0 ? ` · ${selected.size} selecionado(s)` : ''}
+            </span>
+            {!allowed ? <span>Somente leitura fora da pasta do cliente.</span> : null}
+            <span className="ml-auto hidden sm:inline">
+              Duplo-clique abre · Enter abre · F2 renomeia · Delete quarentena · Backspace volta
+            </span>
+          </div>
+        </div>
+      </div>
 
       {menu ? (
         <div
@@ -880,7 +1105,7 @@ export function DiskExplorer({ enabled, tree }: { enabled: boolean; tree: Folder
               role="menuitem"
               className="w-full rounded-lg px-3 py-2 text-left text-xs hover:bg-[var(--pv-panel-2)]"
               onClick={() => {
-                setDir(menu.entry!.relativePath)
+                navigate(menu.entry!.relativePath)
                 setMenu(null)
               }}
             >

@@ -45,10 +45,13 @@ test('sincronizar pastas cria a árvore e reflete imediatamente na tela', async 
     ).toBe(true)
 
     await page.getByRole('link', { name: 'Arquivos' }).click()
-    await expect(page.getByRole('heading', { name: 'Meus Arquivos' })).toBeVisible()
-    await expect(page.getByRole('heading', { name: 'Pastas dos clientes' })).toBeVisible()
-    await expect(page.getByText('Empresa Alfa LTDA').first()).toBeVisible()
-    await expect(page.getByText('ARMAZENAMENTO').first()).toBeVisible()
+    const explorer = page.getByRole('region', { name: 'Explorador de arquivos' })
+    await expect(explorer).toBeVisible()
+
+    // A árvore de clientes agora vive na barra lateral do explorador.
+    await expect(
+      explorer.getByRole('treeitem', { name: /Empresa Alfa LTDA/ }).first(),
+    ).toBeVisible()
 
     const tree = await page.evaluate(async () => {
       const api = (globalThis as any).aurumBitPortal
@@ -57,12 +60,20 @@ test('sincronizar pastas cria a árvore e reflete imediatamente na tela', async 
     expect(tree).toHaveLength(1)
     expect(tree[0].folders.length).toBeGreaterThanOrEqual(9)
 
-    // O botão de sincronização é idempotente e mantém a árvore na tela.
+    // A sincronização é idempotente e fica em Configurações → Diretório e pastas.
+    await page.getByRole('link', { name: 'Configurações' }).click()
+    await page.getByRole('button', { name: /Diretório e pastas dos clientes/ }).click()
     await page.getByRole('button', { name: 'Sincronizar pastas' }).click()
     await expect(page.getByLabel('Andamento da criação das pastas')).toBeVisible()
     await page.screenshot({ path: 'test-results/folders-tree-seeding.png' })
     await expect(page.getByText('Arquitetura de pastas pronta')).toBeVisible()
-    await expect(page.getByText('Empresa Alfa LTDA').first()).toBeVisible()
+    await page.getByRole('link', { name: 'Arquivos' }).click()
+    await expect(
+      page
+        .getByRole('region', { name: 'Explorador de arquivos' })
+        .getByRole('treeitem', { name: /Empresa Alfa LTDA/ })
+        .first(),
+    ).toBeVisible()
     await page.screenshot({ path: 'test-results/folders-tree-ready.png' })
   } finally {
     await app.close()
