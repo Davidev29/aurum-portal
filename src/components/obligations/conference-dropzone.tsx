@@ -36,7 +36,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { FILES_MAX_BYTES } from '@shared/constants'
-import type { AnchorHit, DocumentPanelItem, DocumentTemplate, FileEntry } from '@shared/types'
+import type { AnchorHit, DocumentTemplate } from '@shared/types'
 import {
   extractUniqueCnpj,
   clientLegalNameMatches,
@@ -72,26 +72,6 @@ function hitForRole(
 ) {
   const anchor = template.anchors.find((item) => roleOfAnchor(item) === role)
   return anchor ? hits.find((hit) => hit.fieldName === anchor.fieldName) : undefined
-}
-
-function toDocumentPanelItem(file: FileEntry, queueItem: ConferenceQueueItem): DocumentPanelItem {
-  return {
-    fileId: file.id,
-    clientId: file.clientId,
-    obligationId: file.obligationId ?? queueItem.obligationId,
-    competence: file.competence ?? queueItem.competence,
-    documentType: file.documentType,
-    manualData: file.manualData ?? null,
-    confidence: file.confidence ?? queueItem.confidence ?? 0,
-    protocolo: file.protocolo,
-    protocolStatus: file.protocolStatus,
-    status: file.status,
-    reviewStatus: file.reviewStatus,
-    attentionReason: file.attentionReason,
-    autoProtocolEligible: file.autoProtocolEligible,
-    deliveryId: file.deliveryId,
-    createdAt: file.createdAt,
-  }
 }
 
 function buildClassificationChecklist(
@@ -229,10 +209,6 @@ export function ConferenceDropzone() {
   const [items, setItems] = React.useState<ConferenceQueueItem[]>([])
   const [queueLoaded, setQueueLoaded] = React.useState(false)
   const [dragOver, setDragOver] = React.useState(false)
-  const [reviewTarget, setReviewTarget] = React.useState<{
-    queueId: string
-    item: DocumentPanelItem
-  } | null>(null)
   const [previewTarget, setPreviewTarget] = React.useState<ConferenceQueueItem | null>(null)
   const [manualTargetId, setManualTargetId] = React.useState<string | null>(null)
   const [manualClientId, setManualClientId] = React.useState('')
@@ -259,7 +235,6 @@ export function ConferenceDropzone() {
   /** Token por item: remover/trocar o molde invalida o trabalho em curso. */
   const runRef = React.useRef(new Map<string, number>())
   const batchQueueRef = React.useRef<string[]>([])
-  const batchAdvancingRef = React.useRef(false)
 
   const maxBytes = settings?.filesMaxBytes ?? FILES_MAX_BYTES
 
@@ -655,14 +630,14 @@ export function ConferenceDropzone() {
               protocolEligible,
               protocolConfidence: finalProtocolConfidence,
               backendDuplicate,
+              // Verde não mostra erro: reconhecido protocola direto, sem tela.
+              // Só amarelo/vermelho (não reconhecido) exibe motivo.
               errorCode:
                 duplicateReason ??
                 attentionReason ??
                 (!recognizedForStatus
                   ? protocolAttentionMessage(backendAttentionReason)
-                  : !protocolEligible
-                    ? protocolAttentionMessage(backendAttentionReason)
-                    : undefined),
+                  : undefined),
             }
           : item,
       ),
@@ -779,32 +754,66 @@ export function ConferenceDropzone() {
 
   const protocolInConference = (item: ConferenceQueueItem, fromBatch = false): void => {
     if (!fromBatch) batchQueueRef.current = []
+    const finishBatchItem = (): void => {
+      if (fromBatch && batchQueueRef.current.length > 0) {
+        void Promise.resolve().then(() => advanceBatch())
+      }
+    }
+    const failBatchItem = (message: string): void => {
+      toast.error(message)
+      if (fromBatch) batchQueueRef.current = []
+    }
+    // Fila antiga já arquivada: só falta registrar — vai direto, sem abrir tela.
     if (item.archivedItem) {
-      setReviewTarget({ queueId: item.id, item: item.archivedItem })
+      const archivedFileId = item.archivedItem.fileId
+      const archivedCompetence = item.competence || item.archivedItem.competence
+      const run = bumpRun(item.id)
+      patch(item.id, { status: 'sending', errorCode: undefined })
+      enqueue(async () => {
+        if (!isCurrent(item.id, run)) return
+        try {
+          await documentsApi().protocol({
+            fileId: archivedFileId,
+            decision: 'register',
+            ...(archivedCompetence ? { competence: archivedCompetence } : {}),
+          })
+          if (!isCurrent(item.id, run)) return
+          invalidateFiles.all()
+          invalidateObligations.all()
+          removeItem(item.id)
+          toast.success(`${item.fileName} protocolado automaticamente.`)
+          finishBatchItem()
+        } catch (error) {
+          if (!isCurrent(item.id, run)) return
+          if (fromBatch) batchQueueRef.current = []
+          patch(item.id, {
+            status: 'attention',
+            errorCode: friendlyFileError(error) || errorMessage(error),
+          })
+        }
+      })
       return
     }
     if (!item.stagingPath) {
-      toast.error('Reanexe o documento antes de protocolar; o arquivo não está disponível na fila.')
-      if (fromBatch) batchQueueRef.current = []
+      failBatchItem(
+        'Reanexe o documento antes de protocolar; o arquivo não está disponível na fila.',
+      )
       return
     }
     const manuallyClassified = Boolean(item.manualClassification && item.manualData)
     if (!item.clientId || !item.obligationId || (!manuallyClassified && !item.templateId)) {
-      toast.error('Classifique o documento e vincule cliente e obrigação antes de protocolar.')
-      if (fromBatch) batchQueueRef.current = []
+      failBatchItem('Classifique o documento e vincule cliente e obrigação antes de protocolar.')
       return
     }
     if (!item.competence) {
-      toast.error(
+      failBatchItem(
         'Competência não reconhecida — abra a prévia e informe MM.AAAA antes de protocolar.',
       )
-      if (fromBatch) batchQueueRef.current = []
       return
     }
     const duplicate = conferenceQueueDuplicateReason(item)
     if (duplicate) {
-      toast.error(duplicate)
-      if (fromBatch) batchQueueRef.current = []
+      failBatchItem(duplicate)
       return
     }
 
@@ -890,25 +899,32 @@ export function ConferenceDropzone() {
           invalidateObligations.all()
           removeItem(item.id)
           toast.success(`${item.fileName} protocolado automaticamente.`)
-          if (fromBatch && batchQueueRef.current.length > 0) {
-            batchAdvancingRef.current = true
-            void Promise.resolve().then(() => {
-              batchAdvancingRef.current = false
-              advanceBatch()
-            })
-          }
+          finishBatchItem()
           return
         }
-        const archivedItem = toDocumentPanelItem(file, item)
-        patch(item.id, {
-          status: 'protocol-review',
-          jobId,
-          archivedItem,
-          errorCode: undefined,
-        })
+        // Verde vai direto: arquivou via review, registra em seguida sem abrir tela.
+        // Em lote com 1000 arquivos, nenhum dialog pode travar a sequência.
+        try {
+          await documentsApi().protocol({
+            fileId: file.id,
+            decision: 'register',
+            ...(item.competence ? { competence: item.competence } : {}),
+          })
+        } catch (protocolError) {
+          if (!isCurrent(item.id, run)) return
+          if (fromBatch) batchQueueRef.current = []
+          patch(item.id, {
+            status: 'attention',
+            errorCode: friendlyFileError(protocolError) || errorMessage(protocolError),
+          })
+          return
+        }
+        if (!isCurrent(item.id, run)) return
         invalidateFiles.all()
         invalidateObligations.all()
-        setReviewTarget({ queueId: item.id, item: archivedItem })
+        removeItem(item.id)
+        toast.success(`${item.fileName} protocolado automaticamente.`)
+        finishBatchItem()
       } catch (error) {
         if (!isCurrent(item.id, run)) return
         if (fromBatch) batchQueueRef.current = []
@@ -946,28 +962,6 @@ export function ConferenceDropzone() {
     updateItems((current) => current.filter((item) => item.id !== id))
     if (discardDocument) {
       toast.success('Documento excluído da conferência; sem envio para quarentena.')
-    }
-  }
-
-  const finishProtocolReview = (decision: 'register' | 'keep'): void => {
-    const currentTarget = reviewTarget
-    setReviewTarget(null)
-    if (!currentTarget) return
-    if (decision === 'register') {
-      void removeItem(currentTarget.queueId)
-      toast.success('Documento protocolado e removido da fila temporária.')
-    } else {
-      patch(currentTarget.queueId, {
-        status: 'protocol-review',
-        errorCode: 'Documento arquivado; protocolo ainda não registrado.',
-      })
-    }
-    if (batchQueueRef.current.length > 0) {
-      batchAdvancingRef.current = true
-      void Promise.resolve().then(() => {
-        batchAdvancingRef.current = false
-        advanceBatch()
-      })
     }
   }
 
@@ -1069,9 +1063,6 @@ export function ConferenceDropzone() {
   }
 
   const manualTarget = items.find((item) => item.id === manualTargetId) ?? null
-  const reviewQueueItem = reviewTarget
-    ? items.find((item) => item.id === reviewTarget.queueId)
-    : null
   const activeClients = (clients ?? []).filter((client) => client.status === 'active')
   const eligibleItems = items.filter(canProtocolQueueItem)
   const selectedCount = items.filter((item) => selectedIds.has(item.id)).length
@@ -1126,8 +1117,8 @@ export function ConferenceDropzone() {
         />
       </div>
       <p className="text-[10px] text-[var(--pv-faint)]">
-        A fila fica salva neste dispositivo e pode ser retomada ao reabrir o sistema. Protocolar
-        abre a conferência final nesta mesma tela.
+        A fila fica salva neste dispositivo e pode ser retomada ao reabrir o sistema. Verde
+        protocola direto, sem abrir tela — pode selecionar centenas e protocolar em lote.
       </p>
 
       {items.length === 0 ? (
@@ -1155,7 +1146,7 @@ export function ConferenceDropzone() {
               size="sm"
               disabled={selectedCount === 0}
               onClick={protocolSelected}
-              title="Iniciar conferência sequencial dos documentos selecionados"
+              title="Protocolar direto todos os verdes selecionados, sem abrir tela"
             >
               <FileCheck2 className="h-3.5 w-3.5" aria-hidden="true" />
               Protocolar selecionados{selectedCount ? ` (${selectedCount})` : ''}
@@ -1234,8 +1225,7 @@ export function ConferenceDropzone() {
                       const directReady =
                         item.protocolEligible === true && item.protocolConfidence === 100
                       // Verde = reconhecido (molde + cliente + obrigação + competência).
-                      // Mandato/auto-protocolo/protocolo oficial definem apenas direto
-                      // vs conferência final — nunca bloqueiam o verde.
+                      // Verde sempre protocola direto, sem abrir tela — mesmo em lote de 1000.
                       const dotTone =
                         duplicate || (!configured && !manuallyClassified)
                           ? 'bg-[var(--pv-danger)]'
@@ -1257,9 +1247,7 @@ export function ConferenceDropzone() {
                             : !configured
                               ? 'Documento não parametrizado'
                               : recognized || item.status === 'ready'
-                                ? directReady
-                                  ? 'Classificação validada — 100% apta para protocolo direto'
-                                  : 'Documento reconhecido — pronto para protocolar via conferência final'
+                                ? 'Documento reconhecido — vai protocolar direto'
                                 : 'Classificado; exige conferência'
                       return (
                         <tr key={item.id} className="align-middle">
@@ -1402,22 +1390,13 @@ export function ConferenceDropzone() {
                                 ) : null}
                               </div>
                             ) : item.status === 'ready' ? (
-                              directReady ? (
-                                <Badge variant="success">100% · pronto para protocolar</Badge>
-                              ) : (
-                                <div className="max-w-48">
-                                  <Badge variant="success">Reconhecido · protocolar</Badge>
-                                  <p
-                                    className="mt-0.5 truncate text-[10px] text-[var(--pv-muted)]"
-                                    title={item.errorCode}
-                                  >
-                                    {item.errorCode ??
-                                      'Clique em Protocolar para conferência final.'}
-                                  </p>
-                                </div>
-                              )
+                              <Badge variant="success">
+                                {directReady
+                                  ? '100% · pronto para protocolar'
+                                  : 'Reconhecido · pronto'}
+                              </Badge>
                             ) : item.status === 'protocol-review' ? (
-                              <Badge variant="success">Conferência de protocolo</Badge>
+                              <Badge variant="success">Aguardando protocolo</Badge>
                             ) : item.status === 'attention' || item.status === 'failed' ? (
                               <div className="max-w-48">
                                 <Badge variant={classified ? 'warning' : 'danger'}>
@@ -1459,12 +1438,8 @@ export function ConferenceDropzone() {
                                   size="sm"
                                   disabled={item.status === 'sending'}
                                   onClick={() => protocolInConference(item)}
-                                  aria-label={`${item.status === 'protocol-review' || item.archivedItem ? 'Continuar conferência' : 'Protocolar'} ${item.fileName}`}
-                                  title={
-                                    item.status === 'protocol-review' || item.archivedItem
-                                      ? 'Continuar conferência'
-                                      : 'Protocolar'
-                                  }
+                                  aria-label={`Protocolar ${item.fileName}`}
+                                  title="Protocolar direto"
                                 >
                                   {item.status === 'sending' ? (
                                     <Loader2
@@ -1646,28 +1621,6 @@ export function ConferenceDropzone() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      <DocumentReviewDialog
-        open={reviewTarget !== null}
-        onOpenChange={(open) => {
-          if (!open) {
-            setReviewTarget(null)
-            if (!batchAdvancingRef.current) batchQueueRef.current = []
-          }
-        }}
-        item={reviewTarget?.item ?? null}
-        stagingPath={reviewQueueItem?.stagingPath}
-        fileName={reviewQueueItem?.fileName}
-        anchors={
-          (templates ?? []).find((template) => template.id === reviewQueueItem?.templateId)?.anchors
-        }
-        hits={reviewTarget ? hitsByItemRef.current.get(reviewTarget.queueId) : undefined}
-        clientName={
-          reviewTarget
-            ? (clients ?? []).find((client) => client.id === reviewTarget.item.clientId)?.name
-            : undefined
-        }
-        onSaved={finishProtocolReview}
-      />
       <DocumentReviewDialog
         open={previewTarget !== null}
         onOpenChange={(open) => {
