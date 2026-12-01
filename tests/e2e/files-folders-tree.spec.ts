@@ -48,10 +48,9 @@ test('sincronizar pastas cria a árvore e reflete imediatamente na tela', async 
     const explorer = page.getByRole('region', { name: 'Explorador de arquivos' })
     await expect(explorer).toBeVisible()
 
-    // A árvore de clientes agora vive na barra lateral do explorador.
-    await expect(
-      explorer.getByRole('treeitem', { name: /Empresa Alfa LTDA/ }).first(),
-    ).toBeVisible()
+    // A grade do explorador mostra a pasta do cliente (sem barra lateral).
+    const list = explorer.getByTestId('explorer-list')
+    await expect(list.getByText('Empresa Alfa LTDA', { exact: true })).toBeVisible()
 
     const tree = await page.evaluate(async () => {
       const api = (globalThis as any).aurumBitPortal
@@ -68,11 +67,9 @@ test('sincronizar pastas cria a árvore e reflete imediatamente na tela', async 
     await page.screenshot({ path: 'test-results/folders-tree-seeding.png' })
     await expect(page.getByText('Arquitetura de pastas pronta')).toBeVisible()
     await page.getByRole('link', { name: 'Arquivos' }).click()
+    const explorerAfter = page.getByRole('region', { name: 'Explorador de arquivos' })
     await expect(
-      page
-        .getByRole('region', { name: 'Explorador de arquivos' })
-        .getByRole('treeitem', { name: /Empresa Alfa LTDA/ })
-        .first(),
+      explorerAfter.getByTestId('explorer-list').getByText('Empresa Alfa LTDA', { exact: true }),
     ).toBeVisible()
     await page.screenshot({ path: 'test-results/folders-tree-ready.png' })
   } finally {

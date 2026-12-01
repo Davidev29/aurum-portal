@@ -4,7 +4,6 @@ import * as React from 'react'
 import { toast } from 'sonner'
 import {
   ArrowUp,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ClipboardPaste,
@@ -167,7 +166,6 @@ export function DiskExplorer({ enabled, tree }: { enabled: boolean; tree: Folder
   // Histórico de navegação (voltar/avançar) — padrão do explorador convencional.
   const [history, setHistory] = React.useState<string[]>([''])
   const [historyIndex, setHistoryIndex] = React.useState(0)
-  const [sidebarOpen, setSidebarOpen] = React.useState<Set<string>>(new Set())
   const [focusIndex, setFocusIndex] = React.useState(0)
   const lastClickRef = React.useRef<{ path: string; time: number } | null>(null)
   const openedRef = React.useRef<{ path: string; time: number } | null>(null)
@@ -323,15 +321,6 @@ export function DiskExplorer({ enabled, tree }: { enabled: boolean; tree: Folder
       if (additive && current.has(relativePath)) next.delete(relativePath)
       else next.add(relativePath)
       if (!additive && current.size === 1 && current.has(relativePath)) return new Set()
-      return next
-    })
-  }
-
-  const toggleSidebar = (key: string): void => {
-    setSidebarOpen((current) => {
-      const next = new Set(current)
-      if (next.has(key)) next.delete(key)
-      else next.add(key)
       return next
     })
   }
@@ -825,257 +814,168 @@ export function DiskExplorer({ enabled, tree }: { enabled: boolean; tree: Folder
         </p>
       ) : null}
 
-      <div className="flex min-h-0 flex-1 gap-3">
-        <nav
-          aria-label="Árvore de pastas"
-          className="pv-scroll hidden min-h-0 w-60 shrink-0 overflow-y-auto rounded-lg border border-[var(--pv-border)] bg-[var(--pv-panel)] p-1.5 md:block"
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div
+          ref={listRef}
+          data-testid="explorer-list"
+          role="listbox"
+          aria-label="Conteúdo da pasta"
+          aria-multiselectable="true"
+          tabIndex={0}
+          onKeyDown={onKeyDown}
+          onContextMenu={(event) => openMenu(event, null)}
+          onDragOver={(event) => {
+            event.preventDefault()
+            setDragOver(true)
+          }}
+          onDragLeave={() => setDragOver(false)}
+          onDrop={(event) => {
+            event.preventDefault()
+            setDragOver(false)
+            if (event.dataTransfer.files?.length) void onDropExternal(event.dataTransfer.files)
+          }}
+          className={`min-h-0 flex-1 overflow-y-auto rounded-lg border bg-[var(--pv-panel)] p-2 outline-none focus-visible:ring-2 focus-visible:ring-[var(--pv-accent)] pv-scroll ${dragOver ? 'border-[var(--pv-accent)] bg-[var(--pv-accent-soft)]' : 'border-[var(--pv-border)]'} ${isFetching ? 'opacity-70' : ''}`}
         >
-          <ul role="tree" aria-label="Pastas">
-            {tree.map((client) => {
-              const isActive =
-                dir === client.clientFolder || dir.startsWith(`${client.clientFolder}\\`)
-              const expanded = sidebarOpen.has(client.clientId) || isActive
-              return (
-                <li
-                  key={client.clientId}
-                  role="treeitem"
-                  aria-level={1}
-                  aria-expanded={expanded}
-                  aria-selected={isActive}
-                >
-                  <div className="flex w-full items-center">
-                    <button
-                      type="button"
-                      onClick={() => toggleSidebar(client.clientId)}
-                      aria-label={
-                        expanded ? `Recolher ${client.clientName}` : `Expandir ${client.clientName}`
-                      }
-                      className="shrink-0 rounded p-1 text-[var(--pv-faint)] hover:bg-[var(--pv-panel-2)]"
-                    >
-                      {expanded ? (
-                        <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-                      ) : (
-                        <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => navigate(client.clientFolder)}
-                      onDoubleClick={() => navigate(client.clientFolder)}
-                      title={client.clientName}
-                      className={`flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left text-xs transition-colors hover:bg-[var(--pv-panel-2)] ${isActive && dir === client.clientFolder ? 'bg-[var(--pv-accent-soft)] font-bold' : ''}`}
-                    >
-                      {isActive ? (
-                        <FolderOpen
-                          className="h-5 w-5 shrink-0 text-[var(--pv-accent)]"
-                          aria-hidden="true"
-                        />
-                      ) : (
-                        <Folder
-                          className="h-5 w-5 shrink-0 text-[var(--pv-accent)]"
-                          aria-hidden="true"
-                        />
-                      )}
-                      <span className="min-w-0 flex-1 truncate">{client.clientName}</span>
-                    </button>
-                  </div>
-                  {expanded ? (
-                    <ul role="group" aria-label={client.clientName}>
-                      {client.folders.map((folder) => (
-                        <li
-                          key={folder.relativePath}
-                          role="treeitem"
-                          aria-level={2}
-                          aria-selected={dir === folder.relativePath}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => navigate(folder.relativePath)}
-                            onDoubleClick={() => navigate(folder.relativePath)}
-                            title={folder.label}
-                            style={{ paddingLeft: 30 }}
-                            className={`flex w-full items-center gap-1.5 rounded-md py-1 pr-2 text-left text-[11px] transition-colors hover:bg-[var(--pv-panel-2)] ${dir === folder.relativePath ? 'bg-[var(--pv-accent-soft)] font-bold' : 'text-[var(--pv-muted)]'}`}
-                          >
-                            <Folder
-                              className="h-4 w-4 shrink-0 text-[var(--pv-accent)]"
-                              aria-hidden="true"
-                            />
-                            <span className="min-w-0 flex-1 truncate">{folder.label}</span>
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : null}
-                </li>
-              )
-            })}
-          </ul>
-        </nav>
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <div
-            ref={listRef}
-            data-testid="explorer-list"
-            role="listbox"
-            aria-label="Conteúdo da pasta"
-            aria-multiselectable="true"
-            tabIndex={0}
-            onKeyDown={onKeyDown}
-            onContextMenu={(event) => openMenu(event, null)}
-            onDragOver={(event) => {
-              event.preventDefault()
-              setDragOver(true)
-            }}
-            onDragLeave={() => setDragOver(false)}
-            onDrop={(event) => {
-              event.preventDefault()
-              setDragOver(false)
-              if (event.dataTransfer.files?.length) void onDropExternal(event.dataTransfer.files)
-            }}
-            className={`min-h-0 flex-1 overflow-y-auto rounded-lg border bg-[var(--pv-panel)] p-2 outline-none focus-visible:ring-2 focus-visible:ring-[var(--pv-accent)] pv-scroll ${dragOver ? 'border-[var(--pv-accent)] bg-[var(--pv-accent-soft)]' : 'border-[var(--pv-border)]'} ${isFetching ? 'opacity-70' : ''}`}
-          >
-            {isLoading && !data ? (
-              <ScreenSkeleton variant="list" />
-            ) : isError ? (
-              <div role="alert" className="space-y-2 py-10 text-center">
-                <p className="text-sm font-bold">Não foi possível carregar esta pasta.</p>
-                <Button size="sm" variant="secondary" onClick={() => void refetch()}>
-                  Tentar de novo
-                </Button>
-              </div>
-            ) : entries.length === 0 ? (
-              <div className="space-y-2 py-10 text-center">
-                <p className="text-xs text-[var(--pv-muted)]">
-                  {debouncedQuery
-                    ? `Nada encontrado para “${debouncedQuery}”.`
-                    : 'Esta pasta está vazia.'}
-                </p>
-                <div className="flex justify-center gap-2">
-                  {debouncedQuery ? (
-                    <Button size="sm" variant="secondary" onClick={() => setQuery('')}>
-                      Limpar busca
-                    </Button>
-                  ) : allowed ? (
-                    <Button size="sm" variant="secondary" onClick={() => setCreating('')}>
-                      <FolderPlus className="h-4 w-4" /> Criar pasta
-                    </Button>
-                  ) : null}
-                </div>
-                {allowed ? (
-                  <p className="text-[11px] text-[var(--pv-faint)]">
-                    Arraste arquivos do Windows para cá para anexar na pasta do cliente.
-                  </p>
+          {isLoading && !data ? (
+            <ScreenSkeleton variant="list" />
+          ) : isError ? (
+            <div role="alert" className="space-y-2 py-10 text-center">
+              <p className="text-sm font-bold">Não foi possível carregar esta pasta.</p>
+              <Button size="sm" variant="secondary" onClick={() => void refetch()}>
+                Tentar de novo
+              </Button>
+            </div>
+          ) : entries.length === 0 ? (
+            <div className="space-y-2 py-10 text-center">
+              <p className="text-xs text-[var(--pv-muted)]">
+                {debouncedQuery
+                  ? `Nada encontrado para “${debouncedQuery}”.`
+                  : 'Esta pasta está vazia.'}
+              </p>
+              <div className="flex justify-center gap-2">
+                {debouncedQuery ? (
+                  <Button size="sm" variant="secondary" onClick={() => setQuery('')}>
+                    Limpar busca
+                  </Button>
+                ) : allowed ? (
+                  <Button size="sm" variant="secondary" onClick={() => setCreating('')}>
+                    <FolderPlus className="h-4 w-4" /> Criar pasta
+                  </Button>
                 ) : null}
               </div>
-            ) : (
-              <ul className="grid grid-cols-[repeat(auto-fit,minmax(112px,1fr))] gap-2">
-                {entries.map((entry, index) => {
-                  const isSelected = selected.has(entry.relativePath)
-                  return (
-                    <li key={entry.relativePath}>
-                      <button
-                        type="button"
-                        id={`explorer-card-${index}`}
-                        role="option"
-                        aria-selected={isSelected}
-                        tabIndex={index === focusIndex ? 0 : -1}
-                        title={entry.name}
-                        draggable
-                        onDragStart={(event) => {
-                          event.dataTransfer.setData(
-                            'text/explorer-paths',
-                            JSON.stringify(
-                              selected.has(entry.relativePath)
-                                ? [...selected]
-                                : [entry.relativePath],
-                            ),
-                          )
-                        }}
-                        onDragOver={(event) => event.preventDefault()}
-                        onDrop={(event) => {
+              {allowed ? (
+                <p className="text-[11px] text-[var(--pv-faint)]">
+                  Arraste arquivos do Windows para cá para anexar na pasta do cliente.
+                </p>
+              ) : null}
+            </div>
+          ) : (
+            <ul className="grid grid-cols-[repeat(auto-fit,minmax(112px,1fr))] gap-2">
+              {entries.map((entry, index) => {
+                const isSelected = selected.has(entry.relativePath)
+                return (
+                  <li key={entry.relativePath}>
+                    <button
+                      type="button"
+                      id={`explorer-card-${index}`}
+                      role="option"
+                      aria-selected={isSelected}
+                      tabIndex={index === focusIndex ? 0 : -1}
+                      title={entry.name}
+                      draggable
+                      onDragStart={(event) => {
+                        event.dataTransfer.setData(
+                          'text/explorer-paths',
+                          JSON.stringify(
+                            selected.has(entry.relativePath) ? [...selected] : [entry.relativePath],
+                          ),
+                        )
+                      }}
+                      onDragOver={(event) => event.preventDefault()}
+                      onDrop={(event) => {
+                        event.preventDefault()
+                        event.stopPropagation()
+                        if (event.dataTransfer.files?.length) return
+                        const raw = event.dataTransfer.getData('text/explorer-paths')
+                        if (!raw || entry.kind !== 'dir') return
+                        try {
+                          const paths = JSON.parse(raw) as string[]
+                          void filesApi()
+                            .explorer!.paste({
+                              sources: paths,
+                              targetDir: entry.relativePath,
+                              mode: event.ctrlKey ? 'copy' : 'move',
+                            })
+                            .then(() => {
+                              toast.success(event.ctrlKey ? 'Copiado.' : 'Movido com arraste.')
+                              invalidate.all()
+                              void refetch()
+                            })
+                            .catch((error: unknown) => toast.error(errorMessage(error)))
+                        } catch {
+                          // ignora payload inválido
+                        }
+                      }}
+                      className={`group relative flex min-h-[120px] w-full flex-col items-center gap-1.5 rounded-[var(--pv-radius-sm)] border p-2.5 text-center transition-[background-color,border-color,box-shadow] duration-[var(--pv-dur-fast)] hover:border-[var(--pv-border-strong)] hover:bg-[var(--pv-panel-2)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--pv-accent-solid)] active:scale-[0.97] ${isSelected ? 'border-[var(--pv-accent-soft-border)] bg-[var(--pv-accent-soft)]' : 'border-transparent'}`}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        handleCardClick(entry, event.ctrlKey || event.metaKey || event.shiftKey)
+                      }}
+                      onDoubleClick={() => openEntry(entry)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') {
                           event.preventDefault()
                           event.stopPropagation()
-                          if (event.dataTransfer.files?.length) return
-                          const raw = event.dataTransfer.getData('text/explorer-paths')
-                          if (!raw || entry.kind !== 'dir') return
-                          try {
-                            const paths = JSON.parse(raw) as string[]
-                            void filesApi()
-                              .explorer!.paste({
-                                sources: paths,
-                                targetDir: entry.relativePath,
-                                mode: event.ctrlKey ? 'copy' : 'move',
-                              })
-                              .then(() => {
-                                toast.success(event.ctrlKey ? 'Copiado.' : 'Movido com arraste.')
-                                invalidate.all()
-                                void refetch()
-                              })
-                              .catch((error: unknown) => toast.error(errorMessage(error)))
-                          } catch {
-                            // ignora payload inválido
-                          }
-                        }}
-                        className={`group relative flex min-h-[120px] w-full flex-col items-center gap-1.5 rounded-[var(--pv-radius-sm)] border p-2.5 text-center transition-[background-color,border-color,box-shadow] duration-[var(--pv-dur-fast)] hover:border-[var(--pv-border-strong)] hover:bg-[var(--pv-panel-2)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--pv-accent-solid)] active:scale-[0.97] ${isSelected ? 'border-[var(--pv-accent-soft-border)] bg-[var(--pv-accent-soft)]' : 'border-transparent'}`}
-                        onClick={(event) => {
-                          event.stopPropagation()
-                          handleCardClick(entry, event.ctrlKey || event.metaKey || event.shiftKey)
-                        }}
-                        onDoubleClick={() => openEntry(entry)}
-                        onKeyDown={(event) => {
-                          if (event.key === 'Enter') {
-                            event.preventDefault()
-                            event.stopPropagation()
-                            openEntry(entry)
-                          }
-                        }}
-                        onContextMenu={(event) => openMenu(event, entry)}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={isSelected}
-                          tabIndex={-1}
-                          onChange={() => toggleSelect(entry.relativePath, true)}
-                          onClick={(event) => event.stopPropagation()}
-                          aria-label={`Selecionar ${entry.name}`}
-                          className={`absolute left-1.5 top-1.5 h-4 w-4 accent-[var(--pv-accent-solid)] transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 ${isSelected ? 'opacity-100' : 'opacity-0'}`}
-                        />
-                        <span className="flex h-10 w-10 items-center justify-center rounded-[var(--pv-radius-xs)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)]">
-                          <FileKindIcon entry={entry} open={isSelected} />
+                          openEntry(entry)
+                        }
+                      }}
+                      onContextMenu={(event) => openMenu(event, entry)}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        tabIndex={-1}
+                        onChange={() => toggleSelect(entry.relativePath, true)}
+                        onClick={(event) => event.stopPropagation()}
+                        aria-label={`Selecionar ${entry.name}`}
+                        className={`absolute left-1.5 top-1.5 h-4 w-4 accent-[var(--pv-accent-solid)] transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 ${isSelected ? 'opacity-100' : 'opacity-0'}`}
+                      />
+                      <span className="flex h-10 w-10 items-center justify-center rounded-[var(--pv-radius-xs)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)]">
+                        <FileKindIcon entry={entry} open={isSelected} />
+                      </span>
+                      <span className="line-clamp-2 w-full break-words text-[11px] font-medium leading-tight">
+                        {entry.name}
+                      </span>
+                      <span className="pv-num text-[10px] text-[var(--pv-faint)]">
+                        {entry.kind === 'file'
+                          ? formatBytes(entry.sizeBytes)
+                          : formatDate(entry.modifiedAt)}
+                      </span>
+                      {entry.status ? (
+                        <span className="absolute right-1 top-1">
+                          <Badge variant="secondary">{entry.status}</Badge>
                         </span>
-                        <span className="line-clamp-2 w-full break-words text-[11px] font-medium leading-tight">
-                          {entry.name}
-                        </span>
-                        <span className="pv-num text-[10px] text-[var(--pv-faint)]">
-                          {entry.kind === 'file'
-                            ? formatBytes(entry.sizeBytes)
-                            : formatDate(entry.modifiedAt)}
-                        </span>
-                        {entry.status ? (
-                          <span className="absolute right-1 top-1">
-                            <Badge variant="secondary">{entry.status}</Badge>
-                          </span>
-                        ) : null}
-                      </button>
-                    </li>
-                  )
-                })}
-              </ul>
-            )}
-          </div>
+                      ) : null}
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </div>
 
-          <div
-            className="mt-2 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-[var(--pv-border)] bg-[var(--pv-panel-2)] px-3 py-1.5 text-[11px] text-[var(--pv-muted)]"
-            aria-live="polite"
-          >
-            <span>
-              {total} item(ns)
-              {selected.size > 0 ? ` · ${selected.size} selecionado(s)` : ''}
-            </span>
-            {!allowed ? <span>Somente leitura fora da pasta do cliente.</span> : null}
-            <span className="ml-auto hidden sm:inline">
-              Duplo-clique abre · Enter abre · F2 renomeia · Delete quarentena · Backspace volta
-            </span>
-          </div>
+        <div
+          className="mt-2 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-[var(--pv-border)] bg-[var(--pv-panel-2)] px-3 py-1.5 text-[11px] text-[var(--pv-muted)]"
+          aria-live="polite"
+        >
+          <span>
+            {total} item(ns)
+            {selected.size > 0 ? ` · ${selected.size} selecionado(s)` : ''}
+          </span>
+          {!allowed ? <span>Somente leitura fora da pasta do cliente.</span> : null}
+          <span className="ml-auto hidden sm:inline">
+            Duplo-clique abre · Enter abre · F2 renomeia · Delete quarentena · Backspace volta
+          </span>
         </div>
       </div>
 
