@@ -967,7 +967,7 @@ export function DiskExplorer({ enabled, tree }: { enabled: boolean; tree: Folder
                 ) : null}
               </div>
             ) : (
-              <ul className="grid grid-cols-[repeat(auto-fill,minmax(96px,1fr))] gap-1.5">
+              <ul className="grid grid-cols-[repeat(auto-fit,minmax(112px,1fr))] gap-2">
                 {entries.map((entry, index) => {
                   const isSelected = selected.has(entry.relativePath)
                   return (
@@ -1015,7 +1015,7 @@ export function DiskExplorer({ enabled, tree }: { enabled: boolean; tree: Folder
                             // ignora payload inválido
                           }
                         }}
-                        className={`group relative flex min-h-[108px] w-full flex-col items-center gap-1 rounded-[var(--pv-radius-sm)] border p-2 text-center transition-[background-color,border-color,box-shadow] duration-[var(--pv-dur-fast)] hover:border-[var(--pv-border-strong)] hover:bg-[var(--pv-panel-2)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--pv-accent-solid)] active:scale-[0.97] ${isSelected ? 'border-[var(--pv-accent-soft-border)] bg-[var(--pv-accent-soft)]' : 'border-transparent'}`}
+                        className={`group relative flex min-h-[120px] w-full flex-col items-center gap-1.5 rounded-[var(--pv-radius-sm)] border p-2.5 text-center transition-[background-color,border-color,box-shadow] duration-[var(--pv-dur-fast)] hover:border-[var(--pv-border-strong)] hover:bg-[var(--pv-panel-2)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--pv-accent-solid)] active:scale-[0.97] ${isSelected ? 'border-[var(--pv-accent-soft-border)] bg-[var(--pv-accent-soft)]' : 'border-transparent'}`}
                         onClick={(event) => {
                           event.stopPropagation()
                           handleCardClick(entry, event.ctrlKey || event.metaKey || event.shiftKey)
