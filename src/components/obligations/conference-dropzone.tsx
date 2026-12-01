@@ -12,7 +12,7 @@ import {
   ScanSearch,
   Trash2,
 } from 'lucide-react'
-import { errorCode as apiErrorCode, errorMessage } from '@/lib/api'
+import { aurumBitPortal, errorCode as apiErrorCode, errorMessage } from '@/lib/api'
 import {
   documentsApi,
   friendlyFileError,
@@ -75,6 +75,11 @@ function describeQueueError(error: unknown): string {
   if (friendly !== GENERIC_QUEUE_ERROR) return code ? `${friendly} [${code}]` : friendly
   if (code && original && original !== GENERIC_QUEUE_ERROR) return `${original} [${code}]`
   return original || friendly
+}
+
+/** Vínculo ausente: o Main responde NOT_FOUND com “Vínculo não encontrado…”. */
+function isMissingLinkError(error: unknown): boolean {
+  return apiErrorCode(error) === 'NOT_FOUND' && /vínculo/i.test(errorMessage(error))
 }
 
 function hitForRole(
@@ -231,6 +236,10 @@ export function ConferenceDropzone() {
   const [manualBarcode, setManualBarcode] = React.useState('')
   const [manualSaving, setManualSaving] = React.useState(false)
   const [selectedIds, setSelectedIds] = React.useState<Set<string>>(new Set())
+  const [linkTargetId, setLinkTargetId] = React.useState<string | null>(null)
+  const [linkStart, setLinkStart] = React.useState('')
+  const [linkSaving, setLinkSaving] = React.useState(false)
+  const linkFromBatchRef = React.useRef(false)
   const inputRef = React.useRef<HTMLInputElement>(null)
   const itemsRef = React.useRef<ConferenceQueueItem[]>([])
   const restoredIdsRef = React.useRef(new Set<string>())
@@ -799,6 +808,10 @@ export function ConferenceDropzone() {
           finishBatchItem()
         } catch (error) {
           if (!isCurrent(item.id, run)) return
+          if (isMissingLinkError(error)) {
+            openLinkModal(item, fromBatch)
+            return
+          }
           if (fromBatch) batchQueueRef.current = []
           const detail = describeQueueError(error)
           console.error('[conferencia] protocolo arquivado falhou', {
@@ -933,6 +946,10 @@ export function ConferenceDropzone() {
           })
         } catch (protocolError) {
           if (!isCurrent(item.id, run)) return
+          if (isMissingLinkError(protocolError)) {
+            openLinkModal(item, fromBatch)
+            return
+          }
           if (fromBatch) batchQueueRef.current = []
           const detail = describeQueueError(protocolError)
           console.error('[conferencia] register apos review falhou', {
@@ -957,6 +974,10 @@ export function ConferenceDropzone() {
         finishBatchItem()
       } catch (error) {
         if (!isCurrent(item.id, run)) return
+        if (isMissingLinkError(error)) {
+          openLinkModal(item, fromBatch)
+          return
+        }
         if (fromBatch) batchQueueRef.current = []
         const detail = describeQueueError(error)
         console.error('[conferencia] protocolo falhou', {
@@ -972,6 +993,58 @@ export function ConferenceDropzone() {
         })
       }
     })
+  }
+
+  const openLinkModal = (item: ConferenceQueueItem, fromBatch: boolean): void => {
+    // Pausa sem limpar o lote: após vincular, o mesmo item retoma e a fila segue.
+    linkFromBatchRef.current = fromBatch
+    patch(item.id, {
+      status: 'ready',
+      errorCode: 'Sem vínculo — informe o início para vincular e protocolar.',
+    })
+    setLinkStart(item.competence ? `${item.competence}-01` : '')
+    setLinkTargetId(item.id)
+    if (!fromBatch) toast.info('Cliente sem vínculo com esta obrigação — informe o início abaixo.')
+  }
+
+  const saveLinkAndRetry = async (): Promise<void> => {
+    const target = itemsRef.current.find((entry) => entry.id === linkTargetId)
+    if (!target) {
+      setLinkTargetId(null)
+      return
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(linkStart)) {
+      toast.error('Informe o início do vínculo no formato AAAA-MM-DD.')
+      return
+    }
+    setLinkSaving(true)
+    try {
+      const api = aurumBitPortal().obligations
+      const created = (await api.setLink({
+        clientId: target.clientId,
+        obligationId: target.obligationId,
+        active: true,
+      })) as unknown as { link?: { id?: string } }
+      const linkId = created?.link?.id
+      if (linkId) {
+        try {
+          await api.updateLink({ id: linkId, dataInicio: linkStart })
+        } catch (updateError) {
+          // Se o início já cobre a competência, o vínculo criado já basta.
+          console.warn('[conferencia] updateLink falhou, segue com vínculo criado', updateError)
+        }
+      }
+      invalidateObligations.all()
+      toast.success('Vínculo criado — retomando protocolo.')
+      const fromBatch = linkFromBatchRef.current
+      setLinkTargetId(null)
+      linkFromBatchRef.current = false
+      protocolInConference(target, fromBatch)
+    } catch (error) {
+      toast.error(describeQueueError(error))
+    } finally {
+      setLinkSaving(false)
+    }
   }
 
   const removeItem = async (id: string, discardDocument = false): Promise<void> => {
@@ -1101,6 +1174,7 @@ export function ConferenceDropzone() {
   }
 
   const manualTarget = items.find((item) => item.id === manualTargetId) ?? null
+  const linkTarget = items.find((item) => item.id === linkTargetId) ?? null
   const activeClients = (clients ?? []).filter((client) => client.status === 'active')
   const eligibleItems = items.filter(canProtocolQueueItem)
   const selectedCount = items.filter((item) => selectedIds.has(item.id)).length
@@ -1665,6 +1739,60 @@ export function ConferenceDropzone() {
                 <Pencil className="h-4 w-4" aria-hidden="true" />
               )}
               {manualSaving ? 'Salvando…' : 'Salvar classificação'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog
+        open={linkTargetId !== null}
+        onOpenChange={(open) => {
+          if (!open && !linkSaving) {
+            setLinkTargetId(null)
+            linkFromBatchRef.current = false
+            batchQueueRef.current = []
+          }
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Vincular obrigação ao cliente</DialogTitle>
+            <DialogDescription>
+              Este cliente ainda não tem vínculo com esta obrigação. Informe a partir de quando vale
+              o vínculo — o sistema vincula e protocola direto, sem travar a fila.
+              {linkTarget
+                ? ` ${linkTarget.clientName ?? ''} · ${linkTarget.obligationLabel ?? ''} · ${linkTarget.competence || ''}`
+                : ''}
+            </DialogDescription>
+          </DialogHeader>
+          <label className="space-y-1 text-xs font-semibold text-[var(--pv-muted)]">
+            Início do vínculo (AAAA-MM-DD)
+            <Input
+              type="date"
+              value={linkStart}
+              onChange={(event) => setLinkStart(event.target.value)}
+              aria-label="Início do vínculo"
+              autoComplete="off"
+            />
+          </label>
+          <DialogFooter>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setLinkTargetId(null)
+                linkFromBatchRef.current = false
+                batchQueueRef.current = []
+              }}
+              disabled={linkSaving}
+            >
+              Cancelar
+            </Button>
+            <Button onClick={() => void saveLinkAndRetry()} disabled={linkSaving || !linkStart}>
+              {linkSaving ? (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <FileCheck2 className="h-4 w-4" aria-hidden="true" />
+              )}
+              {linkSaving ? 'Vinculando…' : 'Vincular e protocolar'}
             </Button>
           </DialogFooter>
         </DialogContent>
