@@ -931,7 +931,7 @@ export function DiskExplorer({ enabled, tree }: { enabled: boolean; tree: Folder
               setDragOver(false)
               if (event.dataTransfer.files?.length) void onDropExternal(event.dataTransfer.files)
             }}
-            className={`flex min-h-0 flex-1 overflow-y-auto rounded-lg border bg-[var(--pv-panel)] p-2 outline-none focus-visible:ring-2 focus-visible:ring-[var(--pv-accent)] pv-scroll ${dragOver ? 'border-[var(--pv-accent)] bg-[var(--pv-accent-soft)]' : 'border-[var(--pv-border)]'} ${isFetching ? 'opacity-70' : ''}`}
+            className={`min-h-0 flex-1 overflow-y-auto rounded-lg border bg-[var(--pv-panel)] p-2 outline-none focus-visible:ring-2 focus-visible:ring-[var(--pv-accent)] pv-scroll ${dragOver ? 'border-[var(--pv-accent)] bg-[var(--pv-accent-soft)]' : 'border-[var(--pv-border)]'} ${isFetching ? 'opacity-70' : ''}`}
           >
             {isLoading && !data ? (
               <ScreenSkeleton variant="list" />
