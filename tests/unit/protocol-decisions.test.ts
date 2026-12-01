@@ -125,6 +125,7 @@ describe('decisões de protocolo (D20)', () => {
       protocolo,
       protocolStatus: 'none',
       confidence: 95,
+      sha256: 'c'.repeat(64),
       status: 'archived',
     })
   }

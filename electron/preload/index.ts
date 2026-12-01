@@ -231,6 +231,8 @@ const api: AurumBitPortalApi = {
     list: (input) => call('templates:list', input),
     get: (id) => call('templates:get', { id }),
     update: (input) => call('templates:update', input),
+    delete: (input) => call('templates:delete', input),
+    sourcePreview: (input) => call('templates:sourcePreview', input),
     replicate: (input) => call('templates:replicate', input),
     preview: (input) => call('templates:preview', input),
     suggestAnchors: (input) => call('templates:suggestAnchors', input),
@@ -239,6 +241,8 @@ const api: AurumBitPortalApi = {
   jobs: {
     submit: (input) => call('jobs:submit', input),
     commit: (input) => call('jobs:commit', input),
+    preview: (input) => call('jobs:preview', input),
+    discard: (input) => call('jobs:discard', input),
     status: (jobId) => call('jobs:status', { jobId }),
     cancel: (jobId) => call('jobs:cancel', { jobId }),
     retry: (jobId) => call('jobs:retry', { jobId }),

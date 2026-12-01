@@ -2,7 +2,7 @@
 
 import * as React from 'react'
 import { toast } from 'sonner'
-import { CheckCircle2, FileText, ShieldAlert } from 'lucide-react'
+import { CheckCircle2, FileText, Pencil, ShieldAlert } from 'lucide-react'
 import { errorMessage } from '@/lib/api'
 import {
   ATTENTION_ACTIONS,
@@ -474,6 +474,12 @@ export function ObligationDocumentsPanel({
                           {item.documentType ?? 'Documento'}
                         </span>
                         <Badge variant="success">{item.confidence}%</Badge>
+                        {item.manualData ? (
+                          <Badge variant="secondary">
+                            <Pencil className="mr-1 h-3 w-3" aria-hidden="true" />
+                            Manual
+                          </Badge>
+                        ) : null}
                         <Badge variant="secondary">{formatCompetenceBr(item.competence)}</Badge>
                         <Badge
                           variant={
@@ -525,8 +531,10 @@ export function ObligationDocumentsPanel({
               ) : (
                 <ul className="grid gap-2 sm:grid-cols-2">
                   {attention.map((item) => {
-                    const reason = item.attentionReason ?? 'low-confidence'
-                    const action = ATTENTION_ACTIONS[reason]
+                    const reason = item.manualData
+                      ? null
+                      : (item.attentionReason ?? 'low-confidence')
+                    const action = reason ? ATTENTION_ACTIONS[reason] : null
                     const isDuplicate = reason === 'duplicate' || reason === 'protocol-exists'
                     return (
                       <li
@@ -534,7 +542,12 @@ export function ObligationDocumentsPanel({
                         className={`space-y-3 rounded-xl border p-3 ${isDuplicate ? 'border-[var(--pv-danger-border)] bg-[var(--pv-danger-soft)]/30' : 'border-[var(--pv-warning-border)] bg-[var(--pv-warning-soft)]/40'}`}
                       >
                         <div className="flex flex-wrap items-center gap-1.5">
-                          {isDuplicate ? (
+                          {item.manualData ? (
+                            <Badge variant="secondary">
+                              <Pencil className="mr-1 h-3 w-3" aria-hidden="true" />
+                              Classificação manual
+                            </Badge>
+                          ) : isDuplicate ? (
                             <button
                               type="button"
                               role="img"
@@ -551,18 +564,46 @@ export function ObligationDocumentsPanel({
                               className="inline-block h-2.5 w-2.5 rounded-full bg-[var(--pv-warning)]"
                             />
                           )}
-                          <Badge variant={isDuplicate ? 'danger' : 'warning'}>
-                            {ATTENTION_LABELS[reason]}
-                          </Badge>
+                          {reason ? (
+                            <Badge variant={isDuplicate ? 'danger' : 'warning'}>
+                              {ATTENTION_LABELS[reason]}
+                            </Badge>
+                          ) : null}
                           <span className="text-xs text-[var(--pv-muted)]">
-                            {item.documentType ?? 'Documento'} · {item.confidence}%
+                            {item.documentType ?? 'Documento'}
+                            {item.manualData ? '' : ` · ${item.confidence}%`}
                           </span>
                         </div>
+                        {item.manualData ? (
+                          <div className="space-y-0.5 text-[11px] text-[var(--pv-muted)]">
+                            <p>Valor: {item.manualData.value || '—'}</p>
+                            {item.manualData.barcode ? (
+                              <p className="break-all">
+                                Código de barras: {item.manualData.barcode}
+                              </p>
+                            ) : null}
+                          </div>
+                        ) : null}
                         <div className="flex flex-wrap gap-2">
-                          <Button size="sm" variant="secondary" onClick={() => act(action, item)}>
-                            {action.label}
-                          </Button>
-                          {action.secondary ? (
+                          {item.manualData ? (
+                            <>
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                onClick={() => setReviewItem(item)}
+                              >
+                                Conferir
+                              </Button>
+                              <Button size="sm" onClick={() => void doProtocol(item, 'register')}>
+                                {FILES_UI_STRINGS.protocol}
+                              </Button>
+                            </>
+                          ) : action ? (
+                            <Button size="sm" variant="secondary" onClick={() => act(action, item)}>
+                              {action.label}
+                            </Button>
+                          ) : null}
+                          {!item.manualData && action?.secondary ? (
                             <Button
                               size="sm"
                               variant="ghost"

@@ -17,6 +17,7 @@ import {
   type JobsUploadInput,
   type SuggestInput,
   type TemplatesCreateInput,
+  type TemplatesDeleteInput,
   type TemplatesListInput,
   type TemplatesReplicateInput,
   type TemplatesUpdateInput,
@@ -225,6 +226,14 @@ export function useTemplateUpdate() {
   const invalidate = useInvalidateFiles()
   return useMutation({
     mutationFn: (input: TemplatesUpdateInput) => templatesApi().update(input),
+    onSuccess: () => invalidate.templates(),
+  })
+}
+
+export function useTemplateDelete() {
+  const invalidate = useInvalidateFiles()
+  return useMutation({
+    mutationFn: (input: TemplatesDeleteInput) => templatesApi().delete(input),
     onSuccess: () => invalidate.templates(),
   })
 }

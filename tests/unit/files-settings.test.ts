@@ -177,12 +177,67 @@ describe('migração v12 (§3.3)', () => {
       'file.archived',
       'file.protocol_undone',
       'template.mismatch',
+      'template.deleted',
       'delivery.protocol_recorded',
       'files.root_invalid',
       'audit.chain_bootstrapped',
       'audit.chain_invalid',
     ]) {
       expect(AUDIT_TYPES).toContain(type)
+    }
+  })
+})
+
+describe('migração v18 (source visual e arquivamento de moldes)', () => {
+  it('adiciona source visual e active a um banco já migrado até v17', () => {
+    const sqlite = new BetterSqlite3(':memory:')
+    try {
+      for (const migration of MIGRATIONS.filter((item) => item.version < 18)) {
+        sqlite.exec(migration.sql)
+      }
+      const v18 = MIGRATIONS.find((item) => item.version === 18)
+      expect(v18).toBeDefined()
+      sqlite.exec(v18!.sql)
+
+      const columns = new Set(
+        (
+          sqlite.prepare('PRAGMA table_info(document_templates)').all() as Array<{ name: string }>
+        ).map((column) => column.name),
+      )
+      expect(columns.has('active')).toBe(true)
+      expect(columns.has('visual_source_path')).toBe(true)
+      expect(columns.has('visual_source_name')).toBe(true)
+      expect(
+        sqlite
+          .prepare(
+            "SELECT name FROM sqlite_master WHERE type='index' AND name='doc_templates_active_idx'",
+          )
+          .get(),
+      ).toBeDefined()
+    } finally {
+      sqlite.close()
+    }
+  })
+})
+
+describe('migração v19 (classificação manual)', () => {
+  it('adiciona metadados manuais sem alterar documentos existentes', () => {
+    const sqlite = new BetterSqlite3(':memory:')
+    try {
+      for (const migration of MIGRATIONS.filter((item) => item.version < 19)) {
+        sqlite.exec(migration.sql)
+      }
+      const v19 = MIGRATIONS.find((item) => item.version === 19)
+      expect(v19).toBeDefined()
+      sqlite.exec(v19!.sql)
+      const columns = new Set(
+        (sqlite.prepare('PRAGMA table_info(document_files)').all() as Array<{ name: string }>).map(
+          (column) => column.name,
+        ),
+      )
+      expect(columns.has('manual_data_json')).toBe(true)
+    } finally {
+      sqlite.close()
     }
   })
 })

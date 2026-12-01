@@ -630,4 +630,26 @@ ALTER TABLE document_templates ADD COLUMN obligation_id TEXT REFERENCES obligati
 CREATE INDEX IF NOT EXISTS doc_templates_obligation_idx ON document_templates(obligation_id);
 `,
   },
+  {
+    version: 18,
+    name: 'document_template_visual_source_and_archive',
+    sql: `
+-- Visual do molde fica no diretório oculto .robot-templates dentro do files root.
+-- active=false arquiva sem quebrar referências históricas de arquivos/jobs.
+ALTER TABLE document_templates ADD COLUMN active INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE document_templates ADD COLUMN visual_source_path TEXT;
+ALTER TABLE document_templates ADD COLUMN visual_source_name TEXT;
+DROP INDEX IF EXISTS doc_templates_name_version_unique;
+CREATE UNIQUE INDEX IF NOT EXISTS doc_templates_name_version_unique
+  ON document_templates(name, version) WHERE active = 1;
+CREATE INDEX IF NOT EXISTS doc_templates_active_idx ON document_templates(active);
+`,
+  },
+  {
+    version: 19,
+    name: 'document_files_manual_classification',
+    sql: `
+ALTER TABLE document_files ADD COLUMN manual_data_json TEXT;
+`,
+  },
 ]

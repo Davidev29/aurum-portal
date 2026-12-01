@@ -27,7 +27,7 @@ import { createFilesContainer } from '../../electron/main/files/container'
 import type { FileAuditEventInput } from '../../electron/main/files/audit'
 import type { AnchorHit, AppSettings, DocumentAnchor } from '../../shared/types'
 
-const CPF_A = '52998224725'
+const CNPJ_A = '11222333000181'
 const SHARED_HASH = 'b'.repeat(64)
 const COMPETENCE = '2026-11'
 
@@ -52,6 +52,16 @@ const anchors: DocumentAnchor[] = [
     multiline: false,
     confidence: 'high',
   },
+  {
+    page: 1,
+    bbox: { x: 0.1, y: 0.3, width: 0.4, height: 0.05 },
+    anchorText: 'CNPJ',
+    fieldName: 'cnpj_cliente',
+    type: 'partner',
+    strategy: 'region-text',
+    multiline: false,
+    confidence: 'high',
+  },
 ]
 
 const hits: AnchorHit[] = [
@@ -70,6 +80,14 @@ const hits: AnchorHit[] = [
     method: 'label-right',
     bbox: anchors[1]!.bbox,
     strategy: 'label-right',
+  },
+  {
+    fieldName: 'cnpj_cliente',
+    value: '11.222.333/0001-81',
+    confidence: 95,
+    method: 'region-text',
+    bbox: anchors[2]!.bbox,
+    strategy: 'region-text',
   },
 ]
 
@@ -93,7 +111,7 @@ async function setup(enabled = true) {
     mesReferencia: null,
     antecedenciaNotificacaoDias: 7,
   })
-  const client = createClient(context.db, { type: 'PF', name: 'Cliente A', document: CPF_A })
+  const client = createClient(context.db, { type: 'PJ', name: 'Cliente A', document: CNPJ_A })
   const link = setClientObligationLink(context.db, {
     clientId: client.id,
     obligationId: obligation.id,

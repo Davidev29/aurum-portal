@@ -213,14 +213,20 @@ describe('semeadura da arquitetura no diretório raiz', () => {
         'original',
       )
       await fs.mkdir(path.join(other, 'OUTRA PASTA'), { recursive: true })
+      await fs.mkdir(path.join(other, 'staging'), { recursive: true })
+      await fs.mkdir(path.join(other, '.quarantine'), { recursive: true })
+      await fs.mkdir(path.join(other, '.robot-templates'), { recursive: true })
 
       const report = await h.service.preview(other)
       expect(report.valid).toBe(true)
       expect(report.clients[0]).toMatchObject({ status: 'match', foundFolder: 'Empresa Alfa LTDA' })
       expect(report.untracked).toContain('OUTRA PASTA')
+      expect(report.untracked).not.toContain('staging')
+      expect(report.untracked).not.toContain('.quarantine')
+      expect(report.untracked).not.toContain('.robot-templates')
       expect(report.totalFiles).toBe(1)
       // A prévia não grava nada no novo diretório.
-      expect(await fs.readdir(other)).toHaveLength(2)
+      expect(await fs.readdir(other)).toHaveLength(5)
     } finally {
       rmSync(other, { recursive: true, force: true })
     }

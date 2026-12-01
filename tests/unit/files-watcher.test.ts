@@ -105,6 +105,19 @@ describe('watcher (adaptador chokidar)', () => {
         ignoreInitial: true,
         awaitWriteFinish: { stabilityThreshold: 2000, pollInterval: 200 },
       })
+      const ignored = fake.instance.options.ignored
+      expect(typeof ignored).toBe('function')
+      if (typeof ignored === 'function') {
+        expect(ignored('C:\\Arquivos\\.robot-templates\\template-id\\source.pdf')).toBe(true)
+        expect(ignored('C:\\Arquivos\\.quarantine\\old\\doc.pdf')).toBe(true)
+        expect(ignored('C:\\Arquivos\\staging\\doc.pdf')).toBe(false)
+      }
+      fake.instance.handlers.get('add')?.(
+        'C:\\Arquivos\\.robot-templates\\template-id\\source.pdf',
+        { size: 100, mtimeMs: 1000 },
+      )
+      expect(listJobs(context.db, { status: 'queued' })).toHaveLength(0)
+
       const absolute = 'C:\\Arquivos\\staging\\doc.pdf'
       const stats: WatchStatsLike = { size: 100, mtimeMs: 1000 }
       fake.instance.handlers.get('add')?.(absolute, stats)

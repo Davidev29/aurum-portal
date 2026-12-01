@@ -24,6 +24,7 @@ export function mapDocumentFile(row: DocumentFileRow): FileEntry {
     competence: row.competence,
     documentType: row.documentType,
     protocolo: row.protocolo,
+    manualData: row.manualData ?? null,
     protocolStatus: row.protocolStatus,
     protocolDecision: row.protocolDecision,
     parentFileId: row.parentFileId,
@@ -52,6 +53,7 @@ export function mapDocumentPanelItem(row: DocumentFileRow): DocumentPanelItem {
     documentType: row.documentType,
     confidence: row.confidence ?? 0,
     protocolo: row.protocolo,
+    manualData: row.manualData ?? null,
     protocolStatus: row.protocolStatus,
     status: row.status,
     reviewStatus: row.reviewStatus,
@@ -73,6 +75,7 @@ export interface DocumentFileInput {
   competence?: string | null
   documentType?: string | null
   protocolo?: string | null
+  manualData?: DocumentFileRow['manualData']
   protocolStatus?: FileProtocolStatus
   protocolDecision?: 'replace' | 'complement' | 'keep' | null
   parentFileId?: string | null
@@ -131,6 +134,7 @@ function rowValues(input: DocumentFileInput, id: string, timestamp: string): Doc
     competence: input.competence ?? null,
     documentType: input.documentType ?? null,
     protocolo: input.protocolo ?? null,
+    manualData: input.manualData ?? null,
     protocolStatus: input.protocolStatus ?? 'none',
     protocolDecision: input.protocolDecision ?? null,
     parentFileId: input.parentFileId ?? null,
@@ -196,6 +200,16 @@ export function listDocumentFilesByPathPrefix(db: AppDatabase, prefix: string): 
 
 export function getDocumentFile(db: AppDatabase, id: string): FileEntry | null {
   const row = db.select().from(documentFiles).where(eq(documentFiles.id, id)).get()
+  return row ? mapDocumentFile(row) : null
+}
+
+export function getDocumentFileByJobId(db: AppDatabase, jobId: string): FileEntry | null {
+  const row = db
+    .select()
+    .from(documentFiles)
+    .where(eq(documentFiles.jobId, jobId))
+    .orderBy(desc(documentFiles.createdAt))
+    .get()
   return row ? mapDocumentFile(row) : null
 }
 
@@ -298,8 +312,9 @@ export function countDocumentFilesByStatus(
 /** Ajuda a detectar protocolo anterior conflitante (D16/D20). */
 export function findConflictingProtocol(
   db: AppDatabase,
-  input: { clientId: string; obligationId: string; competence: string },
+  input: { clientId: string; obligationId: string; competence: string; sha256: string | null },
 ): DocumentFileRow | undefined {
+  if (!input.sha256) return undefined
   return db
     .select()
     .from(documentFiles)
@@ -308,9 +323,39 @@ export function findConflictingProtocol(
         eq(documentFiles.clientId, input.clientId),
         eq(documentFiles.obligationId, input.obligationId),
         eq(documentFiles.competence, input.competence),
+        eq(documentFiles.sha256, input.sha256),
+        eq(documentFiles.status, 'archived'),
         or(
           eq(documentFiles.protocolStatus, 'registered'),
-          eq(documentFiles.protocolStatus, 'pending'),
+          eq(documentFiles.protocolStatus, 'complemented'),
+        ),
+      ),
+    )
+    .orderBy(asc(documentFiles.createdAt))
+    .limit(1)
+    .get()
+}
+
+/** Igualdade de bytes + destino e competência, restrita a documentos já protocolados. */
+export function findPreviouslyProtocolledIdentical(
+  db: AppDatabase,
+  input: { clientId: string; obligationId: string; competence: string; sha256: string | null },
+): DocumentFileRow | undefined {
+  if (!input.sha256) return undefined
+  return db
+    .select()
+    .from(documentFiles)
+    .where(
+      and(
+        eq(documentFiles.clientId, input.clientId),
+        eq(documentFiles.obligationId, input.obligationId),
+        eq(documentFiles.competence, input.competence),
+        eq(documentFiles.sha256, input.sha256),
+        eq(documentFiles.status, 'archived'),
+        or(
+          eq(documentFiles.protocolStatus, 'registered'),
+          eq(documentFiles.protocolStatus, 'complemented'),
+          eq(documentFiles.protocolStatus, 'superseded'),
         ),
       ),
     )

@@ -23,6 +23,7 @@ import {
   setJobPreview,
 } from '../../electron/main/db/repositories/document-jobs'
 import {
+  archiveTemplate,
   createTemplate,
   getTemplate,
   linkTemplateToClient,
@@ -80,6 +81,8 @@ describe('repositório de templates', () => {
         sourceHash: 'a'.repeat(64),
       })
       expect(template.version).toBe(1)
+      expect(template.active).toBe(true)
+      expect(template.hasVisualSource).toBe(false)
       expect(template.anchors).toHaveLength(1)
       expect(template.layoutSignature).toMatch(/^[a-f0-9]{64}$/)
       expect(getTemplate(db, template.id)?.name).toBe('PGDAS')
@@ -95,7 +98,7 @@ describe('repositório de templates', () => {
     }
   })
 
-  it('edição cria nova versão e mantém a anterior', () => {
+  it('edição atualiza o mesmo molde, sem criar uma linha duplicada', () => {
     const { db, close } = setup()
     try {
       const first = createTemplate(db, {
@@ -108,10 +111,44 @@ describe('repositório de templates', () => {
         anchors: [{ ...anchors[0]!, anchorText: 'PERÍODO' }],
       })
       expect(second.version).toBe(2)
-      expect(second.id).not.toBe(first.id)
-      expect(getTemplate(db, first.id)?.version).toBe(1)
+      expect(second.id).toBe(first.id)
+      expect(getTemplate(db, first.id)?.version).toBe(2)
       expect(second.layoutSignature).not.toBe(first.layoutSignature)
-      expect(listTemplates(db)).toHaveLength(2)
+      expect(listTemplates(db)).toHaveLength(1)
+    } finally {
+      close()
+    }
+  })
+
+  it('arquiva uma parametrização sem apagá-la de referências históricas', () => {
+    const { db, close } = setup()
+    try {
+      const template = createTemplate(
+        db,
+        {
+          name: 'ISS Fortaleza',
+          anchors,
+          sourceHash: 'a'.repeat(64),
+        },
+        {
+          visualSourcePath: '.robot-templates\\template-source\\source.pdf',
+          visualSourceName: 'iss-fortaleza.pdf',
+        },
+      )
+      expect(template.hasVisualSource).toBe(true)
+      const result = archiveTemplate(db, template.id)
+      expect(result.template.active).toBe(false)
+      expect(result.visualSourcePath).toBe('.robot-templates\\template-source\\source.pdf')
+      expect(getTemplate(db, template.id)?.active).toBe(false)
+      expect(listTemplates(db)).toHaveLength(0)
+      const replacement = createTemplate(db, {
+        name: 'ISS Fortaleza',
+        anchors,
+        sourceHash: 'b'.repeat(64),
+      })
+      expect(replacement.id).not.toBe(template.id)
+      expect(replacement.version).toBe(1)
+      expect(listTemplates(db)).toEqual([replacement])
     } finally {
       close()
     }

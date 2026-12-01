@@ -19,6 +19,7 @@ import { getPageView } from './page-geometry'
 
 export interface CachedPdf {
   path: string
+  displayName?: string
   sha256: string
   sizeBytes: number
   mtimeMs: number
@@ -108,6 +109,14 @@ export async function pickPdfFile(parent?: BrowserWindow): Promise<PickedPdfFile
     throw new AppError('VALIDATION', 'Selecao de PDF cancelada')
   }
   const filePath = result.filePaths[0] as string
+  return cachePdfFilePath(filePath)
+}
+
+/** Registra um PDF interno já validado (ex.: source visual de um molde). */
+export async function cachePdfFilePath(
+  filePath: string,
+  displayName?: string,
+): Promise<PickedPdfFile> {
   const info = await stat(filePath).catch(() => null)
   if (!info || !info.isFile() || info.size === 0) {
     throw new AppError('VALIDATION', 'Arquivo invalido ou vazio')
@@ -124,6 +133,7 @@ export async function pickPdfFile(parent?: BrowserWindow): Promise<PickedPdfFile
   const expiresAt = Date.now() + SIGN_PDF_PREVIEW_TTL_MS
   cache.set(token, {
     path: filePath,
+    displayName,
     sha256,
     sizeBytes: buffer.length,
     mtimeMs: info.mtimeMs,
@@ -134,7 +144,7 @@ export async function pickPdfFile(parent?: BrowserWindow): Promise<PickedPdfFile
   })
   return {
     token,
-    fileName: path.basename(filePath),
+    fileName: displayName ?? path.basename(filePath),
     sizeBytes: buffer.length,
     sha256,
     pageCount,

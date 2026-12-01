@@ -78,6 +78,7 @@ export function TemplateDialog({
             name: name.trim(),
             regime,
             anchors: parsed.data,
+            ...(stagingPath ? { sourceStagingPath: stagingPath } : {}),
           })
         : await create.mutateAsync({
             name: name.trim(),
@@ -85,11 +86,10 @@ export function TemplateDialog({
             regime,
             anchors: parsed.data,
             sourceHash: hash,
+            ...(stagingPath ? { sourceStagingPath: stagingPath } : {}),
           })
       toast.success(
-        template
-          ? `Nova versão ${result.version} salva. A versão anterior foi preservada.`
-          : `Modelo ${result.name} criado.`,
+        template ? `Molde atualizado (v${result.version}).` : `Modelo ${result.name} criado.`,
       )
       onSaved?.(result)
       onOpenChange(false)

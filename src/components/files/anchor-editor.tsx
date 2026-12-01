@@ -34,6 +34,8 @@ export interface AnchorEditorProps {
   initialAnchors?: DocumentAnchor[]
   draftId?: string
   readOnly?: boolean
+  /** Exibe somente o documento, sem toolbar, instruções ou camadas de âncora. */
+  previewOnly?: boolean
   /** `hidden` remove a coluna do meio (inspetor/sugestões) — o wizard mostra só o valor lido. */
   inspectorMode?: 'full' | 'hidden'
   /** Chaves (página:campo) bloqueadas: visíveis, sem clique/arrasto/teclado. */
@@ -100,6 +102,7 @@ export function AnchorEditor({
   initialAnchors,
   draftId,
   readOnly = false,
+  previewOnly = false,
   inspectorMode = 'full',
   lockedAnchorKeys,
   allowOverlapSelection = false,
@@ -483,7 +486,7 @@ export function AnchorEditor({
       cancelled = true
       renderTaskRef.current?.cancel()
     }
-  }, [currentPage, docVersion, zoom, pageInfo?.rotation])
+  }, [currentPage, docVersion, pageInfo?.rotation, view.width, view.height, zoom])
 
   /* ---------------- Zoom ancorado no cursor / pan / teclado ---------------- */
 
@@ -671,101 +674,110 @@ export function AnchorEditor({
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2 rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-2">
-        <Button
-          size="sm"
-          variant="secondary"
-          onClick={() => void preparePdf()}
-          disabled={preparing}
-        >
-          {preparing ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <FileUp className="h-4 w-4" />
-          )}
-          {FILES_UI_STRINGS.importTemplate}
-        </Button>
-        <label className="pv-btn pv-btn--secondary inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-[var(--pv-border-strong)] bg-[var(--pv-panel)] px-3 text-[13px] font-semibold">
-          Imagem
-          <input
-            type="file"
-            accept="image/png,image/jpeg,image/tiff"
-            className="sr-only"
-            aria-label="Importar imagem como modelo"
-            onChange={(event) => {
-              const file = event.target.files?.[0]
-              if (file) void prepareImage(file)
-            }}
-          />
-        </label>
-        <span className="mx-1 h-6 w-px bg-[var(--pv-border)]" aria-hidden="true" />
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          onClick={undo}
-          disabled={historyIndexRef.current <= 0}
-          aria-label="Desfazer (Ctrl+Z)"
-          title="Desfazer (Ctrl+Z)"
-        >
-          <Undo2 className="h-4 w-4" />
-        </Button>
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          onClick={redo}
-          disabled={historyIndexRef.current >= historyRef.current.length - 1}
-          aria-label="Refazer (Ctrl+Y)"
-          title="Refazer (Ctrl+Y)"
-        >
-          <Redo2 className="h-4 w-4" />
-        </Button>
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          onClick={() => setZoom((z) => Math.max(MIN_ZOOM, z / 1.25))}
-          aria-label="Reduzir zoom"
-        >
-          <Minus className="h-4 w-4" />
-        </Button>
-        <span className="min-w-14 text-center text-xs font-bold tabular-nums">
-          {Math.round(zoom * 100)}%
-        </span>
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          onClick={() => setZoom((z) => Math.min(MAX_ZOOM, z * 1.25))}
-          aria-label="Aumentar zoom"
-        >
-          <Plus className="h-4 w-4" />
-        </Button>
-        <Button size="icon-sm" variant="ghost" onClick={fitToPage} aria-label="Ajustar à página">
-          <Maximize2 className="h-4 w-4" />
-        </Button>
-        <label className="ml-auto flex min-h-11 items-center gap-2 rounded-lg px-2 text-xs font-semibold text-[var(--pv-muted)]">
-          Snap
-          <Switch
-            checked={snapEnabled}
-            onCheckedChange={setSnapEnabled}
-            aria-label="Ajustar ao texto detectado"
-          />
-        </label>
-        <Badge variant={extracting ? 'warning' : confidence !== null ? 'success' : 'secondary'}>
-          {extracting
-            ? 'Detectando texto…'
-            : confidence !== null
-              ? `Confiança ${confidence}%`
-              : 'Sem prévia'}
-        </Badge>
-      </div>
+      {!previewOnly ? (
+        <>
+          <div className="flex flex-wrap items-center gap-2 rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => void preparePdf()}
+              disabled={preparing}
+            >
+              {preparing ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <FileUp className="h-4 w-4" />
+              )}
+              {FILES_UI_STRINGS.importTemplate}
+            </Button>
+            <label className="pv-btn pv-btn--secondary inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-[var(--pv-border-strong)] bg-[var(--pv-panel)] px-3 text-[13px] font-semibold">
+              Imagem
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/tiff"
+                className="sr-only"
+                aria-label="Importar imagem como modelo"
+                onChange={(event) => {
+                  const file = event.target.files?.[0]
+                  if (file) void prepareImage(file)
+                }}
+              />
+            </label>
+            <span className="mx-1 h-6 w-px bg-[var(--pv-border)]" aria-hidden="true" />
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              onClick={undo}
+              disabled={historyIndexRef.current <= 0}
+              aria-label="Desfazer (Ctrl+Z)"
+              title="Desfazer (Ctrl+Z)"
+            >
+              <Undo2 className="h-4 w-4" />
+            </Button>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              onClick={redo}
+              disabled={historyIndexRef.current >= historyRef.current.length - 1}
+              aria-label="Refazer (Ctrl+Y)"
+              title="Refazer (Ctrl+Y)"
+            >
+              <Redo2 className="h-4 w-4" />
+            </Button>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              onClick={() => setZoom((z) => Math.max(MIN_ZOOM, z / 1.25))}
+              aria-label="Reduzir zoom"
+            >
+              <Minus className="h-4 w-4" />
+            </Button>
+            <span className="min-w-14 text-center text-xs font-bold tabular-nums">
+              {Math.round(zoom * 100)}%
+            </span>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              onClick={() => setZoom((z) => Math.min(MAX_ZOOM, z * 1.25))}
+              aria-label="Aumentar zoom"
+            >
+              <Plus className="h-4 w-4" />
+            </Button>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              onClick={fitToPage}
+              aria-label="Ajustar à página"
+            >
+              <Maximize2 className="h-4 w-4" />
+            </Button>
+            <label className="ml-auto flex min-h-11 items-center gap-2 rounded-lg px-2 text-xs font-semibold text-[var(--pv-muted)]">
+              Snap
+              <Switch
+                checked={snapEnabled}
+                onCheckedChange={setSnapEnabled}
+                aria-label="Ajustar ao texto detectado"
+              />
+            </label>
+            <Badge variant={extracting ? 'warning' : confidence !== null ? 'success' : 'secondary'}>
+              {extracting
+                ? 'Detectando texto…'
+                : confidence !== null
+                  ? `Confiança ${confidence}%`
+                  : 'Sem prévia'}
+            </Badge>
+          </div>
 
-      <p className="text-xs text-[var(--pv-muted)]" aria-live="polite">
-        {savedAt
-          ? `Rascunho salvo há ${Math.max(0, Math.round((Date.now() - savedAt) / 1000))} s`
-          : FILES_UI_STRINGS.dragToMark}
-        {' · '}Ctrl+scroll zoom · Espaço+arrastar move a página
-        {allowOverlapSelection ? ' · Alt+arrastar cria área sobreposta' : ''}
-        {' · '}Setas movem 1% (Shift 10%)
-      </p>
+          <p className="text-xs text-[var(--pv-muted)]" aria-live="polite">
+            {savedAt
+              ? `Rascunho salvo há ${Math.max(0, Math.round((Date.now() - savedAt) / 1000))} s`
+              : FILES_UI_STRINGS.dragToMark}
+            {' · '}Ctrl+scroll zoom · Espaço+arrastar move a página
+            {allowOverlapSelection ? ' · Alt+arrastar cria área sobreposta' : ''}
+            {' · '}Setas movem 1% (Shift 10%)
+          </p>
+        </>
+      ) : null}
       {error ? (
         <p role="alert" className="text-sm font-semibold text-[var(--pv-danger)]">
           {error}
@@ -777,13 +789,15 @@ export function AnchorEditor({
       >
         <div
           ref={surfaceRef}
-          tabIndex={0}
-          aria-label="Página do documento com âncoras"
-          className="pv-scroll relative h-[440px] cursor-crosshair overflow-auto rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)] p-4 focus-visible:ring-2 focus-visible:ring-[var(--pv-accent-solid)] lg:h-[540px]"
-          onPointerDown={pointer.onSurfacePointerDown}
-          onPointerMove={pointer.onPointerMove}
-          onPointerUp={pointer.onPointerUp}
-          onPointerCancel={pointer.onPointerCancel}
+          tabIndex={previewOnly ? -1 : 0}
+          aria-label={
+            previewOnly ? 'Prévia do documento original' : 'Página do documento com âncoras'
+          }
+          className={`pv-scroll relative h-[440px] ${previewOnly ? 'cursor-default' : 'cursor-crosshair'} overflow-auto rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)] p-4 focus-visible:ring-2 focus-visible:ring-[var(--pv-accent-solid)] lg:h-[540px]`}
+          onPointerDown={previewOnly ? undefined : pointer.onSurfacePointerDown}
+          onPointerMove={previewOnly ? undefined : pointer.onPointerMove}
+          onPointerUp={previewOnly ? undefined : pointer.onPointerUp}
+          onPointerCancel={previewOnly ? undefined : pointer.onPointerCancel}
         >
           {!localPreview && !localImage ? (
             <div className="flex min-h-[380px] flex-col items-center justify-center gap-3 text-center">
@@ -818,24 +832,26 @@ export function AnchorEditor({
                   }}
                 />
               )}
-              <AnchorLayer
-                anchors={anchors}
-                page={currentPage}
-                view={view}
-                selectedId={selectedId}
-                hits={hits}
-                liveRef={liveRef}
-                readOnly={readOnly}
-                lockedIds={lockedAnchorKeys}
-                allowOverlapSelection={allowOverlapSelection}
-                onSelect={setSelectedId}
-                onUpdateBbox={(gesture, bbox) => commit(gesture, bbox)}
-                onRemove={(id) =>
-                  mutate(anchorsRef.current.filter((anchor) => anchorKey(anchor) !== id))
-                }
-                onOpenInspector={setSelectedId}
-                onAnchorPointerDown={pointer.onAnchorPointerDown}
-              />
+              {!previewOnly ? (
+                <AnchorLayer
+                  anchors={anchors}
+                  page={currentPage}
+                  view={view}
+                  selectedId={selectedId}
+                  hits={hits}
+                  liveRef={liveRef}
+                  readOnly={readOnly}
+                  lockedIds={lockedAnchorKeys}
+                  allowOverlapSelection={allowOverlapSelection}
+                  onSelect={setSelectedId}
+                  onUpdateBbox={(gesture, bbox) => commit(gesture, bbox)}
+                  onRemove={(id) =>
+                    mutate(anchorsRef.current.filter((anchor) => anchorKey(anchor) !== id))
+                  }
+                  onOpenInspector={setSelectedId}
+                  onAnchorPointerDown={pointer.onAnchorPointerDown}
+                />
+              ) : null}
               {rendering ? (
                 <span className="absolute bottom-2 right-2 rounded-full bg-[var(--pv-panel)]/90 px-2 py-1 text-[11px] font-semibold">
                   Renderizando…

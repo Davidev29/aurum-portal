@@ -1,6 +1,9 @@
 # ADR 0010 — Módulo de Comunicação, Triagem e Entrega ao Cliente
 
-- **Status:** Revisão 2.3 proposta — Q4 resolvida; aguardando assinatura de Q7
+- **Status:** Revisão 2.7 proposta (fechada para execução) — Q4/Q6/Q7/Q9 resolvidas; Q1/Q8 com defaults; Q2/Q3/Q5 postergadas
+- **UX/UI:** [`docs/comunicacao/UX_PROPOSTA.md`](../comunicacao/UX_PROPOSTA.md) — incorporada ao plano v2.7
+- **Correções v2.5:** `messages.delivery_id` não-único (thanks + documento), `delivery_consents.channel_id` + regra do mesmo canal, `MAX_DOCUMENT_BYTES=48MB`, prioridade `review > attention`, parse sem `s` isolado com normalização NFD, `comms:templates:test`, purge nunca toca prova de entrega, Q9 no go/no-go, T49 (oferta única)
+- **Correções v2.7 (fechamento):** R20 WhatsApp cadastrável desde o MVP (só cadastra/quarentena até F4.1); R21 bot envia código de verificação; R22 `consent_at` na 1ª oferta; R23 Q9 criar slots (`comms:templates:create` + T51); Q7 emendada; Q6 90 dias confirmado
 - **Data:** 30/nov/2026
 - **Decisores:** Equipe AurumBit Portal
 - **Relacionados:** ADR 0001 (emenda opt-in), 0002 (export estático), 0004/0005 (cofre), 0009 (arquivos e automação documental)
@@ -43,7 +46,11 @@ Isso tensiona a ADR 0001 (local-only, sem nuvem/telemetria) e exige decisão exp
 
 12. **Histórico append-only.** `messages` sem `edited_at`; correção é nova mensagem com `reply_to_message_id`. Purge por retenção não toca auditoria nem prova de entrega.
 
-13. **Mensagens são conteúdo parametrizável, não código (v2.3).** Central em `message_templates` com slots fixos (`delivery.offer`, `consent.thanks`, `consent.declined_ack`, `consent.reminder`, `unknown.sender.auto_reply`, `triage.fallback`, `whatsapp.redirect`), texto editável pelo escritório, `message_template_versions` append-only, restauração auditada e prévia antes de salvar. Renderização no Main por allowlist de variáveis (`cliente`, `obrigacao`, `competencia`, `escritorio`, `link_bot`, `prazo`); `protocolo`, `valor`, `cpf/cnpj` e caminhos são **proibidos**. Texto efetivamente enviado fica em `messages.body`/`body_enc`. No WhatsApp, editar texto volta para `approval_status='pending'` e exige nova aprovação da Meta (fail-closed enquanto pendente).
+13. **IA e UX de terminal controlado (v2.4).** Sete superfícies sob `/comunicacao` (inbox, fila, canais, quarentena, mensagens, configuração) com config do provider consolidada em `/comunicacao/configuracao` e `/settings` limitado ao switch global. Nenhum estado da fila sem ação primária; `last_error_code` é a chave da CTA; erro legível substitui stack trace; notificação é sinal, nunca conteúdo; Central de Avisos existente permanece intacta. Componentes e tokens `--pv-*` reaproveitados, sem dependência nova. A proposta completa está em `UX_PROPOSTA.md`.
+
+14. **Mensagens são conteúdo parametrizável, não código (v2.3).** Central em `message_templates` com slots fixos (`delivery.offer`, `consent.thanks`, `consent.declined_ack`, `consent.reminder`, `unknown.sender.auto_reply`, `triage.fallback`, `whatsapp.redirect`), texto editável pelo escritório, `message_template_versions` append-only, restauração auditada e prévia antes de salvar. Renderização no Main por allowlist de variáveis (`cliente`, `obrigacao`, `competencia`, `escritorio`, `link_bot`, `prazo`); `protocolo`, `valor`, `cpf/cnpj` e caminhos são **proibidos**. Texto efetivamente enviado fica em `messages.body`/`body_enc`. No WhatsApp, editar texto volta para `approval_status='pending'` e exige nova aprovação da Meta (fail-closed enquanto pendente).
+
+15. **Contatos no modal do cliente (v2.6).** `client_channels` nasce no cadastro do cliente — seção "Contatos de entrega" em `ClientFormDialog`/detalhe, gated pela flag, reusando `comms:channels:*`. `/comunicacao/canais` é visão operacional (verificação em lote, revogação, `attention`). `phone/email` de `clients` não viram canal sem verificação + consentimento. Sem canal elegível, a automação vai para `attention` com orientação de cadastro.
 
 ## Consequências
 

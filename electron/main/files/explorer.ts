@@ -25,13 +25,12 @@ import {
   withCollisionSuffix,
   writeUniqueFile,
 } from './storage'
+import { isSystemRootPath } from './system-folders'
 
 const MAX_ENTRIES = 1000
 const MAX_DEPTH = 32
 const MAX_NODES = 2000
 const MAX_PASTE_BYTES = 200 * 1024 * 1024
-const RESERVED = new Set(['staging', '.quarantine'])
-
 export interface ExplorerDeps {
   db: AppDatabase
   getSettings: () => AppSettings
@@ -45,8 +44,7 @@ function sameName(a: string, b: string): boolean {
 }
 
 function isReserved(relative: string): boolean {
-  const first = relative.split('\\')[0] ?? ''
-  return RESERVED.has(first.toLowerCase())
+  return isSystemRootPath(relative)
 }
 
 function clientIdFor(
@@ -229,7 +227,13 @@ export function createExplorerService(deps: ExplorerDeps) {
         throw fileAppError('CONFIG_INVALID', 'A raiz deve ser um diretório local')
       }
     } else {
-      assertSafeRelativePath(dir)
+      const safeDir = assertSafeRelativePath(dir)
+      if (isSystemRootPath(safeDir)) {
+        throw fileAppError(
+          'NOT_FOUND',
+          'Pasta interna do sistema não está disponível no explorador',
+        )
+      }
       target = await resolveVerified(root.path, dir)
     }
 
@@ -237,10 +241,11 @@ export function createExplorerService(deps: ExplorerDeps) {
     const entries: ExplorerEntry[] = []
     for (const dirent of raw) {
       if (dirent.isSymbolicLink()) continue
+      const relative = dir ? `${dir}\\${dirent.name}` : dirent.name
+      if (isSystemRootPath(relative)) continue
       const kind = dirent.isDirectory() ? 'dir' : 'file'
       if (kindFilter !== 'all' && kind !== kindFilter) continue
       if (query && !dirent.name.toLowerCase().includes(query)) continue
-      const relative = dir ? `${dir}\\${dirent.name}` : dirent.name
       const inTree = kind === 'dir' ? clientIdFor(db, relative) : clientIdFor(db, dir)
       const indexed = kind === 'file' ? findDocumentFileByPath(db, relative) : undefined
       let sizeBytes: number | null = null

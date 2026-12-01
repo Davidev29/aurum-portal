@@ -16,6 +16,7 @@ import type { AnchorHit, AnchorSuggestion, DocumentAnchor } from '@shared/types'
 const TYPE_LABELS: Record<DocumentAnchor['type'], string> = {
   competence: 'Competência',
   documentType: 'Tipo de documento',
+  clientName: 'Razão social do cliente',
   protocol: 'Protocolo',
   partner: 'Parceiro',
   value: 'Valor',

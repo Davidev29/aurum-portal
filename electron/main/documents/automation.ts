@@ -3,6 +3,11 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { FILES_JOB_LEASE_MS, FILES_REVIEW_MIN_CONFIDENCE } from '../../../shared/constants'
 import { archivePreviewSchema } from '../../../shared/contracts'
+import {
+  clientLegalNameMatches,
+  extractUniqueCnpj,
+  onlyDigits,
+} from '../../../shared/client-identity'
 import type {
   AnchorHit,
   AppSettings,
@@ -11,7 +16,9 @@ import type {
   DocumentAnchor,
   DocumentTemplate,
   FileEntry,
+  ManualDocumentData,
 } from '../../../shared/types'
+import { getClient } from '../db/repositories/clients'
 import {
   acquireJob,
   completeJob,
@@ -23,7 +30,7 @@ import {
   setJobPreview,
 } from '../db/repositories/document-jobs'
 import {
-  findConflictingProtocol,
+  findPreviouslyProtocolledIdentical,
   listDocumentFiles,
   upsertDocumentFile,
 } from '../db/repositories/document-files'
@@ -66,17 +73,29 @@ export interface DocumentAutomationDeps {
 
 const MONTH_ABBR: Record<string, string> = {
   jan: '01',
+  janeiro: '01',
   fev: '02',
+  fevereiro: '02',
   mar: '03',
+  marco: '03',
   abr: '04',
+  abril: '04',
   mai: '05',
+  maio: '05',
   jun: '06',
+  junho: '06',
   jul: '07',
+  julho: '07',
   ago: '08',
+  agosto: '08',
   set: '09',
+  setembro: '09',
   out: '10',
+  outubro: '10',
   nov: '11',
+  novembro: '11',
   dez: '12',
+  dezembro: '12',
 }
 
 function inPlausibleYear(year: number, nowYear: number): boolean {
@@ -94,11 +113,14 @@ export function parseCompetenceValue(
   value: string,
   nowYear = new Date().getFullYear(),
 ): { competence: string; invalid: false } | { competence: null; invalid: boolean } {
-  const text = value.trim()
+  const text = value
+    .trim()
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
   if (!text) return { competence: null, invalid: false }
 
-  // Abreviatura em pt-BR (jan..dez), com ponto/espaço/barra antes do ano.
-  const named = text.match(/\b([a-z]{3})[.\s/-]*((?:19|20)\d{2})\b/i)
+  // Abreviatura ou nome completo do mês, como "NOV/2026" ou "Novembro de 2026".
+  const named = text.match(/\b([a-z]{3,})[.\s/-]*(?:de\s*)?((?:19|20)\d{2})\b/i)
   if (named && MONTH_ABBR[named[1]!.toLowerCase()]) {
     const competence = competenceOf(
       MONTH_ABBR[named[1]!.toLowerCase()] ?? '',
@@ -242,6 +264,8 @@ export interface AttentionInput {
   encrypted?: boolean
   corrupt?: boolean
   duplicate?: boolean
+  /** Falso quando o molde não tem âncora de protocolo — certificados e declarações. */
+  protocolRequired?: boolean
 }
 
 export interface AttentionClassification {
@@ -287,6 +311,7 @@ export function classifyAttention(input: AttentionInput): AttentionClassificatio
     hasConflictingProtocol: input.hasConflictingProtocol,
     mandateId: input.mandateId,
     autoProtocolEnabled: input.autoProtocolEnabled,
+    protocolRequired: input.protocolRequired ?? true,
   })
   return guardrails.eligible
     ? { attentionReason: null, autoProtocolEligible: true, confidence }
@@ -422,6 +447,11 @@ export async function prepareArchive(
   const hasTemplate = Boolean(template && input.templateId)
   const anchors: DocumentAnchor[] = template?.anchors ?? []
   const hits = await deps.adapter.extract({ stagingPath: sourcePath, anchors })
+  // Âncora tipada como Competência é a fonte de verdade. Não inferir pelo
+  // nome técnico campo_N nem pelo valor que aparecia no documento-modelo.
+  const competenceFields = new Set(
+    anchors.filter((anchor) => anchor.type === 'competence').map((anchor) => anchor.fieldName),
+  )
 
   const competenceResolution = resolveCompetence([
     ...(input.protocolCompetence
@@ -432,7 +462,7 @@ export async function prepareArchive(
       : []),
     ...(input.ocrCompetence ? [{ value: input.ocrCompetence, source: 'ocr' as const }] : []),
     ...hits
-      .filter((hit) => hit.fieldName.toLowerCase().includes('compet'))
+      .filter((hit) => competenceFields.has(hit.fieldName))
       .map((hit) => ({
         value: hit.value,
         source: (hit.confidence >= FILES_REVIEW_MIN_CONFIDENCE
@@ -457,17 +487,60 @@ export async function prepareArchive(
   const confidence = hits.length
     ? Math.round(hits.reduce((sum, hit) => sum + hit.confidence, 0) / hits.length)
     : 0
-  const hasConflictingProtocol = competence
-    ? Boolean(
-        findConflictingProtocol(deps.db, {
-          clientId: input.clientId,
-          obligationId: input.obligationId,
-          competence,
-        }),
-      )
-    : false
+  const cnpjAnchors = anchors.filter((anchor) => anchor.type === 'partner')
+  const cnpjHit =
+    cnpjAnchors.length === 1
+      ? hits.find((hit) => hit.fieldName === cnpjAnchors[0]!.fieldName)
+      : undefined
+  const client = getClient(deps.db, input.clientId)
+  const extractedCnpj = cnpjHit ? extractUniqueCnpj(cnpjHit.value) : null
+  const cnpjMatchesClient = Boolean(
+    extractedCnpj && client?.status === 'active' && onlyDigits(client.document) === extractedCnpj,
+  )
+  const clientNameAnchors = anchors.filter((anchor) => anchor.type === 'clientName')
+  const clientNameHit =
+    clientNameAnchors.length === 1
+      ? hits.find((hit) => hit.fieldName === clientNameAnchors[0]!.fieldName)
+      : undefined
+  const clientNameMatches = Boolean(
+    clientNameAnchors.length === 0 ||
+    (clientNameAnchors.length === 1 &&
+      client &&
+      clientNameHit &&
+      clientLegalNameMatches(clientNameHit.value, client.name)),
+  )
+  const clientIdentityValid = cnpjMatchesClient && clientNameMatches
+  const allTemplateFieldsReadStrongly = anchors.every((anchor) => {
+    const hit = hits.find((candidate) => candidate.fieldName === anchor.fieldName)
+    return Boolean(hit?.value.trim() && hit.confidence >= 80)
+  })
+  // Confiança de protocolo = validação composta, não média de OCR cega:
+  // layout fechado, CNPJ válido associado ao cliente, razão social (quando
+  // parametrizada), competência e leitura mínima dos campos essenciais.
+  const verifiedProtocolConfidence =
+    hasTemplate &&
+    layoutValid &&
+    clientIdentityValid &&
+    competence !== null &&
+    allTemplateFieldsReadStrongly
+      ? 100
+      : confidence
+  const conflictingProtocol = competence
+    ? findPreviouslyProtocolledIdentical(deps.db, {
+        clientId: input.clientId,
+        obligationId: input.obligationId,
+        competence,
+        sha256,
+      })
+    : undefined
+  const hasConflictingProtocol = Boolean(conflictingProtocol)
+  // Protocolo oficial só é exigido quando o molde tem âncora de protocolo.
+  // Certificados, declarações e documentos sem número de protocolo passam a ser
+  // elegíveis ao direto quando o restante (layout, identidade, competência,
+  // mandato, auto-protocolo) está válido.
+  const hasProtocolAnchor = anchors.some((anchor) => anchor.type === 'protocol')
   const classification = classifyAttention({
-    confidence,
+    confidence: verifiedProtocolConfidence,
     hasTemplate,
     layoutValid,
     competence,
@@ -477,7 +550,14 @@ export async function prepareArchive(
     hasConflictingProtocol,
     mandateId: input.mandateId,
     autoProtocolEnabled: input.autoProtocolEnabled ?? settings.autoProtocolEnabledDefault,
+    protocolRequired: hasProtocolAnchor,
   })
+  const attentionReason: AttentionReason | null = hasConflictingProtocol
+    ? 'protocol-exists'
+    : hasTemplate && !clientIdentityValid
+      ? 'template-mismatch'
+      : classification.attentionReason
+  const autoProtocolEligible = classification.autoProtocolEligible && clientIdentityValid
 
   const extension = path.win32.extname(sourcePath) || '.pdf'
   const logicalLabel =
@@ -502,10 +582,14 @@ export async function prepareArchive(
     'archive',
     sha256,
     root.rootId,
+    input.templateId ?? 'none',
     template?.version ?? 'none',
     input.clientId,
     input.obligationId,
     competence ?? 'none',
+    input.mandateId ?? 'none',
+    (input.autoProtocolEnabled ?? settings.autoProtocolEnabledDefault) ? 'auto-on' : 'auto-off',
+    conflictingProtocol?.id ?? 'no-protocolled-duplicate',
   ].join('|')
 
   const existing = getJobByIdempotencyKey(deps.db, idempotencyKey)
@@ -524,18 +608,22 @@ export async function prepareArchive(
     competence,
     documentType,
     protocolo,
-    confidence: classification.confidence,
+    confidence,
+    protocolConfidence: verifiedProtocolConfidence,
     templateVersion: template?.version ?? null,
     sha256,
     warnings: [
       ...(hasTemplate ? [] : ['Nenhum template vinculado — conferência obrigatória']),
       ...(layoutValid ? [] : ['Layout diverge do modelo — conferência obrigatória']),
+      ...(hasTemplate && !clientIdentityValid
+        ? ['CNPJ ou razão social do documento não confere com o cliente selecionado.']
+        : []),
       ...(competenceResolution.status === 'ok'
         ? []
         : competenceResolution.candidates.map((value) => `Candidato de competência: ${value}`)),
     ],
-    autoProtocolEligible: classification.autoProtocolEligible,
-    attentionReason: classification.attentionReason,
+    autoProtocolEligible,
+    attentionReason,
   }
   const preview = validatedPreview(candidate as ArchivePreview)
   const job = createJob(deps.db, {
@@ -583,6 +671,7 @@ export interface CommitArchiveInput {
   /** Correção humana da competência/ tipo / protocolo. */
   competence?: string
   documentType?: string
+  manualData?: ManualDocumentData
   protocolo?: string
   obligationLabel?: string
   actorId?: string | null
@@ -642,18 +731,23 @@ export async function commitArchive(
     input.hasConflictingProtocol ??
     Boolean(
       competence &&
-      findConflictingProtocol(deps.db, {
+      findPreviouslyProtocolledIdentical(deps.db, {
         clientId: preview.clientId,
         obligationId: preview.obligationId,
         competence,
+        sha256,
       }),
     )
+  const commitTemplate = job.templateId ? getTemplate(deps.db, job.templateId) : null
+  const commitRequiresProtocol =
+    commitTemplate?.anchors.some((anchor) => anchor.type === 'protocol') ?? true
   const guardrails = evaluateAutoProtocolGuardrails({
-    confidence: preview.confidence,
+    confidence: preview.protocolConfidence ?? preview.confidence,
     protocolo,
     hasConflictingProtocol: hasConflict,
     mandateId: input.mandateId,
     autoProtocolEnabled: input.autoProtocolEnabled ?? settings.autoProtocolEnabledDefault,
+    protocolRequired: commitRequiresProtocol,
   })
   if (input.mode === 'direct' && !guardrails.eligible) {
     bytes.fill(0)
@@ -716,8 +810,9 @@ export async function commitArchive(
       competence,
       documentType,
       protocolo,
-      attentionReason: preview.attentionReason,
-      autoProtocolEligible: preview.autoProtocolEligible,
+      manualData: input.manualData ?? null,
+      attentionReason: input.manualData ? null : preview.attentionReason,
+      autoProtocolEligible: input.manualData ? false : preview.autoProtocolEligible,
       reviewStatus: input.mode === 'direct' ? 'direct' : 'confirmed',
       reviewedBy: input.actorId ?? null,
       reviewedAt: deps.now?.() ?? new Date().toISOString(),

@@ -54,6 +54,8 @@ import type {
   DocumentMandate,
   DocumentPanelItem,
   DocumentTemplate,
+  DocumentTemplateSourcePreview,
+  StagedDocumentPreview,
   FileEntry,
   FilesProgressEvent,
   GeneratedArtifactFilter,
@@ -291,6 +293,8 @@ export const IPC = {
     list: 'templates:list',
     get: 'templates:get',
     update: 'templates:update',
+    delete: 'templates:delete',
+    sourcePreview: 'templates:sourcePreview',
     replicate: 'templates:replicate',
     preview: 'templates:preview',
     suggestAnchors: 'templates:suggestAnchors',
@@ -299,6 +303,8 @@ export const IPC = {
   jobs: {
     submit: 'jobs:submit',
     commit: 'jobs:commit',
+    preview: 'jobs:preview',
+    discard: 'jobs:discard',
     status: 'jobs:status',
     cancel: 'jobs:cancel',
     retry: 'jobs:retry',
@@ -1019,6 +1025,7 @@ export const archivePreviewSchema = z.object({
   documentType: z.string().trim().min(1).max(120).nullable(),
   protocolo: z.string().trim().max(200).nullable(),
   confidence: z.number().int().min(0).max(100),
+  protocolConfidence: z.number().int().min(0).max(100).optional(),
   templateVersion: z.number().int().min(1).nullable(),
   sha256: z.string().regex(/^[a-f0-9]{64}$/i),
   warnings: z.array(z.string().max(200)).max(50),
@@ -1050,6 +1057,14 @@ export const fileEntrySchema = z.object({
   competence: competenceSchema.nullable(),
   documentType: z.string().trim().max(120).nullable(),
   protocolo: z.string().trim().max(200).nullable(),
+  manualData: z
+    .object({
+      value: z.string().trim().max(80).nullable(),
+      barcode: z.string().trim().max(200).nullable(),
+    })
+    .strict()
+    .nullable()
+    .optional(),
   protocolStatus: z.enum(FILE_PROTOCOL_STATUSES),
   protocolDecision: z.enum(['replace', 'complement', 'keep']).nullable(),
   parentFileId: idSchema.nullable(),
@@ -1098,6 +1113,14 @@ export const documentPanelItemSchema = z.object({
   obligationId: idSchema,
   competence: competenceSchema,
   documentType: z.string().trim().max(120).nullable(),
+  manualData: z
+    .object({
+      value: z.string().trim().max(80).nullable(),
+      barcode: z.string().trim().max(200).nullable(),
+    })
+    .strict()
+    .nullable()
+    .optional(),
   confidence: z.number().int().min(0).max(100),
   protocolo: z.string().trim().max(200).nullable(),
   protocolStatus: z.enum(FILE_PROTOCOL_STATUSES),
@@ -1380,6 +1403,8 @@ export const templatesCreateSchema = z.object({
   serviceId: idSchema.nullish(),
   /** Obrigação vinculada ao molde (global, vale para todos os clientes). */
   obligationId: idSchema.nullish(),
+  /** Source staged inside files root; Main moves it into the hidden template folder. */
+  sourceStagingPath: safeRelativePathSchema.optional(),
   regime: z.string().trim().min(1).max(80).default('generic'),
   anchors: anchorsSchema,
   sourceHash: z.string().regex(/^[a-f0-9]{64}$/i),
@@ -1387,11 +1412,14 @@ export const templatesCreateSchema = z.object({
 })
 export const templatesListSchema = z.object({ clientId: idSchema.optional() }).optional()
 export const templatesGetSchema = z.object({ id: idSchema })
+export const templatesDeleteSchema = templatesGetSchema
+export const templatesSourcePreviewSchema = templatesGetSchema
 export const templatesUpdateSchema = z
   .object({
     id: idSchema,
     name: nameSchema.optional(),
     obligationId: idSchema.nullish(),
+    sourceStagingPath: safeRelativePathSchema.optional(),
     regime: z.string().trim().min(1).max(80).optional(),
     anchors: anchorsSchema.optional(),
     sourceHash: z
@@ -1406,7 +1434,8 @@ export const templatesUpdateSchema = z
       value.regime !== undefined ||
       value.anchors !== undefined ||
       value.sourceHash !== undefined ||
-      value.obligationId !== undefined,
+      value.obligationId !== undefined ||
+      value.sourceStagingPath !== undefined,
     'Informe ao menos um campo para atualizar',
   )
 export const templatesReplicateSchema = z.object({
@@ -1448,6 +1477,13 @@ export const jobsCommitSchema = z.object({
   mode: z.enum(['review', 'direct']),
   competence: competenceSchema.optional(),
   documentType: z.string().trim().min(1).max(120).optional(),
+  manualData: z
+    .object({
+      value: z.string().trim().max(80).nullable(),
+      barcode: z.string().trim().max(200).nullable(),
+    })
+    .strict()
+    .optional(),
 })
 export const jobIdSchema = z.object({ jobId: idSchema })
 export const jobsUploadSchema = z.object({
@@ -1456,11 +1492,31 @@ export const jobsUploadSchema = z.object({
   bytesBase64: z.string().min(8).max(70_000_000),
 })
 export const jobsUploadResultSchema = z.object({ stagingPath: safeRelativePathSchema })
+export const jobsPreviewSchema = z.object({ stagingPath: safeRelativePathSchema })
+export const jobsDiscardSchema = z
+  .object({
+    stagingPath: safeRelativePathSchema.optional(),
+    jobId: idSchema.optional(),
+    fileId: idSchema.optional(),
+  })
+  .refine(
+    (value) =>
+      value.stagingPath !== undefined || value.fileId !== undefined || value.jobId !== undefined,
+    'Informe o item da fila a excluir',
+  )
+export const jobsDiscardResultSchema = z.object({
+  discarded: z.literal(true),
+  archivedFileDeleted: z.boolean(),
+})
 
 export const obligationsDocumentsSchema = z.object({
   clientId: idSchema,
   obligationId: idSchema,
   competence: competenceSchema,
+  sha256: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/i)
+    .optional(),
 })
 export const obligationsProtocolSchema = z.object({
   fileId: idSchema,
@@ -1483,6 +1539,8 @@ export const obligationsProtocolBatchResultSchema = z.object({
 export const obligationsDocumentsResultSchema = z.object({
   ready: z.array(documentPanelItemSchema),
   attention: z.array(documentPanelItemSchema),
+  /** Verdadeiro apenas para bytes idênticos já protocolados nesta competência. */
+  duplicateExists: z.boolean().optional(),
   delivery: z
     .object({
       id: idSchema,
@@ -1962,6 +2020,7 @@ export interface AurumBitPortalApi {
     documents?(input: z.input<typeof obligationsDocumentsSchema>): Promise<{
       ready: DocumentPanelItem[]
       attention: DocumentPanelItem[]
+      duplicateExists?: boolean
       delivery?: { id: string; completedAt: string }
     }>
     protocol?(input: z.input<typeof obligationsProtocolSchema>): Promise<{
@@ -2029,6 +2088,13 @@ export interface AurumBitPortalApi {
     list(input?: z.input<typeof templatesListSchema>): Promise<DocumentTemplate[]>
     get(id: string): Promise<DocumentTemplate | null>
     update(input: z.input<typeof templatesUpdateSchema>): Promise<DocumentTemplate>
+    delete(input: z.input<typeof templatesDeleteSchema>): Promise<{
+      deleted: true
+      sourceRemoved: boolean
+    }>
+    sourcePreview(
+      input: z.input<typeof templatesSourcePreviewSchema>,
+    ): Promise<DocumentTemplateSourcePreview>
     replicate(input: z.input<typeof templatesReplicateSchema>): Promise<{
       created: number
       skipped: number
@@ -2048,6 +2114,10 @@ export interface AurumBitPortalApi {
   jobs?: {
     submit(input: z.input<typeof jobsSubmitSchema>): Promise<ArchivePreview | JobStatus>
     commit(input: z.input<typeof jobsCommitSchema>): Promise<FileEntry>
+    preview(input: z.input<typeof jobsPreviewSchema>): Promise<StagedDocumentPreview>
+    discard(
+      input: z.input<typeof jobsDiscardSchema>,
+    ): Promise<z.output<typeof jobsDiscardResultSchema>>
     status(jobId: string): Promise<JobStatus | null>
     cancel(jobId: string): Promise<JobStatus>
     retry(jobId: string): Promise<JobStatus>

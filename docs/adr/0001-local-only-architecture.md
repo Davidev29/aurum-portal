@@ -20,6 +20,10 @@ Adotar uma arquitetura **local-only**:
 - A única comunicação externa é com os portais acessados pelo usuário e, opcionalmente, com o servidor de atualizações configurado.
 - O backup é responsabilidade do operador e é feito por exportação de PFX protegida por frase-senha ou por cópia controlada da pasta de dados.
 
+### Emenda v2.7 (Q7) — comunicação opt-in
+
+Sem revogar o local-only acima: o módulo de Comunicação, Triagem e Entrega (ADR 0010) é **opt-in e desligado por padrão**. Com a flag off, nenhuma conexão, nenhum envio e nenhum item de menu existem — o app comporta-se bit a bit como hoje. Com a flag on, dados de conversa/entrega trafegam **somente** pelos providers configurados (Telegram no MVP), **somente** para canais verificados e **somente** após consentimento explícito, com prova na cadeia de auditoria existente. Nenhum link público de documento, nenhuma nuvem e nenhum tunnel são usados.
+
 ## Consequências
 
 **Positivas**

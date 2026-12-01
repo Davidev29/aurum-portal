@@ -17,7 +17,7 @@ import {
 } from 'lucide-react'
 import { anchorsSchema } from '@shared/contracts'
 import { errorCode, errorMessage, aurumBitPortal } from '@/lib/api'
-import { friendlyFileError } from '@/lib/files-api'
+import { friendlyFileError, templatesApi } from '@/lib/files-api'
 import { useTemplateCreate, useTemplateUpdate, useTemplatesList } from '@/lib/files-queries'
 import { useDepartments, useObligations, useObligationsInvalidate } from '@/lib/obligations-queries'
 import { AnchorEditor } from '@/components/files/anchor-editor'
@@ -35,9 +35,14 @@ import {
 } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
 import { anchorKey } from '@/lib/files/anchor-geometry'
-import type { AnchorHit, DocumentAnchor, DocumentTemplate } from '@shared/types'
+import type {
+  AnchorHit,
+  DocumentAnchor,
+  DocumentTemplate,
+  DocumentTemplateSourcePreview,
+} from '@shared/types'
+import type { PdfPreviewData, PickedPdfFile } from '@shared/signature'
 import {
-  CNPJ_REGEX_PATTERN,
   COMPETENCE_PRESETS,
   IDENTITY_MAX,
   WIZARD_ROLE_LABEL,
@@ -60,7 +65,11 @@ import {
 
 const STEPS: Array<{ id: number; label: string; hint: string }> = [
   { id: 0, label: 'Identidade', hint: 'Até 3 campos que dizem QUE documento é este' },
-  { id: 1, label: 'Cliente', hint: 'O campo CNPJ que diz DE QUEM é' },
+  {
+    id: 1,
+    label: 'Cliente',
+    hint: 'CNPJ obrigatório; razão social opcional para validar o cadastro',
+  },
   { id: 2, label: 'Competência', hint: 'O campo que diz DE QUANDO é' },
   { id: 3, label: 'Finalização', hint: 'Revise e conclua; valor e barras são opcionais' },
 ]
@@ -101,7 +110,15 @@ export function RobotWizardDialog({
     normalizeWizardAnchors(template?.anchors ?? []),
   )
   const [stagingPath, setStagingPath] = React.useState('')
+  const [sourceStagingPath, setSourceStagingPath] = React.useState('')
   const [sourceHash, setSourceHash] = React.useState('')
+  const [sourceLoading, setSourceLoading] = React.useState(false)
+  const [sourceError, setSourceError] = React.useState<string | null>(null)
+  const [sourcePreviewLoadedFor, setSourcePreviewLoadedFor] = React.useState<string | null>(null)
+  const [loadedPdfPreview, setLoadedPdfPreview] = React.useState<PdfPreviewData | null>(null)
+  const [loadedPickedPdf, setLoadedPickedPdf] = React.useState<PickedPdfFile | null>(null)
+  const [loadedImageUrl, setLoadedImageUrl] = React.useState<string | null>(null)
+  const [loadedImageName, setLoadedImageName] = React.useState('')
   const [competencePreset, setCompetencePreset] = React.useState<CompetencePreset>('numeric')
   const [finalizationTarget, setFinalizationTarget] = React.useState<FinalizationTarget>('value')
   const finalizationTargetRef = React.useRef<FinalizationTarget>('value')
@@ -145,8 +162,15 @@ export function RobotWizardDialog({
     setAnchors(normalizeWizardAnchors(template?.anchors ?? []))
     setSourceHash('')
     setStagingPath('')
+    setSourceStagingPath('')
     setHits([])
     setSelectedKey(null)
+    setSourceError(null)
+    setLoadedPdfPreview(null)
+    setLoadedPickedPdf(null)
+    setLoadedImageUrl(null)
+    setLoadedImageName('')
+    setSourcePreviewLoadedFor(null)
     // Rascunho fresco a cada abertura: nada de marcações de outra sessão.
     setDraftId(`${template?.id ?? 'novo'}-${Date.now()}`)
     setCompetencePreset('numeric')
@@ -156,6 +180,69 @@ export function RobotWizardDialog({
       : 'value'
     setFinalizationTarget(firstOptionalTarget)
     finalizationTargetRef.current = firstOptionalTarget
+  }, [open, template])
+
+  /** Restaura o documento visual salvo do molde; caminhos nunca vêm do renderer. */
+  React.useEffect(() => {
+    if (!open) {
+      setSourcePreviewLoadedFor(null)
+      return
+    }
+    if (!template?.hasVisualSource) {
+      setSourceLoading(false)
+      setSourcePreviewLoadedFor(template?.id ?? 'novo')
+      return
+    }
+    let cancelled = false
+    let pdfToken: string | null = null
+    let imageUrl: string | null = null
+    setSourceLoading(true)
+    setSourceError(null)
+    void templatesApi()
+      .sourcePreview({ id: template.id })
+      .then(async (source: DocumentTemplateSourcePreview) => {
+        if (cancelled) return
+        setStagingPath(source.stagingPath)
+        if (source.kind === 'pdf') {
+          pdfToken = source.picked.token
+          const preview = await aurumBitPortal().pdf.loadPreview(source.picked.token)
+          if (cancelled) {
+            await aurumBitPortal()
+              .pdf.release(source.picked.token)
+              .catch(() => undefined)
+            return
+          }
+          setLoadedPickedPdf(source.picked)
+          setLoadedPdfPreview(preview)
+          setSourceHash(source.picked.sha256)
+        } else {
+          imageUrl = URL.createObjectURL(new Blob([source.data], { type: source.mimeType }))
+          if (cancelled) {
+            URL.revokeObjectURL(imageUrl)
+            return
+          }
+          setLoadedImageUrl(imageUrl)
+          setLoadedImageName(source.fileName)
+          setSourceHash(source.sourceHash)
+        }
+        setSourcePreviewLoadedFor(template.id)
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return
+        setSourceError(friendlyFileError(error) || errorMessage(error))
+        setSourcePreviewLoadedFor(template.id)
+      })
+      .finally(() => {
+        if (!cancelled) setSourceLoading(false)
+      })
+    return () => {
+      cancelled = true
+      if (pdfToken)
+        void aurumBitPortal()
+          .pdf.release(pdfToken)
+          .catch(() => undefined)
+      if (imageUrl) URL.revokeObjectURL(imageUrl)
+    }
   }, [open, template])
 
   /* A prévia viva vem do AnchorEditor via onExtractPreview: 1 extração, sem duplicar. */
@@ -226,20 +313,16 @@ export function RobotWizardDialog({
     ...anchor,
     type: defaultAnchorType(role),
     strategy: extractionStrategyForRole(role),
-    pattern:
-      role === 'cnpj'
-        ? CNPJ_REGEX_PATTERN
-        : role === 'competence'
-          ? (COMPETENCE_PRESETS.find((preset) => preset.id === competencePreset)?.pattern ??
-            anchor.pattern)
-          : undefined,
+    pattern: undefined,
     expectedFormat:
       role === 'cnpj'
         ? 'CNPJ'
-        : role === 'competence'
-          ? (COMPETENCE_PRESETS.find((preset) => preset.id === competencePreset)?.expectedFormat ??
-            anchor.expectedFormat)
-          : anchor.expectedFormat,
+        : role === 'clientName'
+          ? 'Razão social'
+          : role === 'competence'
+            ? (COMPETENCE_PRESETS.find((preset) => preset.id === competencePreset)
+                ?.expectedFormat ?? anchor.expectedFormat)
+            : anchor.expectedFormat,
   })
 
   /**
@@ -256,7 +339,7 @@ export function RobotWizardDialog({
         if (role !== 'unassigned') acc[role] += 1
         return acc
       },
-      { identity: 0, cnpj: 0, competence: 0, value: 0, barcode: 0 },
+      { identity: 0, cnpj: 0, clientName: 0, competence: 0, value: 0, barcode: 0 },
     )
     const role = roleForNewAnchor(stepRef.current, counts, finalizationTargetRef.current)
     if (!role) {
@@ -264,7 +347,7 @@ export function RobotWizardDialog({
         stepRef.current === 0
           ? `Identidade aceita até ${IDENTITY_MAX} campos. Avance para a próxima etapa.`
           : stepRef.current === 1
-            ? 'O CNPJ já está marcado. Remova-o se quiser marcar outro.'
+            ? 'CNPJ e razão social já estão marcados. Remova um se quiser substituí-lo.'
             : stepRef.current === 2
               ? 'A competência já está marcada. Remova-a se quiser marcar outra.'
               : finalizationTargetRef.current === 'value'
@@ -305,8 +388,8 @@ export function RobotWizardDialog({
         roleOfAnchor(anchor) === 'competence'
           ? {
               ...anchor,
-              strategy: 'regex',
-              pattern: found.pattern,
+              strategy: 'region-text',
+              pattern: undefined,
               expectedFormat: found.expectedFormat,
             }
           : anchor,
@@ -331,10 +414,28 @@ export function RobotWizardDialog({
         )
         return
       }
+      if (sourceLoading || (template?.hasVisualSource && sourcePreviewLoadedFor !== template.id)) {
+        toast.info('Aguarde o carregamento do documento visual antes de salvar.')
+        return
+      }
+      if (template?.hasVisualSource && sourceError && !sourceStagingPath) {
+        toast.error('O documento visual salvo não abriu. Importe-o novamente antes de salvar.')
+        return
+      }
       const forSave = parsed.data
       const hash = sourceHash || template?.layoutSignature
       if (!hash || !/^[a-f0-9]{64}$/i.test(hash)) {
         toast.error('Importe o documento modelo para calcular a assinatura de origem.')
+        return
+      }
+      if (!template && !sourceStagingPath) {
+        toast.error('Importe o documento visual-modelo antes de criar a parametrização.')
+        return
+      }
+      if (template && !template.hasVisualSource && !sourceStagingPath) {
+        toast.error(
+          'Este molde ainda não tem documento visual. Importe-o para poder reabri-lo depois.',
+        )
         return
       }
       if (!name.trim()) {
@@ -362,6 +463,7 @@ export function RobotWizardDialog({
             regime,
             obligationId,
             anchors: forSave,
+            ...(sourceStagingPath ? { sourceStagingPath } : {}),
           })
         : await create.mutateAsync({
             name: name.trim(),
@@ -369,9 +471,10 @@ export function RobotWizardDialog({
             obligationId,
             anchors: forSave,
             sourceHash: hash,
+            ...(sourceStagingPath ? { sourceStagingPath } : {}),
           })
       toast.success(
-        template ? `Nova versão ${result.version} salva.` : `Guia ${result.name} parametrizada.`,
+        template ? `Molde atualizado (v${result.version}).` : `Guia ${result.name} parametrizada.`,
       )
       onSaved?.(result)
       onOpenChange(false)
@@ -383,6 +486,9 @@ export function RobotWizardDialog({
   }
 
   const StepIcon = STEP_ICONS[step] ?? ScanSearch
+  const waitingForVisualSource = Boolean(
+    template?.hasVisualSource && sourcePreviewLoadedFor !== template.id,
+  )
 
   return (
     <>
@@ -507,24 +613,43 @@ export function RobotWizardDialog({
           <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_280px]">
             {/* Esquerda: marcação */}
             <div className="min-w-0">
-              <AnchorEditor
-                key={draftId}
-                draftId={draftId}
-                inspectorMode="hidden"
-                lockedAnchorKeys={lockedKeys}
-                allowOverlapSelection
-                initialAnchors={anchors}
-                stagingPath={stagingPath || undefined}
-                sourceHash={sourceHash || undefined}
-                onAnchorsChange={setAnchors}
-                onExtractPreview={(result) => setHits(result.values)}
-                onCreateAnchor={classifyNewAnchor}
-                onSelectionChange={(anchor) => setSelectedKey(anchor ? anchorKey(anchor) : null)}
-                onFilePrepared={(info) => {
-                  setStagingPath(info.stagingPath)
-                  setSourceHash(info.sourceHash)
-                }}
-              />
+              {sourceLoading || waitingForVisualSource ? (
+                <div className="flex h-[440px] items-center justify-center gap-2 rounded-xl border border-[var(--pv-border)] bg-[var(--pv-panel)] text-sm text-[var(--pv-muted)] lg:h-[540px]">
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  Carregando documento-modelo salvo…
+                </div>
+              ) : (
+                <AnchorEditor
+                  key={draftId}
+                  draftId={draftId}
+                  inspectorMode="hidden"
+                  lockedAnchorKeys={lockedKeys}
+                  allowOverlapSelection
+                  initialAnchors={anchors}
+                  preview={loadedPdfPreview}
+                  picked={loadedPickedPdf}
+                  imageUrl={loadedImageUrl}
+                  imageName={loadedImageName || undefined}
+                  stagingPath={stagingPath || undefined}
+                  sourceHash={sourceHash || undefined}
+                  onAnchorsChange={setAnchors}
+                  onExtractPreview={(result) => setHits(result.values)}
+                  onCreateAnchor={classifyNewAnchor}
+                  onSelectionChange={(anchor) => setSelectedKey(anchor ? anchorKey(anchor) : null)}
+                  onFilePrepared={(info) => {
+                    setStagingPath(info.stagingPath)
+                    setSourceStagingPath(info.stagingPath)
+                    setSourceHash(info.sourceHash)
+                    setSourceError(null)
+                  }}
+                />
+              )}
+              {sourceError ? (
+                <p className="mt-2 text-xs text-[var(--pv-warning)]" role="status">
+                  Não foi possível reabrir o visual salvo: {sourceError}. Importe o documento-modelo
+                  novamente para atualizar a prévia.
+                </p>
+              ) : null}
             </div>
 
             {/* Direita: painel da etapa */}
@@ -574,6 +699,7 @@ export function RobotWizardDialog({
               {step === 1 ? (
                 <StepCnpj
                   roles={byRole('cnpj')}
+                  rolesClientName={byRole('clientName')}
                   onVariability={setVariability}
                   onRemove={removeAnchor}
                 />
@@ -590,6 +716,7 @@ export function RobotWizardDialog({
                 <StepGuide
                   rolesIdentity={byRole('identity')}
                   rolesCnpj={byRole('cnpj')}
+                  rolesClientName={byRole('clientName')}
                   rolesCompetence={byRole('competence')}
                   rolesValue={byRole('value')}
                   rolesBarcode={byRole('barcode')}
@@ -936,10 +1063,12 @@ function StepIdentity({
 
 function StepCnpj({
   roles,
+  rolesClientName,
   onVariability,
   onRemove,
 }: {
   roles: RoleAssign[]
+  rolesClientName: RoleAssign[]
   onVariability: (index: number, variability: Variability) => void
   onRemove: (index: number) => void
 }) {
@@ -967,12 +1096,36 @@ function StepCnpj({
             </FieldCard>
           )
         })}
+        {rolesClientName.map((item) => (
+          <FieldCard
+            key={`${item.anchor.page}:${item.anchor.fieldName}`}
+            item={item}
+            label="Razão social"
+            onRemove={onRemove}
+          >
+            <p className="rounded-md bg-[var(--pv-panel-2)]/60 px-2 py-1 text-[10px] text-[var(--pv-muted)]">
+              Opcional: se marcada, a razão social lida também será comparada ao cadastro do cliente
+              identificado pelo CNPJ.
+            </p>
+            <VariabilitySwitch
+              index={item.index}
+              confidence={item.anchor.confidence}
+              onChange={onVariability}
+            />
+            <VariableAlert />
+          </FieldCard>
+        ))}
       </ul>
-      {roles.length === 0 ? (
-        <p className="rounded-lg border border-dashed border-[var(--pv-border-strong)] p-3 text-center text-[11px] text-[var(--pv-muted)]">
-          Arraste a região do CNPJ nesta etapa.
+      <div className="space-y-1 rounded-lg border border-dashed border-[var(--pv-border-strong)] p-3 text-center text-[11px] text-[var(--pv-muted)]">
+        <p>
+          {roles.length === 0
+            ? 'Arraste a região obrigatória do CNPJ nesta etapa.'
+            : 'CNPJ marcado. Você também pode marcar a razão social para uma validação adicional.'}
         </p>
-      ) : null}
+        {rolesClientName.length === 0 ? (
+          <p>Razão social é opcional; se marcada, precisa corresponder ao cadastro.</p>
+        ) : null}
+      </div>
     </div>
   )
 }
@@ -1058,6 +1211,7 @@ function StepCompetence({
 function StepGuide({
   rolesIdentity,
   rolesCnpj,
+  rolesClientName,
   rolesCompetence,
   rolesValue,
   rolesBarcode,
@@ -1069,6 +1223,7 @@ function StepGuide({
 }: {
   rolesIdentity: RoleAssign[]
   rolesCnpj: RoleAssign[]
+  rolesClientName: RoleAssign[]
   rolesBarcode: RoleAssign[]
   rolesCompetence: RoleAssign[]
   rolesValue: RoleAssign[]
@@ -1093,6 +1248,13 @@ function StepGuide({
           <span className="font-bold text-[var(--pv-muted)]">CNPJ</span>
           <Badge variant={rolesCnpj.length > 0 ? 'success' : 'secondary'}>
             {rolesCnpj[0]?.hit ? rolesCnpj[0].hit.value.slice(0, 18) : 'falta'}
+          </Badge>
+        </li>
+        <li className="flex items-center justify-between gap-2">
+          <span className="font-bold text-[var(--pv-muted)]">Razão social</span>
+          <Badge variant={rolesClientName.length > 0 ? 'success' : 'secondary'}>
+            {rolesClientName[0]?.hit?.value.slice(0, 28) ??
+              (rolesClientName.length ? 'marcada' : 'opcional')}
           </Badge>
         </li>
         <li className="flex items-center justify-between gap-2">

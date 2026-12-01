@@ -66,12 +66,15 @@ describe('explorador de disco — permissões e contenção', () => {
     await h.folders.ensureClient(client.id)
     await fs.mkdir(path.join(root, 'staging'))
     await fs.mkdir(path.join(root, '.quarantine'))
+    await fs.mkdir(path.join(root, '.robot-templates'))
     const result = await h.explorer.list('')
 
     expect(result.rootId).toBe('root-1')
     expect(result.entries.some((entry) => entry.name === client.name)).toBe(true)
-    expect(result.entries.find((entry) => entry.name === 'staging')?.canCreateFolder).toBe(false)
-    expect(result.entries.find((entry) => entry.name === '.quarantine')?.canPaste).toBe(false)
+    expect(result.entries.map((entry) => entry.name)).not.toContain('staging')
+    expect(result.entries.map((entry) => entry.name)).not.toContain('.quarantine')
+    expect(result.entries.map((entry) => entry.name)).not.toContain('.robot-templates')
+    await expect(h.explorer.list('.ROBOT-TEMPLATES')).rejects.toMatchObject({ code: 'NOT_FOUND' })
     h.context.close()
   })
 
@@ -245,11 +248,28 @@ describe('canônico pós-protocolo e duplicidade', () => {
     const { buildCanonicalRelativePath } = await import('../../electron/main/files/storage')
     const canonical = buildCanonicalRelativePath({
       clientFolder: 'Empresa Alfa LTDA',
+      departmentName: 'Fiscal',
       obligationName: 'PGDAS DEC',
       competence: '2026-01',
       extension: '.pdf',
     })
-    expect(canonical).toBe('Empresa Alfa LTDA\\PGDAS DEC\\01.2026\\PGDAS DEC.pdf')
+    expect(canonical).toBe(
+      'Empresa Alfa LTDA\\DEPARTAMENTOS\\FISCAL\\PGDAS DEC\\2026\\01.2026\\PGDAS DEC.pdf',
+    )
+  })
+
+  it('mantém a extensão TXT e deixa a competência dentro da pasta do ano', async () => {
+    const { buildCanonicalRelativePath } = await import('../../electron/main/files/storage')
+    const canonical = buildCanonicalRelativePath({
+      clientFolder: 'Empresa Alfa LTDA',
+      departmentName: 'Contábil',
+      obligationName: 'Declaração',
+      competence: '2025-12',
+      extension: '.TXT',
+    })
+    expect(canonical).toBe(
+      'Empresa Alfa LTDA\\DEPARTAMENTOS\\CONTABIL\\Declaração\\2025\\12.2025\\Declaração.txt',
+    )
   })
 
   it('detecta duplicidade por hash + obrigação + competência', async () => {

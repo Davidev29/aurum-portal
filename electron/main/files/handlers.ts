@@ -43,6 +43,9 @@ import {
   jobIdSchema,
   jobStatusSchema,
   jobsCommitSchema,
+  jobsDiscardResultSchema,
+  jobsDiscardSchema,
+  jobsPreviewSchema,
   jobsSubmitSchema,
   jobsUploadResultSchema,
   jobsUploadSchema,
@@ -58,6 +61,7 @@ import {
   purgePlanSchema,
   purgeResultSchema,
   templatesCreateSchema,
+  templatesDeleteSchema,
   templatesExtractPreviewResultSchema,
   templatesExtractPreviewSchema,
   templatesGetSchema,
@@ -66,6 +70,7 @@ import {
   templatesPreviewSchema,
   templatesReplicateSchema,
   templatesSuggestAnchorsSchema,
+  templatesSourcePreviewSchema,
   templatesUpdateSchema,
 } from '../../../shared/contracts'
 import type { AppSettings, FileEntry, FilesProgressEvent } from '../../../shared/types'
@@ -74,7 +79,9 @@ import type { createExplorerService } from './explorer'
 import type { AppDatabase } from '../db/database'
 import { getClient } from '../db/repositories/clients'
 import {
+  findPreviouslyProtocolledIdentical,
   getDocumentFile,
+  getDocumentFileByJobId,
   listByClientObligationCompetence,
   listDocumentFiles,
   updateDocumentFile,
@@ -90,16 +97,24 @@ import {
 } from '../db/repositories/document-mandates'
 import {
   createTemplate,
+  archiveTemplate,
+  clearTemplateVisualSource,
   getTemplate,
+  getTemplateVisualSource,
   listTemplates,
   replicateTemplate,
   updateTemplateVersion,
 } from '../db/repositories/document-templates'
-import { getObligationRow, listMonthOverview } from '../db/repositories/obligations'
+import {
+  getDepartmentRow,
+  getObligationRow,
+  listMonthOverview,
+} from '../db/repositories/obligations'
 import { obligationDeliveries } from '../db/schema'
 import { saveSettings } from '../db/seed'
 import { commitArchive, prepareArchive } from '../documents/automation'
 import { assertNotEncrypted, detectMagic } from '../documents/extract-worker-client'
+import { cachePdfFilePath } from '../pdf/pick'
 import { registerProtocol, isOfficialProtocol } from '../documents/protocol'
 import { AppError, asAppError, fileAppError } from '../errors'
 import {
@@ -114,6 +129,12 @@ import {
   withCollisionSuffix,
   writeUniqueFile,
 } from './storage'
+import {
+  mimeForTemplateSource,
+  persistTemplateSource,
+  removeTemplateSource,
+  resolveTemplateSource,
+} from './template-source'
 import type { FilesContainer } from './container'
 import type { ClientFoldersService } from './client-folders'
 import type { FileAuditEventInput } from './audit'
@@ -211,6 +232,19 @@ async function pathExists(target: string): Promise<boolean> {
   }
 }
 
+async function unlinkContainedIfPresent(rootPath: string, relativePath: string): Promise<void> {
+  let absolutePath: string
+  try {
+    absolutePath = await resolveVerified(rootPath, relativePath)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+    throw error
+  }
+  await fs.unlink(absolutePath).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error
+  })
+}
+
 /** Renomeio/movimento sem `unlink`: `rename` atômico, nunca sobrescreve. */
 async function moveWithinRoot(
   root: string,
@@ -288,10 +322,13 @@ async function moveToCanonical(deps: FilesHandlerDeps, file: FileEntry): Promise
   const client = getClient(deps.db, file.clientId)
   const obligation = getObligationRow(deps.db, file.obligationId)
   if (!client || !obligation) return null
+  const department = getDepartmentRow(deps.db, obligation.departmentId)
+  if (!department) return null
   const ext = path.win32.extname(file.storedName) || '.pdf'
   const canonical = buildCanonicalRelativePath({
     clientFolder: client.name,
-    obligationName: obligation.sigla || obligation.name,
+    departmentName: department.name,
+    obligationName: obligation.name,
     competence: file.competence,
     extension: ext,
   })
@@ -722,12 +759,33 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
   // -------------------------------------------------------------------------
   // templates:*
   // -------------------------------------------------------------------------
-  handle(IPC.templates.create, templatesCreateSchema, (input) => {
-    assertEnabled(deps)
-    const template = createTemplate(db, {
-      ...input,
-      createdBy: input.createdBy ?? 'operator',
-    })
+  handle(IPC.templates.create, templatesCreateSchema, async (input) => {
+    const settings = assertEnabled(deps)
+    const root = requireRoot(settings)
+    const id = randomUUID()
+    const source = input.sourceStagingPath
+      ? await persistTemplateSource(root.path, id, input.sourceStagingPath, settings.filesMaxBytes)
+      : null
+    let template
+    try {
+      template = createTemplate(
+        db,
+        {
+          ...input,
+          createdBy: input.createdBy ?? 'operator',
+        },
+        {
+          id,
+          visualSourcePath: source?.relativePath ?? null,
+          visualSourceName: source?.fileName ?? null,
+        },
+      )
+    } catch (error) {
+      if (source) {
+        await removeTemplateSource(root.path, id, source.relativePath).catch(() => undefined)
+      }
+      throw error
+    }
     auditFile(deps, {
       type: 'template.created',
       entity: 'template',
@@ -754,8 +812,114 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
   })
 
   handle(IPC.templates.update, templatesUpdateSchema, (input) => {
-    assertEnabled(deps)
-    const template = updateTemplateVersion(db, input)
+    const settings = assertEnabled(deps)
+    const root = requireRoot(settings)
+    const current = getTemplate(db, input.id)
+    if (!current) throw new AppError('NOT_FOUND', 'Template não encontrado')
+    if (!current.active) throw new AppError('CONFLICT', 'Este molde está arquivado')
+    return updateTemplateInPlace(input, current, root.path, settings.filesMaxBytes)
+  })
+
+  handle(IPC.templates.delete, templatesDeleteSchema, async ({ id }) => {
+    const settings = assertEnabled(deps)
+    const root = requireRoot(settings)
+    const archived = archiveTemplate(db, id)
+    let sourceRemoved = true
+    if (archived.visualSourcePath) {
+      try {
+        await removeTemplateSource(root.path, id, archived.visualSourcePath)
+        clearTemplateVisualSource(db, id)
+      } catch {
+        // O molde já foi arquivado. Mantém o caminho no DB para permitir
+        // repetir a limpeza sem reativar a parametrização.
+        sourceRemoved = false
+      }
+    }
+    auditFile(deps, {
+      type: 'template.deleted',
+      entity: 'template',
+      entityId: id,
+      templateId: id,
+      resource: container.resource(id),
+      outcome: 'success',
+      correlationId: id,
+      actorType: 'operator',
+    })
+    deps.broadcast(IPC.events.templatesChanged, undefined)
+    return { deleted: true as const, sourceRemoved }
+  })
+
+  handle(IPC.templates.sourcePreview, templatesSourcePreviewSchema, async ({ id }) => {
+    const settings = assertEnabled(deps)
+    const root = requireRoot(settings)
+    const template = getTemplate(db, id)
+    if (!template || !template.active) throw new AppError('NOT_FOUND', 'Molde ativo não encontrado')
+    const visualSource = getTemplateVisualSource(db, id)
+    if (!visualSource) {
+      throw new AppError('NOT_FOUND', 'Este molde ainda não tem documento visual salvo')
+    }
+    const sourcePath = await resolveTemplateSource(root.path, id, visualSource.path)
+    const mimeType = mimeForTemplateSource(visualSource.path)
+    if (mimeType === 'application/pdf') {
+      const picked = await cachePdfFilePath(
+        sourcePath,
+        visualSource.fileName ?? path.win32.basename(visualSource.path),
+      )
+      return { kind: 'pdf' as const, stagingPath: visualSource.path, picked }
+    }
+    const bytes = await fs.readFile(sourcePath)
+    if (bytes.length > settings.filesMaxBytes) {
+      bytes.fill(0)
+      throw fileAppError('FILE_TOO_LARGE', 'Documento-modelo excede o limite configurado')
+    }
+    const copied = Buffer.from(bytes)
+    const sourceHash = sha256Hex(copied)
+    bytes.fill(0)
+    const data = copied.buffer.slice(copied.byteOffset, copied.byteOffset + copied.byteLength)
+    copied.fill(0)
+    return {
+      kind: 'image' as const,
+      stagingPath: visualSource.path,
+      fileName: visualSource.fileName ?? path.win32.basename(visualSource.path),
+      sourceHash,
+      mimeType,
+      data,
+    }
+  })
+
+  const updateTemplateInPlace = async (
+    input: z.input<typeof templatesUpdateSchema>,
+    current: NonNullable<ReturnType<typeof getTemplate>>,
+    rootPath: string,
+    maxBytes: number,
+  ) => {
+    const previousSource = getTemplateVisualSource(db, current.id)
+    const newSource = input.sourceStagingPath
+      ? await persistTemplateSource(rootPath, current.id, input.sourceStagingPath, maxBytes)
+      : null
+    let template
+    try {
+      template = updateTemplateVersion(
+        db,
+        input,
+        newSource
+          ? {
+              visualSourcePath: newSource.relativePath,
+              visualSourceName: newSource.fileName,
+            }
+          : undefined,
+      )
+    } catch (error) {
+      if (newSource) {
+        await removeTemplateSource(rootPath, current.id, newSource.relativePath).catch(
+          () => undefined,
+        )
+      }
+      throw error
+    }
+    if (newSource && previousSource?.path && previousSource.path !== newSource.relativePath) {
+      await removeTemplateSource(rootPath, current.id, previousSource.path).catch(() => undefined)
+    }
     auditFile(deps, {
       type: 'template.updated',
       entity: 'template',
@@ -768,7 +932,7 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
     })
     deps.broadcast(IPC.events.templatesChanged, undefined)
     return template
-  })
+  }
 
   handle(IPC.templates.replicate, templatesReplicateSchema, ({ templateId, clientIds }) => {
     assertEnabled(deps)
@@ -836,53 +1000,60 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
     return archivePreviewSchema.parse(prepared)
   })
 
-  handle(IPC.jobs.commit, jobsCommitSchema, async ({ jobId, mode, competence, documentType }) => {
-    const settings = assertEnabled(deps)
-    requireRoot(settings)
-    const job = getJob(db, jobId)
-    if (!job) throw new AppError('NOT_FOUND', 'Job não encontrado')
-    const pair =
-      job.clientId && job.obligationId
-        ? { clientId: job.clientId, obligationId: job.obligationId }
-        : null
-    const mandateId = pair
-      ? mandateFor(deps, pair.clientId, pair.obligationId)
-      : (deps.devMandateFallback?.() ?? null)
-    const autoProtocol = pair
-      ? container.autoProtocolEnabledFor(pair.clientId, pair.obligationId)
-      : settings.autoProtocolEnabledDefault
-    const entry = fileEntrySchema.parse(
-      await commitArchive(container.automation, {
-        jobId,
-        mode,
-        competence,
-        documentType,
-        actorId: null,
-        mandateId,
-        autoProtocolEnabled: autoProtocol,
-      }),
-    )
-    if (mode === 'direct' && autoProtocol && mandateId) {
-      const result = registerProtocol(container.protocol, {
-        fileId: entry.id,
-        decision: 'register',
-        enforceGuardrails: true,
-        guardrails: {
-          hasConflictingProtocol: false,
+  handle(
+    IPC.jobs.commit,
+    jobsCommitSchema,
+    async ({ jobId, mode, competence, documentType, manualData }) => {
+      const settings = assertEnabled(deps)
+      requireRoot(settings)
+      const job = getJob(db, jobId)
+      if (!job) throw new AppError('NOT_FOUND', 'Job não encontrado')
+      const pair =
+        job.clientId && job.obligationId
+          ? { clientId: job.clientId, obligationId: job.obligationId }
+          : null
+      const mandateId = pair
+        ? mandateFor(deps, pair.clientId, pair.obligationId)
+        : (deps.devMandateFallback?.() ?? null)
+      const autoProtocol = pair
+        ? container.autoProtocolEnabledFor(pair.clientId, pair.obligationId)
+        : settings.autoProtocolEnabledDefault
+      const entry = fileEntrySchema.parse(
+        await commitArchive(container.automation, {
+          jobId,
+          mode,
+          competence,
+          documentType,
+          manualData,
+          actorId: null,
           mandateId,
-          autoProtocolEnabled: true,
-        },
-        mandateId,
-        actorType: 'system',
-        correlationId: jobId,
-      })
-      documentsChanged(deps, result.file)
+          autoProtocolEnabled: autoProtocol,
+        }),
+      )
+      if (mode === 'direct' && autoProtocol && mandateId) {
+        const result = registerProtocol(container.protocol, {
+          fileId: entry.id,
+          decision: 'register',
+          enforceGuardrails: true,
+          guardrails: {
+            hasConflictingProtocol: false,
+            mandateId,
+            autoProtocolEnabled: true,
+          },
+          mandateId,
+          actorType: 'system',
+          correlationId: jobId,
+        })
+        const canonical = await moveToCanonical(deps, result.file)
+        const finalFile = canonical ?? result.file
+        documentsChanged(deps, finalFile)
+        progress(deps, { jobId, stage: 'done', pct: 100 })
+        return fileEntrySchema.parse(finalFile)
+      }
       progress(deps, { jobId, stage: 'done', pct: 100 })
-      return fileEntrySchema.parse(result.file)
-    }
-    progress(deps, { jobId, stage: 'done', pct: 100 })
-    return entry
-  })
+      return entry
+    },
+  )
 
   handle(IPC.jobs.status, jobIdSchema, ({ jobId }) => {
     assertEnabled(deps)
@@ -895,6 +1066,148 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
     const job = jobStatusSchema.parse(cancelJob(db, jobId))
     progress(deps, { jobId, stage: 'failed' })
     return job
+  })
+
+  handle(IPC.jobs.preview, jobsPreviewSchema, async ({ stagingPath }) => {
+    const settings = assertEnabled(deps)
+    const root = requireRoot(settings)
+    const safePath = assertSafeRelativePath(stagingPath)
+    if (safePath.split('\\')[0]?.toLowerCase() !== 'staging') {
+      throw fileAppError(
+        'FORBIDDEN',
+        'A prévia só pode abrir documentos temporários da conferência',
+      )
+    }
+    const absolutePath = await resolveVerified(root.path, safePath)
+    const info = await fs.stat(absolutePath)
+    if (!info.isFile() || info.size === 0 || info.size > settings.filesMaxBytes) {
+      throw fileAppError('FILE_TOO_LARGE', 'Documento inválido ou acima do limite configurado')
+    }
+    const fileName = path.win32.basename(safePath)
+    const extension = path.win32.extname(fileName).toLowerCase()
+    if (extension === '.pdf') {
+      const bytes = await fs.readFile(absolutePath)
+      try {
+        if (detectMagic(bytes) !== 'pdf') {
+          throw fileAppError('INVALID_PDF', 'O conteúdo do arquivo não corresponde a um PDF')
+        }
+      } finally {
+        bytes.fill(0)
+      }
+      return { kind: 'pdf' as const, picked: await cachePdfFilePath(absolutePath, fileName) }
+    }
+    if (extension === '.txt') {
+      const bytes = await fs.readFile(absolutePath)
+      try {
+        return { kind: 'text' as const, fileName, text: bytes.toString('utf8') }
+      } finally {
+        bytes.fill(0)
+      }
+    }
+    if (extension === '.png' || extension === '.jpg' || extension === '.jpeg') {
+      const bytes = await fs.readFile(absolutePath)
+      try {
+        const magic = detectMagic(bytes)
+        const mimeType = magic === 'png' ? 'image/png' : magic === 'jpeg' ? 'image/jpeg' : null
+        if (!mimeType || (extension === '.png') !== (magic === 'png')) {
+          throw fileAppError('VALIDATION', 'O conteúdo da imagem não corresponde à extensão')
+        }
+        const copy = Buffer.from(bytes)
+        const data = copy.buffer.slice(copy.byteOffset, copy.byteOffset + copy.byteLength)
+        copy.fill(0)
+        return { kind: 'image' as const, fileName, mimeType, data }
+      } finally {
+        bytes.fill(0)
+      }
+    }
+    throw fileAppError('VALIDATION', 'Formato sem prévia disponível')
+  })
+
+  handle(IPC.jobs.discard, jobsDiscardSchema, async ({ stagingPath, jobId, fileId }) => {
+    const settings = assertEnabled(deps)
+    const root = requireRoot(settings)
+    let job = jobId ? getJob(db, jobId) : null
+    if (jobId && !job) throw new AppError('NOT_FOUND', 'Job não encontrado')
+    let file = fileId ? getDocumentFile(db, fileId) : null
+    if (fileId && !file) throw new AppError('NOT_FOUND', 'Arquivo não encontrado')
+    let safeSource = stagingPath ? assertSafeRelativePath(stagingPath) : null
+    if (file?.jobId) {
+      const fileJob = getJob(db, file.jobId)
+      if (!fileJob) {
+        throw fileAppError('FORBIDDEN', 'O arquivo arquivado não pertence a esta fila')
+      }
+      if (job && job.id !== fileJob.id) {
+        throw fileAppError('FORBIDDEN', 'O job selecionado não corresponde ao arquivo')
+      }
+      if (safeSource && fileJob.sourcePath.toLowerCase() !== safeSource.toLowerCase()) {
+        throw fileAppError('FORBIDDEN', 'O arquivo arquivado não pertence a esta fila')
+      }
+      job = fileJob
+    } else if (file) {
+      throw fileAppError('FORBIDDEN', 'Só é possível descartar arquivos criados nesta fila')
+    }
+    if (!safeSource && job) safeSource = assertSafeRelativePath(job.sourcePath)
+    if (!safeSource) throw fileAppError('VALIDATION', 'Informe o arquivo temporário da conferência')
+    if (job && job.sourcePath.toLowerCase() !== safeSource.toLowerCase()) {
+      throw fileAppError('FORBIDDEN', 'O job não pertence ao arquivo selecionado')
+    }
+    if (safeSource.split('\\')[0]?.toLowerCase() !== 'staging') {
+      throw fileAppError('FORBIDDEN', 'Só é possível excluir arquivos temporários da conferência')
+    }
+
+    if (job?.status === 'running') {
+      throw fileAppError('CONFLICT', 'Aguarde o processamento terminar antes de excluir')
+    }
+    if (!file && job?.status === 'done') {
+      file = getDocumentFileByJobId(db, job.id)
+    }
+
+    let archivedFileDeleted = false
+    if (file) {
+      if (file.status === 'archived' || file.status === 'quarantined') {
+        await unlinkContainedIfPresent(root.path, file.relativePath)
+        const deleted = updateDocumentFile(db, file.id, { status: 'deleted' })
+        archivedFileDeleted = true
+        auditFile(deps, {
+          type: 'file.purged',
+          entity: 'file',
+          entityId: deleted.id,
+          clientId: deleted.clientId,
+          obligationId: deleted.obligationId,
+          competence: deleted.competence,
+          resource: container.resource(file.relativePath),
+          sha256: deleted.sha256,
+          outcome: 'success',
+          correlationId: job?.id ?? deleted.id,
+          actorType: 'operator',
+        })
+        documentsChanged(deps, deleted)
+      } else if (file.status !== 'deleted') {
+        throw fileAppError('CONFLICT', 'O arquivo não está em um estado descartável')
+      }
+    }
+
+    if (job && job.status !== 'done' && job.status !== 'dead') {
+      cancelJob(db, job.id)
+    }
+    await unlinkContainedIfPresent(root.path, safeSource)
+    auditFile(deps, {
+      type: 'file.purged',
+      entity: 'file',
+      entityId: file?.id ?? job?.id ?? sha256Hex(safeSource).slice(0, 32),
+      clientId: file?.clientId ?? job?.clientId ?? null,
+      obligationId: file?.obligationId ?? job?.obligationId ?? null,
+      resource: container.resource(safeSource),
+      sha256: file?.sha256 ?? job?.sha256 ?? null,
+      outcome: 'success',
+      correlationId: job?.id ?? file?.id ?? sha256Hex(safeSource).slice(0, 32),
+      actorType: 'operator',
+    })
+    if (job && job.status !== 'done' && job.status !== 'dead') {
+      progress(deps, { jobId: job.id, stage: 'failed' })
+    }
+    deps.broadcast(IPC.events.filesChanged, undefined)
+    return jobsDiscardResultSchema.parse({ discarded: true, archivedFileDeleted })
   })
 
   handle(IPC.jobs.retry, jobIdSchema, ({ jobId }) => {
@@ -913,9 +1226,17 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
       throw fileAppError('FILE_TOO_LARGE', 'Arquivo excede o limite permitido')
     }
     const sha256 = sha256Hex(bytes)
-    detectMagic(bytes)
-    assertNotEncrypted(bytes)
     try {
+      if (path.win32.extname(fileName).toLowerCase() === '.txt') {
+        try {
+          new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+        } catch {
+          throw fileAppError('VALIDATION', 'O arquivo TXT não contém texto UTF-8 válido')
+        }
+      } else {
+        detectMagic(bytes)
+        assertNotEncrypted(bytes)
+      }
       const written = await writeUniqueFile(root.path, 'staging', fileName, bytes, {
         maxBytes: settings.filesMaxBytes,
       })
@@ -942,15 +1263,18 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
   handle(IPC.obligations.documents, obligationsDocumentsSchema, (input) => {
     assertEnabled(deps)
     const items = listByClientObligationCompetence(db, input)
+    const activeItems = items.filter(
+      (item) => item.status !== 'quarantined' && item.status !== 'deleted',
+    )
     const resolved = new Set(['registered', 'complemented'])
-    const ready = items.filter(
+    const ready = activeItems.filter(
       (item) =>
         item.autoProtocolEligible &&
         !item.attentionReason &&
         item.status === 'archived' &&
         item.protocolStatus === 'none',
     )
-    const attention = items.filter(
+    const attention = activeItems.filter(
       (item) => !ready.includes(item) && !resolved.has(item.protocolStatus),
     )
     const monthItem = listMonthOverview(db, input.competence).find(
@@ -971,7 +1295,21 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
         .get()
       if (row?.completedAt) delivery = { id: row.id, completedAt: row.completedAt }
     }
-    return obligationsDocumentsResultSchema.parse({ ready, attention, delivery })
+    return obligationsDocumentsResultSchema.parse({
+      ready,
+      attention,
+      duplicateExists: input.sha256
+        ? Boolean(
+            findPreviouslyProtocolledIdentical(db, {
+              clientId: input.clientId,
+              obligationId: input.obligationId,
+              competence: input.competence,
+              sha256: input.sha256,
+            }),
+          )
+        : false,
+      delivery,
+    })
   })
 
   handle(IPC.obligations.protocol, obligationsProtocolSchema, async (input) => {
@@ -1002,8 +1340,10 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
       mandateId,
       actorType: eligible ? 'system' : 'operator',
     })
-    // Salvamento canônico pós-protocolo (melhor-esforço, idempotente).
-    const canonical = await moveToCanonical(deps, result.file)
+    // Só um protocolo registrado conclui a movimentação para a árvore final.
+    // "Salvar sem protocolar" mantém o documento na fila de conferência.
+    const canonical =
+      input.decision === 'register' ? await moveToCanonical(deps, result.file) : null
     const finalFile = canonical ?? result.file
     documentsChanged(deps, finalFile)
     deps.broadcast(IPC.events.filesChanged, undefined)

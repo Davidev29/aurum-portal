@@ -1,7 +1,7 @@
 # Estado Atual → Estado Futuro: inclusão do Módulo de Comunicação sem quebrar os fluxos existentes
 
 - **Data:** 30/nov/2026
-- **Status:** Proposto para revisão do dono — acompanha [`PLANO_IMPLEMENTACAO.md`](PLANO_IMPLEMENTACAO.md) e a [ADR 0010](../adr/0010-comunicacao-e-entrega-clientes.md)
+- **Status:** Proposto para revisão do dono — acompanha [`PLANO_IMPLEMENTACAO.md`](PLANO_IMPLEMENTACAO.md), a [ADR 0010](../adr/0010-comunicacao-e-entrega-clientes.md) e a [proposta de UX/UI](UX_PROPOSTA.md)
 - **Premissa:** o módulo é **aditivo e desligado por padrão**. Nenhum fluxo existente é reescrito; o único toque no caminho atual é um decorator em um seam que já existe.
 
 ---
@@ -117,7 +117,7 @@ watcher (chokidar)  →  document_jobs (queued/lease)  →  worker de extração
 
 | Arquivo | Tipo de mudança | Detalhe | Risco | Proteção |
 |---|---|---|---|---|
-| `electron/main/db/schema.ts` | **Adição** | **6** tabelas novas no fim do arquivo (`client_channels`, `conversations`, `messages`, `client_delivery_jobs`, `provider_credentials`, `pending_senders`) | Baixo | Nenhuma tabela existente é editada |
+| `electron/main/db/schema.ts` | **Adição** | **9** tabelas novas no fim do arquivo (`client_channels`, `conversations`, `messages`, `client_delivery_jobs`, `provider_credentials`, `pending_senders`, `delivery_consents`, `message_templates`, `message_template_versions`) | Baixo | Nenhuma tabela existente é editada |
 | `electron/main/files/audit.ts` | **Adição** | Builder `appendCommunicationAuditEvent()` + allowlist de `intent`/`urgency` **antes do primeiro evento** | Médio | Usar `appendAuditEvent()` deixaria os eventos fora do `verifyChain()` |
 | `electron/main/db/migrations.ts` | **Adição** | Nova entrada `version: 14` | Baixo | `CREATE TABLE IF NOT EXISTS`, transação já existente em `database.ts:37` |
 | `electron/main/files/container.ts` | **Alteração mínima** | Decorator em `registerDelivery` | **Médio** — é o único ponto de contato | Seam existente + `files-container.test.ts` + `protocol-decisions.test.ts` |
@@ -127,11 +127,12 @@ watcher (chokidar)  →  document_jobs (queued/lease)  →  worker de extração
 | `electron/main/ipc/index.ts` | **Adição** | Novos `handle(...)` no fim; reusa `handle`, `broadcast`, `audit` | Baixo | Nenhuma mudança no wrapper `handle()` |
 | `electron/preload/index.ts` | **Adição** | Métodos `comms.*` e eventos no objeto `api`/`events` | Baixo | Mesmos `call()`/`subscribe()` |
 | `shared/contracts.ts` | **Adição** | Novos canais em `IPC`, novos tipos e namespaces na API | Médio | Adicionar chave nova em `AurumBitPortalApi` pode quebrar mocks tipados — atualizar mocks no mesmo commit |
-| `shared/settings.ts` | **Adição** | 3 chaves + Zod, default `false` | Baixo | `settings.test.ts` / `office-settings.test.ts` |
+| `shared/settings.ts` | **Adição** | 9 chaves + Zod (`communication*`), default `false` para o módulo; só `communicationModuleEnabled` editável em `/settings`, demais em `/comunicacao/configuracao` | Baixo | `settings.test.ts` / `office-settings.test.ts` |
 | `src/components/app-shell.tsx` | **Adição** | Item de nav condicional, ao lado do padrão de Arquivos | Baixo | `NotificationCenter` permanece na linha 235 |
 | `src/app/settings/page.tsx` | **Adição** | 1 switch novo | Baixo | Segue o padrão das linhas 866–874 |
-| `src/app/comunicacao/page.tsx` | **Novo** | Inbox + fila de entregas | Baixo | Rota nova, não substitui `/arquivos` nem `/obrigacoes` |
-| `src/app/comunicacao/mensagens/page.tsx` | **Novo** | Central de mensagens: edita textos com variáveis permitidas, prévia e versões | Baixo | Conteúdo em tabela versionada, nunca no código |
+| `src/components/clients/client-form-dialog.tsx` + `client-form.tsx` | **Adição (v2.6)** | Seção "Contatos de entrega" (`ClientCommunicationSection.tsx`), gated por `communicationModuleEnabled`; reusa `comms:channels:*` com `clientId` do modal | Baixo | Modal continua idêntico com flag off; nenhum campo de `clients` alterado |
+| `src/app/comunicacao/**` (6 rotas) | **Novo** | Inbox+conversa, entregas, canais (visão operacional — cadastro primário no modal do cliente v2.6), quarentena, mensagens, configuração — IA canônica em `UX_PROPOSTA.md` | Baixo | Rotas novas, não substituem `/arquivos` nem `/obrigacoes`; `/settings` fica só com o switch global |
+| `src/components/communication/*` | **Novo** | 8 componentes + `useCommsInvalidate()`, seguindo `src/components/ui/*` e tokens `--pv-*` | Baixo | Nenhuma dependência nova; `NotificationCenter` existente permanece na linha 235 |
 | `src/components/notification-center.tsx` | **Nenhuma** | Central atual continua intacta | Zero | — |
 | `docs/adr/0001`, `README.md` | **Emenda** | Declarar comunicação opt-in | Documental | F0 bloqueante (Q7) |
 

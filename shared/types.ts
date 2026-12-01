@@ -20,6 +20,7 @@ import type {
   SessionStatus,
 } from './constants'
 import type { RecipeDefinition } from './recipe'
+import type { PickedPdfFile } from './signature'
 
 export type ClientType = 'PF' | 'PJ'
 export type ClientStatus = 'active' | 'archived'
@@ -1124,6 +1125,8 @@ export interface ArchivePreview {
   protocolo: string | null
   /** 0..100. */
   confidence: number
+  /** 0..100 after cross-checks; 100 only when every protocol guardrail passes. */
+  protocolConfidence?: number
   templateVersion: number | null
   sha256: string
   warnings: string[]
@@ -1138,6 +1141,11 @@ export interface DocumentTemplate {
   serviceId: string | null
   /** Obrigação vinculada ao molde (global, vale para todos os clientes). */
   obligationId: string | null
+  /** Arquivada pelo operador — preservada para referências/auditoria, oculta da lista. */
+  active: boolean
+  /** Indica que o documento visual original está persistido no diretório interno. */
+  hasVisualSource: boolean
+  sourceFileName: string | null
   anchors: DocumentAnchor[]
   /** Hash do texto-âncora + regime — nunca do valor extraído. */
   layoutSignature: string
@@ -1147,7 +1155,36 @@ export interface DocumentTemplate {
   updatedAt: string
 }
 
+/** Source visual de um molde. Caminhos são relativos ao files root, nunca absolutos. */
+export type DocumentTemplateSourcePreview =
+  | {
+      kind: 'pdf'
+      stagingPath: string
+      picked: PickedPdfFile
+    }
+  | {
+      kind: 'image'
+      stagingPath: string
+      fileName: string
+      sourceHash: string
+      mimeType: string
+      data: ArrayBuffer
+    }
+
+/** Prévia de um documento ainda na fila de conferência, sempre por caminho relativo. */
+export type StagedDocumentPreview =
+  | { kind: 'pdf'; picked: PickedPdfFile }
+  | { kind: 'image'; fileName: string; mimeType: string; data: ArrayBuffer }
+  | { kind: 'text'; fileName: string; text: string }
+
 /** Item do explorador — sem `absolutePath`, sem nome do cliente em claro. */
+export interface ManualDocumentData {
+  /** Valor informado manualmente, texto preservado para não perder precisão/casas decimais. */
+  value: string | null
+  /** Código de barras de guia, independente do protocolo oficial. */
+  barcode: string | null
+}
+
 export interface FileEntry {
   id: string
   clientId: string
@@ -1160,6 +1197,8 @@ export interface FileEntry {
   competence: string | null
   documentType: string | null
   protocolo: string | null
+  /** Dados auxiliares de uma classificação manual; null indica leitura automatizada. */
+  manualData?: ManualDocumentData | null
   protocolStatus: FileProtocolStatus
   protocolDecision: ProtocolDecision | null
   parentFileId: string | null
@@ -1205,6 +1244,7 @@ export interface DocumentPanelItem {
   obligationId: string
   competence: string
   documentType: string | null
+  manualData?: ManualDocumentData | null
   /** 0..100. */
   confidence: number
   protocolo: string | null

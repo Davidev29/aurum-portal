@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm'
 import {
   index,
   integer,
@@ -8,7 +9,12 @@ import {
   type AnySQLiteColumn,
 } from 'drizzle-orm/sqlite-core'
 import type { AuthMethod, CertificateStatus, SessionStatus } from '../../../shared/constants'
-import type { ArchivePreview, CredentialField, DocumentAnchor } from '../../../shared/types'
+import type {
+  ArchivePreview,
+  CredentialField,
+  DocumentAnchor,
+  ManualDocumentData,
+} from '../../../shared/types'
 import type { RecipeDefinition } from '../../../shared/recipe'
 
 export const clients = sqliteTable(
@@ -494,6 +500,9 @@ export const documentTemplates = sqliteTable(
     obligationId: text('obligation_id').references(() => obligations.id, {
       onDelete: 'set null',
     }),
+    active: integer('active', { mode: 'boolean' }).notNull().default(true),
+    visualSourcePath: text('visual_source_path'),
+    visualSourceName: text('visual_source_name'),
     anchors: text('anchors_json', { mode: 'json' }).$type<DocumentAnchor[]>().notNull(),
     // Hash do texto-âncora + regime — nunca de valores extraídos.
     layoutSignature: text('layout_signature').notNull(),
@@ -503,9 +512,12 @@ export const documentTemplates = sqliteTable(
     updatedAt: text('updated_at').notNull(),
   },
   (table) => [
-    uniqueIndex('doc_templates_name_version_unique').on(table.name, table.version),
+    uniqueIndex('doc_templates_name_version_unique')
+      .on(table.name, table.version)
+      .where(sql`${table.active} = 1`),
     index('doc_templates_service_idx').on(table.serviceId),
     index('doc_templates_obligation_idx').on(table.obligationId),
+    index('doc_templates_active_idx').on(table.active),
   ],
 )
 
@@ -575,6 +587,7 @@ export const documentFiles = sqliteTable(
     competence: text('competence'),
     documentType: text('document_type'),
     protocolo: text('protocolo'),
+    manualData: text('manual_data_json', { mode: 'json' }).$type<ManualDocumentData | null>(),
     protocolStatus: text('protocol_status', {
       enum: ['none', 'pending', 'registered', 'superseded', 'complemented'],
     })

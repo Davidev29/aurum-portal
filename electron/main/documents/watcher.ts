@@ -7,6 +7,7 @@ import type { AppDatabase } from '../db/database'
 import { fileAppError } from '../errors'
 import type { FileAuditEventInput } from '../files/audit'
 import { assertSafeRelativePath, sha256Hex } from '../files/storage'
+import { isInternalStoragePath } from '../files/system-folders'
 
 /** Adaptador chokidar: SÓ enfileira — nunca chama extração e nunca apaga a origem. */
 export interface DocumentWatcherDeps {
@@ -47,12 +48,21 @@ function toRelative(rootPath: string, absolutePath: string): string | null {
   )
   if (!relative || relative.startsWith('..') || path.win32.isAbsolute(relative)) return null
   const normalized = relative.split('/').join('\\')
-  if (normalized.split('\\').some((part) => part.toLowerCase() === '.quarantine')) return null
+  if (isInternalStoragePath(normalized)) return null
   try {
     return assertSafeRelativePath(normalized)
   } catch {
     return null
   }
+}
+
+function isInternalStorageAbsolute(rootPath: string, absolutePath: string): boolean {
+  const relative = path.win32.relative(
+    path.win32.resolve(rootPath),
+    path.win32.resolve(absolutePath),
+  )
+  if (!relative || relative.startsWith('..') || path.win32.isAbsolute(relative)) return false
+  return isInternalStoragePath(relative)
 }
 
 function isWithinWindow(nowMs: number, at: number, windowMs: number): boolean {
@@ -88,7 +98,14 @@ export function startDocumentWatcher(deps: DocumentWatcherDeps): () => void {
   const watcher = factory(rootPath, {
     ignoreInitial: true,
     awaitWriteFinish: { stabilityThreshold: 2000, pollInterval: 200 },
-    ignored: /(^|[\\/])\.quarantine([\\/]|$)/,
+    ignored: (candidatePath: string) => {
+      const relative = path.win32.relative(
+        path.win32.resolve(rootPath),
+        path.win32.resolve(candidatePath),
+      )
+      if (!relative || relative.startsWith('..') || path.win32.isAbsolute(relative)) return false
+      return isInternalStoragePath(relative)
+    },
     persistent: true,
   })
 
@@ -134,6 +151,7 @@ export function startDocumentWatcher(deps: DocumentWatcherDeps): () => void {
 
   const handleDetected = async (absolutePath: string, stats?: WatchStatsLike) => {
     if (closed || !currentSettings().filesModuleEnabled || !currentSettings().filesRoot) return
+    if (isInternalStorageAbsolute(rootPath, absolutePath)) return
     const relativePath = toRelative(rootPath, absolutePath)
     if (!relativePath) {
       audit('file.detected', 'outside-root', 'outside-root', 'denied', 'OUTSIDE_ROOT')

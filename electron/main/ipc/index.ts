@@ -1602,7 +1602,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     const copy = Buffer.from(entry.buffer)
     return {
       token,
-      fileName: path.basename(entry.path),
+      fileName: entry.displayName ?? path.basename(entry.path),
       sizeBytes: entry.sizeBytes,
       data: copy.buffer.slice(copy.byteOffset, copy.byteOffset + copy.byteLength),
       pageCount: entry.pageCount,

@@ -19,6 +19,9 @@ export function mapDocumentTemplate(row: DocumentTemplateRow): DocumentTemplate 
     version: row.version,
     serviceId: row.serviceId,
     obligationId: row.obligationId ?? null,
+    active: row.active,
+    hasVisualSource: Boolean(row.visualSourcePath),
+    sourceFileName: row.visualSourceName ?? null,
     anchors: row.anchors,
     layoutSignature: row.layoutSignature,
     regime: row.regime,
@@ -51,16 +54,29 @@ export type CreateTemplateInput = z.input<typeof templatesCreateSchema> & {
   createdBy?: string
 }
 
+export interface CreateTemplateOptions {
+  id?: string
+  visualSourcePath?: string | null
+  visualSourceName?: string | null
+}
+
 /** Cria a versão 1. Zod revalida no repositório (fronteira dupla). */
-export function createTemplate(db: AppDatabase, input: CreateTemplateInput): DocumentTemplate {
+export function createTemplate(
+  db: AppDatabase,
+  input: CreateTemplateInput,
+  options: CreateTemplateOptions = {},
+): DocumentTemplate {
   const parsed = templatesCreateSchema.parse(input)
   const now = new Date().toISOString()
   const row: DocumentTemplateRow = {
-    id: randomUUID(),
+    id: options.id ?? randomUUID(),
     name: parsed.name,
     version: 1,
     serviceId: parsed.serviceId ?? null,
     obligationId: parsed.obligationId ?? null,
+    active: true,
+    visualSourcePath: options.visualSourcePath ?? null,
+    visualSourceName: options.visualSourceName ?? null,
     anchors: parsed.anchors,
     layoutSignature: computeLayoutSignature(parsed.anchors, parsed.regime),
     regime: parsed.regime,
@@ -84,6 +100,22 @@ export function getTemplate(db: AppDatabase, id: string): DocumentTemplate | nul
   return row ? mapDocumentTemplate(row) : null
 }
 
+/** Caminho interno relativo; só o Main usa para abrir/substituir o documento visual. */
+export function getTemplateVisualSource(
+  db: AppDatabase,
+  id: string,
+): { path: string; fileName: string | null } | null {
+  const row = db
+    .select({
+      path: documentTemplates.visualSourcePath,
+      fileName: documentTemplates.visualSourceName,
+    })
+    .from(documentTemplates)
+    .where(eq(documentTemplates.id, id))
+    .get()
+  return row?.path ? { path: row.path, fileName: row.fileName } : null
+}
+
 export function getTemplateByNameAndVersion(
   db: AppDatabase,
   name: string,
@@ -92,7 +124,13 @@ export function getTemplateByNameAndVersion(
   const row = db
     .select()
     .from(documentTemplates)
-    .where(and(eq(documentTemplates.name, name), eq(documentTemplates.version, version)))
+    .where(
+      and(
+        eq(documentTemplates.name, name),
+        eq(documentTemplates.version, version),
+        eq(documentTemplates.active, true),
+      ),
+    )
     .get()
   return row ? mapDocumentTemplate(row) : null
 }
@@ -103,6 +141,7 @@ export function listTemplates(db: AppDatabase, clientId?: string): DocumentTempl
     return db
       .select()
       .from(documentTemplates)
+      .where(eq(documentTemplates.active, true))
       .orderBy(asc(documentTemplates.name), asc(documentTemplates.version))
       .all()
       .map(mapDocumentTemplate)
@@ -111,19 +150,17 @@ export function listTemplates(db: AppDatabase, clientId?: string): DocumentTempl
     .select({ template: documentTemplates })
     .from(documentTemplateClients)
     .innerJoin(documentTemplates, eq(documentTemplateClients.templateId, documentTemplates.id))
-    .where(eq(documentTemplateClients.clientId, clientId))
+    .where(and(eq(documentTemplateClients.clientId, clientId), eq(documentTemplates.active, true)))
     .orderBy(asc(documentTemplates.name), asc(documentTemplates.version))
     .all()
     .map((row) => mapDocumentTemplate(row.template))
 }
 
-/**
- * Edição NUNCA sobrescreve uma versão em uso: cria `version + 1` e mantém
- * os vínculos antigos na versão anterior (D11).
- */
+/** Atualiza o mesmo molde/id. Versões sobem para referência, sem criar duplicata. */
 export function updateTemplateVersion(
   db: AppDatabase,
   input: z.input<typeof templatesUpdateSchema>,
+  source?: { visualSourcePath: string; visualSourceName: string },
 ): DocumentTemplate {
   let parsed: z.output<typeof templatesUpdateSchema>
   try {
@@ -133,36 +170,72 @@ export function updateTemplateVersion(
   }
   const current = getTemplate(db, parsed.id)
   if (!current) throw new AppError('NOT_FOUND', 'Template não encontrado')
-  const nextVersion = current.version + 1
+  const currentSource = getTemplateVisualSource(db, parsed.id)
   const name = parsed.name ?? current.name
-  if (getTemplateByNameAndVersion(db, name, nextVersion)) {
-    throw new AppError('CONFLICT', 'Versão de template já existe')
+  let nextVersion = current.version + 1
+  while (true) {
+    const collision = getTemplateByNameAndVersion(db, name, nextVersion)
+    if (!collision || collision.id === current.id) break
+    nextVersion += 1
   }
   const anchors = parsed.anchors ?? current.anchors
   const regime = parsed.regime ?? current.regime
   const now = new Date().toISOString()
-  const row: DocumentTemplateRow = {
-    ...current,
-    id: randomUUID(),
-    name,
-    version: nextVersion,
-    serviceId: current.serviceId,
-    obligationId:
-      parsed.obligationId !== undefined
-        ? (parsed.obligationId ?? null)
-        : (current.obligationId ?? null),
-    anchors,
-    layoutSignature:
-      parsed.anchors || parsed.regime
-        ? computeLayoutSignature(anchors, regime)
-        : current.layoutSignature,
-    regime,
-    createdBy: parsed.createdBy ?? current.createdBy,
-    createdAt: now,
-    updatedAt: now,
-  }
-  db.insert(documentTemplates).values(row).run()
-  return mapDocumentTemplate(row)
+  db.update(documentTemplates)
+    .set({
+      name,
+      version: nextVersion,
+      obligationId:
+        parsed.obligationId !== undefined
+          ? (parsed.obligationId ?? null)
+          : (current.obligationId ?? null),
+      anchors,
+      layoutSignature:
+        parsed.anchors || parsed.regime
+          ? computeLayoutSignature(anchors, regime)
+          : current.layoutSignature,
+      regime,
+      visualSourcePath: source?.visualSourcePath ?? currentSource?.path ?? null,
+      visualSourceName: source?.visualSourceName ?? currentSource?.fileName ?? null,
+      updatedAt: now,
+    })
+    .where(eq(documentTemplates.id, parsed.id))
+    .run()
+  const updated = getTemplate(db, parsed.id)
+  if (!updated) throw new AppError('NOT_FOUND', 'Molde não encontrado após atualização')
+  return updated
+}
+
+/** Arquiva o molde sem remover referências históricas de arquivos/auditoria. */
+export function archiveTemplate(
+  db: AppDatabase,
+  id: string,
+): { template: DocumentTemplate; visualSourcePath: string | null } {
+  const current = getTemplate(db, id)
+  if (!current) throw new AppError('NOT_FOUND', 'Molde não encontrado')
+  const visualSourcePath = getTemplateVisualSource(db, id)?.path ?? null
+  if (!current.active) return { template: current, visualSourcePath }
+  db.update(documentTemplates)
+    .set({
+      active: false,
+      updatedAt: new Date().toISOString(),
+    })
+    .where(eq(documentTemplates.id, id))
+    .run()
+  const archived = getTemplate(db, id)
+  if (!archived) throw new AppError('NOT_FOUND', 'Molde não encontrado após arquivamento')
+  return { template: archived, visualSourcePath }
+}
+
+export function clearTemplateVisualSource(db: AppDatabase, id: string): void {
+  db.update(documentTemplates)
+    .set({
+      visualSourcePath: null,
+      visualSourceName: null,
+      updatedAt: new Date().toISOString(),
+    })
+    .where(eq(documentTemplates.id, id))
+    .run()
 }
 
 /** Um cliente por vez; falha individualmente não aborta o lote (F-04). */

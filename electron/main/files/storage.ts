@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { FILES_MAX_BYTES } from '../../../shared/constants'
+import { CLIENT_FOLDER_NAMES } from '../../../shared/client-folders'
 import type { FilesRootConfig } from '../../../shared/types'
 import { AppError, fileAppError } from '../errors'
 
@@ -235,22 +236,42 @@ export function buildCanonicalFileName(obligationName: string, extension: string
   return sanitizeFileName(`${base}${ext.toLowerCase()}`)
 }
 
+function canonicalDepartmentFolder(departmentName: string): string {
+  const normalized = departmentName
+    .trim()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+  if (normalized === 'FISCAL') return CLIENT_FOLDER_NAMES.fiscal
+  if (normalized === 'CONTABIL') return CLIENT_FOLDER_NAMES.contabil
+  if (normalized === 'PESSOAL') return CLIENT_FOLDER_NAMES.pessoal
+  return sanitizeFileName(departmentName)
+}
+
 /**
  * Caminho canônico pós-protocolo:
- * `<Cliente>\<Obrigação>\<MM.AAAA>\<Nome da Obrigação>.pdf`
+ * `<Cliente>\DEPARTAMENTOS\<Departamento>\<Obrigação>\<AAAA>\<MM.AAAA>\<Nome da Obrigação>.pdf`
  * Nunca absoluto, sempre relativo e sanitizado. Colisão resolvida com (2).
  */
 export function buildCanonicalRelativePath(input: {
   clientFolder: string
+  departmentName: string
   obligationName: string
   competence: string | null
   extension: string
 }): string {
   const client = sanitizeFileName(input.clientFolder)
+  const department = canonicalDepartmentFolder(input.departmentName)
   const obligation = sanitizeFileName(input.obligationName)
-  const folder = formatCompetenceFolder(input.competence) ?? 'competencia-pendente'
+  const year =
+    input.competence && /^(19|20)\d{2}-(0[1-9]|1[0-2])$/.test(input.competence)
+      ? input.competence.slice(0, 4)
+      : 'ano-pendente'
+  const competence = formatCompetenceFolder(input.competence) ?? 'competencia-pendente'
   const file = buildCanonicalFileName(input.obligationName, input.extension)
-  return assertSafeRelativePath(`${client}\\${obligation}\\${folder}\\${file}`)
+  return assertSafeRelativePath(
+    `${client}\\${CLIENT_FOLDER_NAMES.departamentos}\\${department}\\${obligation}\\${year}\\${competence}\\${file}`,
+  )
 }
 
 /** MIME mínimo por extensão para prévia interna (sem sniff pesado). */

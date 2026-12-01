@@ -33,6 +33,7 @@ import {
   sha256Hex,
   writeUniqueFile,
 } from './storage'
+import { isSystemRootPath } from './system-folders'
 
 /** Dependências injetadas — o mesmo padrão dos demais serviços do módulo. */
 export interface ClientFoldersDeps {
@@ -79,10 +80,8 @@ function sameName(a: string, b: string): boolean {
   return a.toUpperCase() === b.toUpperCase()
 }
 
-const RESERVED_ROOT_DIRS = new Set(['staging', '.quarantine'])
-
 function isReservedRootDir(name: string): boolean {
-  return RESERVED_ROOT_DIRS.has(name.toLowerCase())
+  return isSystemRootPath(name)
 }
 
 /** Contagem limitada para a prévia — nunca percorre uma árvore inteira sem teto. */

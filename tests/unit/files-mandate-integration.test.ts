@@ -1,4 +1,9 @@
+import { createHash } from 'node:crypto'
+import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { PDFDocument } from 'pdf-lib'
 import type { ZodType } from 'zod'
 import { IPC } from '../../shared/contracts'
 import { createDatabase } from '../../electron/main/db/database'
@@ -21,6 +26,7 @@ import {
 } from '../../electron/main/db/repositories/document-mandates'
 import { FakeExtractionAdapter } from '../../electron/main/documents/extract-worker-client'
 import { createFilesContainer, createRegisterDelivery } from '../../electron/main/files/container'
+import { getCachedPdf, releaseCachedPdf } from '../../electron/main/pdf/pick'
 import {
   registerFilesHandlers,
   type FilesHandle,
@@ -34,6 +40,7 @@ const CONSENT_AT = '2026-11-01T12:00:00.000Z'
 interface Harness extends FilesHandlerDeps {
   clientId: string
   obligationId: string
+  root: string
   invoke(channel: string, input?: unknown): unknown | Promise<unknown>
   close(): void
   broadcasts: Array<{ channel: string; payload?: unknown }>
@@ -43,6 +50,7 @@ interface Harness extends FilesHandlerDeps {
 
 function harness(): Harness {
   const context = createDatabase(':memory:')
+  const root = mkdtempSync(path.join(os.tmpdir(), 'aurumbit-protocol-canonical-'))
   const department = createDepartment(context.db, { name: 'Fiscal' })
   const obligation = createObligation(context.db, {
     name: 'PGDAS DEC',
@@ -74,8 +82,8 @@ function harness(): Harness {
   const settings = {
     filesModuleEnabled: true,
     filesRoot: {
-      path: 'C:\\AurumBit\\files',
-      canonicalPath: 'C:\\AurumBit\\files',
+      path: root,
+      canonicalPath: root,
       rootId: 'root-1',
       validatedAt: '2026-11-28T00:00:00.000Z',
     },
@@ -114,10 +122,14 @@ function harness(): Harness {
     ...deps,
     clientId: client.id,
     obligationId: obligation.id,
+    root,
     settings,
     broadcasts,
     audits,
-    close: () => context.close(),
+    close: () => {
+      context.close()
+      rmSync(root, { recursive: true, force: true })
+    },
     invoke: async (channel: string, input: unknown = {}) => {
       const fn = handlers.get(channel)
       if (!fn) throw new Error(`Canal não registrado: ${channel}`)
@@ -128,19 +140,24 @@ function harness(): Harness {
 
 let fileSequence = 0
 
-function eligibleFile(h: Harness) {
+function eligibleFile(h: Harness, sha256 = 'a'.repeat(64)) {
   fileSequence += 1
   const name = `doc-${fileSequence}.pdf`
   // Competência distinta por arquivo evita conflito de protocolo entre os passos.
   const competence = `2026-${String(fileSequence).padStart(2, '0')}`
+  const relativePath = `Cliente A\\PGDAS\\${name}`
+  const absolutePath = path.join(h.root, ...relativePath.split('\\'))
+  mkdirSync(path.dirname(absolutePath), { recursive: true })
+  writeFileSync(absolutePath, '%PDF-1.4 protocolo teste')
   return createDocumentFile(h.db, {
     clientId: h.clientId,
     obligationId: h.obligationId,
-    relativePath: `Cliente A\\PGDAS\\${name}`,
+    relativePath,
     storedName: name,
     competence,
     protocolo: 'PROTO-123456',
     confidence: 95,
+    sha256,
     autoProtocolEligible: true,
     status: 'archived',
     reviewStatus: 'direct',
@@ -148,6 +165,122 @@ function eligibleFile(h: Harness) {
 }
 
 describe('mandato e auto-protocol integrados ao Main', () => {
+  it('jobs.preview carrega os bytes reais do PDF staged e bloqueia caminhos fora do staging', async () => {
+    const h = harness()
+    const pdf = await PDFDocument.create()
+    pdf.addPage([612, 792])
+    const bytes = Buffer.from(await pdf.save())
+    let previewToken: string | null = null
+    try {
+      const uploaded = (await h.invoke(IPC.jobs.upload, {
+        fileName: 'guia.pdf',
+        bytesBase64: bytes.toString('base64'),
+      })) as { stagingPath: string }
+      const preview = (await h.invoke(IPC.jobs.preview, {
+        stagingPath: uploaded.stagingPath,
+      })) as { kind: string; picked: { token: string; pageCount: number; fileName: string } }
+      previewToken = preview.picked.token
+
+      expect(preview.kind).toBe('pdf')
+      expect(preview.picked).toMatchObject({ pageCount: 1, fileName: 'guia.pdf' })
+      const cached = await getCachedPdf(preview.picked.token)
+      expect(cached.buffer).toEqual(bytes)
+      await expect(
+        h.invoke(IPC.jobs.preview, { stagingPath: 'Cliente A\\documento.pdf' }),
+      ).rejects.toMatchObject({ code: 'FORBIDDEN' })
+      const textUpload = (await h.invoke(IPC.jobs.upload, {
+        fileName: 'observacao.txt',
+        bytesBase64: Buffer.from('Competência manual: novembro de 2026', 'utf8').toString('base64'),
+      })) as { stagingPath: string }
+      const textPreview = (await h.invoke(IPC.jobs.preview, {
+        stagingPath: textUpload.stagingPath,
+      })) as { kind: string; text: string }
+      expect(textPreview).toEqual({
+        kind: 'text',
+        fileName: 'observacao.txt',
+        text: 'Competência manual: novembro de 2026',
+      })
+      const discarded = await h.invoke(IPC.jobs.discard, {
+        stagingPath: textUpload.stagingPath,
+      })
+      expect(discarded).toMatchObject({ discarded: true, archivedFileDeleted: false })
+      expect(existsSync(path.join(h.root, ...textUpload.stagingPath.split('\\')))).toBe(false)
+      expect(existsSync(path.join(h.root, '.quarantine'))).toBe(false)
+    } finally {
+      if (previewToken) releaseCachedPdf(previewToken)
+      h.close()
+    }
+  })
+
+  it('só marca duplicidade quando os mesmos bytes já foram protocolados', async () => {
+    const h = harness()
+    const pair = { clientId: h.clientId, obligationId: h.obligationId }
+    upsertMandate(h.db, { ...pair, mandateId: 'MANDATO-1', consentAt: CONSENT_AT })
+    try {
+      const file = eligibleFile(h, 'c'.repeat(64))
+      await h.invoke(IPC.obligations.protocol, { fileId: file.id, decision: 'register' })
+
+      const exact = await h.invoke(IPC.obligations.documents, {
+        ...pair,
+        competence: file.competence,
+        sha256: 'c'.repeat(64),
+      })
+      const differentBytes = await h.invoke(IPC.obligations.documents, {
+        ...pair,
+        competence: file.competence,
+        sha256: 'd'.repeat(64),
+      })
+      expect(exact).toMatchObject({ duplicateExists: true })
+      expect(differentBytes).toMatchObject({ duplicateExists: false })
+    } finally {
+      h.close()
+    }
+  })
+
+  it('descartar da conferência apaga o arquivo sem quarentena nem duplicidade residual', async () => {
+    const h = harness()
+    const bytes = Buffer.from('%PDF-1.4 documento temporário de conferência')
+    const sha256 = createHash('sha256').update(bytes).digest('hex')
+    try {
+      const uploaded = (await h.invoke(IPC.jobs.upload, {
+        fileName: 'manual.pdf',
+        bytesBase64: bytes.toString('base64'),
+      })) as { stagingPath: string }
+      const prepared = (await h.invoke(IPC.jobs.submit, {
+        kind: 'extract',
+        clientId: h.clientId,
+        obligationId: h.obligationId,
+        sourcePath: uploaded.stagingPath,
+        preconfirm: true,
+      })) as { jobId: string }
+      const archived = (await h.invoke(IPC.jobs.commit, {
+        jobId: prepared.jobId,
+        mode: 'review',
+        competence: '2026-01',
+        manualData: { value: '125,50', barcode: null },
+      })) as { id: string; relativePath: string }
+      const discarded = await h.invoke(IPC.jobs.discard, {
+        jobId: prepared.jobId,
+        fileId: archived.id,
+      })
+
+      expect(discarded).toMatchObject({ discarded: true, archivedFileDeleted: true })
+      expect(existsSync(path.join(h.root, ...uploaded.stagingPath.split('\\')))).toBe(false)
+      expect(existsSync(path.join(h.root, ...archived.relativePath.split('\\')))).toBe(false)
+      expect(existsSync(path.join(h.root, '.quarantine'))).toBe(false)
+      expect(
+        await h.invoke(IPC.obligations.documents, {
+          clientId: h.clientId,
+          obligationId: h.obligationId,
+          competence: '2026-01',
+          sha256,
+        }),
+      ).toMatchObject({ duplicateExists: false })
+    } finally {
+      h.close()
+    }
+  })
+
   it('mandato ativo permite protocolo direto; inativo ⇒ MANDATE_REQUIRED', async () => {
     const h = harness()
     const pair = {
@@ -166,9 +299,17 @@ describe('mandato e auto-protocol integrados ao Main', () => {
     const result = (await h.invoke(IPC.obligations.protocol, {
       fileId: file.id,
       decision: 'register',
-    })) as { deliveryId: string; file: { protocolStatus: string } }
+    })) as {
+      deliveryId: string
+      file: { protocolStatus: string; relativePath: string; competence: string }
+    }
     expect(result.deliveryId).toBeTruthy()
     expect(result.file.protocolStatus).toBe('registered')
+    const [year, month] = (result.file.competence ?? '').split('-')
+    expect(result.file.relativePath).toBe(
+      `Cliente A\\DEPARTAMENTOS\\FISCAL\\PGDAS DEC\\${year}\\${month}.${year}\\PGDAS DEC.pdf`,
+    )
+    expect(existsSync(path.join(h.root, ...result.file.relativePath.split('\\')))).toBe(true)
 
     deactivateMandate(h.db, pair.clientId, pair.obligationId)
     expect(h.container.mandateIdFor(pair.clientId, pair.obligationId)).toBeNull()

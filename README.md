@@ -38,6 +38,12 @@ para dezenas de clientes, no certificado certo, para a pessoa certa.
 > (PFX/P12) com senha. **A3, token, smart card e PIN não são suportados.** Sem
 > sincronização com nuvem e sem telemetria — a única comunicação opcional é a
 > verificação de atualizações contra o servidor configurado (desabilitada por padrão).
+>
+> > **Comunicação opt-in (v2.7, Q7)** — o módulo de Comunicação, Triagem e Entrega ao
+> > Cliente é **desligado por padrão** (`communicationModuleEnabled=false`) e não altera
+> > nenhum fluxo existente quando desligado. Quando ligado, permite conversar com clientes
+> > via Telegram (MVP) e entregar PDFs **somente após consentimento explícito do cliente**,
+> > sem link público, sem nuvem e sem storage externo — ver `docs/adr/0010-*`.
 
 ---
 

@@ -5,6 +5,14 @@ import type {
   DocumentAnchor,
   DocumentAnchorType,
 } from '@shared/types'
+import { onlyDigits } from '@shared/client-identity'
+
+export {
+  clientLegalNameMatches,
+  extractUniqueCnpj,
+  isValidCnpj,
+  onlyDigits,
+} from '@shared/client-identity'
 
 /**
  * Regras puras do wizard de parametrização do Robô (etapas 1–4).
@@ -12,11 +20,13 @@ import type {
  */
 
 /** Papéis do wizard. `unassigned` = marcado no documento, sem papel ainda. */
-export type WizardRole = 'identity' | 'cnpj' | 'competence' | 'value' | 'barcode' | 'unassigned'
+export type WizardRole =
+  'identity' | 'cnpj' | 'clientName' | 'competence' | 'value' | 'barcode' | 'unassigned'
 
 export const WIZARD_ROLE_LABEL: Record<WizardRole, string> = {
   identity: 'Identidade do documento',
   cnpj: 'CNPJ do cliente',
+  clientName: 'Razão social do cliente',
   competence: 'Competência',
   value: 'Valor da guia',
   barcode: 'Código de barras',
@@ -56,12 +66,7 @@ export function normalizeWizardAnchors(
       ...anchor,
       type: defaultAnchorType(role),
       strategy: extractionStrategyForRole(role),
-      pattern:
-        role === 'cnpj'
-          ? CNPJ_REGEX_PATTERN
-          : role === 'competence'
-            ? (anchor.pattern ?? preset.pattern)
-            : undefined,
+      pattern: undefined,
       expectedFormat:
         role === 'cnpj'
           ? 'CNPJ'
@@ -75,6 +80,7 @@ export function normalizeWizardAnchors(
 export interface WizardRoleCounts {
   identity: number
   cnpj: number
+  clientName?: number
   competence: number
   value: number
   barcode: number
@@ -92,7 +98,11 @@ export function roleForNewAnchor(
   finalizationTarget: FinalizationTarget = 'value',
 ): Exclude<WizardRole, 'unassigned'> | null {
   if (step === 0) return counts.identity < IDENTITY_MAX ? 'identity' : null
-  if (step === 1) return counts.cnpj === 0 ? 'cnpj' : null
+  if (step === 1) {
+    if (counts.cnpj === 0) return 'cnpj'
+    if ((counts.clientName ?? 0) === 0) return 'clientName'
+    return null
+  }
   if (step === 2) return counts.competence === 0 ? 'competence' : null
   return counts[finalizationTarget] === 0 ? finalizationTarget : null
 }
@@ -102,6 +112,8 @@ export function wizardStepForRole(role: WizardRole): WizardStep | null {
     case 'identity':
       return 0
     case 'cnpj':
+      return 1
+    case 'clientName':
       return 1
     case 'competence':
       return 2
@@ -124,6 +136,8 @@ export function defaultFieldName(role: Exclude<WizardRole, 'unassigned'>, index 
       return `tipo_${index}`
     case 'cnpj':
       return 'cnpj_cliente'
+    case 'clientName':
+      return 'razao_social_cliente'
     case 'competence':
       return 'competencia'
     case 'value':
@@ -143,6 +157,8 @@ export function roleOfAnchor(anchor: Pick<DocumentAnchor, 'fieldName' | 'type'>)
       return 'barcode'
     case 'partner':
       return 'cnpj'
+    case 'clientName':
+      return 'clientName'
     case 'documentType':
       return 'identity'
     case 'free':
@@ -183,6 +199,8 @@ export function defaultAnchorType(role: WizardRole): DocumentAnchorType {
       return 'documentType'
     case 'cnpj':
       return 'partner'
+    case 'clientName':
+      return 'clientName'
     case 'competence':
       return 'competence'
     case 'value':
@@ -194,46 +212,14 @@ export function defaultAnchorType(role: WizardRole): DocumentAnchorType {
   }
 }
 
-/** A seleção do usuário representa a região a ler; só CNPJ/competência usam regex. */
-export function extractionStrategyForRole(role: Exclude<WizardRole, 'unassigned'>): AnchorStrategy {
-  return role === 'cnpj' || role === 'competence' ? 'regex' : 'region-text'
+/** A seleção do usuário representa a região completa a ler. */
+export function extractionStrategyForRole(
+  _role: Exclude<WizardRole, 'unassigned'>,
+): AnchorStrategy {
+  return 'region-text'
 }
 
 /* ---------------- CNPJ ---------------- */
-
-export function onlyDigits(value: string): string {
-  return value.replace(/\D+/g, '')
-}
-
-export function isValidCnpj(value: string): boolean {
-  const digits = onlyDigits(value)
-  if (digits.length !== 14 || /^(\d)\1{13}$/.test(digits)) return false
-  const calc = (slice: string, weights: number[]): number => {
-    const sum = [...slice].reduce((acc, char, index) => acc + Number(char) * weights[index]!, 0)
-    const rest = sum % 11
-    return rest < 2 ? 0 : 11 - rest
-  }
-  const d1 = calc(digits.slice(0, 12), [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2])
-  const d2 = calc(digits.slice(0, 13), [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2])
-  return d1 === Number(digits[12]) && d2 === Number(digits[13])
-}
-
-/** Retorna CNPJ válido único lido dentro de um campo; rejeita múltiplos candidatos. */
-export function extractUniqueCnpj(value: string): string | null {
-  const digits = onlyDigits(value)
-  const candidates = new Set<string>()
-  if (digits.length === 14 && isValidCnpj(digits)) candidates.add(digits)
-  if (digits.length > 14) {
-    for (let start = 0; start <= digits.length - 14; start += 1) {
-      const candidate = digits.slice(start, start + 14)
-      if (isValidCnpj(candidate)) candidates.add(candidate)
-    }
-  }
-  return candidates.size === 1 ? [...candidates][0]! : null
-}
-
-/** CNPJ de exemplo não fixa a máscara: a âncora lê o número em cada documento. */
-export const CNPJ_REGEX_PATTERN = '\\d{2}[./\\s-]?\\d{3}[./\\s-]?\\d{3}[./\\s-]?\\d{4}[-\\s]?\\d{2}'
 
 export function formatCnpj(digits14: string): string {
   const digits = onlyDigits(digits14)
@@ -245,17 +231,29 @@ export function formatCnpj(digits14: string): string {
 
 const MONTH_ABBR_PT: Record<string, string> = {
   jan: '01',
+  janeiro: '01',
   fev: '02',
+  fevereiro: '02',
   mar: '03',
+  marco: '03',
   abr: '04',
+  abril: '04',
   mai: '05',
+  maio: '05',
   jun: '06',
+  junho: '06',
   jul: '07',
+  julho: '07',
   ago: '08',
+  agosto: '08',
   set: '09',
+  setembro: '09',
   out: '10',
+  outubro: '10',
   nov: '11',
+  novembro: '11',
   dez: '12',
+  dezembro: '12',
 }
 
 export type CompetencePreset = 'abbr' | 'numeric' | 'range'
@@ -298,10 +296,13 @@ export function parseCompetenceWizard(
   value: string,
   nowYear = new Date().getFullYear(),
 ): string | null {
-  const text = value.trim()
+  const text = value
+    .trim()
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
   if (!text) return null
 
-  const abbr = text.match(/([A-Za-z]{3})[./\s-]*((?:19|20)\d{2})/)
+  const abbr = text.match(/\b([a-z]{3,})[./\s-]*(?:de\s*)?((?:19|20)\d{2})\b/i)
   if (abbr) {
     const month = MONTH_ABBR_PT[abbr[1]!.toLowerCase()]
     const year = Number(abbr[2])
@@ -364,6 +365,7 @@ export function validateWizard(
   }
   const identity = byRole.get('identity') ?? []
   const cnpj = byRole.get('cnpj') ?? []
+  const clientName = byRole.get('clientName') ?? []
   const competence = byRole.get('competence') ?? []
 
   const step1: string[] = []
@@ -377,6 +379,7 @@ export function validateWizard(
   const step2: string[] = []
   if (cnpj.length === 0) step2.push('Marque o campo de CNPJ para identificar o cliente.')
   if (cnpj.length > 1) step2.push('Use apenas 1 campo de CNPJ.')
+  if (clientName.length > 1) step2.push('Use no máximo 1 campo de razão social.')
 
   const step3: string[] = []
   if (competence.length === 0) step3.push('Marque o campo de competência.')

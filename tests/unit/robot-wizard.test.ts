@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  CNPJ_REGEX_PATTERN,
   COMPETENCE_PRESETS,
+  clientLegalNameMatches,
   confidenceOf,
   defaultFieldName,
   extractionStrategyForRole,
@@ -50,6 +50,12 @@ describe('robot-wizard: papéis e fixo/variável', () => {
   it('deriva o papel pelo tipo definido; âncora livre nunca ganha papel pelo nome', () => {
     expect(roleOfAnchor({ fieldName: 'tipo_guia', type: 'documentType' })).toBe('identity')
     expect(roleOfAnchor({ fieldName: 'cnpj_cliente', type: 'partner' })).toBe('cnpj')
+    expect(roleOfAnchor({ fieldName: 'razao_social_cliente', type: 'clientName' })).toBe(
+      'clientName',
+    )
+    expect(roleOfAnchor({ fieldName: 'razao_social_cliente', type: 'clientName' })).toBe(
+      'clientName',
+    )
     expect(roleOfAnchor({ fieldName: 'competencia', type: 'competence' })).toBe('competence')
     expect(roleOfAnchor({ fieldName: 'valor_guia', type: 'value' })).toBe('value')
     expect(roleOfAnchor({ fieldName: 'codigo_barras', type: 'protocol' })).toBe('barcode')
@@ -65,6 +71,7 @@ describe('robot-wizard: papéis e fixo/variável', () => {
   it('mapeia cada papel para uma única etapa', () => {
     expect(wizardStepForRole('identity')).toBe(0)
     expect(wizardStepForRole('cnpj')).toBe(1)
+    expect(wizardStepForRole('clientName')).toBe(1)
     expect(wizardStepForRole('competence')).toBe(2)
     expect(wizardStepForRole('value')).toBe(3)
     expect(wizardStepForRole('barcode')).toBe(3)
@@ -73,6 +80,7 @@ describe('robot-wizard: papéis e fixo/variável', () => {
     expect(roleAvailableInStep('identity', 1)).toBe(false)
     expect(roleAvailableInStep('cnpj', 0)).toBe(false)
     expect(roleAvailableInStep('cnpj', 1)).toBe(true)
+    expect(roleAvailableInStep('clientName', 1)).toBe(true)
     expect(roleAvailableInStep('unassigned', 0)).toBe(false)
   })
 
@@ -105,8 +113,8 @@ describe('robot-wizard: papéis e fixo/variável', () => {
     })
     const [identity, cnpj] = normalizeWizardAnchors([oldIdentity, oldCnpj])
     expect(identity?.strategy).toBe('region-text')
-    expect(cnpj?.strategy).toBe('regex')
-    expect(cnpj?.pattern).toBeDefined()
+    expect(cnpj?.strategy).toBe('region-text')
+    expect(cnpj?.pattern).toBeUndefined()
   })
 
   it('classifica cada campo no momento do arrasto e não reutiliza slots ocupados', () => {
@@ -125,8 +133,18 @@ describe('robot-wizard: papéis e fixo/variável', () => {
     expect(roleForNewAnchor(2, { identity: 2, cnpj: 1, competence: 0, value: 0, barcode: 0 })).toBe(
       'competence',
     )
+    expect(roleForNewAnchor(1, { identity: 2, cnpj: 1, competence: 0, value: 0, barcode: 0 })).toBe(
+      'clientName',
+    )
     expect(
-      roleForNewAnchor(1, { identity: 2, cnpj: 1, competence: 0, value: 0, barcode: 0 }),
+      roleForNewAnchor(1, {
+        identity: 2,
+        cnpj: 1,
+        clientName: 1,
+        competence: 0,
+        value: 0,
+        barcode: 0,
+      }),
     ).toBeNull()
     expect(
       roleForNewAnchor(2, { identity: 2, cnpj: 1, competence: 1, value: 0, barcode: 0 }),
@@ -146,6 +164,25 @@ describe('robot-wizard: papéis e fixo/variável', () => {
     expect(
       roleForNewAnchor(3, { identity: 2, cnpj: 1, competence: 1, value: 1, barcode: 1 }, 'barcode'),
     ).toBeNull()
+  })
+
+  it('confere razão social com normalização apenas de acentos, caixa e pontuação', () => {
+    expect(clientLegalNameMatches('ACME COMÉRCIO LTDA.', 'Acme Comercio Ltda')).toBe(true)
+    expect(clientLegalNameMatches('Razão Social: ACME COMÉRCIO LTDA.', 'Acme Comercio Ltda')).toBe(
+      true,
+    )
+    expect(clientLegalNameMatches('ACME COMERCIO', 'ACME COMERCIO LTDA')).toBe(false)
+    expect(clientLegalNameMatches('', 'ACME COMERCIO LTDA')).toBe(false)
+  })
+
+  it('permite a razão social opcional, mas limita o molde a uma âncora', () => {
+    const cnpj = anchor({ fieldName: 'cnpj_cliente', type: 'partner' })
+    const legalName = anchor({ fieldName: 'razao_social_cliente', type: 'clientName' })
+    expect(validateWizard([cnpj, legalName]).step2).toEqual([])
+    expect(
+      validateWizard([cnpj, legalName, { ...legalName, fieldName: 'nome_legal_2' }]).step2,
+    ).toContain('Use no máximo 1 campo de razão social.')
+    expect(normalizeWizardAnchors([legalName])[0]?.strategy).toBe('region-text')
   })
 
   it('só reconhece o molde quando todos os campos de identidade foram lidos', () => {
@@ -176,10 +213,10 @@ describe('robot-wizard: papéis e fixo/variável', () => {
     expect(defaultFieldName('cnpj')).toBe('cnpj_cliente')
   })
 
-  it('lê a região marcada inteira; só CNPJ e competência aplicam regex', () => {
+  it('lê a região marcada inteira para todos os papéis', () => {
     expect(extractionStrategyForRole('identity')).toBe('region-text')
-    expect(extractionStrategyForRole('cnpj')).toBe('regex')
-    expect(extractionStrategyForRole('competence')).toBe('regex')
+    expect(extractionStrategyForRole('cnpj')).toBe('region-text')
+    expect(extractionStrategyForRole('competence')).toBe('region-text')
     expect(extractionStrategyForRole('value')).toBe('region-text')
     expect(extractionStrategyForRole('barcode')).toBe('region-text')
   })
@@ -195,19 +232,13 @@ describe('robot-wizard: CNPJ', () => {
     expect(extractUniqueCnpj('CNPJ: 11.222.333/0001-81 Inscrição 123')).toBe('11222333000181')
     expect(extractUniqueCnpj('11.222.333/0001-81 e 12.345.678/0001-95')).toBeNull()
   })
-
-  it('o padrão do CNPJ aceita máscara variada; o valor de amostra não fixa a máscara', () => {
-    const pattern = new RegExp(CNPJ_REGEX_PATTERN)
-    expect(pattern.test('11.222.333/0001-81')).toBe(true)
-    expect(pattern.test('11222333000181')).toBe(true)
-    expect(pattern.test('11 222 333 0001 81')).toBe(true)
-  })
 })
 
 describe('robot-wizard: competência (o que importa é o mês)', () => {
   it('lê JAN/AAAA', () => {
     expect(parseCompetenceWizard('JAN/2026')).toBe('2026-01')
     expect(parseCompetenceWizard('dez-2025')).toBe('2025-12')
+    expect(parseCompetenceWizard('Novembro de 2026')).toBe('2026-11')
   })
 
   it('lê MM/AAAA numérico', () => {
@@ -275,5 +306,17 @@ describe('migração v17 (molde ↔ obrigação)', () => {
     expect(v17!.sql).toMatch(/ALTER TABLE document_templates ADD COLUMN obligation_id/i)
     expect(v17!.sql).toMatch(/CREATE INDEX IF NOT EXISTS doc_templates_obligation_idx/i)
     expect(v17!.sql).not.toMatch(/\bDROP\b/i)
+  })
+})
+
+describe('migração v18 (source visual e arquivamento de moldes)', () => {
+  it('adiciona source/active e deixa nomes livres após arquivamento', () => {
+    const v18 = MIGRATIONS.find((migration) => migration.version === 18)
+    expect(v18).toBeDefined()
+    expect(v18!.sql).toMatch(/ADD COLUMN active INTEGER NOT NULL DEFAULT 1/i)
+    expect(v18!.sql).toMatch(/ADD COLUMN visual_source_path TEXT/i)
+    expect(v18!.sql).toMatch(/ADD COLUMN visual_source_name TEXT/i)
+    expect(v18!.sql).toMatch(/DROP INDEX IF EXISTS doc_templates_name_version_unique/i)
+    expect(v18!.sql).toMatch(/WHERE active = 1/i)
   })
 })

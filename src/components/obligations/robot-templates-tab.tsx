@@ -1,8 +1,9 @@
 'use client'
 
 import * as React from 'react'
-import { Bot, Pencil, Plus, Search } from 'lucide-react'
-import { useTemplatesList } from '@/lib/files-queries'
+import { Bot, Pencil, Plus, Search, Trash2 } from 'lucide-react'
+import { toast } from 'sonner'
+import { useTemplateDelete, useTemplatesList } from '@/lib/files-queries'
 import { useObligations } from '@/lib/obligations-queries'
 import { RobotWizardDialog } from './robot-wizard-dialog'
 import { Badge } from '@/components/ui/badge'
@@ -11,6 +12,7 @@ import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { EmptyState } from '@/components/ui/empty-state'
 import { ScreenSkeleton } from '@/components/ui/primitives'
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { roleOfAnchor } from '@/lib/robot-wizard'
 import type { DocumentTemplate } from '@shared/types'
 
@@ -27,6 +29,8 @@ export function RobotTemplatesTab() {
   const [obligationFilter, setObligationFilter] = React.useState<string>('all')
   const [dialogOpen, setDialogOpen] = React.useState(false)
   const [editing, setEditing] = React.useState<DocumentTemplate | null>(null)
+  const [pendingDelete, setPendingDelete] = React.useState<DocumentTemplate | null>(null)
+  const deleteTemplate = useTemplateDelete()
 
   const obligationName = React.useCallback(
     (id: string | null) => {
@@ -65,6 +69,21 @@ export function RobotTemplatesTab() {
   const openEdit = (template: DocumentTemplate): void => {
     setEditing(template)
     setDialogOpen(true)
+  }
+
+  const confirmDelete = async (): Promise<void> => {
+    if (!pendingDelete) return
+    try {
+      const result = await deleteTemplate.mutateAsync({ id: pendingDelete.id })
+      toast.success(
+        result.sourceRemoved
+          ? `Molde “${pendingDelete.name}” excluído.`
+          : `Molde “${pendingDelete.name}” arquivado; a limpeza do source visual ficou pendente.`,
+      )
+      setPendingDelete(null)
+    } catch {
+      toast.error('Não foi possível excluir o molde. Tente novamente.')
+    }
   }
 
   return (
@@ -153,6 +172,9 @@ export function RobotTemplatesTab() {
                   <Badge variant="secondary">v{template.version}</Badge>
                   <Badge variant="info">{template.regime}</Badge>
                 </div>
+                <Badge variant={template.hasVisualSource ? 'success' : 'warning'}>
+                  {template.hasVisualSource ? 'Documento visual salvo' : 'Sem documento visual'}
+                </Badge>
                 {linked ? (
                   <p className="text-xs font-bold text-[var(--pv-accent)]">→ {linked}</p>
                 ) : (
@@ -170,10 +192,19 @@ export function RobotTemplatesTab() {
                     <Badge variant="secondary">guia: valor+barras</Badge>
                   ) : null}
                 </p>
-                <div className="flex justify-end">
+                <div className="flex justify-end gap-1">
                   <Button size="sm" variant="secondary" onClick={() => openEdit(template)}>
                     <Pencil className="h-4 w-4" aria-hidden="true" />
                     Editar no wizard
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="destructive"
+                    onClick={() => setPendingDelete(template)}
+                    aria-label={`Excluir molde ${template.name}`}
+                  >
+                    <Trash2 className="h-4 w-4" aria-hidden="true" />
+                    Excluir
                   </Button>
                 </div>
               </li>
@@ -187,6 +218,22 @@ export function RobotTemplatesTab() {
         onOpenChange={setDialogOpen}
         template={editing}
         onSaved={() => setDialogOpen(false)}
+      />
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        onOpenChange={(open) => {
+          if (!open && !deleteTemplate.isPending) setPendingDelete(null)
+        }}
+        title="Excluir parametrização?"
+        description={
+          <>
+            O molde <strong>{pendingDelete?.name}</strong> deixará de aparecer no reconhecimento
+            automático. Arquivos já processados e a trilha de auditoria serão preservados.
+          </>
+        }
+        confirmLabel="Excluir molde"
+        busy={deleteTemplate.isPending}
+        onConfirm={() => void confirmDelete()}
       />
     </section>
   )

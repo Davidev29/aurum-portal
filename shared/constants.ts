@@ -149,6 +149,7 @@ export const AUDIT_TYPES = [
   'file.protocol_undone',
   'template.created',
   'template.updated',
+  'template.deleted',
   'template.replicated',
   'template.replicate_failed',
   'template.mismatch',
@@ -228,6 +229,7 @@ export const CERTIFICATE_STATUSES = [
 export const DOCUMENT_ANCHOR_TYPES = [
   'competence',
   'documentType',
+  'clientName',
   'protocol',
   'partner',
   'value',

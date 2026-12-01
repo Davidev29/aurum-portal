@@ -3,9 +3,11 @@ import type { FileErrorCode, ProtocolDecisionInput } from '../../../shared/const
 import type { AttentionReason, FileEntry, FileProtocolStatus } from '../../../shared/types'
 import {
   findConflictingProtocol,
+  findPreviouslyProtocolledIdentical,
   getDocumentFile,
   updateDocumentFile,
 } from '../db/repositories/document-files'
+import { getTemplate } from '../db/repositories/document-templates'
 import type { AppDatabase } from '../db/database'
 import { fileAppError } from '../errors'
 import type { FileAuditEventInput } from '../files/audit'
@@ -17,6 +19,8 @@ export interface ProtocolGuardrailInput {
   hasConflictingProtocol: boolean
   mandateId: string | null | undefined
   autoProtocolEnabled: boolean
+  /** Quando o molde não tem âncora de protocolo (ex.: certificados), não exige protocolo oficial. */
+  protocolRequired?: boolean
 }
 
 export type ProtocolGuardrailResult =
@@ -51,7 +55,8 @@ export function evaluateAutoProtocolGuardrails(
   if (input.hasConflictingProtocol) {
     return { eligible: false, errorCode: 'PROTOCOL_CONFLICT', attentionReason: 'protocol-exists' }
   }
-  if (!isOfficialProtocol(input.protocolo)) {
+  const protocolRequired = input.protocolRequired ?? true
+  if (protocolRequired && !isOfficialProtocol(input.protocolo)) {
     return { eligible: false, errorCode: null, attentionReason: 'protocol-missing' }
   }
   if (!Number.isFinite(input.confidence) || input.confidence < AUTO_PROTOCOL_MIN_CONFIDENCE) {
@@ -167,16 +172,30 @@ export function registerProtocol(
     clientId: file.clientId,
     obligationId: file.obligationId,
     competence,
+    sha256: file.sha256,
   })
   const other = conflicting && conflicting.id !== file.id ? conflicting : undefined
+  const identicalProtocolled = findPreviouslyProtocolledIdentical(deps.db, {
+    clientId: file.clientId,
+    obligationId: file.obligationId,
+    competence,
+    sha256: file.sha256,
+  })
+  const duplicate = identicalProtocolled && identicalProtocolled.id !== file.id
 
   if (input.decision === 'register' && input.enforceGuardrails) {
+    const protocolTemplate = file.templateId ? getTemplate(deps.db, file.templateId) : null
+    const protocolRequired =
+      protocolTemplate?.anchors.some((anchor) => anchor.type === 'protocol') ?? true
     const guardrails = evaluateAutoProtocolGuardrails({
       confidence: file.confidence ?? 0,
       protocolo: file.protocolo,
-      hasConflictingProtocol: Boolean(other),
+      hasConflictingProtocol: Boolean(
+        other || duplicate || input.guardrails?.hasConflictingProtocol,
+      ),
       mandateId: input.mandateId ?? null,
       autoProtocolEnabled: input.guardrails?.autoProtocolEnabled ?? false,
+      protocolRequired,
     })
     if (!guardrails.eligible) {
       audit('delivery.protocol_recorded', file.id, guardrails.errorCode, 'denied')
@@ -190,6 +209,14 @@ export function registerProtocol(
         },
       )
     }
+  }
+
+  if (duplicate && input.decision === 'register') {
+    audit('delivery.protocol_recorded', file.id, 'PROTOCOL_CONFLICT', 'denied')
+    throw fileAppError(
+      'PROTOCOL_CONFLICT',
+      'Este documento idêntico já foi protocolado nesta obrigação e competência',
+    )
   }
 
   if (other && input.decision === 'register') {

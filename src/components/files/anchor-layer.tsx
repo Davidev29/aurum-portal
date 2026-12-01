@@ -28,6 +28,7 @@ const HANDLES: Array<{ id: ResizeHandle; label: string; position: string }> = [
 const TYPE_LABELS: Record<DocumentAnchor['type'], string> = {
   competence: 'Competência',
   documentType: 'Tipo de documento',
+  clientName: 'Razão social do cliente',
   protocol: 'Protocolo',
   partner: 'Parceiro',
   value: 'Valor',
