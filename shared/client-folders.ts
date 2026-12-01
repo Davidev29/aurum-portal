@@ -121,6 +121,43 @@ export function clientAttachableNodes(
   return result
 }
 
+/** Cliente conferido na prévia de troca de diretório raiz. */
+export interface RootPreviewClient {
+  clientId: string
+  clientName: string
+  mappedFolder: string
+  foundFolder: string | null
+  status: 'match' | 'adopt' | 'missing' | 'collision'
+  fileCount: number
+  folderCount: number
+}
+
+export interface RootPreview {
+  path: string
+  canonicalPath: string | null
+  valid: boolean
+  reason?: string
+  clients: RootPreviewClient[]
+  collisions: Array<{ name: string; clientIds: string[] }>
+  untracked: string[]
+  totalFiles: number
+}
+
+/** Entrada real do disco no explorador — nunca contém caminho absoluto. */
+export interface ExplorerEntry {
+  name: string
+  relativePath: string
+  kind: 'dir' | 'file'
+  sizeBytes: number | null
+  fileId: string | null
+  clientId: string | null
+  status: string | null
+  canCreateFolder: boolean
+  canPaste: boolean
+  canRename: boolean
+  canDelete: boolean
+}
+
 export type ClientFolderKind = 'default' | 'partner'
 
 export interface ClientFolderInfo {

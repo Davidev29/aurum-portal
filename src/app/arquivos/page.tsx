@@ -16,6 +16,8 @@ import {
 } from '@/lib/files-queries'
 import { FilesExplorer } from '@/components/files/files-explorer'
 import { FoldersTree } from '@/components/files/folders-tree'
+import { DiskExplorer } from '@/components/files/disk-explorer'
+import { RootPreviewDialog } from '@/components/files/root-preview-dialog'
 import { FoldersSeedingPanel, type SeedingStep } from '@/components/files/folders-seeding-panel'
 import { TemplateDialog } from '@/components/files/template-dialog'
 import { Badge } from '@/components/ui/badge'
@@ -24,6 +26,7 @@ import { ScreenSkeleton } from '@/components/ui/primitives'
 import type { FilesRootConfig } from '@shared/types'
 import { clientFolderSegments } from '@shared/client-folders'
 import type { ClientFoldersProgressEvent, ClientFoldersSeedReport } from '@shared/client-folders'
+import type { RootPreviewResult } from '@/lib/files-api'
 
 const SETTLED_HOLD_MS = 1200
 
@@ -36,6 +39,8 @@ export default function ArquivosPage() {
   const [validating, setValidating] = React.useState(false)
   const [templateOpen, setTemplateOpen] = React.useState(false)
   const [seedReport, setSeedReport] = React.useState<ClientFoldersSeedReport | null>(null)
+  const [preview, setPreview] = React.useState<RootPreviewResult | null>(null)
+  const [previewOpen, setPreviewOpen] = React.useState(false)
   const syncFolders = useEnsureClientFolders()
   const { data: tree, isLoading: treeLoading } = useFoldersTree(enabled && Boolean(root))
   const { data: templates } = useTemplatesList(undefined, enabled)
@@ -146,26 +151,37 @@ export default function ArquivosPage() {
 
   const pickRoot = async () => {
     setValidating(true)
+    try {
+      const result = await filesApi().pickRoot()
+      if (!result) {
+        toast.info('Nenhum diretório foi escolhido.')
+        return
+      }
+      setPreview(result)
+      setPreviewOpen(true)
+    } catch (error) {
+      toast.error(friendlyFileError(error) || errorMessage(error))
+    } finally {
+      setValidating(false)
+    }
+  }
+
+  const applyPreview = async () => {
+    if (!preview?.valid) return
+    setPreviewOpen(false)
     await withSeeding(async () => {
       try {
-        const picked = await filesApi().pickRoot()
-        if (!picked) {
-          toast.info('Nenhum diretório foi escolhido.')
-          return
-        }
-        // `pickRoot` já validou, salvou e semeou no Main — não chamar `setRoot`
-        // de novo evita uma segunda semeadura (e passos duplicados na animação).
-        setRoot(picked)
+        const saved = await filesApi().setRoot({ path: preview.path, adopt: true })
+        setRoot(saved)
         await invalidateApp.settings()
         await invalidate.all()
         await invalidate.foldersTree()
         setSeedReport(null)
-        toast.success('Diretório validado e pastas criadas para todos os clientes.')
+        toast.success('Diretório adotado e sincronizado sem sobrescrever nada.')
       } catch (error) {
         toast.error(friendlyFileError(error) || errorMessage(error))
       }
     })
-    setValidating(false)
   }
 
   return (
@@ -274,6 +290,8 @@ export default function ArquivosPage() {
             </section>
           ) : null}
 
+          {root ? <DiskExplorer enabled={enabled} tree={tree ?? []} /> : null}
+
           {templates && templates.length > 0 ? (
             <section
               aria-label="Modelos de documento"
@@ -292,6 +310,13 @@ export default function ArquivosPage() {
         </div>
       )}
 
+      <RootPreviewDialog
+        open={previewOpen}
+        onOpenChange={setPreviewOpen}
+        preview={preview}
+        busy={false}
+        onConfirm={() => void applyPreview()}
+      />
       <TemplateDialog open={templateOpen} onOpenChange={setTemplateOpen} />
     </AppShell>
   )

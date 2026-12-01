@@ -127,3 +127,7 @@ export type FilesEnsureFoldersInput =
     ? TInput
     : never
 export type FoldersTree = Awaited<ReturnType<FilesApi['foldersTree']>>
+export type RootPreviewResult = Awaited<ReturnType<FilesApi['rootPreview']>>
+export type ExplorerApi = NonNullable<FilesApi['explorer']>
+export type ExplorerListResult = Awaited<ReturnType<ExplorerApi['list']>>
+export type ExplorerEntryView = ExplorerListResult['entries'][number]

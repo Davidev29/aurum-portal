@@ -11,9 +11,11 @@ import {
   type ClientFoldersTreeItem,
   type ClientFoldersView,
   type ClientFolderInfo,
+  type RootPreview,
+  type RootPreviewClient,
 } from '../../../shared/client-folders'
 import type { AppSettings, FileEntry } from '../../../shared/types'
-import { AppError, fileAppError } from '../errors'
+import { AppError, asAppError, fileAppError } from '../errors'
 import { getClient, listClients } from '../db/repositories/clients'
 import { listPartnerClientIds, listPartners } from '../db/repositories/client-partners'
 import { createDocumentFile, updateDocumentFile } from '../db/repositories/document-files'
@@ -22,6 +24,7 @@ import type { AppDatabase } from '../db/database'
 import { assertNotEncrypted } from '../documents/extract-worker-client'
 import type { FileAuditEventInput } from './audit'
 import {
+  assertLocalRoot,
   assertNoReparsePoints,
   assertSafeRelativePath,
   resolveContainedPath,
@@ -56,6 +59,10 @@ export interface ClientFoldersService {
   view(clientId: string): Promise<ClientFoldersView>
   /** Árvore já semeada de todos os clientes — somente leitura, sem I/O de escrita. */
   tree(): Promise<ClientFoldersTreeItem[]>
+  /** Conferência somente leitura de um diretório candidato a nova raiz. */
+  preview(candidatePath: string): Promise<RootPreview>
+  /** Reaproveita pastas já presentes na nova raiz antes de semear o que falta. */
+  adoptFromRoot(rootPath: string): Promise<number>
   attach(input: AttachDocumentInput): Promise<FileEntry>
 }
 
@@ -65,6 +72,38 @@ function nowIso(): string {
 
 function joinSegments(segments: string[]): string {
   return segments.filter(Boolean).join('\\')
+}
+
+/** Windows é case-insensitive: toda comparação de nome usa uppercase. */
+function sameName(a: string, b: string): boolean {
+  return a.toUpperCase() === b.toUpperCase()
+}
+
+const RESERVED_ROOT_DIRS = new Set(['staging', '.quarantine'])
+
+function isReservedRootDir(name: string): boolean {
+  return RESERVED_ROOT_DIRS.has(name.toLowerCase())
+}
+
+/** Contagem limitada para a prévia — nunca percorre uma árvore inteira sem teto. */
+async function countEntries(directory: string): Promise<{ files: number; folders: number }> {
+  let files = 0
+  let folders = 0
+  const walk = async (current: string, depth: number): Promise<void> => {
+    if (depth > 8 || files + folders > 300) return
+    const entries = await fs.readdir(current, { withFileTypes: true })
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue
+      if (entry.isDirectory()) {
+        folders += 1
+        await walk(path.win32.join(current, entry.name), depth + 1)
+      } else if (entry.isFile()) {
+        files += 1
+      }
+    }
+  }
+  await walk(directory, 0)
+  return { files, folders }
 }
 
 async function exists(target: string): Promise<boolean> {
@@ -192,7 +231,7 @@ async function renameDirectory(rootPath: string, from: string, to: string): Prom
 }
 
 /** Mantém os `relativePath` indexados apontando para a pasta renomeada. */
-function rewriteTrackedPaths(
+export function rewriteTrackedPaths(
   db: AppDatabase,
   clientId: string,
   oldFolder: string,
@@ -474,6 +513,148 @@ export function createClientFoldersService(deps: ClientFoldersDeps): ClientFolde
     }
   }
 
-  const service: ClientFoldersService = { ensureAll, ensureClient, view, tree, attach }
+  const preview = async (candidatePath: string): Promise<RootPreview> => {
+    let local: string
+    try {
+      local = assertLocalRoot(candidatePath)
+      const stat = await fs.lstat(local)
+      if (!stat.isDirectory() || stat.isSymbolicLink()) {
+        throw fileAppError('CONFIG_INVALID', 'O destino deve ser um diretório local')
+      }
+    } catch (error) {
+      const appError = asAppError(error)
+      return {
+        path: candidatePath,
+        canonicalPath: null,
+        valid: false,
+        reason: appError.userMessage,
+        clients: [],
+        collisions: [],
+        untracked: [],
+        totalFiles: 0,
+      }
+    }
+
+    const canonicalPath = await fs.realpath(local)
+    const dirs = (await fs.readdir(local, { withFileTypes: true }))
+      .filter((entry) => entry.isDirectory() && !entry.isSymbolicLink())
+      .map((entry) => entry.name)
+      .filter((name) => !isReservedRootDir(name))
+    const used = new Set<string>()
+    const clients: RootPreviewClient[] = []
+    const partnerIds = new Set(listPartnerClientIds(db))
+    let totalFiles = 0
+
+    for (const client of listClients(db, { status: 'all' })) {
+      if (partnerIds.has(client.id)) continue
+      const mapping = db
+        .select()
+        .from(clientFolders)
+        .where(eq(clientFolders.clientId, client.id))
+        .get()
+      const names = new Set<string>()
+      if (mapping) names.add(mapping.relativePath)
+      names.add(sanitizeFileName(client.name))
+      const found = dirs.find((name) => [...names].some((wanted) => sameName(name, wanted))) ?? null
+      let status: RootPreviewClient['status'] = 'missing'
+      if (found && used.has(found.toUpperCase())) status = 'collision'
+      else if (found) {
+        status = mapping && sameName(mapping.relativePath, found) ? 'match' : 'adopt'
+        used.add(found.toUpperCase())
+      }
+      const counts = found
+        ? await countEntries(path.win32.join(local, found))
+        : { files: 0, folders: 0 }
+      totalFiles += counts.files
+      clients.push({
+        clientId: client.id,
+        clientName: client.name,
+        mappedFolder: mapping?.relativePath ?? sanitizeFileName(client.name),
+        foundFolder: found,
+        status,
+        fileCount: counts.files,
+        folderCount: counts.folders,
+      })
+    }
+
+    const collisions = clients
+      .filter((client) => client.status === 'collision')
+      .map((client) => ({
+        name: client.foundFolder ?? client.mappedFolder,
+        clientIds: [client.clientId],
+      }))
+    const untracked = dirs.filter((name) => !used.has(name.toUpperCase()))
+
+    return {
+      path: local,
+      canonicalPath,
+      valid: true,
+      clients,
+      collisions,
+      untracked,
+      totalFiles,
+    }
+  }
+
+  /**
+   * Adota pastas já existentes: atualiza o mapeamento para o nome real encontrado
+   * no disco. Nunca cria, renomeia ou apaga nada — `ensureAll` completa depois.
+   */
+  const adoptFromRoot = async (rootPath: string): Promise<number> => {
+    const dirs = (await fs.readdir(rootPath, { withFileTypes: true }))
+      .filter((entry) => entry.isDirectory() && !entry.isSymbolicLink())
+      .map((entry) => entry.name)
+      .filter((name) => !isReservedRootDir(name))
+    const used = new Set<string>()
+    let adopted = 0
+    const partnerIds = new Set(listPartnerClientIds(db))
+    for (const client of listClients(db, { status: 'all' })) {
+      if (partnerIds.has(client.id)) continue
+      const mapping = db
+        .select()
+        .from(clientFolders)
+        .where(eq(clientFolders.clientId, client.id))
+        .get()
+      if (mapping && (await exists(path.win32.join(rootPath, mapping.relativePath)))) {
+        used.add(mapping.relativePath.toUpperCase())
+        continue
+      }
+      const candidate = dirs.find(
+        (name) =>
+          !used.has(name.toUpperCase()) &&
+          (sameName(name, client.name) || (mapping && sameName(name, mapping.sourceName))),
+      )
+      if (!candidate) continue
+      used.add(candidate.toUpperCase())
+      const timestamp = nowIso()
+      if (mapping) {
+        db.update(clientFolders)
+          .set({ relativePath: candidate, sourceName: client.name, updatedAt: timestamp })
+          .where(eq(clientFolders.clientId, client.id))
+          .run()
+      } else {
+        db.insert(clientFolders)
+          .values({
+            clientId: client.id,
+            relativePath: candidate,
+            sourceName: client.name,
+            updatedAt: timestamp,
+          })
+          .run()
+      }
+      adopted += 1
+    }
+    return adopted
+  }
+
+  const service: ClientFoldersService = {
+    ensureAll,
+    ensureClient,
+    view,
+    tree,
+    preview,
+    adoptFromRoot,
+    attach,
+  }
   return service
 }

@@ -211,6 +211,7 @@ import {
 } from '../generated-artifacts/service'
 import { assertFilesPathRevealed, registerFilesHandlers } from '../files/handlers'
 import { createClientFoldersService } from '../files/client-folders'
+import { assertExplorerPathRevealed, createExplorerService } from '../files/explorer'
 import type { FilesHandle } from '../files/handlers'
 
 const idSchema = z.string().min(1).max(200)
@@ -1905,6 +1906,16 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       container: filesContainer,
       isVaultUnlocked: vaultUnlockedNow,
       clientFolders,
+      explorer: createExplorerService({
+        db,
+        getSettings: () => getSettings(db),
+        audit: (event) => filesContainer.audit(event),
+        resource: filesContainer.resource,
+        revealPath: (absolutePath) => {
+          assertExplorerPathRevealed(absolutePath)
+          shell.showItemInFolder(absolutePath)
+        },
+      }),
       broadcast,
       pickDirectory: async (rawEvent) => {
         const event = rawEvent as IpcMainInvokeEvent

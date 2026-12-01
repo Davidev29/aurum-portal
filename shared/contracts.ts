@@ -97,6 +97,7 @@ import type {
   ClientFoldersSeedReport,
   ClientFoldersTreeItem,
   ClientFoldersView,
+  RootPreview,
 } from './client-folders'
 import { obligationRuleIssues, RECURRENCE_TYPES } from './obligation-rules'
 import { isDateOnly, EXTRA_HOLIDAY_ICONS } from './holidays'
@@ -271,6 +272,16 @@ export const IPC = {
     ensureClientFolders: 'files:ensureClientFolders',
     attach: 'files:attach',
     foldersTree: 'files:foldersTree',
+    /** Conferência somente leitura antes de trocar a raiz. */
+    rootPreview: 'files:rootPreview',
+    explorer: {
+      list: 'files:explorer:list',
+      createFolder: 'files:explorer:createFolder',
+      paste: 'files:explorer:paste',
+      rename: 'files:explorer:rename',
+      remove: 'files:explorer:remove',
+      reveal: 'files:explorer:reveal',
+    },
   },
   templates: {
     create: 'templates:create',
@@ -1166,7 +1177,11 @@ export const auditChainVerificationSchema = z.object({
 
 /* --- entradas IPC (§4.1) -------------------------------------------------- */
 
-export const filesSetRootSchema = z.object({ path: z.string().trim().min(1).max(4096) })
+export const filesSetRootSchema = z.object({
+  path: z.string().trim().min(1).max(4096),
+  /** Após a prévia: reaproveita pastas já existentes no novo diretório. */
+  adopt: z.boolean().optional(),
+})
 export const filesListSchema = z
   .object({
     clientId: idSchema.optional(),
@@ -1221,6 +1236,85 @@ export const clientFoldersTreeItemSchema = clientFoldersViewSchema.extend({
   status: z.enum(['active', 'archived']),
 })
 export const clientFoldersTreeResultSchema = z.array(clientFoldersTreeItemSchema).max(500)
+/** Conferência de diretório — somente leitura, antes de qualquer gravação. */
+export const rootPreviewSchema = z.object({
+  path: z.string().max(4096),
+  canonicalPath: z.string().max(4096).nullable(),
+  valid: z.boolean(),
+  reason: z.string().max(300).optional(),
+  clients: z
+    .array(
+      z.object({
+        clientId: idSchema,
+        clientName: nameSchema,
+        mappedFolder: safeFileNameSchema,
+        foundFolder: safeFileNameSchema.nullable(),
+        status: z.enum(['match', 'adopt', 'missing', 'collision']),
+        fileCount: z.number().int().min(0),
+        folderCount: z.number().int().min(0),
+      }),
+    )
+    .max(500),
+  collisions: z
+    .array(z.object({ name: z.string().max(200), clientIds: z.array(idSchema).max(500) }))
+    .max(500),
+  untracked: z.array(safeFileNameSchema).max(500),
+  totalFiles: z.number().int().min(0),
+})
+
+/** Operações do explorador de disco. `dir`/`relativePath` são relativos à raiz. */
+export const explorerDirSchema = z.object({ dir: z.string().max(4096).default('') })
+export const explorerEntrySchema = z.object({
+  name: safeFileNameSchema,
+  relativePath: safeRelativePathSchema,
+  kind: z.enum(['dir', 'file']),
+  sizeBytes: z.number().int().min(0).nullable(),
+  fileId: idSchema.nullable(),
+  clientId: idSchema.nullable(),
+  status: z.string().max(40).nullable(),
+  canCreateFolder: z.boolean(),
+  canPaste: z.boolean(),
+  canRename: z.boolean(),
+  canDelete: z.boolean(),
+})
+export const explorerListResultSchema = z.object({
+  rootId: z.string().max(120),
+  dir: z.string().max(4096),
+  entries: z.array(explorerEntrySchema).max(1000),
+})
+export const explorerCreateFolderSchema = z.object({
+  dir: z.string().max(4096),
+  name: safeFileNameSchema,
+})
+export const explorerPasteSchema = z.object({
+  sources: z.array(safeRelativePathSchema).min(1).max(200),
+  targetDir: z.string().max(4096),
+})
+export const explorerPasteResultSchema = z.object({
+  done: z.array(safeRelativePathSchema).max(500),
+  failed: z
+    .array(z.object({ relativePath: z.string().max(4096), errorCode: z.string().max(80) }))
+    .max(200),
+})
+export const explorerRenameSchema = z.object({
+  relativePath: safeRelativePathSchema,
+  newName: safeFileNameSchema,
+})
+export const explorerRenameResultSchema = z.object({
+  relativePath: safeRelativePathSchema,
+  name: safeFileNameSchema,
+})
+export const explorerRemoveSchema = z.object({
+  relativePaths: z.array(safeRelativePathSchema).min(1).max(200),
+})
+export const explorerRemoveResultSchema = z.object({
+  moved: z.array(safeRelativePathSchema).max(200),
+  failed: z
+    .array(z.object({ relativePath: z.string().max(4096), errorCode: z.string().max(80) }))
+    .max(200),
+})
+export const explorerRevealSchema = z.object({ relativePath: safeRelativePathSchema })
+
 export const clientFoldersProgressSchema = z.object({
   phase: z.enum(['start', 'client', 'done', 'error']),
   clientId: idSchema.nullable(),
@@ -1828,7 +1922,7 @@ export interface AurumBitPortalApi {
   /** Todas as chamadas exigem cofre desbloqueado e `filesModuleEnabled`.
    * Opcionais até o preload ser estendido (A3). */
   files?: {
-    pickRoot(): Promise<FilesRootConfig | null>
+    pickRoot(): Promise<RootPreview | null>
     setRoot(input: z.input<typeof filesSetRootSchema>): Promise<FilesRootConfig>
     list(input?: z.input<typeof filesListSchema>): Promise<{
       items: FileEntry[]
@@ -1847,6 +1941,25 @@ export interface AurumBitPortalApi {
     ): Promise<ClientFoldersSeedReport>
     attach(input: z.input<typeof filesAttachSchema>): Promise<FileEntry>
     foldersTree(): Promise<ClientFoldersTreeItem[]>
+    rootPreview(input: z.input<typeof filesSetRootSchema>): Promise<RootPreview>
+    explorer?: {
+      list(
+        input?: z.input<typeof explorerDirSchema>,
+      ): Promise<z.output<typeof explorerListResultSchema>>
+      createFolder(
+        input: z.input<typeof explorerCreateFolderSchema>,
+      ): Promise<z.output<typeof explorerEntrySchema>>
+      paste(
+        input: z.input<typeof explorerPasteSchema>,
+      ): Promise<z.output<typeof explorerPasteResultSchema>>
+      rename(
+        input: z.input<typeof explorerRenameSchema>,
+      ): Promise<z.output<typeof explorerRenameResultSchema>>
+      remove(
+        input: z.input<typeof explorerRemoveSchema>,
+      ): Promise<z.output<typeof explorerRemoveResultSchema>>
+      reveal(input: z.input<typeof explorerRevealSchema>): Promise<{ revealed: true }>
+    }
   }
   templates?: {
     create(input: z.input<typeof templatesCreateSchema>): Promise<DocumentTemplate>

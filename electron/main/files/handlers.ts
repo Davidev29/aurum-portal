@@ -12,6 +12,17 @@ import {
   documentMandateSchema,
   clientFoldersInputSchema,
   clientFoldersTreeResultSchema,
+  explorerCreateFolderSchema,
+  explorerDirSchema,
+  explorerEntrySchema,
+  explorerListResultSchema,
+  explorerPasteResultSchema,
+  explorerPasteSchema,
+  explorerRemoveResultSchema,
+  explorerRemoveSchema,
+  explorerRenameResultSchema,
+  explorerRenameSchema,
+  explorerRevealSchema,
   clientFoldersViewSchema,
   fileEntrySchema,
   fileIdSchema,
@@ -19,6 +30,7 @@ import {
   filesEnsureFoldersResultSchema,
   filesEnsureFoldersSchema,
   filesListResultSchema,
+  rootPreviewSchema,
   filesListSchema,
   filesMoveSchema,
   filesRenameSchema,
@@ -54,6 +66,7 @@ import {
 } from '../../../shared/contracts'
 import type { AppSettings, FileEntry, FilesProgressEvent } from '../../../shared/types'
 import type { ClientFoldersProgressEvent } from '../../../shared/client-folders'
+import type { createExplorerService } from './explorer'
 import type { AppDatabase } from '../db/database'
 import { getClient } from '../db/repositories/clients'
 import {
@@ -126,6 +139,15 @@ export interface FilesHandlerDeps {
   devMandateFallback?: () => string | null
   /** Estrutura padrão de pastas por cliente (opcional em testes legados). */
   clientFolders?: ClientFoldersService
+  /** Explorador de disco (opcional em testes legados). */
+  explorer?: ReturnType<typeof createExplorerService>
+}
+
+function requireExplorer(deps: FilesHandlerDeps): ReturnType<typeof createExplorerService> {
+  if (!deps.explorer) {
+    throw new AppError('UNAVAILABLE', 'Explorador de arquivos indisponível')
+  }
+  return deps.explorer
 }
 
 function requireClientFolders(deps: FilesHandlerDeps): ClientFoldersService {
@@ -316,29 +338,25 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
   // -------------------------------------------------------------------------
   // files:*
   // -------------------------------------------------------------------------
+  // Conferência ANTES de qualquer gravação: nada é salvo, nada é semeado.
+  handle(IPC.files.rootPreview, filesSetRootSchema, async ({ path: candidate }) => {
+    assertEnabled(deps)
+    return rootPreviewSchema.parse(await requireClientFolders(deps).preview(candidate))
+  })
+
   handle(IPC.files.pickRoot, null, async (_input, event) => {
     assertEnabled(deps)
     const picked = await deps.pickDirectory(event)
     if (!picked) return null
-    const config = await validateFilesRoot(picked)
-    saveSettings(db, { filesRoot: config })
-    auditFile(deps, {
-      type: 'files.root_validated',
-      entity: 'settings',
-      entityId: config.rootId,
-      resource: container.resource(config.rootId),
-      outcome: 'success',
-      correlationId: config.rootId,
-      actorType: 'operator',
-    })
-    await seedClientFolders(deps, config.rootId)
-    return filesRootConfigSchema.parse(config)
+    // Somente inspeção — a decisão de adotar/semear vem do diálogo de prévia.
+    return rootPreviewSchema.parse(await requireClientFolders(deps).preview(picked))
   })
 
-  handle(IPC.files.setRoot, filesSetRootSchema, async ({ path: value }) => {
+  handle(IPC.files.setRoot, filesSetRootSchema, async ({ path: value, adopt }) => {
     assertEnabled(deps)
     try {
       const config = await validateFilesRoot(value)
+      if (adopt) await requireClientFolders(deps).adoptFromRoot(config.path)
       saveSettings(db, { filesRoot: config })
       auditFile(deps, {
         type: 'files.root_validated',
@@ -398,6 +416,39 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
   handle(IPC.files.foldersTree, null, async () => {
     assertEnabled(deps)
     return clientFoldersTreeResultSchema.parse(await requireClientFolders(deps).tree())
+  })
+
+  handle(IPC.files.explorer.list, explorerDirSchema, async (input) => {
+    assertEnabled(deps)
+    return explorerListResultSchema.parse(await requireExplorer(deps).list(input?.dir ?? ''))
+  })
+  handle(IPC.files.explorer.createFolder, explorerCreateFolderSchema, async (input) => {
+    assertEnabled(deps)
+    return explorerEntrySchema.parse(
+      await requireExplorer(deps).createFolder(input.dir, input.name),
+    )
+  })
+  handle(IPC.files.explorer.paste, explorerPasteSchema, async (input) => {
+    assertEnabled(deps)
+    const result = await requireExplorer(deps).paste(input.sources, input.targetDir)
+    deps.broadcast(IPC.events.filesChanged, undefined)
+    return explorerPasteResultSchema.parse(result)
+  })
+  handle(IPC.files.explorer.rename, explorerRenameSchema, async (input) => {
+    assertEnabled(deps)
+    const result = await requireExplorer(deps).rename(input.relativePath, input.newName)
+    deps.broadcast(IPC.events.filesChanged, undefined)
+    return explorerRenameResultSchema.parse(result)
+  })
+  handle(IPC.files.explorer.remove, explorerRemoveSchema, async (input) => {
+    assertEnabled(deps)
+    const result = await requireExplorer(deps).remove(input.relativePaths)
+    deps.broadcast(IPC.events.filesChanged, undefined)
+    return explorerRemoveResultSchema.parse(result)
+  })
+  handle(IPC.files.explorer.reveal, explorerRevealSchema, async (input) => {
+    assertEnabled(deps)
+    return requireExplorer(deps).reveal(input.relativePath)
   })
 
   handle(IPC.files.reveal, fileIdSchema, async ({ id }) => {

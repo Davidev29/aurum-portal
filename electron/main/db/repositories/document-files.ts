@@ -177,6 +177,23 @@ export function upsertDocumentFile(db: AppDatabase, input: DocumentFileInput): F
   return updateDocumentFile(db, existing.id, patch)
 }
 
+/** Índice de um caminho físico específico (explorador de disco). */
+export function findDocumentFileByPath(
+  db: AppDatabase,
+  relativePath: string,
+): DocumentFileRow | undefined {
+  return db.select().from(documentFiles).where(eq(documentFiles.relativePath, relativePath)).get()
+}
+
+/** Todos os registros cujo caminho começa com o prefixo (renomeio/quarentena de pasta). */
+export function listDocumentFilesByPathPrefix(db: AppDatabase, prefix: string): DocumentFileRow[] {
+  return db
+    .select()
+    .from(documentFiles)
+    .all()
+    .filter((row) => row.relativePath.startsWith(prefix))
+}
+
 export function getDocumentFile(db: AppDatabase, id: string): FileEntry | null {
   const row = db.select().from(documentFiles).where(eq(documentFiles.id, id)).get()
   return row ? mapDocumentFile(row) : null

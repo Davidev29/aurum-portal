@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -197,6 +197,68 @@ describe('semeadura da arquitetura no diretório raiz', () => {
     expect(tree).toHaveLength(1)
     expect(tree[0]).toMatchObject({ clientId: company.id, clientName: company.name })
     expect(tree[0]?.folders).toHaveLength(9)
+    h.context.close()
+  })
+
+  it('conferencia o novo diretório antes de qualquer gravação', async () => {
+    const h = harness()
+    const company = createClient(h.context.db, pj('Empresa Alfa LTDA', '11222333000181'))
+    await h.service.ensureClient(company.id)
+
+    const other = mkdtempSync(path.join(tmpdir(), 'aurumbit-preview-'))
+    try {
+      await fs.mkdir(path.join(other, 'Empresa Alfa LTDA', 'ARMAZENAMENTO'), { recursive: true })
+      await fs.writeFile(
+        path.join(other, 'Empresa Alfa LTDA', 'ARMAZENAMENTO', 'doc.pdf'),
+        'original',
+      )
+      await fs.mkdir(path.join(other, 'OUTRA PASTA'), { recursive: true })
+
+      const report = await h.service.preview(other)
+      expect(report.valid).toBe(true)
+      expect(report.clients[0]).toMatchObject({ status: 'match', foundFolder: 'Empresa Alfa LTDA' })
+      expect(report.untracked).toContain('OUTRA PASTA')
+      expect(report.totalFiles).toBe(1)
+      // A prévia não grava nada no novo diretório.
+      expect(await fs.readdir(other)).toHaveLength(2)
+    } finally {
+      rmSync(other, { recursive: true, force: true })
+    }
+    h.context.close()
+  })
+
+  it('adota pasta existente pelo nome sem sobrescrever arquivos', async () => {
+    const h = harness()
+    const company = createClient(h.context.db, pj('Empresa Alfa LTDA', '11222333000181'))
+    await h.service.ensureClient(company.id)
+    // Razão social mudou no cadastro, mas o mapeamento ainda aponta ao nome antigo.
+    updateClient(h.context.db, company.id, { name: 'Empresa Nova LTDA' })
+
+    const other = mkdtempSync(path.join(tmpdir(), 'aurumbit-adopt-'))
+    try {
+      await fs.mkdir(path.join(other, 'Empresa Nova LTDA', 'ARMAZENAMENTO'), { recursive: true })
+      await fs.writeFile(
+        path.join(other, 'Empresa Nova LTDA', 'ARMAZENAMENTO', 'doc.pdf'),
+        'original',
+      )
+      const adopted = await h.service.adoptFromRoot(other)
+      expect(adopted).toBe(1)
+      h.settings.filesRoot = {
+        ...h.settings.filesRoot!,
+        path: other,
+        canonicalPath: other,
+      }
+      await h.service.ensureAll()
+      expect(
+        readFileSync(path.join(other, 'Empresa Nova LTDA', 'ARMAZENAMENTO', 'doc.pdf'), 'utf8'),
+      ).toBe('original')
+      expect(existsSync(path.join(other, 'Empresa Nova LTDA', 'DEPARTAMENTOS', 'FISCAL'))).toBe(
+        true,
+      )
+      expect(existsSync(path.join(other, 'Empresa Nova LTDA (2)'))).toBe(false)
+    } finally {
+      rmSync(other, { recursive: true, force: true })
+    }
     h.context.close()
   })
 

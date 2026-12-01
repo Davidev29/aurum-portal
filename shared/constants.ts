@@ -155,8 +155,14 @@ export const AUDIT_TYPES = [
   'delivery.protocol_recorded',
   'files.root_validated',
   'files.root_invalid',
+  'files.root_reviewed',
   'files.folders_seeded',
   'files.folders_seed_failed',
+  'file.folder_created',
+  'file.copied',
+  'file.pasted',
+  'file.explorer_renamed',
+  'file.explorer_quarantined',
   'audit.chain_bootstrapped',
   'audit.chain_invalid',
   'mandate.created',
@@ -305,6 +311,13 @@ export const FILE_ERROR_CODES = [
   'PROTOCOL_CONFLICT',
   'AUTO_PROTOCOL_DISABLED',
   'CONFIG_INVALID',
+  'COLLISION',
+  'OUTSIDE_CLIENT_TREE',
+  'PROBE_EXPIRED',
+  'COPY_FAILED',
+  'CYCLE',
+  'DEPTH_LIMIT',
+  'ALREADY_QUARANTINED',
 ] as const
 export type FileErrorCode = (typeof FILE_ERROR_CODES)[number]
 

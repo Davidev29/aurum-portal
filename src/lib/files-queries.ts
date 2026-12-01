@@ -6,6 +6,7 @@ import {
   jobsApi,
   templatesApi,
   type ClientFoldersInput,
+  type ExplorerListResult,
   type FilesAttachInput,
   type FilesEnsureFoldersInput,
   type FilesListInput,
@@ -30,6 +31,7 @@ export const filesKeys = {
   template: (id: string) => ['files', 'template', id] as const,
   clientFolders: (input?: ClientFoldersInput) => ['files', 'clientFolders', input ?? {}] as const,
   foldersTree: ['files', 'foldersTree'] as const,
+  explorer: (dir: string) => ['files', 'explorer', dir] as const,
   preview: (id: string) => ['files', 'templatePreview', id] as const,
   job: (id: string) => ['files', 'job', id] as const,
 }
@@ -74,6 +76,15 @@ export function useFoldersTree(enabled = true) {
   })
 }
 
+export function useExplorerList(dir: string, enabled = true) {
+  return useQuery({
+    queryKey: filesKeys.explorer(dir),
+    queryFn: (): Promise<ExplorerListResult> => filesApi().explorer!.list({ dir }),
+    enabled,
+    staleTime: SHORT_STALE,
+  })
+}
+
 export function useTemplatePreview(id: string | null, enabled = true) {
   return useQuery({
     queryKey: filesKeys.preview(id ?? ''),
@@ -102,6 +113,7 @@ export function useInvalidateFiles() {
     templates: () => queryClient.invalidateQueries({ queryKey: ['files', 'templates'] }),
     clientFolders: () => queryClient.invalidateQueries({ queryKey: ['files', 'clientFolders'] }),
     foldersTree: () => queryClient.invalidateQueries({ queryKey: filesKeys.foldersTree }),
+    explorer: () => queryClient.invalidateQueries({ queryKey: ['files', 'explorer'] }),
   }
 }
 

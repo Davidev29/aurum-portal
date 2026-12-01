@@ -85,6 +85,40 @@ arquivo. O canal `files:attach`:
 - registra `file.attached` na auditoria com hash SHA-256 e resource HMAC, sem
   caminho absoluto nem dados sensíveis.
 
+## Troca de diretório: conferência antes de gravar
+
+`files:pickRoot` e `files:rootPreview` **somente inspecionam** o candidato: validam
+que é um diretório local, leem a raiz (sem seguir junções) e cruzam com
+`client_folders`. O relatório classifica cada cliente como `match` (pasta já
+mapeada), `adopt` (pasta encontrada pelo nome da razão social), `missing`
+(será criada) ou `collision` (será realocada com sufixo). Pastas órfãs e
+`staging`/`.quarantine` são preservadas e exibidas como aviso.
+
+Somente após o operador confirmar **Adotar pastas e sincronizar**, o sistema chama
+`files:setRoot({path, adopt: true})`: a raiz é revalidada (`realpath`), a adoção
+atualiza o mapeamento para o nome real encontrado e só então a semeadura cria o
+que falta. Nada é sobrescrito, nenhuma pasta é duplicada e nenhuma pasta de
+sócio é apagada.
+
+## Explorador de pastas
+
+A página **Meus Arquivos** traz um explorador funcional sobre o disco real:
+
+- navegação por breadcrumb e duplo clique em pastas;
+- menu de contexto (botão direito) com **Copiar**, **Colar**, **Nova pasta**,
+  **Renomear** e **Excluir**; `Ctrl+C`/`Ctrl+V` também funcionam;
+- **criar pasta é permitido somente dentro da árvore de um cliente** — raiz,
+  `staging` e `.quarantine` são somente leitura (bloqueio também no Main);
+- copiar/colagem recursiva com limite de profundidade/nós/bytes, proteção contra
+  ciclos (copiar para dentro da origem) e sufixo `(2)` em colisões;
+- arquivos copiados são indexados em `document_files` como `manual` para o
+  cliente de destino (fora do protocolo automático), com hash e auditoria;
+- excluir **move para `.quarantine`** — nunca `unlink`/apagamento direto.
+
+Todas as operações passam por Zod, usam `resolveVerified` +
+`assertNoReparsePoints`, revalidam o destino antes de cada escrita e registram
+eventos opacos (`files:<rootId>:<hmac16>`), sem caminho absoluto ou CPF.
+
 ## Contratos
 
 `shared/client-folders.ts` expõe a árvore canônica e os tipos de view/relatório;

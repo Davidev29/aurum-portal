@@ -213,6 +213,15 @@ const api: AurumBitPortalApi = {
     ensureClientFolders: (input) => call('files:ensureClientFolders', input),
     attach: (input) => call('files:attach', input),
     foldersTree: () => call('files:foldersTree'),
+    rootPreview: (input) => call('files:rootPreview', input),
+    explorer: {
+      list: (input) => call('files:explorer:list', input),
+      createFolder: (input) => call('files:explorer:createFolder', input),
+      paste: (input) => call('files:explorer:paste', input),
+      rename: (input) => call('files:explorer:rename', input),
+      remove: (input) => call('files:explorer:remove', input),
+      reveal: (input) => call('files:explorer:reveal', input),
+    },
   },
   templates: {
     create: (input) => call('templates:create', input),
