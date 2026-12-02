@@ -23,6 +23,8 @@ export function resolveMandate(
   if (valid.length === 0) {
     throw new AppError('FORBIDDEN', 'MANDATO_VENCIDO: sem autorizacao vigente (RFB-NFSe)')
   }
-  const chosen = valid.sort((a, b) => String(b.validTo ?? '').localeCompare(String(a.validTo ?? '')))[0]!
+  const chosen = valid.sort((a, b) =>
+    String(b.validTo ?? '').localeCompare(String(a.validTo ?? '')),
+  )[0]!
   return { id: chosen.id, externalRef: chosen.externalRef, evidenceHash: chosen.evidenceHash }
 }
