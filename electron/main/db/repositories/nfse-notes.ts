@@ -202,7 +202,8 @@ export function addEvent(
   if (!noteId) throw new AppError('VALIDATION', 'noteId obrigatorio')
   if (!tipo) throw new AppError('VALIDATION', 'tipo obrigatorio')
   // Só códigos do Anexo II (ex.: 101101 cancelamento, 105102 substituição, emit). 'status' genérico é proibido.
-  if (tipo === 'status') throw new AppError('VALIDATION', 'Tipo de evento invalido (use codigo Anexo II)')
+  if (tipo === 'status')
+    throw new AppError('VALIDATION', 'Tipo de evento invalido (use codigo Anexo II)')
   const note = db.select().from(nfseNotes).where(eq(nfseNotes.id, noteId)).get()
   if (!note) throw new AppError('NOT_FOUND', 'Nota nao encontrada')
   const row: NfseNoteEventRow = {

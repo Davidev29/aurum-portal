@@ -16,7 +16,10 @@ export async function signDpsXml(
   vault: VaultService | null,
   certificateId: string | null,
   xml: string,
-  opts?: { signer?: (xml: string) => Promise<{ signedXml: string; thumbprint: string }>; ambiente?: string },
+  opts?: {
+    signer?: (xml: string) => Promise<{ signedXml: string; thumbprint: string }>
+    ambiente?: string
+  },
 ): Promise<SignResult> {
   if (!certificateId) {
     throw Object.assign(new Error('Certificado obrigatorio (fail-closed)'), { code: 'FORBIDDEN' })
@@ -26,16 +29,23 @@ export async function signDpsXml(
   }
   if (opts?.signer) {
     const out = await opts.signer(xml)
-    if (!out.signedXml.includes('<Signature')) throw new Error('Assinatura invalida (sem bloco Signature)')
+    if (!out.signedXml.includes('<Signature'))
+      throw new Error('Assinatura invalida (sem bloco Signature)')
     return { signedXml: out.signedXml, thumbprint: out.thumbprint, algorithm: 'RSA-SHA256' }
   }
   if (opts?.ambiente === 'producao') {
-    throw Object.assign(new Error('Assinatura indisponivel em producao sem HSM/cofre (fail-closed)'), {
-      code: 'UNAVAILABLE',
-    })
+    throw Object.assign(
+      new Error('Assinatura indisponivel em producao sem HSM/cofre (fail-closed)'),
+      {
+        code: 'UNAVAILABLE',
+      },
+    )
   }
   // Homologação sem HSM: assinatura simulada EXPLÍCITA (marcada, nunca confundida com real).
-  const thumb = createHash('sha256').update(`${certificateId}:${xml.length}`).digest('hex').slice(0, 40)
+  const thumb = createHash('sha256')
+    .update(`${certificateId}:${xml.length}`)
+    .digest('hex')
+    .slice(0, 40)
   void vault
   const signedXml = xml.replace(
     '</infDPS>',

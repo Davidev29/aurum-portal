@@ -3,25 +3,41 @@
 import { z } from 'zod'
 import { isValidDocument } from '@shared/validation'
 
-const docRefine = (v: string) => isValidDocument(v) || /^[A-Z0-9]{12}\d{2}$/.test(v.toUpperCase().replace(/[^A-Z0-9]/g, ''))
+const docRefine = (v: string) =>
+  isValidDocument(v) || /^[A-Z0-9]{12}\d{2}$/.test(v.toUpperCase().replace(/[^A-Z0-9]/g, ''))
 
 // Front espelha o main: competência sempre AAAA-MM.
 export const nfseTomadorSchema = z.object({
   clientId: z.string().min(1, 'Cliente obrigatório'),
-  documento: z.string().min(1, 'Documento obrigatório').refine(docRefine, 'Documento inválido (dígito verificador)'),
+  documento: z
+    .string()
+    .min(1, 'Documento obrigatório')
+    .refine(docRefine, 'Documento inválido (dígito verificador)'),
   nome: z.string().min(1, 'Nome obrigatório').max(150, 'Nome muito longo'),
   email: z.string().email('E-mail inválido').max(254).optional().or(z.literal('')),
   telefone: z.string().max(20).optional(),
   endereco: z
     .object({
-      cep: z.string().regex(/^\d{8}$/, 'CEP com 8 dígitos').optional().or(z.literal('')),
+      cep: z
+        .string()
+        .regex(/^\d{8}$/, 'CEP com 8 dígitos')
+        .optional()
+        .or(z.literal('')),
       logradouro: z.string().max(120).optional(),
       numero: z.string().max(20).optional(),
       complemento: z.string().max(60).optional(),
       bairro: z.string().max(80).optional(),
       municipio: z.string().max(120).optional(),
-      cMun: z.string().regex(/^\d{7}$/, 'cMun com 7 dígitos').optional().or(z.literal('')),
-      uf: z.string().regex(/^[A-Za-z]{2}$/, 'UF com 2 letras').optional().or(z.literal('')),
+      cMun: z
+        .string()
+        .regex(/^\d{7}$/, 'cMun com 7 dígitos')
+        .optional()
+        .or(z.literal('')),
+      uf: z
+        .string()
+        .regex(/^[A-Za-z]{2}$/, 'UF com 2 letras')
+        .optional()
+        .or(z.literal('')),
     })
     .optional(),
 })

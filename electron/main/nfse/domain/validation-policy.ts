@@ -56,15 +56,18 @@ export function validateDpsId(value: string): void {
 
 export function validateCep(value: string | null | undefined): void {
   if (!value) return
-  if (!/^\d{8}$/.test(onlyDigits(value))) throw new AppError('VALIDATION', 'CEP invalido (8 digitos)')
+  if (!/^\d{8}$/.test(onlyDigits(value)))
+    throw new AppError('VALIDATION', 'CEP invalido (8 digitos)')
 }
 
 export function validateUf(value: string | null | undefined): void {
   if (!value) return
-  if (!/^[A-Z]{2}$/.test(value.trim().toUpperCase())) throw new AppError('VALIDATION', 'UF invalida')
+  if (!/^[A-Z]{2}$/.test(value.trim().toUpperCase()))
+    throw new AppError('VALIDATION', 'UF invalida')
 }
 
 export function validateCmun(value: string | null | undefined): void {
   if (!value) return
-  if (!/^\d{7}$/.test(onlyDigits(value))) throw new AppError('VALIDATION', 'cMun invalido (7 digitos IBGE)')
+  if (!/^\d{7}$/.test(onlyDigits(value)))
+    throw new AppError('VALIDATION', 'cMun invalido (7 digitos IBGE)')
 }

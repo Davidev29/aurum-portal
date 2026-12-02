@@ -7,7 +7,12 @@ import * as notesRepo from '../../db/repositories/nfse-notes'
 
 export interface ExportDeps {
   getSettings: () => AppSettings
-  audit: (type: string, entity: string, entityId: string | null, metadata?: Record<string, unknown>) => void
+  audit: (
+    type: string,
+    entity: string,
+    entityId: string | null,
+    metadata?: Record<string, unknown>,
+  ) => void
 }
 
 function minimizeNote(note: Record<string, unknown>): Record<string, unknown> {
@@ -20,7 +25,12 @@ function minimizeNote(note: Record<string, unknown>): Record<string, unknown> {
 export async function exportarLote(
   db: AppDatabase,
   deps: ExportDeps,
-  input: { idempotencyKey: string; clientId?: string | null; competencia?: string; status?: string },
+  input: {
+    idempotencyKey: string
+    clientId?: string | null
+    competencia?: string
+    status?: string
+  },
 ) {
   if (!input.idempotencyKey) throw new AppError('VALIDATION', 'idempotencyKey obrigatorio')
   const existing = exportRepo.getByIdempotencyKey(db, input.idempotencyKey)
@@ -40,7 +50,11 @@ export async function exportarLote(
 
   const minimized = notes.map((n) => minimizeNote(n as unknown as Record<string, unknown>))
   const zipHash = createHash('sha256').update(JSON.stringify(minimized)).digest('hex')
-  const updated = exportRepo.update(db, batch.id, { status: 'done', zipHash, artifactId: `nfse-lote-${batch.id}.zip` })
+  const updated = exportRepo.update(db, batch.id, {
+    status: 'done',
+    zipHash,
+    artifactId: `nfse-lote-${batch.id}.zip`,
+  })
   deps.audit('nfse.export_batch', 'nfse_export_batch', batch.id, {
     count: notes.length,
     zipHash,

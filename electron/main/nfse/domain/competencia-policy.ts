@@ -23,7 +23,8 @@ export function validateCompetencia(input: {
   // Trava prudencial: competência não anterior a 5 anos nem futura além do mês corrente +1
   const now = new Date()
   const min = new Date(now.getFullYear() - 5, 0, 1).getTime()
-  if (dCompet.getTime() < min) throw new AppError('VALIDATION', 'Competencia fora da janela fiscal (5 anos)')
+  if (dCompet.getTime() < min)
+    throw new AppError('VALIDATION', 'Competencia fora da janela fiscal (5 anos)')
   if (input.convenioActivationDate) {
     const conv = new Date(input.convenioActivationDate)
     if (!Number.isNaN(conv.getTime()) && dCompet.getTime() < conv.getTime()) {

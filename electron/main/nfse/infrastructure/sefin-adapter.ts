@@ -35,7 +35,11 @@ export interface NfseGateway {
   consultarStatus(chave: string): Promise<NfseGatewayResponse>
   consultarDps(idDps: string): Promise<NfseGatewayResponse>
   cancelar(chave: string, motivo: string): Promise<NfseGatewayResponse>
-  registrarEvento(chave: string, tipo: string, payload: Record<string, unknown>): Promise<NfseGatewayResponse>
+  registrarEvento(
+    chave: string,
+    tipo: string,
+    payload: Record<string, unknown>,
+  ): Promise<NfseGatewayResponse>
 }
 
 /**
@@ -69,8 +73,13 @@ export class SefinNacionalAdapter implements NfseGateway {
     if (req.certificateThumbprint) headers['X-Cert-Thumbprint'] = req.certificateThumbprint
     if (!this.fetchImpl) {
       // Modo simulado explícito (homologação sem rede): resposta determinística, marcada como simulada.
-      const seed = createHash('sha256').update(`${req.method}:${req.path}:${req.body ?? ''}`).digest('hex').slice(0, 12).toUpperCase()
-      if (req.method === 'GET') return { status: 200, raw: { simulado: true, ambiente: req.ambiente, url } }
+      const seed = createHash('sha256')
+        .update(`${req.method}:${req.path}:${req.body ?? ''}`)
+        .digest('hex')
+        .slice(0, 12)
+        .toUpperCase()
+      if (req.method === 'GET')
+        return { status: 200, raw: { simulado: true, ambiente: req.ambiente, url } }
       return {
         status: 201,
         protocolo: `SIM-PROT-${seed}`,
@@ -81,10 +90,19 @@ export class SefinNacionalAdapter implements NfseGateway {
     const ctrl = new AbortController()
     const t = setTimeout(() => ctrl.abort(), req.timeoutMs ?? 15000)
     try {
-      const res = await this.fetchImpl(url, { method: req.method, headers, body: req.body, signal: ctrl.signal })
+      const res = await this.fetchImpl(url, {
+        method: req.method,
+        headers,
+        body: req.body,
+        signal: ctrl.signal,
+      })
       const text = await res.text().catch(() => '')
       let raw: unknown = text
-      try { raw = text ? JSON.parse(text) : null } catch { /* xml/plain */ }
+      try {
+        raw = text ? JSON.parse(text) : null
+      } catch {
+        /* xml/plain */
+      }
       const out = raw as Record<string, unknown> | null
       return {
         status: res.status,
@@ -111,11 +129,19 @@ export class SefinNacionalAdapter implements NfseGateway {
   }
 
   async consultarStatus(chave: string): Promise<NfseGatewayResponse> {
-    return this.request({ ambiente: this.ambiente, method: 'GET', path: `/SefinNacional/nfse/${encodeURIComponent(chave)}` })
+    return this.request({
+      ambiente: this.ambiente,
+      method: 'GET',
+      path: `/SefinNacional/nfse/${encodeURIComponent(chave)}`,
+    })
   }
 
   async consultarDps(idDps: string): Promise<NfseGatewayResponse> {
-    return this.request({ ambiente: this.ambiente, method: 'GET', path: `/SefinNacional/dps/${encodeURIComponent(idDps)}` })
+    return this.request({
+      ambiente: this.ambiente,
+      method: 'GET',
+      path: `/SefinNacional/dps/${encodeURIComponent(idDps)}`,
+    })
   }
 
   async cancelar(chave: string, motivo: string): Promise<NfseGatewayResponse> {
@@ -127,7 +153,11 @@ export class SefinNacionalAdapter implements NfseGateway {
     })
   }
 
-  async registrarEvento(chave: string, tipo: string, payload: Record<string, unknown>): Promise<NfseGatewayResponse> {
+  async registrarEvento(
+    chave: string,
+    tipo: string,
+    payload: Record<string, unknown>,
+  ): Promise<NfseGatewayResponse> {
     return this.request({
       ambiente: this.ambiente,
       method: 'POST',
@@ -137,6 +167,9 @@ export class SefinNacionalAdapter implements NfseGateway {
   }
 }
 
-export function createGateway(ambiente: SefinAmbiente = 'homologacao', fetchImpl?: typeof fetch): NfseGateway {
+export function createGateway(
+  ambiente: SefinAmbiente = 'homologacao',
+  fetchImpl?: typeof fetch,
+): NfseGateway {
   return new SefinNacionalAdapter(ambiente, fetchImpl)
 }

@@ -52,7 +52,11 @@ describe('E2E homologação — emitir ponta a ponta (fail-closed + idempotênci
         serviceName: null,
         evidenceHash: 'ev-e2e',
       })
-      const prof = profilesRepo.createProfile(db, { clientId: cli.id, slug: 'consultoria', name: 'Consultoria' })
+      const prof = profilesRepo.createProfile(db, {
+        clientId: cli.id,
+        slug: 'consultoria',
+        name: 'Consultoria',
+      })
       profilesRepo.createVersion(db, {
         profileId: prof.id,
         validFrom: '2026-01-01',
@@ -91,7 +95,11 @@ describe('E2E homologação — emitir ponta a ponta (fail-closed + idempotênci
         ibsCbs: { cst: '000', cClassTrib: '000001', cIndOp: '100301' },
         certificateId: 'cert-e2e',
       }
-      const out1 = (await emitir(db, deps, input)) as { dpsId: string; chaveAcesso: string | null; note: { id: string } }
+      const out1 = (await emitir(db, deps, input)) as {
+        dpsId: string
+        chaveAcesso: string | null
+        note: { id: string }
+      }
       expect(out1.dpsId).toMatch(/^DPS/)
       expect(out1.chaveAcesso).toMatch(/^SIM-/)
 
@@ -149,7 +157,11 @@ describe('E2E homologação — emitir ponta a ponta (fail-closed + idempotênci
         evidenceHash: 'ev',
       })
       const prof = profilesRepo.createProfile(db, { clientId: cli.id, slug: 'c2', name: 'C2' })
-      profilesRepo.createVersion(db, { profileId: prof.id, validFrom: '2026-01-01', payloadJson: { regimeTributario: 'simples_nacional' } })
+      profilesRepo.createVersion(db, {
+        profileId: prof.id,
+        validFrom: '2026-01-01',
+        payloadJson: { regimeTributario: 'simples_nacional' },
+      })
       const deps = {
         getSettings: () => ({ nfseModuleEnabled: true }) as never,
         isVaultUnlocked: () => true,

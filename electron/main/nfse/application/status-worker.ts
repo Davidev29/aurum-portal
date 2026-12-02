@@ -1,7 +1,12 @@
 import type { AppDatabase } from '../../db/database'
 import type { AppSettings } from '@shared/types'
 import { appendAuditEvent } from '../../db/repositories/audit'
-import { listForStatusCheck, markVerified, addEvent, nextEventSeq } from '../../db/repositories/nfse-notes'
+import {
+  listForStatusCheck,
+  markVerified,
+  addEvent,
+  nextEventSeq,
+} from '../../db/repositories/nfse-notes'
 import { createGateway, type SefinAmbiente } from '../infrastructure/sefin-adapter'
 
 export interface NfseStatusWorkerDeps {
@@ -38,7 +43,11 @@ export function startNfseStatusWorker(deps: NfseStatusWorkerDeps): () => void {
       let updated = 0
       for (const note of notes) {
         if (!note.chaveAcesso) continue
-        if (note.chaveAcesso.startsWith('SIM-') || note.chaveAcesso.startsWith('MOCK-') || note.chaveAcesso.startsWith('IMPORT-')) {
+        if (
+          note.chaveAcesso.startsWith('SIM-') ||
+          note.chaveAcesso.startsWith('MOCK-') ||
+          note.chaveAcesso.startsWith('IMPORT-')
+        ) {
           continue
         }
         try {

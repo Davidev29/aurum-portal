@@ -16,7 +16,12 @@ export function acquireCertificateLease(
     .from(nfseCertificateLeases)
     .where(eq(nfseCertificateLeases.certificateId, input.certificateId))
     .get()
-  if (existing && existing.leaseUntil && existing.leaseUntil > now && existing.clientId !== input.clientId) {
+  if (
+    existing &&
+    existing.leaseUntil &&
+    existing.leaseUntil > now &&
+    existing.clientId !== input.clientId
+  ) {
     throw new AppError('CONFLICT', 'Certificado em uso por outro cliente (lease)')
   }
   const leaseUntil = new Date(Date.parse(now) + (input.ttlMs ?? 10 * 60 * 1000)).toISOString()
@@ -40,7 +45,11 @@ export function acquireCertificateLease(
   return { acquired: true, leaseUntil }
 }
 
-export function releaseCertificateLease(db: AppDatabase, certificateId: string, clientId: string): void {
+export function releaseCertificateLease(
+  db: AppDatabase,
+  certificateId: string,
+  clientId: string,
+): void {
   const row = db
     .select()
     .from(nfseCertificateLeases)

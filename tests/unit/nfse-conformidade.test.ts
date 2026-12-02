@@ -8,10 +8,18 @@ import * as notesRepo from '../../electron/main/db/repositories/nfse-notes'
 import { validateCpfCnpj, validateDpsId } from '../../electron/main/nfse/domain/validation-policy'
 import { validateSerie, validateNDps } from '../../electron/main/nfse/domain/numbering-policy'
 import { validateCompetencia } from '../../electron/main/nfse/domain/competencia-policy'
-import { validateFiscalEnquadramento, validateValores, validateObra } from '../../electron/main/nfse/domain/fiscal-values-policy'
+import {
+  validateFiscalEnquadramento,
+  validateValores,
+  validateObra,
+} from '../../electron/main/nfse/domain/fiscal-values-policy'
 import { resolveMandate } from '../../electron/main/nfse/domain/mandate-policy'
 import { emitirSchema } from '../../electron/main/nfse/domain/emitir-schema'
-import { buildDpsXml, validateDpsXmlStructure, NFSE_VERSIONS } from '../../electron/main/nfse/infrastructure/dps-builder'
+import {
+  buildDpsXml,
+  validateDpsXmlStructure,
+  NFSE_VERSIONS,
+} from '../../electron/main/nfse/infrastructure/dps-builder'
 import { SefinNacionalAdapter } from '../../electron/main/nfse/infrastructure/sefin-adapter'
 import { signDpsXml } from '../../electron/main/nfse/infrastructure/vault-signer'
 import { isCclassTribOfCst } from '../../shared/nfse-catalogo'
@@ -67,9 +75,15 @@ describe('Fase 1 — validação documental e numeração', () => {
     expect(() => validateNDps(1)).not.toThrow()
   })
   it('competência usa datas reais (dCompet<=dhEmi)', () => {
-    expect(() => validateCompetencia({ competencia: '2026-11', dhEmi: '2026-11-20T10:00:00-03:00' })).not.toThrow()
-    expect(() => validateCompetencia({ competencia: '2026-12', dhEmi: '2026-11-20T10:00:00-03:00' })).toThrow()
-    expect(() => validateCompetencia({ competencia: '12/2026' as never, dhEmi: '2026-12-01T10:00:00-03:00' })).toThrow()
+    expect(() =>
+      validateCompetencia({ competencia: '2026-11', dhEmi: '2026-11-20T10:00:00-03:00' }),
+    ).not.toThrow()
+    expect(() =>
+      validateCompetencia({ competencia: '2026-12', dhEmi: '2026-11-20T10:00:00-03:00' }),
+    ).toThrow()
+    expect(() =>
+      validateCompetencia({ competencia: '12/2026' as never, dhEmi: '2026-12-01T10:00:00-03:00' }),
+    ).toThrow()
   })
   it('isCclassTribOfCst compara campo pai, não prefixo', () => {
     expect(isCclassTribOfCst('000001', '000')).toBe(true)
@@ -94,21 +108,63 @@ describe('Fase 1 — contrato emitir (AAAA-MM fim-a-fim)', () => {
 describe('Fase 2 — enquadramento fiscal e valores', () => {
   it('bloqueia CST incompatível com Simples e cIndOp de bens', () => {
     expect(() =>
-      validateFiscalEnquadramento({ cTribNac: '010101', nbs: '101011100', cst: '000', cClassTrib: '000001', cIndOp: '100301', regimeTributario: 'simples_nacional' }),
+      validateFiscalEnquadramento({
+        cTribNac: '010101',
+        nbs: '101011100',
+        cst: '000',
+        cClassTrib: '000001',
+        cIndOp: '100301',
+        regimeTributario: 'simples_nacional',
+      }),
     ).not.toThrow()
     expect(() =>
-      validateFiscalEnquadramento({ cTribNac: '010101', nbs: '101011100', cst: '000', cClassTrib: '000001', cIndOp: '010101', regimeTributario: 'simples_nacional' }),
+      validateFiscalEnquadramento({
+        cTribNac: '010101',
+        nbs: '101011100',
+        cst: '000',
+        cClassTrib: '000001',
+        cIndOp: '010101',
+        regimeTributario: 'simples_nacional',
+      }),
     ).toThrow()
     expect(() =>
-      validateFiscalEnquadramento({ cTribNac: '010101', nbs: '101011100', cst: '000', cClassTrib: '200052', cIndOp: '100301', regimeTributario: 'simples_nacional' }),
+      validateFiscalEnquadramento({
+        cTribNac: '010101',
+        nbs: '101011100',
+        cst: '000',
+        cClassTrib: '200052',
+        cIndOp: '100301',
+        regimeTributario: 'simples_nacional',
+      }),
     ).toThrow()
   })
   it('valores: vServ>0, teto dedução, alíquota 2-5%, ISS retido exige identificado', () => {
-    expect(() => validateValores({ vServ: -1, pAliq: 5, issRetido: false, tomadorTipo: 'identificado' })).toThrow()
-    expect(() => validateValores({ vServ: 100, vDescIncond: 90, deducao: 20, pAliq: 5, issRetido: false, tomadorTipo: 'identificado' })).toThrow()
-    expect(() => validateValores({ vServ: 100, pAliq: 1, issRetido: false, tomadorTipo: 'identificado' })).toThrow()
-    expect(() => validateValores({ vServ: 100, pAliq: 5, issRetido: true, tomadorTipo: 'nao_identificado' })).toThrow()
-    const out = validateValores({ vServ: 1000, vDescIncond: 100, pAliq: 5, issRetido: false, tomadorTipo: 'identificado' })
+    expect(() =>
+      validateValores({ vServ: -1, pAliq: 5, issRetido: false, tomadorTipo: 'identificado' }),
+    ).toThrow()
+    expect(() =>
+      validateValores({
+        vServ: 100,
+        vDescIncond: 90,
+        deducao: 20,
+        pAliq: 5,
+        issRetido: false,
+        tomadorTipo: 'identificado',
+      }),
+    ).toThrow()
+    expect(() =>
+      validateValores({ vServ: 100, pAliq: 1, issRetido: false, tomadorTipo: 'identificado' }),
+    ).toThrow()
+    expect(() =>
+      validateValores({ vServ: 100, pAliq: 5, issRetido: true, tomadorTipo: 'nao_identificado' }),
+    ).toThrow()
+    const out = validateValores({
+      vServ: 1000,
+      vDescIncond: 100,
+      pAliq: 5,
+      issRetido: false,
+      tomadorTipo: 'identificado',
+    })
     expect(out.vBC).toBe(900)
     expect(out.vISS).toBe(45)
   })
@@ -126,8 +182,24 @@ describe('Fase 2 — builder DPS + XSD estrutural', () => {
       nDps: 1,
       dCompet: '2026-11-01',
       dhEmi: '2026-11-20T10:00:00-03:00',
-      prestador: { cnpj: '11222333000181', xNome: 'Prest', cMun: '3550308', uf: 'SP', regime: 'simples_nacional' },
-      tomador: { tipo: 'identificado', documento: CNPJ_OK, nome: 'Tom', cMun: '3550308', uf: 'SP', cep: '01310100', logradouro: 'Av', numero: '1', municipio: 'SP' },
+      prestador: {
+        cnpj: '11222333000181',
+        xNome: 'Prest',
+        cMun: '3550308',
+        uf: 'SP',
+        regime: 'simples_nacional',
+      },
+      tomador: {
+        tipo: 'identificado',
+        documento: CNPJ_OK,
+        nome: 'Tom',
+        cMun: '3550308',
+        uf: 'SP',
+        cep: '01310100',
+        logradouro: 'Av',
+        numero: '1',
+        municipio: 'SP',
+      },
       cTribNac: '010101',
       nbs: '101011100',
       xDesc: 'Serviço',
@@ -148,7 +220,9 @@ describe('Fase 2 — builder DPS + XSD estrutural', () => {
 
 describe('Fase 3/5 — assinatura e gateway fail-closed por ambiente', () => {
   it('produção sem signer aborta; homologação gera bloco Signature simulado', async () => {
-    await expect(signDpsXml(null, 'cert-1', '<infDPS/>', { ambiente: 'producao' })).rejects.toThrow()
+    await expect(
+      signDpsXml(null, 'cert-1', '<infDPS/>', { ambiente: 'producao' }),
+    ).rejects.toThrow()
     const out = await signDpsXml(null, 'cert-1', '<infDPS>a</infDPS>', { ambiente: 'homologacao' })
     expect(out.signedXml).toContain('<Signature')
     expect(out.thumbprint).toBeTruthy()
@@ -160,7 +234,10 @@ describe('Fase 3/5 — assinatura e gateway fail-closed por ambiente', () => {
     const prod = new SefinNacionalAdapter('producao')
     expect(prod.baseUrl).toBe('https://sefin.nfse.gov.br')
     await expect(prod.emitirDps('<DPS/>', { ambiente: 'producao' })).rejects.toThrow()
-    const r = await hom.emitirDps('<DPS/>', { ambiente: 'homologacao', idempotencyKey: randomUUID() })
+    const r = await hom.emitirDps('<DPS/>', {
+      ambiente: 'homologacao',
+      idempotencyKey: randomUUID(),
+    })
     expect(r.status).toBe(201)
     expect(r.protocolo).toMatch(/^SIM-/)
   })
@@ -171,9 +248,33 @@ describe('Fase 5/7 — mandato, idempotência e acervo imutável', () => {
     const { db, close } = createDatabase(':memory:')
     try {
       const cli = createClient(db, { type: 'PJ', name: 'Prest', document: CNPJ_OK })
-      expect(() => resolveMandate(db, { clientId: cli.id, certificateId: 'c1', dhEmi: '2026-11-20T10:00:00-03:00', clientDocument: CNPJ_OK })).toThrow(/MANDATO/)
-      authzRepo.create(db, { clientId: cli.id, provider: 'RFB-NFSe', externalRef: 'proc-1', outorganteDocument: CNPJ_OK, validFrom: '2026-01-01', validTo: '2026-12-31', outorganteName: null, procuradorName: null, procuradorDocument: null, serviceName: null, evidenceHash: 'abc' })
-      const m = resolveMandate(db, { clientId: cli.id, certificateId: 'c1', dhEmi: '2026-11-20T10:00:00-03:00', clientDocument: CNPJ_OK })
+      expect(() =>
+        resolveMandate(db, {
+          clientId: cli.id,
+          certificateId: 'c1',
+          dhEmi: '2026-11-20T10:00:00-03:00',
+          clientDocument: CNPJ_OK,
+        }),
+      ).toThrow(/MANDATO/)
+      authzRepo.create(db, {
+        clientId: cli.id,
+        provider: 'RFB-NFSe',
+        externalRef: 'proc-1',
+        outorganteDocument: CNPJ_OK,
+        validFrom: '2026-01-01',
+        validTo: '2026-12-31',
+        outorganteName: null,
+        procuradorName: null,
+        procuradorDocument: null,
+        serviceName: null,
+        evidenceHash: 'abc',
+      })
+      const m = resolveMandate(db, {
+        clientId: cli.id,
+        certificateId: 'c1',
+        dhEmi: '2026-11-20T10:00:00-03:00',
+        clientDocument: CNPJ_OK,
+      })
       expect(m.externalRef).toBe('proc-1')
     } finally {
       close()
@@ -197,7 +298,9 @@ describe('Fase 5/7 — mandato, idempotência e acervo imutável', () => {
       const cli = createClient(db, { type: 'PJ', name: 'Prest', document: CNPJ_OK })
       const note = notesRepo.create(db, { dpsId: 'DPS000010000000001', clientId: cli.id })
       notesRepo.addDocument(db, note.id, 'xml', 'a/b.xml', 'hash1', true)
-      expect(() => notesRepo.addDocument(db, note.id, 'xml', 'a/c.xml', 'hash2', true)).toThrow(/imutavel/)
+      expect(() => notesRepo.addDocument(db, note.id, 'xml', 'a/c.xml', 'hash2', true)).toThrow(
+        /imutavel/,
+      )
       notesRepo.addEvent(db, note.id, 'emit', 1, {})
       expect(() => notesRepo.addEvent(db, note.id, 'status', 1, {})).toThrow()
     } finally {

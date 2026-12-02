@@ -15,8 +15,16 @@
     { "arquivo": "nfse-cst.json", "versao": "LC214-2025", "registros": 18 },
     { "arquivo": "nfse-cclasstrib.json", "versao": "LC214-2025-IndNFSE", "registros": 73 },
     { "arquivo": "nfse-cindop.json", "versao": "LC214-2025-art11", "registros": 39 },
-    { "arquivo": "nfse-municipios.json", "versao": "AnexoA-v1.00", "nota": "cMun IBGE 7 digitos; amostra inicial, completar via Anexo A oficial" },
-    { "arquivo": "nfse-paises.json", "versao": "ISO3166-AnexoA-v1.00", "nota": "ISO2 para tomador no exterior" }
+    {
+      "arquivo": "nfse-municipios.json",
+      "versao": "AnexoA-v1.00",
+      "nota": "cMun IBGE 7 digitos; amostra inicial, completar via Anexo A oficial"
+    },
+    {
+      "arquivo": "nfse-paises.json",
+      "versao": "ISO3166-AnexoA-v1.00",
+      "nota": "ISO2 para tomador no exterior"
+    }
   ],
   "vigenciaDesde": "2026-01-05",
   "fonte": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica",
