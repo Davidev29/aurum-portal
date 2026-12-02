@@ -7,7 +7,11 @@ import {
   addEvent,
   nextEventSeq,
 } from '../../db/repositories/nfse-notes'
-import { createGateway, type SefinAmbiente } from '../infrastructure/sefin-adapter'
+import {
+  createGateway,
+  resolveRealTransportFetch,
+  type SefinAmbiente,
+} from '../infrastructure/sefin-adapter'
 
 export interface NfseStatusWorkerDeps {
   db: AppDatabase
@@ -16,6 +20,13 @@ export interface NfseStatusWorkerDeps {
   broadcast?: (channel: string, payload?: unknown) => void
   intervalMs?: number
   ambiente?: SefinAmbiente
+  /**
+   * Fiação do transporte real (Fase 2, opcional). O polling é multi-cliente e
+   * hoje não resolve certificado por nota — sem `certificateId` o worker segue
+   * simulado (GAP F0+2; ver runbook). Quando informado + flag ligada, usa mTLS.
+   */
+  vault?: unknown
+  certificateId?: string | null
 }
 
 const DEFAULT_INTERVAL_MS = 45_000
@@ -39,7 +50,28 @@ export function startNfseStatusWorker(deps: NfseStatusWorkerDeps): () => void {
     try {
       const notes = listForStatusCheck(deps.db, 50)
       if (notes.length === 0) return
-      const gateway = createGateway(deps.ambiente ?? 'homologacao')
+      // Transporte real quando a flag está ligada E há certificado resolvido;
+      // default (sem fiação) = simulado explícito, idêntico ao atual.
+      const ambienteEfetivo = deps.ambiente ?? 'homologacao'
+      // Trava dupla de produção (Fase 5, sem go-live): polling em `producao`
+      // exige AMBAS as flags; rollback = desligar qualquer uma (fail-closed
+      // silencioso, sem I/O — o ciclo seguinte tenta de novo).
+      if (
+        ambienteEfetivo === 'producao' &&
+        (deps.getSettings().nfseRealTransportEnabled !== true ||
+          deps.getSettings().nfseProductionEnabled !== true)
+      ) {
+        return
+      }
+      const gateway = createGateway(
+        ambienteEfetivo,
+        resolveRealTransportFetch({
+          db: deps.db,
+          vault: deps.vault ?? null,
+          certificateId: deps.certificateId ?? null,
+          realTransportEnabled: deps.getSettings().nfseRealTransportEnabled === true,
+        }),
+      )
       let updated = 0
       for (const note of notes) {
         if (!note.chaveAcesso) continue

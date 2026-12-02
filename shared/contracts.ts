@@ -912,6 +912,8 @@ export const settingsUpdateSchema = z
     filesRoot: filesRootSchema.optional(),
     filesModuleEnabled: z.boolean().optional(),
     nfseModuleEnabled: z.boolean().optional(),
+    nfseRealTransportEnabled: z.boolean().optional(),
+    nfseProductionEnabled: z.boolean().optional(),
     filesMaxBytes: z
       .number()
       .int()

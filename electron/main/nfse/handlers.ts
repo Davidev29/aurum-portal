@@ -22,6 +22,11 @@ import path from 'node:path'
 import { emitirSchema, previewSchema, reemitirSchema, cancelarSchema } from './domain/emitir-schema'
 import { SUBSTITUTION_MOTIVES } from './domain/substitution-policy'
 import { NFSE_VERSIONS } from './infrastructure/dps-builder'
+import {
+  createGateway,
+  resolveRealTransportFetch,
+  type NfseGateway,
+} from './infrastructure/sefin-adapter'
 
 export interface NfseHandle {
   <TInput, TResult>(
@@ -87,6 +92,26 @@ function serviceDeps(deps: NfseHandlerDeps) {
     ) => audit(deps, type, entity, entityId, metadata),
     vault: deps.vault ?? null,
   }
+}
+
+/**
+ * Gateway SEFIN para os IPCs auxiliares (cancelar/eventos/consultas).
+ *
+ * GAP F0+2: estes IPCs não recebem `certificateId` (contrato sem o campo, UI
+ * não envia) — sem PFX resolvido não há mTLS e o adapter responde simulado
+ * explícito. Quando o contrato passar a informar o certificado do titular,
+ * basta repassá-lo aqui em vez de `null`.
+ */
+function homologGateway(deps: NfseHandlerDeps): NfseGateway {
+  return createGateway(
+    'homologacao',
+    resolveRealTransportFetch({
+      db: deps.db,
+      vault: deps.vault ?? null,
+      certificateId: null,
+      realTransportEnabled: deps.getSettings().nfseRealTransportEnabled === true,
+    }),
+  )
 }
 
 const tomadorCreateSchema = z.object({
@@ -295,8 +320,7 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
   })
   handle('nfse:cancelar', cancelarSchema, async (input) => {
     assertEnabled(deps)
-    const { createGateway } = await import('./infrastructure/sefin-adapter')
-    const gw = createGateway('homologacao')
+    const gw = homologGateway(deps)
     return gw.cancelar(input.chaveAcesso, input.motivo)
   })
   handle(
@@ -308,15 +332,13 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
     }),
     async (input) => {
       assertEnabled(deps)
-      const { createGateway } = await import('./infrastructure/sefin-adapter')
-      const gw = createGateway('homologacao')
+      const gw = homologGateway(deps)
       return gw.registrarEvento(input.chaveAcesso, input.tipo, input.payload)
     },
   )
   handle('nfse:consultarDps', z.object({ dpsId: z.string().min(4).max(45) }), async (input) => {
     assertEnabled(deps)
-    const { createGateway } = await import('./infrastructure/sefin-adapter')
-    const gw = createGateway('homologacao')
+    const gw = homologGateway(deps)
     return gw.consultarDps(input.dpsId)
   })
   handle(IPC.nfse.exportarLote, exportSchema, async (input) => {
@@ -517,8 +539,7 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
       assertEnabled(deps)
       const chave = input.chave ?? input.chaveAcesso ?? ''
       if (!chave) throw new AppError('VALIDATION', 'chave obrigatoria')
-      const { createGateway } = await import('./infrastructure/sefin-adapter')
-      const gw = createGateway('homologacao')
+      const gw = homologGateway(deps)
       return gw.consultarStatus(chave)
     },
   )

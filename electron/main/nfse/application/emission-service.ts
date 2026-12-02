@@ -17,7 +17,11 @@ import {
 } from '../domain/fiscal-values-policy'
 import { resolveMandate } from '../domain/mandate-policy'
 import { acquireCertificateLease, releaseCertificateLease } from '../../db/repositories/nfse-leases'
-import { createGateway, type SefinAmbiente } from '../infrastructure/sefin-adapter'
+import {
+  createGateway,
+  resolveRealTransportFetch,
+  type SefinAmbiente,
+} from '../infrastructure/sefin-adapter'
 import { signDpsXml } from '../infrastructure/vault-signer'
 import { buildDpsXml, validateDpsXmlStructure, NFSE_VERSIONS } from '../infrastructure/dps-builder'
 import { buildNfseRelativePath, storeCanonicalFile } from '../infrastructure/canonical-file-store'
@@ -73,6 +77,15 @@ export async function emitir(db: AppDatabase, deps: EmissionDeps, rawInput: unkn
 
   // Fail-closed: gateway mock em produção é bloqueado; homologação exibe SIMULADO.
   const ambiente = input.ambiente as SefinAmbiente
+
+  // Trava dupla de produção (Fase 5, sem go-live): `producao` exige AMBAS as
+  // flags + certificado/mandato (validados abaixo). Rollback de 1 linha =
+  // desligar qualquer uma das flags rearma o fail-closed, antes de qualquer I/O.
+  if (ambiente === 'producao') {
+    if (settings.nfseRealTransportEnabled !== true || settings.nfseProductionEnabled !== true) {
+      throw new AppError('FORBIDDEN', 'Producao NFS-e desabilitada (fail-closed)')
+    }
+  }
 
   validateCompetencia({ competencia: input.competencia, dhEmi: input.dhEmi })
   const dCompet = `${input.competencia}-01`
@@ -223,8 +236,19 @@ export async function emitir(db: AppDatabase, deps: EmissionDeps, rawInput: unkn
     if (!signed.thumbprint)
       throw new AppError('UNAVAILABLE', 'Assinatura sem thumbprint (fail-closed)')
 
+    // Transporte real (Fase 2): mTLS com o PFX do cofre quando a flag está
+    // ligada; desligada (default) = simulado explícito. O lease do certificado
+    // já foi adquirido acima (emissão serializada por certificado/cliente).
+    const gateway = createGateway(
+      ambiente,
+      resolveRealTransportFetch({
+        db,
+        vault: deps.vault,
+        certificateId: input.certificateId,
+        realTransportEnabled: settings.nfseRealTransportEnabled === true,
+      }),
+    )
     // Consulta pré-retry: DPS já existe no portal?
-    const gateway = createGateway(ambiente)
     try {
       const pre = await gateway.consultarDps(dpsId)
       if (pre.status === 200 && pre.chaveAcesso) {
@@ -419,6 +443,9 @@ export async function reemitir(
   if (!note.chaveAcesso) throw new AppError('CONFLICT', 'Nota sem chave nao pode ser substituida')
   // Substituição = evento no portal + nova DPS (nova emissão). Aqui registramos a intenção auditada;
   // a nova DPS deve ser emitida via emitir() com replacesNoteId vinculado, nunca dpsId + "-RE".
+  // GAP F0+2: reemitir recebe só noteId (sem certificateId) — sem PFX resolvido
+  // não há mTLS; mantém simulado. Resolver exige política de escolha do
+  // certificado do cliente (mandato), fora do escopo deste spike.
   const gateway = createGateway('homologacao')
   const evt = await gateway.registrarEvento(note.chaveAcesso, '105102', {
     motivo: rawInput.motivo,

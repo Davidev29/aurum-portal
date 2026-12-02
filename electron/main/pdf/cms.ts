@@ -103,8 +103,21 @@ export function exportPkcs8Der(key: forge.pki.rsa.PrivateKey): Buffer {
   return Buffer.from(forge.asn1.toDer(info).getBytes(), 'binary')
 }
 
-function forgeCertToDer(cert: forge.pki.Certificate): Buffer {
-  return Buffer.from(forge.asn1.toDer(forge.pki.certificateToAsn1(cert)).getBytes(), 'binary')
+/**
+ * Cópia nova em ArrayBuffer próprio — necessário porque os tipos atuais
+ * (@types/node) modelam Buffer/Uint8Array genéricos e as APIs WebCrypto/pkijs
+ * exigem BufferSource sobre ArrayBuffer (sem SharedArrayBuffer).
+ */
+function toFreshUint8Array(value: Uint8Array | Buffer): Uint8Array<ArrayBuffer> {
+  const copy = new Uint8Array(value.byteLength)
+  copy.set(value)
+  return copy
+}
+
+function forgeCertToDer(cert: forge.pki.Certificate): Uint8Array<ArrayBuffer> {
+  return toFreshUint8Array(
+    Buffer.from(forge.asn1.toDer(forge.pki.certificateToAsn1(cert)).getBytes(), 'binary'),
+  )
 }
 
 async function getSubtle(): Promise<any> {
@@ -193,7 +206,7 @@ export async function buildDetachedCmsWithInfo(options: {
     signerInfos: [signerInfo],
   })
 
-  await cms.sign(privateKey, 0, 'SHA-256', data)
+  await cms.sign(privateKey, 0, 'SHA-256', toFreshUint8Array(data))
 
   const signatureValue = cms.signerInfos[0]?.signature?.valueBlock.valueHex
   if (!signatureValue || (signatureValue as ArrayBuffer).byteLength === 0) {
