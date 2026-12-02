@@ -722,35 +722,38 @@ logs/tela nÃ£o autorizada. **NO-GO** se qualquer caso bloqueante falhar.
 
 ---
 
-## 13. Decisoes registradas (02/dez/2026)
+## 13. Decisões registradas (02/dez/2026)
 
-Decisoes do dono registradas em 02/dez/2026 (paragrafo 13 do estudo), que destravam
-o spike de homologacao e o piloto:
+Decisões do dono registradas em 02/dez/2026 (seção 13 do estudo), que destravam
+o spike de homologação e o piloto:
 
-1. **Backend alvo:** ambos com selecao por cliente - Sefin Nacional oficial
+1. **Backend alvo:** ambos com seleção por cliente — Sefin Nacional oficial
    (aderentes ao Emissor Nacional) + adaptador municipal conveniado (SpeedGov e
-   outros, ja presentes no cadastro de portais).
-2. **Modelo de certificado:** A1 do proprio prestador no cofre
+   outros, já presentes no cadastro de portais).
+2. **Modelo de certificado:** A1 do próprio prestador no cofre
    (AES-256-GCM/DPAPI). HSM/PSC fica para P2.
-3. **Procuracoes:** ja outorgadas (Portal de Servicos da RFB, desde
-   01/11/2026) - habilita o teste HOM-009.
-4. **Volume/pico:** alto (>500 notas por cliente/competencia, multiplas
-   estacoes) - teto da fila e rate limit configuraveis, circuit breaker e lease
-   por certificado obrigatorios no P1.
-5. **Reemissao:** substituicao fiscal sempre obrigatoria; modo "nova nota
-   independente" apenas com justificativa, aprovacao e auditoria de excecao.
-6. **PDF:** gerador local conforme NT 008 v1.02 aceito (PDF auxiliar; XML e o
+3. **Procurações:** já outorgadas (Portal de Serviços da RFB, desde
+   01/11/2026) — habilita o teste HOM-009.
+4. **Volume/pico:** alto (>500 notas por cliente/competência, múltiplas
+   estações) — teto da fila e rate limit configuráveis, circuit breaker e lease
+   por certificado obrigatórios no P1.
+5. **Reemissão:** substituição fiscal sempre obrigatória; modo "nova nota
+   independente" apenas com justificativa, aprovação e auditoria de exceção.
+6. **PDF:** gerador local conforme NT 008 v1.02 aceito (PDF auxiliar; XML é o
    documento fiscal).
-7. **Ambiente:** credencial/certificado de Producao Restrita ja disponivel -
+7. **Ambiente:** credencial/certificado de Produção Restrita já disponível —
    spike P0-2 pode iniciar.
-8. **Municipios:** maioria aderiu ao Emissor Nacional - adaptador municipal
-   opcional, mantido para os nao aderentes.
+8. **Municípios:** maioria aderiu ao Emissor Nacional — adaptador municipal
+   opcional, mantido para os não aderentes.
 
-**Consequencias para o desenho:** fila com teto global configuravel, lease por
-(cliente, serie, certificado), circuit breaker, DLQ com revisao humana e
-adaptador municipal selecionavel por cliente tornam-se obrigatorios no P1.
-Parecer juridico/AC sobre retencao e LGPD permanece em aberto (P0-8).
+**Consequências para o desenho:** fila com teto global configurável, lease por
+(cliente, série, certificado), circuit breaker, DLQ com revisão humana e
+adaptador municipal selecionável por cliente tornam-se obrigatórios no P1.
+Parecer jurídico/AC sobre retenção e LGPD permanece em aberto (P0-8).
 
+"""
+path">
+C:\Users\david\OneDrive\Documentos\MULTI-GOV\docs/nfse_section13.txt
 ## 14. Fontes
 
 **Oficiais**
