@@ -1,6 +1,6 @@
-import ctribnacJson from './data/nfse-ctribnac.json'
-import lc116Json from './data/nfse-lc116.json'
-import nbsSubitensJson from './data/nfse-nbs-subitens.json'
+import ctribnacJson from './catalogos/nfse-ctribnac.json'
+import lc116Json from './catalogos/nfse-lc116.json'
+import nbsSubitensJson from './catalogos/nfse-nbs-subitens.json'
 
 export interface NfseCtribNacOption {
   /** Código de 6 dígitos, sem pontos. */
