@@ -319,6 +319,14 @@ export const IPC = {
       delete: 'nfse:profiles:delete',
       versions: 'nfse:profiles:versions',
     },
+    notes: {
+      listByClient: 'nfse:notes:listByClient',
+    },
+    coletas: {
+      list: 'nfse:coletas:list',
+      import: 'nfse:coletas:import',
+    },
+    dashboard: 'nfse:dashboard',
     emitir: 'nfse:emitir',
     preview: 'nfse:preview',
     reemitir: 'nfse:reemitir',
@@ -332,10 +340,6 @@ export const IPC = {
     catalogos: 'nfse:catalogos',
     status: 'nfse:status',
     verificarStatus: 'nfse:verificarStatus',
-    notes: {
-      list: 'nfse:notes:list',
-      get: 'nfse:notes:get',
-    },
   },
   jobs: {
     submit: 'jobs:submit',
@@ -380,6 +384,8 @@ export const IPC = {
     wizardProgress: 'wizard:progress',
     filesChanged: 'files:changed',
     filesProgress: 'files:progress',
+    nfseChanged: 'nfse:changed',
+    nfseProgress: 'nfse:progress',
     /** Progresso da semeadura da arquitetura de pastas por cliente. */
     filesFoldersProgress: 'files:foldersProgress',
     templatesChanged: 'templates:changed',
@@ -2224,9 +2230,13 @@ export interface AurumBitPortalApi {
     status(): Promise<unknown>
     verificarStatus(input: unknown): Promise<unknown>
     notes: {
-      list(filter?: unknown): Promise<unknown[]>
-      get(id: string): Promise<unknown>
+      listByClient(clientId: string): Promise<unknown[]>
     }
+    coletas: {
+      list(clientId: string): Promise<unknown[]>
+      import(clientId: string): Promise<unknown>
+    }
+    dashboard(clientId: string): Promise<unknown>
   }
   app: {
     info(): Promise<AppInfo>

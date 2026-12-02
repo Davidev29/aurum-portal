@@ -2,101 +2,81 @@
 
 import * as React from 'react'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
-import { Download, FileText, RotateCcw, Search, Receipt } from 'lucide-react'
+import {
+  ArrowUpRight,
+  Building2,
+  FileText,
+  Plus,
+  Receipt,
+  Search,
+  Settings2,
+  ShieldCheck,
+} from 'lucide-react'
 import type { Client } from '@shared/types'
-import { aurumBitPortal, errorMessage } from '@/lib/api'
 import { useClients } from '@/lib/queries'
 import { useNfseStatus } from '@/lib/nfse-queries'
+import { errorMessage } from '@/lib/api'
+import { formatDocumentMasked, initials } from '@/lib/utils'
 import { AppShell } from '@/components/app-shell'
 import { PageHeader } from '@/components/page-header'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
-import { Select } from '@/components/ui/select'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
 import { ScreenSkeleton } from '@/components/ui/primitives'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Alert } from '@/components/ui/alert'
+import { Switch } from '@/components/ui/switch'
+import { NfseStateBadge } from '@/components/nfse/nfse-state-badge'
 
-interface NfseNoteRow {
-  id: string
-  numero: string
-  cliente: string
-  tomador: string
-  competencia: string
-  estado: 'rascunho' | 'processando' | 'emitida' | 'falha' | 'substituida'
-  valor: number
-}
+/**
+ * Tela inicial do módulo NFS-e: cards das empresas habilitadas a emitir.
+ * O detalhe (dashboard) abre em `/nfse/[clientId]` e também pode ser aberto
+ * em uma janela separada pelo botão "Abrir em nova janela".
+ */
+export default function NfseEmpresasPage() {
+  const router = useRouter()
+  const { data: clients, isLoading, error, refetch } = useClients({ status: 'active' })
+  const { data: status } = useNfseStatus()
+  const [query, setQuery] = React.useState('')
 
-const ESTADOS = [
-  { value: 'todos', label: 'Todos' },
-  { value: 'rascunho', label: 'Rascunho' },
-  { value: 'processando', label: 'Processando' },
-  { value: 'emitida', label: 'Emitida' },
-  { value: 'falha', label: 'Falha' },
-  { value: 'substituida', label: 'Substituída' },
-]
-
-function estadoVariant(estado: NfseNoteRow['estado']) {
-  switch (estado) {
-    case 'emitida':
-      return 'success' as const
-    case 'falha':
-      return 'danger' as const
-    case 'processando':
-      return 'warning' as const
-    default:
-      return 'secondary' as const
-  }
-}
-
-export default function NfsePage() {
-  const { data: clients } = useClients({ status: 'active' })
-  const { isLoading: statusLoading } = useNfseStatus()
-  const [search, setSearch] = React.useState('')
-  const [competencia, setCompetencia] = React.useState('')
-  const [clienteId, setClienteId] = React.useState('')
-  const [estado, setEstado] = React.useState('todos')
-  const [notes] = React.useState<NfseNoteRow[]>([])
-  const [loading, setLoading] = React.useState(false)
-
-  const filtered = React.useMemo(() => {
-    return notes.filter((n) => {
-      if (competencia && n.competencia !== competencia) return false
-      if (clienteId && n.cliente !== clienteId) return false
-      if (estado !== 'todos' && n.estado !== estado) return false
-      if (search && !n.numero.includes(search) && !n.tomador.includes(search)) return false
-      return true
-    })
-  }, [notes, competencia, clienteId, estado, search])
-
-  const total = React.useMemo(
-    () => filtered.reduce((acc, n) => acc + (n.valor || 0), 0),
-    [filtered],
+  const habilitadas = React.useMemo(
+    () => (clients ?? []).filter((client: Client) => client.nfseEmissionEnabled),
+    [clients],
   )
 
-  const exportar = async () => {
-    try {
-      await aurumBitPortal().nfse?.exportarLote?.({ ids: filtered.map((n) => n.id) })
-      toast.success('Exportação solicitada.')
-    } catch (error) {
-      toast.error(errorMessage(error))
+  const filtered = React.useMemo(() => {
+    const search = query.trim().toLowerCase()
+    if (!search) return habilitadas
+    return habilitadas.filter((client) =>
+      [client.name, client.document].join(' ').toLowerCase().includes(search),
+    )
+  }, [habilitadas, query])
+
+  const abrirPainel = (client: Client) => {
+    router.push(`/nfse/${encodeURIComponent(client.id)}`)
+  }
+
+  const abrirNovaJanela = (client: Client) => {
+    // Em Electron, window.open com features abre uma BrowserWindow filha
+    // quando o main permite; o fallback é a navegação normal.
+    const win = window.open(
+      `/nfse/${encodeURIComponent(client.id)}`,
+      `nfse-${client.id}`,
+      'width=1280,height=900',
+    )
+    if (!win) {
+      toast.info('O bloqueador de pop-up impediu a janela. Abrindo no painel atual.')
+      abrirPainel(client)
     }
   }
 
-  if (statusLoading && loading) {
+  if (isLoading) {
     return (
       <AppShell>
         <PageHeader title="NFS-e" icon={<Receipt className="h-5 w-5" />} />
-        <ScreenSkeleton variant="table" />
+        <ScreenSkeleton variant="access" />
       </AppShell>
     )
   }
@@ -105,18 +85,20 @@ export default function NfsePage() {
     <AppShell>
       <PageHeader
         eyebrow="Módulo NFS-e"
-        title="Notas fiscais de serviço"
-        description="Listagem de NFS-e emitidas, rascunhos e falhas. Filtre por competência, cliente e estado."
+        title="Empresas emissoras"
+        description="Escolha uma empresa habilitada para abrir o painel de emissão, consultar notas e coletar documentos fiscais."
         icon={<Receipt className="h-5 w-5" />}
         actions={
           <>
-            <Button variant="secondary" onClick={() => void exportar()}>
-              <Download className="h-4 w-4" />
-              Exportar lote
-            </Button>
+            <Link href="/clients">
+              <Button variant="secondary">
+                <Settings2 className="h-4 w-4" />
+                Habilitar empresas
+              </Button>
+            </Link>
             <Link href="/nfse/emitir">
               <Button>
-                <FileText className="h-4 w-4" />
+                <Plus className="h-4 w-4" />
                 Nova emissão
               </Button>
             </Link>
@@ -124,135 +106,151 @@ export default function NfsePage() {
         }
       />
 
-      <div className="mb-5 flex flex-wrap gap-2 rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-3 shadow-[var(--pv-shadow)]">
+      {error ? (
+        <Alert
+          variant="danger"
+          action={
+            <Button variant="secondary" size="sm" onClick={() => void refetch()}>
+              Tentar novamente
+            </Button>
+          }
+        >
+          Não foi possível carregar as empresas: {errorMessage(error)}
+        </Alert>
+      ) : null}
+
+      <div className="mb-5 flex flex-wrap items-center gap-2 rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-3 shadow-[var(--pv-shadow)]">
         <div className="relative min-w-0 flex-1 basis-full sm:basis-auto">
           <Search
             className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--pv-muted)]"
             aria-hidden="true"
           />
           <Input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Buscar por número ou tomador"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Buscar empresa por razão social ou CNPJ…"
             className="pl-10"
-            aria-label="Buscar notas"
+            aria-label="Buscar empresa emissora"
           />
         </div>
-        <Input
-          type="month"
-          value={competencia}
-          onChange={(e) => setCompetencia(e.target.value)}
-          className="w-full sm:w-[160px]"
-          aria-label="Competência"
-        />
-        <Select
-          value={clienteId}
-          onChange={(e) => setClienteId(e.target.value)}
-          className="w-full sm:w-[220px]"
-        >
-          <option value="">Todos os clientes</option>
-          {(clients ?? []).map((c: Client) => (
-            <option key={c.id} value={c.id}>
-              {c.name}
-            </option>
-          ))}
-        </Select>
-        <Select
-          value={estado}
-          onChange={(e) => setEstado(e.target.value)}
-          className="w-full sm:w-[160px]"
-        >
-          {ESTADOS.map((e) => (
-            <option key={e.value} value={e.value}>
-              {e.label}
-            </option>
-          ))}
-        </Select>
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={() => setLoading(false)}
-          aria-label="Atualizar"
-        >
-          <RotateCcw className="h-4 w-4" />
-        </Button>
+        <Badge variant="outline">{filtered.length} habilitada(s)</Badge>
+        <Badge variant={status && (status as { ok?: boolean }).ok ? 'success' : 'secondary'}>
+          <ShieldCheck className="mr-1 h-3 w-3" />
+          {status && (status as { ok?: boolean }).ok ? 'Módulo ativo' : 'Módulo indisponível'}
+        </Badge>
       </div>
 
-      {filtered.length === 0 ? (
+      {habilitadas.length === 0 ? (
         <EmptyState
-          icon={<Receipt className="h-5 w-5" />}
-          title="Nenhuma NFS-e encontrada"
-          description="Ajuste os filtros ou emita uma nova nota."
+          icon={<Building2 className="h-6 w-6" />}
+          title="Nenhuma empresa habilitada"
+          description="Abra o cadastro do cliente e ative o emissor nacional para liberar a emissão de NFS-e."
           action={
-            <Link href="/nfse/emitir">
-              <Button>Nova emissão</Button>
+            <Link href="/clients">
+              <Button>
+                <Settings2 className="h-4 w-4" />
+                Ir para clientes
+              </Button>
             </Link>
           }
         />
+      ) : filtered.length === 0 ? (
+        <EmptyState
+          icon={<Search className="h-6 w-6" />}
+          title="Nenhuma empresa encontrada"
+          description="Ajuste a busca para localizar a empresa emissora."
+        />
       ) : (
-        <div className="overflow-hidden rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] shadow-[var(--pv-shadow)]">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>NF</TableHead>
-                <TableHead>Cliente</TableHead>
-                <TableHead>Tomador</TableHead>
-                <TableHead>Competência</TableHead>
-                <TableHead>Estado</TableHead>
-                <TableHead className="text-right">Valor</TableHead>
-                <TableHead className="w-[140px] text-right">Ações</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {filtered.map((n) => (
-                <TableRow key={n.id}>
-                  <TableCell className="font-mono text-xs">{n.numero}</TableCell>
-                  <TableCell>{n.cliente}</TableCell>
-                  <TableCell>{n.tomador}</TableCell>
-                  <TableCell>{n.competencia}</TableCell>
-                  <TableCell>
-                    <Badge variant={estadoVariant(n.estado)}>{n.estado}</Badge>
-                  </TableCell>
-                  <TableCell className="text-right pv-num">
-                    {n.valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
-                  </TableCell>
-                  <TableCell>
-                    <div className="flex items-center justify-end gap-1">
-                      <Button variant="ghost" size="icon-sm" title="PDF" aria-label="Baixar PDF">
-                        <FileText className="h-4 w-4" />
-                      </Button>
-                      <Button variant="ghost" size="icon-sm" title="XML" aria-label="Baixar XML">
-                        <Download className="h-4 w-4" />
-                      </Button>
-                      <Link href={`/nfse/reemitir/${n.id}`}>
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          title="Reemitir"
-                          aria-label="Reemitir nota"
-                        >
-                          <RotateCcw className="h-4 w-4" />
-                        </Button>
-                      </Link>
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-          <div className="flex items-center justify-between border-t border-[var(--pv-border)] px-4 py-3 text-sm">
-            <span className="text-[var(--pv-muted)]">{filtered.length} nota(s)</span>
-            <span className="pv-num font-semibold">
-              Total: {total.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
-            </span>
+        <div className="@container">
+          <div className="pv-stagger grid grid-cols-1 gap-5 @min-[600px]:grid-cols-2 @min-[1080px]:grid-cols-3">
+            {filtered.map((client) => (
+              <article
+                key={client.id}
+                className="pv-access-card group relative flex min-h-[236px] flex-col overflow-hidden rounded-[var(--pv-radius)]"
+              >
+                <div className="flex items-start gap-4 px-5 pb-3 pt-5">
+                  <div className="flex h-[72px] w-[72px] shrink-0 items-center justify-center rounded-[18px] bg-gradient-to-br from-brand-600 via-brand-700 to-brand-800 text-base font-bold tracking-wide text-brand-50 shadow-md ring-1 ring-brand-800/30">
+                    {initials(client.name)}
+                  </div>
+                  <div className="min-w-0 flex-1 pt-0.5">
+                    <h3
+                      className="line-clamp-2 min-w-0 text-[16px] font-medium leading-snug tracking-[0.01em] text-[var(--pv-access-ink)]"
+                      title={client.name}
+                    >
+                      {client.name}
+                    </h3>
+                    <p className="mt-1.5 truncate text-[10px] font-medium uppercase leading-none tracking-[0.14em] text-[var(--pv-access-ink-2)]">
+                      {formatDocumentMasked(client.document)}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex min-h-[26px] flex-wrap items-center gap-1.5 px-5">
+                  <Badge variant="success">Emissor NFS-e</Badge>
+                  <Badge variant="outline">
+                    {client.type === 'PJ' ? 'Pessoa jurídica' : 'Pessoa física'}
+                  </Badge>
+                  <NfseStateBadge state="emitida" />
+                </div>
+
+                <div className="flex items-center justify-between gap-3 px-5 pb-3 pt-2">
+                  <span className="min-w-0 truncate text-[11px] font-medium leading-none text-[var(--pv-access-ink-2)]">
+                    Habilitado em{' '}
+                    {client.nfseEnabledAt ? formatDateShort(client.nfseEnabledAt) : '—'}
+                  </span>
+                  <div className="inline-flex shrink-0 items-center gap-1.5">
+                    <Switch
+                      id={`nfse-enabled-${client.id}`}
+                      checked={client.nfseEmissionEnabled}
+                      disabled
+                      aria-label={`Emissor nacional habilitado para ${client.name}`}
+                    />
+                    <label
+                      htmlFor={`nfse-enabled-${client.id}`}
+                      className="cursor-default select-none text-[10px] font-semibold uppercase tracking-wide text-[var(--pv-access-ink-2)]"
+                    >
+                      Ativo
+                    </label>
+                  </div>
+                </div>
+
+                <div className="mt-auto flex items-center gap-2 border-t border-[var(--pv-border)]/60 px-5 py-3">
+                  <Button className="flex-1" onClick={() => abrirPainel(client)}>
+                    <ArrowUpRight className="h-4 w-4" />
+                    Abrir painel
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    onClick={() => abrirNovaJanela(client)}
+                    title="Abrir o painel em uma janela separada"
+                  >
+                    Nova janela
+                  </Button>
+                  <Link href={`/nfse/emitir?clientId=${encodeURIComponent(client.id)}`}>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label={`Nova emissão para ${client.name}`}
+                    >
+                      <FileText className="h-4 w-4" />
+                    </Button>
+                  </Link>
+                </div>
+              </article>
+            ))}
           </div>
         </div>
       )}
-
-      <Alert variant="info" className="mt-4">
-        Listagem conectada ao módulo quando disponível; dados podem estar vazios até o backend NFS-e
-        ser implementado.
-      </Alert>
     </AppShell>
   )
+}
+
+function formatDateShort(value: string): string {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return '—'
+  return new Intl.DateTimeFormat('pt-BR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  }).format(date)
 }

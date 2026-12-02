@@ -1,0 +1,386 @@
+'use client'
+
+import * as React from 'react'
+import Link from 'next/link'
+import { useParams } from 'next/navigation'
+import { toast } from 'sonner'
+import {
+  ArrowLeft,
+  Building2,
+  Download,
+  FileText,
+  Import,
+  Plus,
+  RefreshCw,
+  Receipt,
+  Users,
+} from 'lucide-react'
+import { useClient } from '@/lib/queries'
+import {
+  useNfseColetas,
+  useNfseColetasImport,
+  useNfseDashboard,
+  useNfseNotes,
+  useNfseProfiles,
+  useNfseTomadores,
+} from '@/lib/nfse-queries'
+import { errorMessage } from '@/lib/api'
+import { formatDocumentMasked, initials } from '@/lib/utils'
+import { AppShell } from '@/components/app-shell'
+import { PageHeader } from '@/components/page-header'
+import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
+import { Alert } from '@/components/ui/alert'
+import { ScreenSkeleton, StatCard } from '@/components/ui/primitives'
+import { EmptyState } from '@/components/ui/empty-state'
+import { NfseStateBadge } from '@/components/nfse/nfse-state-badge'
+
+interface NoteRow {
+  id: string
+  dpsId: string
+  chaveAcesso: string | null
+  competencia: string | null
+  situacao: string | null
+  protocolo: string | null
+  createdAt: string
+}
+
+interface ColetaRow {
+  id: string
+  chaveAcesso: string
+  numero: string | null
+  competencia: string | null
+  emitenteNome: string | null
+  emitenteDocumento: string | null
+  valorCentavos: number | null
+  situacao: string
+  createdAt: string
+}
+
+interface DashboardData {
+  resumo: {
+    totalNotas: number
+    emitidasMes: number
+    totalMes: number
+    pendentes: number
+    falhas: number
+    coletas: number
+  }
+  notas: NoteRow[]
+  coletas: ColetaRow[]
+}
+
+const TABS = [
+  { id: 'notas', label: 'Últimas notas' },
+  { id: 'coletas', label: 'Coletas (tomador)' },
+  { id: 'perfis', label: 'Perfis de serviço' },
+  { id: 'tomadores', label: 'Tomadores' },
+  { id: 'relatorios', label: 'Relatórios' },
+] as const
+
+type TabId = (typeof TABS)[number]['id']
+
+export default function NfseEmpresaDashboardPage() {
+  const params = useParams<{ clientId: string }>()
+  const clientId = typeof params?.clientId === 'string' ? params.clientId : ''
+  const { data: client, isLoading: clientLoading } = useClient(clientId || null)
+  const { data: dashboard, isLoading: dashLoading, error } = useNfseDashboard(clientId || null)
+  const { data: notes } = useNfseNotes(clientId || null)
+  const { data: coletas } = useNfseColetas(clientId || null)
+  const { data: profiles } = useNfseProfiles(clientId || null)
+  const { data: tomadores } = useNfseTomadores(clientId || null)
+  const importar = useNfseColetasImport()
+  const [tab, setTab] = React.useState<TabId>('notas')
+
+  const data = dashboard as DashboardData | undefined
+  const resumo = data?.resumo
+  const notaRows = (notes ?? data?.notas ?? []) as NoteRow[]
+  const coletaRows = (coletas ?? data?.coletas ?? []) as ColetaRow[]
+
+  const importarColeta = async () => {
+    try {
+      const result = await importar.mutateAsync(clientId)
+      if ((result as { canceled?: boolean })?.canceled) return
+      toast.success('Documento fiscal importado e arquivado.')
+    } catch (caught) {
+      toast.error(errorMessage(caught))
+    }
+  }
+
+  if (!clientId) {
+    return (
+      <AppShell>
+        <EmptyState
+          icon={<Building2 className="h-6 w-6" />}
+          title="Empresa não informada"
+          description="Volte para a lista de empresas emissoras."
+          action={
+            <Link href="/nfse">
+              <Button>Voltar</Button>
+            </Link>
+          }
+        />
+      </AppShell>
+    )
+  }
+
+  if (clientLoading || dashLoading) {
+    return (
+      <AppShell>
+        <PageHeader title="Painel da empresa" icon={<Receipt className="h-5 w-5" />} />
+        <ScreenSkeleton variant="table" />
+      </AppShell>
+    )
+  }
+
+  return (
+    <AppShell>
+      <PageHeader
+        eyebrow="Módulo NFS-e · Empresa emissora"
+        title={client?.name ?? 'Painel da empresa'}
+        description={
+          client
+            ? `${formatDocumentMasked(client.document)} · emissão nacional habilitada`
+            : 'Painel de emissão, notas e coletas.'
+        }
+        icon={<Receipt className="h-5 w-5" />}
+        actions={
+          <>
+            <Link href="/nfse">
+              <Button variant="secondary">
+                <ArrowLeft className="h-4 w-4" />
+                Empresas
+              </Button>
+            </Link>
+            <Link href={`/nfse/emitir?clientId=${encodeURIComponent(clientId)}`}>
+              <Button>
+                <Plus className="h-4 w-4" />
+                Nova emissão
+              </Button>
+            </Link>
+          </>
+        }
+      />
+
+      {error ? (
+        <Alert variant="danger">Não foi possível carregar o painel: {errorMessage(error)}</Alert>
+      ) : null}
+
+      <div className="mb-5 flex flex-wrap items-center gap-2 rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-3">
+        <Button variant="secondary" size="sm" onClick={() => void importarColeta()}>
+          <Import className="h-4 w-4" />
+          Importar nota recebida
+        </Button>
+        <Link href={`/nfse/exportar?clientId=${encodeURIComponent(clientId)}`}>
+          <Button variant="secondary" size="sm">
+            <Download className="h-4 w-4" />
+            Exportar lote
+          </Button>
+        </Link>
+        <Link href={`/clients/detail?id=${encodeURIComponent(clientId)}`}>
+          <Button variant="ghost" size="sm">
+            <Users className="h-4 w-4" />
+            Cadastro do cliente
+          </Button>
+        </Link>
+        <Badge variant="success" className="ml-auto">
+          {client?.nfseEmissionEnabled ? 'Emissor nacional ativo' : 'Habilitação pendente'}
+        </Badge>
+      </div>
+
+      <div className="mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <StatCard label="Notas emitidas no mês" value={resumo?.emitidasMes ?? 0} />
+        <StatCard label="Pendentes" value={resumo?.pendentes ?? 0} />
+        <StatCard label="Falhas" value={resumo?.falhas ?? 0} />
+        <StatCard label="Coletas recebidas" value={resumo?.coletas ?? coletaRows.length} />
+      </div>
+
+      <div
+        role="tablist"
+        aria-label="Seções do painel"
+        className="mb-4 flex flex-wrap gap-1.5 border-b border-[var(--pv-border)] pb-2"
+      >
+        {TABS.map((item) => (
+          <button
+            key={item.id}
+            role="tab"
+            type="button"
+            aria-selected={tab === item.id}
+            onClick={() => setTab(item.id)}
+            className={
+              tab === item.id
+                ? 'rounded-full bg-[var(--pv-accent-solid)] px-4 py-2 text-xs font-semibold text-[var(--pv-on-accent)]'
+                : 'rounded-full px-4 py-2 text-xs font-semibold text-[var(--pv-muted)] hover:bg-[var(--pv-panel-2)]'
+            }
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'notas' ? (
+        notaRows.length === 0 ? (
+          <EmptyState
+            icon={<Receipt className="h-6 w-6" />}
+            title="Nenhuma nota emitida"
+            description="As notas autorizadas aparecem aqui com PDF e XML arquivados."
+            action={
+              <Link href={`/nfse/emitir?clientId=${encodeURIComponent(clientId)}`}>
+                <Button>Nova emissão</Button>
+              </Link>
+            }
+          />
+        ) : (
+          <div className="overflow-hidden rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)]">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-[var(--pv-border)] text-left text-xs text-[var(--pv-muted)]">
+                  <th className="px-4 py-3 font-medium">DPS</th>
+                  <th className="px-4 py-3 font-medium">Chave</th>
+                  <th className="px-4 py-3 font-medium">Competência</th>
+                  <th className="px-4 py-3 font-medium">Situação</th>
+                  <th className="px-4 py-3 text-right font-medium">Ações</th>
+                </tr>
+              </thead>
+              <tbody>
+                {notaRows.map((note) => (
+                  <tr key={note.id} className="border-b border-[var(--pv-border)]/60">
+                    <td className="px-4 py-3 font-mono text-xs">{note.dpsId}</td>
+                    <td className="px-4 py-3 font-mono text-xs">
+                      {note.chaveAcesso ? `${note.chaveAcesso.slice(0, 8)}…` : '—'}
+                    </td>
+                    <td className="px-4 py-3">{note.competencia ?? '—'}</td>
+                    <td className="px-4 py-3">
+                      <NfseStateBadge state={note.situacao ?? 'rascunho'} />
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      <Link href={`/nfse/reemitir/${note.id}`}>
+                        <Button variant="ghost" size="sm">
+                          <RefreshCw className="h-4 w-4" />
+                          Reemitir
+                        </Button>
+                      </Link>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )
+      ) : null}
+
+      {tab === 'coletas' ? (
+        coletaRows.length === 0 ? (
+          <EmptyState
+            icon={<FileText className="h-6 w-6" />}
+            title="Nenhuma nota recebida"
+            description="Importe XML/PDF de notas em que esta empresa é tomadora. O documento é arquivado no acervo fiscal."
+            action={
+              <Button onClick={() => void importarColeta()}>
+                <Import className="h-4 w-4" />
+                Importar nota
+              </Button>
+            }
+          />
+        ) : (
+          <div className="overflow-hidden rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)]">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-[var(--pv-border)] text-left text-xs text-[var(--pv-muted)]">
+                  <th className="px-4 py-3 font-medium">Número</th>
+                  <th className="px-4 py-3 font-medium">Emitente</th>
+                  <th className="px-4 py-3 font-medium">Competência</th>
+                  <th className="px-4 py-3 font-medium">Situação</th>
+                  <th className="px-4 py-3 font-medium">Chave</th>
+                </tr>
+              </thead>
+              <tbody>
+                {coletaRows.map((coleta) => (
+                  <tr key={coleta.id} className="border-b border-[var(--pv-border)]/60">
+                    <td className="px-4 py-3 font-mono text-xs">{coleta.numero ?? '—'}</td>
+                    <td className="px-4 py-3">{coleta.emitenteNome ?? '—'}</td>
+                    <td className="px-4 py-3">{coleta.competencia ?? '—'}</td>
+                    <td className="px-4 py-3">
+                      <NfseStateBadge state={coleta.situacao} />
+                    </td>
+                    <td className="px-4 py-3 font-mono text-xs">
+                      {coleta.chaveAcesso.slice(0, 10)}…
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )
+      ) : null}
+
+      {tab === 'perfis' ? (
+        <EmptyState
+          icon={<FileText className="h-6 w-6" />}
+          title="Perfis de serviço"
+          description={`${(profiles ?? []).length} perfil(is) cadastrado(s) para esta empresa.`}
+          action={
+            <Link href={`/nfse/perfis?clientId=${encodeURIComponent(clientId)}`}>
+              <Button variant="secondary">Gerenciar perfis</Button>
+            </Link>
+          }
+        />
+      ) : null}
+
+      {tab === 'tomadores' ? (
+        <EmptyState
+          icon={<Users className="h-6 w-6" />}
+          title="Tomadores"
+          description={`${(tomadores ?? []).length} tomador(es) cadastrado(s) para esta empresa.`}
+          action={
+            <Link href={`/nfse/tomadores?clientId=${encodeURIComponent(clientId)}`}>
+              <Button variant="secondary">Gerenciar tomadores</Button>
+            </Link>
+          }
+        />
+      ) : null}
+
+      {tab === 'relatorios' ? (
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-5">
+            <h3 className="text-sm font-semibold">Exportação em lote</h3>
+            <p className="mt-1 text-xs text-[var(--pv-muted)]">
+              Gere ZIP por competência com PDF, XML e manifest.
+            </p>
+            <Link href={`/nfse/exportar?clientId=${encodeURIComponent(clientId)}`}>
+              <Button variant="secondary" className="mt-4">
+                <Download className="h-4 w-4" />
+                Exportar
+              </Button>
+            </Link>
+          </div>
+          <div className="rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-5">
+            <h3 className="text-sm font-semibold">Fila e status</h3>
+            <p className="mt-1 text-xs text-[var(--pv-muted)]">
+              Acompanhe jobs, tentativas e consultas de status em tempo real.
+            </p>
+            <Link href="/nfse/fila">
+              <Button variant="secondary" className="mt-4">
+                Abrir fila
+              </Button>
+            </Link>
+          </div>
+        </div>
+      ) : null}
+
+      <div className="mt-6 flex items-center gap-3 rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-4">
+        <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--pv-accent-solid)] text-xs font-bold text-[var(--pv-on-accent)]">
+          {initials(client?.name ?? 'NF')}
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-sm font-semibold">{client?.name}</div>
+          <div className="truncate text-xs text-[var(--pv-muted)]">
+            {client ? formatDocumentMasked(client.document) : ''} · documentos arquivados em
+            DEPARTAMENTOS/FISCAL/NFS-e
+          </div>
+        </div>
+        <NfseStateBadge state="emitida" label="Acervo canônico" />
+      </div>
+    </AppShell>
+  )
+}

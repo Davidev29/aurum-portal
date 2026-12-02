@@ -10,6 +10,14 @@ import * as profileService from './application/profile-service'
 import * as emissionService from './application/emission-service'
 import * as exportService from './application/export-service'
 import * as queueRunner from './application/queue-runner'
+import * as notesRepo from '../db/repositories/nfse-notes'
+import * as coletasRepo from '../db/repositories/nfse-collected-notes'
+import { getClient } from '../db/repositories/clients'
+import { buildNfseRelativePath, storeCanonicalFile } from './infrastructure/canonical-file-store'
+import { sha256Hex } from '../files/storage'
+import { dialog } from 'electron'
+import fs from 'node:fs/promises'
+import path from 'node:path'
 
 export interface NfseHandle {
   <TInput, TResult>(
@@ -196,6 +204,98 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
   handle(IPC.nfse.fila.status, z.object({ id: z.string() }), async (input: any) => {
     assertEnabled(deps)
     return queueRunner.statusFila(db, input.id)
+  })
+
+  // notas por cliente (dashboard)
+  handle(IPC.nfse.notes.listByClient, z.object({ clientId: z.string() }), async (input: any) => {
+    assertEnabled(deps)
+    return notesRepo.listByClient(db, input.clientId)
+  })
+
+  // dashboard agregado da empresa
+  handle(IPC.nfse.dashboard, z.object({ clientId: z.string() }), async (input: any) => {
+    assertEnabled(deps)
+    const notes = notesRepo.listByClient(db, input.clientId)
+    const coletas = coletasRepo.listByClient(db, input.clientId)
+    const now = new Date()
+    const mes = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+    const emitidasMes = notes.filter((n) => n.situacao === 'autorizada' && n.competencia === mes)
+    const totalMes = emitidasMes.reduce((acc, n) => {
+      const valor = Number((n.snapshotJson as Record<string, unknown> | null)?.valor ?? 0)
+      return acc + (Number.isFinite(valor) ? valor : 0)
+    }, 0)
+    return {
+      clientId: input.clientId,
+      notas: notes.slice(0, 20),
+      coletas: coletas.slice(0, 20),
+      resumo: {
+        totalNotas: notes.length,
+        emitidasMes: emitidasMes.length,
+        totalMes,
+        pendentes: notes.filter((n) => n.situacao === 'processando').length,
+        falhas: notes.filter((n) => n.situacao === 'falha' || n.situacao === 'rejeitada').length,
+        coletas: coletas.length,
+      },
+    }
+  })
+
+  // coleta de notas (nosso cliente como tomador)
+  handle(IPC.nfse.coletas.list, z.object({ clientId: z.string() }), async (input: any) => {
+    assertEnabled(deps)
+    return coletasRepo.listByClient(db, input.clientId)
+  })
+
+  handle(IPC.nfse.coletas.import, z.object({ clientId: z.string() }), async (input: any) => {
+    assertEnabled(deps)
+    const client = getClient(db, input.clientId)
+    if (!client) throw new AppError('NOT_FOUND', 'Cliente nao encontrado')
+    const picked = await dialog.showOpenDialog({
+      title: 'Importar nota fiscal recebida (XML/PDF)',
+      properties: ['openFile'],
+      filters: [
+        { name: 'Documentos fiscais', extensions: ['xml', 'pdf'] },
+        { name: 'Todos os arquivos', extensions: ['*'] },
+      ],
+    })
+    if (picked.canceled || picked.filePaths.length === 0) return { canceled: true }
+    const filePath = picked.filePaths[0]!
+    const bytes = await fs.readFile(filePath)
+    const ext = path.extname(filePath).replace(/^\./, '').toLowerCase()
+    if (ext !== 'xml' && ext !== 'pdf') {
+      throw new AppError('VALIDATION', 'Formato nao suportado (use XML ou PDF)')
+    }
+    const hash = sha256Hex(bytes)
+    const competencia = new Date().toISOString().slice(0, 7)
+    const numero = `coleta-${Date.now()}`
+    const relativePath = buildNfseRelativePath({
+      clientFolder: client.name,
+      competencia,
+      numero,
+      extension: ext,
+    })
+    const root = deps.getSettings().filesRoot?.path
+    if (root) {
+      await storeCanonicalFile(root, relativePath, bytes)
+    }
+    const created = coletasRepo.upsert(db, {
+      clientId: input.clientId,
+      chaveAcesso: `IMPORT-${hash.slice(0, 40)}`,
+      numero,
+      competencia,
+      emitenteNome: null,
+      valorCentavos: null,
+      situacao: 'coletada',
+      xmlRelativePath: ext === 'xml' ? relativePath : null,
+      pdfRelativePath: ext === 'pdf' ? relativePath : null,
+      xmlSha256: ext === 'xml' ? hash : null,
+      pdfSha256: ext === 'pdf' ? hash : null,
+      origem: 'import',
+    })
+    audit(deps, 'nfse.coleta_imported', 'nfse_collected_note', created.id, {
+      clientId: input.clientId,
+      kind: ext,
+    })
+    return created
   })
 
   // catalogos/status/verificarStatus

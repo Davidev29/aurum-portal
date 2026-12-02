@@ -34,3 +34,8 @@ export const nfseFilaStatus = (id: string) => nfseApi().fila.status(id)
 export const nfseCatalogos = () => nfseApi().catalogos()
 export const nfseStatus = () => nfseApi().status()
 export const nfseVerificarStatus = (input: unknown) => nfseApi().verificarStatus(input)
+
+export const nfseNotesByClient = (clientId: string) => nfseApi().notes.listByClient(clientId)
+export const nfseDashboard = (clientId: string) => nfseApi().dashboard(clientId)
+export const nfseColetasList = (clientId: string) => nfseApi().coletas.list(clientId)
+export const nfseColetasImport = (clientId: string) => nfseApi().coletas.import(clientId)

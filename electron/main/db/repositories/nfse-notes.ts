@@ -21,6 +21,8 @@ export interface NfseNote {
   dCompet: string | null
   dhEmi: string | null
   situacao: string | null
+  ultimaVerificacao: string | null
+  situacaoEvento: string | null
   replacesNoteId: string | null
   snapshotJson: Record<string, unknown> | null
   createdAt: string
@@ -71,6 +73,8 @@ function mapNote(row: NfseNoteRow): NfseNote {
     dCompet: row.dCompet ?? null,
     dhEmi: row.dhEmi ?? null,
     situacao: row.situacao ?? null,
+    ultimaVerificacao: row.ultimaVerificacao ?? null,
+    situacaoEvento: row.situacaoEvento ?? null,
     replacesNoteId: row.replacesNoteId ?? null,
     snapshotJson: (row.snapshotJson as Record<string, unknown> | null) ?? null,
     createdAt: row.createdAt,
@@ -116,6 +120,8 @@ export function create(db: AppDatabase, input: CreateNoteInput): NfseNote {
     dCompet: input.dCompet ?? null,
     dhEmi: input.dhEmi ?? null,
     situacao: input.situacao ?? null,
+    ultimaVerificacao: null,
+    situacaoEvento: null,
     replacesNoteId: input.replacesNoteId ?? null,
     snapshotJson: input.snapshotJson ?? null,
     createdAt: now,
@@ -274,6 +280,48 @@ export function listDocuments(db: AppDatabase, noteId: string): NfseNoteDocument
     .where(eq(nfseNoteDocuments.noteId, noteId))
     .all()
     .map(mapDocument)
+}
+
+/**
+ * Notas com chave de acesso que ainda podem mudar de estado no portal.
+ * O worker consulta em lote e atualiza `ultima_verificacao`/`situacao`.
+ */
+export function listForStatusCheck(db: AppDatabase, limit = 50): NfseNote[] {
+  return db
+    .select()
+    .from(nfseNotes)
+    .all()
+    .filter((row) => Boolean(row.chaveAcesso))
+    .filter((row) =>
+      ['processando', 'autorizada', 'emitida', 'pendente'].includes(row.situacao ?? ''),
+    )
+    .sort((a, b) => {
+      const aTime = a.ultimaVerificacao ? Date.parse(a.ultimaVerificacao) : 0
+      const bTime = b.ultimaVerificacao ? Date.parse(b.ultimaVerificacao) : 0
+      return aTime - bTime
+    })
+    .slice(0, limit)
+    .map(mapNote)
+}
+
+export function markVerified(
+  db: AppDatabase,
+  id: string,
+  situacao: string,
+  situacaoEvento?: string | null,
+): NfseNote {
+  const current = db.select().from(nfseNotes).where(eq(nfseNotes.id, id)).get()
+  if (!current) throw new AppError('NOT_FOUND', 'Nota nao encontrada')
+  const now = new Date().toISOString()
+  const next: NfseNoteRow = {
+    ...current,
+    situacao,
+    situacaoEvento: situacaoEvento ?? current.situacaoEvento,
+    ultimaVerificacao: now,
+    updatedAt: now,
+  }
+  db.update(nfseNotes).set(next).where(eq(nfseNotes.id, id)).run()
+  return mapNote(next)
 }
 
 export const listByClient = (db: AppDatabase, clientId: string) => list(db, { clientId })

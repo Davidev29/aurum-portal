@@ -679,6 +679,40 @@ CREATE INDEX IF NOT EXISTS protocol_records_competence_idx ON protocol_records(c
 `,
   },
   {
+    version: 22,
+    name: 'nfse_collected_notes_and_status',
+    sql: `
+-- Notas fiscais recebidas pelo cliente como tomador (coleta).
+CREATE TABLE IF NOT EXISTS nfse_collected_notes (
+  id TEXT PRIMARY KEY NOT NULL,
+  client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  chave_acesso TEXT NOT NULL,
+  numero TEXT,
+  competencia TEXT,
+  emitente_nome TEXT,
+  emitente_documento TEXT,
+  valor_centavos INTEGER,
+  situacao TEXT NOT NULL DEFAULT 'coletada',
+  xml_relative_path TEXT,
+  pdf_relative_path TEXT,
+  xml_sha256 TEXT,
+  pdf_sha256 TEXT,
+  origem TEXT NOT NULL DEFAULT 'import',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS nfse_collected_notes_client_chave_unique
+  ON nfse_collected_notes(client_id, chave_acesso);
+CREATE INDEX IF NOT EXISTS nfse_collected_notes_client_idx ON nfse_collected_notes(client_id);
+CREATE INDEX IF NOT EXISTS nfse_collected_notes_competencia_idx
+  ON nfse_collected_notes(competencia);
+
+-- Última consulta de status no portal (worker em tempo real).
+ALTER TABLE nfse_notes ADD COLUMN ultima_verificacao TEXT;
+ALTER TABLE nfse_notes ADD COLUMN situacao_evento TEXT;
+`,
+  },
+  {
     version: 21,
     name: 'nfse_core',
     sql: `

@@ -572,6 +572,9 @@ Regras:
   dependÃªncias (`cIndOp` apÃ³s `CST`/`cClassTrib`, cidade apÃ³s CEP) e validaÃ§Ã£o
   por grupo. EspecificaÃ§Ã£o completa e protÃ³tipo em
   `design/ux/nfse-emissao.md` Â§"Campos DinÃ¢micos por Atividade".
+- **Entrada por empresas emissoras:** /nfse exibe cards das empresas habilitadas (padrao da tela de Acessos) e cada card abre o painel da empresa (/nfse/[clientId]) com ultimas notas, coletas como tomador, perfis, tomadores, relatorios e fila. Habilitacao no modal do cliente via flag Emissor nacional habilitado com auditoria; listagem de clientes ganha a coluna NFS-e. Spec: design/ux/nfse-empresas-dashboard.md.
+- **Worker de status em tempo real:** varredura single-flight (45 s) consulta GET /nfse/{chave}, atualiza situacao (autorizada/cancelada), registra evento e auditoria, sem reenviar DPS e sem logar PII.
+- **Coleta de notas (tomador):** tabela nfse_collected_notes + importacao de XML/PDF com arquivamento canonico e hash.
 - Dashboard do administrador mostra **uso de recurso** (fila, certificado,
   tempo), nunca valor, CPF/CNPJ ou descriÃ§Ã£o de serviÃ§o â€” e sÃ³ apÃ³s polÃ­tica
   de uso aprovada.

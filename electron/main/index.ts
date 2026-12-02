@@ -26,6 +26,7 @@ import { verifyChain } from './files/audit'
 import { createFilesContainer, type FilesContainer } from './files/container'
 import { startPurgeScheduler } from './files/purge'
 import { startObligationReminderScheduler } from './notifications/obligations-scheduler'
+import { startNfseStatusWorker } from './nfse/application/status-worker'
 import { logger, initLogger } from './logger'
 import { redactUrl } from './security/redaction'
 
@@ -121,6 +122,7 @@ if (!singleInstance) {
   let quitting = false
   let askingToClose = false
   let stopObligationReminders: (() => void) | null = null
+  let stopNfseStatusWorkerFn: (() => void) | null = null
   let stopDocumentWatcherFn: (() => void) | null = null
   let stopPurgeSchedulerFn: (() => void) | null = null
   let filesContainer: FilesContainer | null = null
@@ -194,6 +196,8 @@ if (!singleInstance) {
     quitting = true
     stopObligationReminders?.()
     stopObligationReminders = null
+    stopNfseStatusWorkerFn?.()
+    stopNfseStatusWorkerFn = null
     // Watcher, retenção e workers param ANTES do banco — nenhum evento pós-close.
     stopDocumentWatcherFn?.()
     stopDocumentWatcherFn = null
@@ -411,6 +415,16 @@ if (!singleInstance) {
         }
       }
       stopObligationReminders = startObligationReminderScheduler({ db, broadcast })
+      if (getSettings(db).nfseModuleEnabled === true) {
+        stopNfseStatusWorkerFn = startNfseStatusWorker({
+          db,
+          getSettings: () => getSettings(db),
+          // O cofre é desbloqueado no boot (masterKey carregada). O bloqueio
+          // de UI é app-level; a varredura só roda com o módulo habilitado.
+          isVaultUnlocked: () => true,
+          broadcast,
+        })
+      }
 
       electronSession.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) =>
         callback(false),

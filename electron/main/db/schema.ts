@@ -1007,6 +1007,8 @@ export const nfseNotes = sqliteTable(
     dCompet: text('d_compet'),
     dhEmi: text('dh_emi'),
     situacao: text('situacao'),
+    ultimaVerificacao: text('ultima_verificacao'),
+    situacaoEvento: text('situacao_evento'),
     replacesNoteId: text('replaces_note_id').references((): AnySQLiteColumn => nfseNotes.id, {
       onDelete: 'set null',
     }),
@@ -1080,6 +1082,35 @@ export const nfseExportBatches = sqliteTable(
   ],
 )
 
+export const nfseCollectedNotes = sqliteTable(
+  'nfse_collected_notes',
+  {
+    id: text('id').primaryKey(),
+    clientId: text('client_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    chaveAcesso: text('chave_acesso').notNull(),
+    numero: text('numero'),
+    competencia: text('competencia'),
+    emitenteNome: text('emitente_nome'),
+    emitenteDocumento: text('emitente_documento'),
+    valorCentavos: integer('valor_centavos'),
+    situacao: text('situacao').notNull().default('coletada'),
+    xmlRelativePath: text('xml_relative_path'),
+    pdfRelativePath: text('pdf_relative_path'),
+    xmlSha256: text('xml_sha256'),
+    pdfSha256: text('pdf_sha256'),
+    origem: text('origem').notNull().default('import'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('nfse_collected_notes_client_chave_unique').on(table.clientId, table.chaveAcesso),
+    index('nfse_collected_notes_client_idx').on(table.clientId),
+    index('nfse_collected_notes_competencia_idx').on(table.competencia),
+  ],
+)
+
 export type ClientObligationRow = typeof clientObligations.$inferSelect
 export type ObligationDeliveryRow = typeof obligationDeliveries.$inferSelect
 export type NotificationRow = typeof notifications.$inferSelect
@@ -1130,3 +1161,5 @@ export type NfseNoteRow = typeof nfseNotes.$inferSelect
 export type NfseNoteEventRow = typeof nfseNoteEvents.$inferSelect
 export type NfseNoteDocumentRow = typeof nfseNoteDocuments.$inferSelect
 export type NfseExportBatchRow = typeof nfseExportBatches.$inferSelect
+export type NfseCollectedNoteRow = typeof nfseCollectedNotes.$inferSelect
+export type NewNfseCollectedNoteRow = typeof nfseCollectedNotes.$inferInsert

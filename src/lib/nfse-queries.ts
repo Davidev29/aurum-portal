@@ -12,8 +12,9 @@ export const nfseQueryKeys = {
   tomadores: (clientId: string) => ['nfse', 'tomadores', clientId] as const,
   profiles: (clientId: string) => ['nfse', 'profiles', clientId] as const,
   profileVersions: (profileId: string) => ['nfse', 'profileVersions', profileId] as const,
-  notes: (filter?: unknown) => ['nfse', 'notes', filter ?? {}] as const,
-  note: (id: string) => ['nfse', 'note', id] as const,
+  notes: (clientId: string) => ['nfse', 'notes', clientId] as const,
+  dashboard: (clientId: string) => ['nfse', 'dashboard', clientId] as const,
+  coletas: (clientId: string) => ['nfse', 'coletas', clientId] as const,
 }
 
 function invalidateNfse(queryClient: ReturnType<typeof useQueryClient>) {
@@ -73,18 +74,27 @@ export function useNfseProfileVersions(profileId: string | null) {
   })
 }
 
-export function useNfseNotes(filter?: unknown) {
+export function useNfseNotes(clientId: string | null) {
   return useQuery({
-    queryKey: nfseQueryKeys.notes(filter),
-    queryFn: () => nfseApi().notes.list(filter),
+    queryKey: nfseQueryKeys.notes(clientId ?? ''),
+    queryFn: () => nfseApi().notes.listByClient(clientId as string),
+    enabled: Boolean(clientId),
   })
 }
 
-export function useNfseNote(id: string | null) {
+export function useNfseDashboard(clientId: string | null) {
   return useQuery({
-    queryKey: nfseQueryKeys.note(id ?? ''),
-    queryFn: () => nfseApi().notes.get(id as string),
-    enabled: Boolean(id),
+    queryKey: nfseQueryKeys.dashboard(clientId ?? ''),
+    queryFn: () => nfseApi().dashboard(clientId as string),
+    enabled: Boolean(clientId),
+  })
+}
+
+export function useNfseColetas(clientId: string | null) {
+  return useQuery({
+    queryKey: nfseQueryKeys.coletas(clientId ?? ''),
+    queryFn: () => nfseApi().coletas.list(clientId as string),
+    enabled: Boolean(clientId),
   })
 }
 
@@ -198,6 +208,14 @@ export function useNfseClientsEnabled() {
   return useMutation({
     mutationFn: (input: { clientId: string; enabled: boolean; reason?: string }) =>
       nfseApi().clientsEnabled(input.clientId, input.enabled, input.reason),
+    onSuccess: () => invalidateNfse(queryClient),
+  })
+}
+
+export function useNfseColetasImport() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (clientId: string) => nfseApi().coletas.import(clientId),
     onSuccess: () => invalidateNfse(queryClient),
   })
 }
