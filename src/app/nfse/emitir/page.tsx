@@ -14,6 +14,7 @@ import { TomadorFormDialog } from '@/components/nfse/tomador-form-dialog'
 import { ProfileFormDialog } from '@/components/nfse/profile-form-dialog'
 import { NfseEmitterShell } from '@/components/nfse/nfse-emitter-shell'
 import { CtribNacCombobox } from '@/components/nfse/ctribnac-combobox'
+import { NbsCombobox } from '@/components/nfse/nbs-combobox'
 import { PageHeader } from '@/components/page-header'
 import { Button } from '@/components/ui/button'
 
@@ -387,7 +388,7 @@ export default function NfseEmitirPage() {
           </div>
           <div>
             <label className="mb-1 block text-xs font-semibold">NBS</label>
-            <Input value={nbs} onChange={(e) => setNbs(e.target.value)} placeholder="01.02.99" />
+            <NbsCombobox value={nbs} onChange={(value) => setNbs(value)} />
           </div>
           <div>
             <label className="mb-1 block text-xs font-semibold">cIndOp</label>

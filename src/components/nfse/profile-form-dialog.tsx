@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button'
 import { Field, Input, Textarea } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { CtribNacCombobox } from '@/components/nfse/ctribnac-combobox'
+import { NbsCombobox } from '@/components/nfse/nbs-combobox'
 import {
   Dialog,
   DialogContent,
@@ -240,12 +241,8 @@ export function ProfileFormDialog({
                 placeholder="0012"
               />
             </Field>
-            <Field label="NBS">
-              <Input
-                value={form.nbs}
-                onChange={(event) => set('nbs', event.target.value)}
-                placeholder="01.02.99"
-              />
+            <Field label="NBS" hint="NBS 2.0, 9 dígitos; sugestão conforme digita.">
+              <NbsCombobox value={form.nbs} onChange={(value) => set('nbs', value)} />
             </Field>
             <Field label="cIndOp">
               <Input
