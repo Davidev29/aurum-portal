@@ -13,6 +13,16 @@ export interface NfseTaxSettings {
   simplesAliquota: string | null
   simplesParcelaDeducao: string | null
   simplesFatorR: string | null
+  /** Sistemática IBS/CBS do Simples (v25). */
+  simplesSistematica: string | null
+  ibsAliquota: string | null
+  cbsAliquota: string | null
+  pisAliquota: string | null
+  cofinsAliquota: string | null
+  csllAliquota: string | null
+  irrfAliquota: string | null
+  inssAliquota: string | null
+  issRetidoPadrao: string | null
   createdAt: string
   updatedAt: string
 }
@@ -26,9 +36,19 @@ export interface NfseTaxSettingsInput {
   simplesAliquota?: string | null
   simplesParcelaDeducao?: string | null
   simplesFatorR?: string | null
+  simplesSistematica?: string | null
+  ibsAliquota?: string | null
+  cbsAliquota?: string | null
+  pisAliquota?: string | null
+  cofinsAliquota?: string | null
+  csllAliquota?: string | null
+  irrfAliquota?: string | null
+  inssAliquota?: string | null
+  issRetidoPadrao?: string | null
 }
 
 function map(row: NfseTaxSettingsRow): NfseTaxSettings {
+  const r = row as unknown as Record<string, unknown>
   return {
     id: row.id,
     clientId: row.clientId,
@@ -39,6 +59,15 @@ function map(row: NfseTaxSettingsRow): NfseTaxSettings {
     simplesAliquota: row.simplesAliquota ?? null,
     simplesParcelaDeducao: row.simplesParcelaDeducao ?? null,
     simplesFatorR: row.simplesFatorR ?? null,
+    simplesSistematica: (r['simplesSistematica'] as string | null) ?? null,
+    ibsAliquota: (r['ibsAliquota'] as string | null) ?? null,
+    cbsAliquota: (r['cbsAliquota'] as string | null) ?? null,
+    pisAliquota: (r['pisAliquota'] as string | null) ?? null,
+    cofinsAliquota: (r['cofinsAliquota'] as string | null) ?? null,
+    csllAliquota: (r['csllAliquota'] as string | null) ?? null,
+    irrfAliquota: (r['irrfAliquota'] as string | null) ?? null,
+    inssAliquota: (r['inssAliquota'] as string | null) ?? null,
+    issRetidoPadrao: (r['issRetidoPadrao'] as string | null) ?? null,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   }
@@ -54,7 +83,7 @@ export function save(db: AppDatabase, input: NfseTaxSettingsInput): NfseTaxSetti
   const now = new Date().toISOString()
   const current = getByClient(db, input.clientId)
   if (current) {
-    const next: NfseTaxSettingsRow = {
+    const next = {
       id: current.id,
       clientId: current.clientId,
       regimeTributario: input.regimeTributario ?? current.regimeTributario,
@@ -69,14 +98,61 @@ export function save(db: AppDatabase, input: NfseTaxSettingsInput): NfseTaxSetti
           : input.simplesParcelaDeducao,
       simplesFatorR:
         input.simplesFatorR === undefined ? current.simplesFatorR : input.simplesFatorR,
+      simplesSistematica: input.simplesSistematica ?? current.simplesSistematica ?? null,
+      ibsAliquota: input.ibsAliquota ?? current.ibsAliquota ?? null,
+      cbsAliquota: input.cbsAliquota ?? current.cbsAliquota ?? null,
+      pisAliquota: input.pisAliquota ?? current.pisAliquota ?? null,
+      cofinsAliquota: input.cofinsAliquota ?? current.cofinsAliquota ?? null,
+      csllAliquota: input.csllAliquota ?? current.csllAliquota ?? null,
+      irrfAliquota: input.irrfAliquota ?? current.irrfAliquota ?? null,
+      inssAliquota: input.inssAliquota ?? current.inssAliquota ?? null,
+      issRetidoPadrao: input.issRetidoPadrao ?? current.issRetidoPadrao ?? null,
       createdAt: current.createdAt,
       updatedAt: now,
+    } as unknown as NfseTaxSettingsRow
+    const full = next as unknown as Record<string, unknown>
+    const cur = current as unknown as Record<string, unknown>
+    const extra: Array<[string, unknown, unknown]> = [
+      ['simplesSistematica', input.simplesSistematica, cur['simplesSistematica']],
+      ['ibsAliquota', input.ibsAliquota, cur['ibsAliquota']],
+      ['cbsAliquota', input.cbsAliquota, cur['cbsAliquota']],
+      ['pisAliquota', input.pisAliquota, cur['pisAliquota']],
+      ['cofinsAliquota', input.cofinsAliquota, cur['cofinsAliquota']],
+      ['csllAliquota', input.csllAliquota, cur['csllAliquota']],
+      ['irrfAliquota', input.irrfAliquota, cur['irrfAliquota']],
+      ['inssAliquota', input.inssAliquota, cur['inssAliquota']],
+      ['issRetidoPadrao', input.issRetidoPadrao, cur['issRetidoPadrao']],
+    ]
+    for (const [key, incoming, prev] of extra) {
+      full[key] = incoming === undefined ? (prev ?? null) : incoming
     }
-    db.update(nfseTaxSettings).set(next).where(eq(nfseTaxSettings.id, current.id)).run()
+    try {
+      db.update(nfseTaxSettings).set(next).where(eq(nfseTaxSettings.id, current.id)).run()
+    } catch (error) {
+      // Banco sem colunas v25: regrava só o núcleo.
+      if (error instanceof Error && /no such column/i.test(error.message)) {
+        const core = {
+          id: current.id,
+          clientId: current.clientId,
+          regimeTributario: next.regimeTributario,
+          issAliquota: next.issAliquota,
+          simplesAnexo: next.simplesAnexo,
+          simplesFaixa: next.simplesFaixa,
+          simplesAliquota: next.simplesAliquota,
+          simplesParcelaDeducao: next.simplesParcelaDeducao,
+          simplesFatorR: next.simplesFatorR,
+          createdAt: next.createdAt,
+          updatedAt: next.updatedAt,
+        } as unknown as NfseTaxSettingsRow
+        db.update(nfseTaxSettings).set(core).where(eq(nfseTaxSettings.id, current.id)).run()
+        return map({ ...core, ...full } as unknown as NfseTaxSettingsRow)
+      }
+      throw error
+    }
     return map(next)
   }
 
-  const row: NfseTaxSettingsRow = {
+  const row = {
     id: randomUUID(),
     clientId: input.clientId,
     regimeTributario: input.regimeTributario ?? 'simples_nacional',
@@ -86,9 +162,49 @@ export function save(db: AppDatabase, input: NfseTaxSettingsInput): NfseTaxSetti
     simplesAliquota: input.simplesAliquota ?? null,
     simplesParcelaDeducao: input.simplesParcelaDeducao ?? null,
     simplesFatorR: input.simplesFatorR ?? null,
+    simplesSistematica: input.simplesSistematica ?? null,
+    ibsAliquota: input.ibsAliquota ?? null,
+    cbsAliquota: input.cbsAliquota ?? null,
+    pisAliquota: input.pisAliquota ?? null,
+    cofinsAliquota: input.cofinsAliquota ?? null,
+    csllAliquota: input.csllAliquota ?? null,
+    irrfAliquota: input.irrfAliquota ?? null,
+    inssAliquota: input.inssAliquota ?? null,
+    issRetidoPadrao: input.issRetidoPadrao ?? null,
     createdAt: now,
     updatedAt: now,
+  } as unknown as NfseTaxSettingsRow
+  const fullRow = row as unknown as Record<string, unknown>
+  fullRow['simplesSistematica'] = input.simplesSistematica ?? null
+  fullRow['ibsAliquota'] = input.ibsAliquota ?? null
+  fullRow['cbsAliquota'] = input.cbsAliquota ?? null
+  fullRow['pisAliquota'] = input.pisAliquota ?? null
+  fullRow['cofinsAliquota'] = input.cofinsAliquota ?? null
+  fullRow['csllAliquota'] = input.csllAliquota ?? null
+  fullRow['irrfAliquota'] = input.irrfAliquota ?? null
+  fullRow['inssAliquota'] = input.inssAliquota ?? null
+  fullRow['issRetidoPadrao'] = input.issRetidoPadrao ?? null
+  try {
+    db.insert(nfseTaxSettings).values(row).run()
+  } catch (error) {
+    if (error instanceof Error && /no such column/i.test(error.message)) {
+      const core = {
+        id: row.id,
+        clientId: row.clientId,
+        regimeTributario: row.regimeTributario,
+        issAliquota: row.issAliquota,
+        simplesAnexo: row.simplesAnexo,
+        simplesFaixa: row.simplesFaixa,
+        simplesAliquota: row.simplesAliquota,
+        simplesParcelaDeducao: row.simplesParcelaDeducao,
+        simplesFatorR: row.simplesFatorR,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+      } as unknown as NfseTaxSettingsRow
+      db.insert(nfseTaxSettings).values(core).run()
+      return map({ ...core, ...fullRow } as unknown as NfseTaxSettingsRow)
+    }
+    throw error
   }
-  db.insert(nfseTaxSettings).values(row).run()
   return map(row)
 }

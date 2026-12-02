@@ -7,7 +7,7 @@ import { aurumBitPortal, errorMessage } from '@/lib/api'
 import { AppShell } from '@/components/app-shell'
 import { PageHeader } from '@/components/page-header'
 import { useSearchParam } from '@/lib/hooks'
-import { NfseEmitterShell } from '@/components/nfse/nfse-emitter-shell'
+import { EmitterPageFrame } from '@/components/nfse/emitter-page-frame'
 import { Button } from '@/components/ui/button'
 
 import { Select } from '@/components/ui/select'
@@ -105,9 +105,9 @@ export default function NfseExportarPage() {
 
   if (emitter && clientId) {
     return (
-      <NfseEmitterShell clientId={clientId} active="relatorios">
+      <EmitterPageFrame clientId={clientId} active="relatorios" isLoading={false}>
         {content}
-      </NfseEmitterShell>
+      </EmitterPageFrame>
     )
   }
 

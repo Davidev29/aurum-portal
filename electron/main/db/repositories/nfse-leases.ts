@@ -1,93 +1,55 @@
 import { eq } from 'drizzle-orm'
-import { randomUUID } from 'node:crypto'
 import type { AppDatabase } from '../database'
 import { AppError } from '../../errors'
-import { nfseCertificateLeases, type NfseCertificateLeaseRow } from '../schema'
+import { nfseCertificateLeases } from '../schema'
 
-export interface NfseLease {
-  id: string
-  certificateId: string
-  clientId: string
-  leaseUntil: string | null
-  createdAt: string
-  updatedAt: string
-}
-
-function map(row: NfseCertificateLeaseRow): NfseLease {
-  return {
-    id: row.id,
-    certificateId: row.certificateId,
-    clientId: row.clientId,
-    leaseUntil: row.leaseUntil ?? null,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  }
-}
-
-export function listByClient(db: AppDatabase, clientId: string): NfseLease[] {
-  if (!clientId) throw new AppError('VALIDATION', 'clientId obrigatorio')
-  return db
-    .select()
-    .from(nfseCertificateLeases)
-    .where(eq(nfseCertificateLeases.clientId, clientId))
-    .all()
-    .map(map)
-}
-
-export function create(
+/** Lease atômico de certificado: 1 emissão por (certificate,client) por vez. TTL 10min, renovável. */
+export function acquireCertificateLease(
   db: AppDatabase,
-  input: { certificateId: string; clientId: string; leaseUntil?: string | null },
-): NfseLease {
+  input: { certificateId: string; clientId: string; ttlMs?: number },
+): { acquired: boolean; leaseUntil: string } {
   if (!input.certificateId) throw new AppError('VALIDATION', 'certificateId obrigatorio')
   if (!input.clientId) throw new AppError('VALIDATION', 'clientId obrigatorio')
   const now = new Date().toISOString()
-  const row: NfseCertificateLeaseRow = {
-    id: randomUUID(),
-    certificateId: input.certificateId,
-    clientId: input.clientId,
-    leaseUntil: input.leaseUntil ?? null,
-    createdAt: now,
-    updatedAt: now,
-  }
-  try {
-    db.insert(nfseCertificateLeases).values(row).run()
-  } catch (error) {
-    if (error instanceof Error && /UNIQUE constraint failed/i.test(error.message)) {
-      throw new AppError('CONFLICT', 'Lease ja existe para certificado/cliente')
-    }
-    throw error
-  }
-  return map(row)
-}
-
-export function update(
-  db: AppDatabase,
-  id: string,
-  input: { leaseUntil?: string | null },
-): NfseLease {
-  const current = db
+  const existing = db
     .select()
     .from(nfseCertificateLeases)
-    .where(eq(nfseCertificateLeases.id, id))
+    .where(eq(nfseCertificateLeases.certificateId, input.certificateId))
     .get()
-  if (!current) throw new AppError('NOT_FOUND', 'Lease nao encontrado')
-  const now = new Date().toISOString()
-  const next: NfseCertificateLeaseRow = {
-    ...current,
-    leaseUntil: input.leaseUntil === undefined ? current.leaseUntil : input.leaseUntil,
-    updatedAt: now,
+  if (existing && existing.leaseUntil && existing.leaseUntil > now && existing.clientId !== input.clientId) {
+    throw new AppError('CONFLICT', 'Certificado em uso por outro cliente (lease)')
   }
-  db.update(nfseCertificateLeases).set(next).where(eq(nfseCertificateLeases.id, id)).run()
-  return map(next)
+  const leaseUntil = new Date(Date.parse(now) + (input.ttlMs ?? 10 * 60 * 1000)).toISOString()
+  if (!existing) {
+    db.insert(nfseCertificateLeases)
+      .values({
+        id: `${input.certificateId}:${input.clientId}`,
+        certificateId: input.certificateId,
+        clientId: input.clientId,
+        leaseUntil,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run()
+  } else {
+    db.update(nfseCertificateLeases)
+      .set({ leaseUntil, updatedAt: now, clientId: input.clientId })
+      .where(eq(nfseCertificateLeases.id, existing.id))
+      .run()
+  }
+  return { acquired: true, leaseUntil }
 }
 
-export function remove(db: AppDatabase, id: string): { deleted: true } {
-  const current = db
+export function releaseCertificateLease(db: AppDatabase, certificateId: string, clientId: string): void {
+  const row = db
     .select()
     .from(nfseCertificateLeases)
-    .where(eq(nfseCertificateLeases.id, id))
+    .where(eq(nfseCertificateLeases.certificateId, certificateId))
     .get()
-  if (!current) throw new AppError('NOT_FOUND', 'Lease nao encontrado')
-  db.delete(nfseCertificateLeases).where(eq(nfseCertificateLeases.id, id)).run()
-  return { deleted: true }
+  if (!row) return
+  if (row.clientId !== clientId) return
+  db.update(nfseCertificateLeases)
+    .set({ leaseUntil: null, updatedAt: new Date().toISOString() })
+    .where(eq(nfseCertificateLeases.id, row.id))
+    .run()
 }

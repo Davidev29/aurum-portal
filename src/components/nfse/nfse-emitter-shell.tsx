@@ -1,5 +1,6 @@
 'use client'
 
+import Link from 'next/link'
 import * as React from 'react'
 import {
   ArrowLeft,
@@ -89,6 +90,18 @@ export function NfseEmitterShell({
   const { data: client } = useClient(clientId || null)
   const current = NAV_GROUPS.flatMap((group) => group.items).find((item) => item.view === active)
 
+  // Marca a janela como emissor: desliga View Transition global e encurta
+  // a transição de conteúdo (ver globals.css). Remove ao desmontar.
+  React.useEffect(() => {
+    const root = document.documentElement
+    const prev = root.getAttribute('data-emitter')
+    root.setAttribute('data-emitter', '1')
+    return () => {
+      if (prev) root.setAttribute('data-emitter', prev)
+      else root.removeAttribute('data-emitter')
+    }
+  }, [])
+
   return (
     <div className="flex h-screen overflow-hidden bg-transparent">
       <a
@@ -134,8 +147,12 @@ export function NfseEmitterShell({
               <Badge variant="success" className="text-[9px]">
                 Emissor Nacional
               </Badge>
-              <Badge variant="outline" className="text-[9px]">
-                Produção
+              <Badge
+                variant="outline"
+                className="text-[9px]"
+                title="Homologação (produção restrita) — sem valor fiscal até piloto SEFIN"
+              >
+                Homologação · SIMULADO
               </Badge>
             </div>
           </div>
@@ -154,9 +171,11 @@ export function NfseEmitterShell({
                 const Icon = item.icon
                 const isActive = item.view === active
                 return (
-                  <a
+                  <Link
                     key={item.view}
                     href={hrefFor(item.view, clientId)}
+                    prefetch
+                    scroll={false}
                     aria-current={isActive ? 'page' : undefined}
                     aria-label={item.label}
                     title={item.label}
@@ -178,7 +197,7 @@ export function NfseEmitterShell({
                     <span className="hidden min-w-0 flex-1 leading-snug lg:block">
                       {item.label}
                     </span>
-                  </a>
+                  </Link>
                 )
               })}
             </div>
@@ -208,13 +227,15 @@ export function NfseEmitterShell({
       >
         <header className="pv-glass flex h-16 shrink-0 items-center justify-between gap-3 border-b border-[var(--pv-border)] px-3 sm:px-6">
           <div className="flex min-w-0 items-center gap-2 text-xs text-[var(--pv-muted)]">
-            <a
+            <Link
               href={`/nfse/painel?clientId=${encodeURIComponent(clientId)}&emitter=1&view=overview`}
+              prefetch
+              scroll={false}
               className="inline-flex items-center gap-1.5 rounded-full border border-[var(--pv-border-subtle)] bg-[var(--pv-panel-2)]/60 px-2.5 py-1 font-semibold text-[var(--pv-text)]"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               Emissor
-            </a>
+            </Link>
             <span className="truncate font-semibold text-[var(--pv-text)]">
               {current?.label ?? 'Painel'}
             </span>
@@ -227,7 +248,12 @@ export function NfseEmitterShell({
           </div>
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto pv-scroll">
-          <div className="mx-auto w-full max-w-[1440px] p-4 sm:p-6">{children}</div>
+          <div
+            key={`${active}-${clientId}`}
+            className="pv-page-transition mx-auto w-full max-w-[1440px] p-4 sm:p-6"
+          >
+            {children}
+          </div>
         </div>
       </main>
     </div>

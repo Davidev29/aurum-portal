@@ -44,6 +44,14 @@ export interface ProfileFormValues {
   cst: string
   cClassTrib: string
   aliquotaIss: string
+  simplesSistematica: string
+  pisAliq: string
+  cofinsAliq: string
+  csllAliq: string
+  irrfAliq: string
+  inssAliq: string
+  issRetidoAliq: string
+  issRetidoPadrao: boolean
   descricaoPadrao: string
   validFrom: string
   construcaoCivil: boolean
@@ -68,6 +76,14 @@ const EMPTY: ProfileFormValues = {
   cst: '',
   cClassTrib: '',
   aliquotaIss: '',
+  simplesSistematica: 'simples_das',
+  pisAliq: '',
+  cofinsAliq: '',
+  csllAliq: '',
+  irrfAliq: '',
+  inssAliq: '',
+  issRetidoAliq: '',
+  issRetidoPadrao: false,
   descricaoPadrao: '',
   validFrom: new Date().toISOString().slice(0, 7),
   construcaoCivil: false,
@@ -173,6 +189,16 @@ export function ProfileFormDialog({
           cst: normalizeCst(form.cst) || null,
           cClassTrib: normalizeCclassTrib(form.cClassTrib) || null,
           aliquotaIss: form.aliquotaIss.trim() || null,
+          simplesSistematica: form.simplesSistematica || 'simples_das',
+          retencoes: {
+            pisAliq: form.pisAliq.trim() || null,
+            cofinsAliq: form.cofinsAliq.trim() || null,
+            csllAliq: form.csllAliq.trim() || null,
+            irrfAliq: form.irrfAliq.trim() || null,
+            inssAliq: form.inssAliq.trim() || null,
+            issRetidoAliq: form.issRetidoAliq.trim() || null,
+            issRetidoPadrao: form.issRetidoPadrao,
+          },
           descricaoPadrao: form.descricaoPadrao.trim() || null,
           construcaoCivil: form.construcaoCivil
             ? {
@@ -407,16 +433,46 @@ export function ProfileFormDialog({
               className="rounded-[var(--pv-radius-panel)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-5 sm:p-6"
             >
               <h3 id="nfse-perfil-desc" className="text-sm font-bold">
-                04 — Descrição
+                04 — Descrição e sistemática IBS/CBS
               </h3>
-              <p className="mt-1 text-xs text-[var(--pv-muted)]">Texto padrão impresso na NFS-e.</p>
-              <div className="mt-4">
-                <Field label="Descrição padrão do serviço">
-                  <Textarea
-                    value={form.descricaoPadrao}
-                    onChange={(event) => set('descricaoPadrao', event.target.value)}
-                    placeholder="Assessoria tributária mensal — competência …"
-                  />
+              <p className="mt-1 text-xs text-[var(--pv-muted)">
+                Texto padrão + sistemática do Simples (dentro do DAS, híbrido ou regular).
+              </p>
+              <div className="mt-4 grid gap-5 sm:grid-cols-2">
+                <div className="sm:col-span-2">
+                  <Field label="Descrição padrão do serviço">
+                    <Textarea
+                      value={form.descricaoPadrao}
+                      onChange={(event) => set('descricaoPadrao', event.target.value)}
+                      placeholder="Assessoria tributária mensal — competência …"
+                    />
+                  </Field>
+                </div>
+                <Field
+                  label="Sistemática IBS/CBS"
+                  hint="Simples: 1-DAS · 2-híbrido · 3-regular. Define CST sugerido."
+                >
+                  <select
+                    value={form.simplesSistematica}
+                    onChange={(event) => {
+                      const v = event.target.value
+                      set('simplesSistematica', v)
+                      if (v === 'imune_isenta') set('cst', '410')
+                      if (
+                        (v === 'simples_das' || v === 'regime_regular' || v === 'hibrido') &&
+                        form.cst === '410'
+                      ) {
+                        set('cst', '000')
+                      }
+                    }}
+                    className="pv-input h-11 w-full rounded-[var(--pv-radius-control)] px-3 text-sm"
+                    aria-label="Sistemática IBS/CBS do Simples"
+                  >
+                    <option value="simples_das">1 — Simples/DAS, sem destaque</option>
+                    <option value="hibrido">2 — Híbrido (CBS no DAS + IBS regular)</option>
+                    <option value="regime_regular">3 — Regime regular, com destaque</option>
+                    <option value="imune_isenta">Imune / isenta / exportação</option>
+                  </select>
                 </Field>
               </div>
             </section>
@@ -512,6 +568,78 @@ export function ProfileFormDialog({
                   </div>
                 </div>
               ) : null}
+            </section>
+
+            <section
+              aria-labelledby="nfse-perfil-ret"
+              className="rounded-[var(--pv-radius-panel)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-5 sm:p-6"
+            >
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <h3 id="nfse-perfil-ret" className="text-sm font-bold">
+                    06 — Retenções (% sobre o bruto)
+                  </h3>
+                  <p className="mt-1 text-xs text-[var(--pv-muted)]">
+                    PIS/COFINS próprios são informativos; IRRF, INSS, CSLL e ISS retido abatem o
+                    líquido. Na emissão, o valor (R$) é calculado automaticamente.
+                  </p>
+                </div>
+                <Switch
+                  checked={form.issRetidoPadrao}
+                  onCheckedChange={(checked) => set('issRetidoPadrao', checked === true)}
+                  aria-label="ISS retido por padrão neste perfil"
+                />
+              </div>
+              <div className="mt-4 grid gap-5 sm:grid-cols-3">
+                <Field label="PIS (%)" hint="Típico 0,65.">
+                  <Input
+                    value={form.pisAliq}
+                    onChange={(event) => set('pisAliq', event.target.value)}
+                    inputMode="decimal"
+                    placeholder="0,65"
+                  />
+                </Field>
+                <Field label="COFINS (%)" hint="Típico 3,00.">
+                  <Input
+                    value={form.cofinsAliq}
+                    onChange={(event) => set('cofinsAliq', event.target.value)}
+                    inputMode="decimal"
+                    placeholder="3,00"
+                  />
+                </Field>
+                <Field label="CSLL (%)" hint="Típico 1,00.">
+                  <Input
+                    value={form.csllAliq}
+                    onChange={(event) => set('csllAliq', event.target.value)}
+                    inputMode="decimal"
+                    placeholder="1,00"
+                  />
+                </Field>
+                <Field label="IRRF (%)" hint="1,5% geral; 1% limpeza/segurança.">
+                  <Input
+                    value={form.irrfAliq}
+                    onChange={(event) => set('irrfAliq', event.target.value)}
+                    inputMode="decimal"
+                    placeholder="1,50"
+                  />
+                </Field>
+                <Field label="INSS (%)" hint="11% cessão/empreitada.">
+                  <Input
+                    value={form.inssAliq}
+                    onChange={(event) => set('inssAliq', event.target.value)}
+                    inputMode="decimal"
+                    placeholder="11,00"
+                  />
+                </Field>
+                <Field label="ISS retido (%)" hint="Alíquota do município (2–5).">
+                  <Input
+                    value={form.issRetidoAliq}
+                    onChange={(event) => set('issRetidoAliq', event.target.value)}
+                    inputMode="decimal"
+                    placeholder="5,00"
+                  />
+                </Field>
+              </div>
             </section>
           </form>
         </div>

@@ -24,6 +24,15 @@ type DocumentWithViewTransition = Document & {
   startViewTransition?: (update: () => void) => { ready: Promise<void> }
 }
 
+function isEmitterWindow(): boolean {
+  if (typeof window === 'undefined') return false
+  try {
+    return new URLSearchParams(window.location.search).get('emitter') === '1'
+  } catch {
+    return false
+  }
+}
+
 function ThemeSync({ children }: { children: React.ReactNode }) {
   const { data } = useSettings()
   const theme = data?.theme ?? 'system'
@@ -36,14 +45,23 @@ function ThemeSync({ children }: { children: React.ReactNode }) {
 
     const apply = () => {
       const dark = theme === 'dark' || (theme === 'system' && media.matches)
+      try {
+        localStorage.setItem('aurumbit-theme', theme)
+        localStorage.setItem('aurumbit-theme-resolved', dark ? 'dark' : 'light')
+      } catch {
+        /* storage indisponível: ignora */
+      }
+      root.style.colorScheme = dark ? 'dark' : 'light'
       const first = firstRun.current
       firstRun.current = false
       // Sem mudança efetiva (refetch com a mesma classe) → nunca anima.
       if (root.classList.contains('dark') === dark) return
 
+      // Janela do emissor: troca seca SEMPRE — sem dissolve, sem "pulo".
       // Montagem, reduced-motion ou sem suporte → troca seca (comportamento atual).
       if (
         first ||
+        isEmitterWindow() ||
         reducedMotion.matches ||
         !(document as DocumentWithViewTransition).startViewTransition
       ) {
@@ -256,6 +274,8 @@ export function Providers({ children }: { children: React.ReactNode }) {
             // 30s: as telas continuam vivas via invalidação por eventos;
             // voltar a um menu não deve piscar skeleton nem refazer IPC.
             staleTime: 30_000,
+            // 10min: trocar de aba no emissor mantém dados em memória.
+            gcTime: 10 * 60_000,
             // Troca de menu renderiza os dados anteriores enquanto o
             // refetch acontece em silêncio — nunca "vazio por um instante".
             placeholderData: keepPreviousData,

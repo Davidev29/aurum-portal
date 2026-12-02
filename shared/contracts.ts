@@ -336,6 +336,9 @@ export const IPC = {
     emitir: 'nfse:emitir',
     preview: 'nfse:preview',
     reemitir: 'nfse:reemitir',
+    cancelar: 'nfse:cancelar',
+    registrarEvento: 'nfse:registrarEvento',
+    consultarDps: 'nfse:consultarDps',
     exportarLote: 'nfse:exportarLote',
     fila: {
       list: 'nfse:fila:list',
@@ -2226,6 +2229,9 @@ export interface AurumBitPortalApi {
     emitir(input: unknown): Promise<unknown>
     preview(input: unknown): Promise<unknown>
     reemitir(input: unknown): Promise<unknown>
+    cancelar(input: unknown): Promise<unknown>
+    registrarEvento(input: unknown): Promise<unknown>
+    consultarDps(input: unknown): Promise<unknown>
     exportarLote(input: unknown): Promise<unknown>
     fila: {
       list(): Promise<unknown[]>

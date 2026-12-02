@@ -5,5 +5,7 @@ import { useSearchParam } from '@/lib/hooks'
 
 export default function NfseReemitirPage() {
   const id = useSearchParam('id') ?? ''
-  return <NfseReemitirClient id={id} />
+  const clientId = useSearchParam('clientId') ?? ''
+  const emitter = useSearchParam('emitter') === '1'
+  return <NfseReemitirClient id={id} clientId={clientId} emitter={emitter} />
 }

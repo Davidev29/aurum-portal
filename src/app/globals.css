@@ -1213,6 +1213,38 @@ body::after {
   z-index: 2;
 }
 
+/* ==========================================================================
+   Janela do emissor NFS-e — app independente, sem "pulo".
+   A troca de abas usa Link client-side + pv-page-transition no conteúdo;
+   a View Transition global é desligada aqui para nunca dissolver a janela
+   inteira ao trocar de menu ou tema dentro do emissor (troca seca).
+   ========================================================================== */
+html[data-emitter='1']::view-transition-old(root),
+html[data-emitter='1']::view-transition-new(root) {
+  animation: none !important;
+}
+
+html[data-emitter='1'] .pv-page-transition {
+  animation-duration: 160ms;
+}
+
+html[data-emitter='1'] body::after {
+  opacity: calc(var(--pv-grain-opacity) * 0.7);
+}
+
+/* Stepper do emissor: pílulas de progresso (só cor/borda, sem movimento). */
+.pv-step {
+  transition:
+    background-color var(--pv-dur-fast) ease,
+    color var(--pv-dur-fast) ease,
+    box-shadow var(--pv-dur-fast) ease;
+}
+
+/* Linha de retenção: valor calculado tem tabular-nums para não "dançar". */
+.pv-ret-val {
+  font-variant-numeric: tabular-nums;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

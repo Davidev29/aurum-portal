@@ -1,4 +1,11 @@
-import { app, BrowserWindow, dialog, protocol, session as electronSession } from 'electron'
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  nativeTheme as electronNativeTheme,
+  protocol,
+  session as electronSession,
+} from 'electron'
 import { readFile, rename as fsRename, cp as fsCp } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
@@ -132,6 +139,28 @@ if (!singleInstance) {
     const normalized = route.startsWith('/') ? route : `/${route}`
     if (isDev) return `${devUrl}${normalized}`
     return `${APP_ORIGIN}${normalized}`
+  }
+
+  // Cor do frame nativo = --pv-bg dos dois temas (globals.css).
+  // Elimina o frame bege ('#eceae5') que destoava e causava o "pulo" claro/escuro.
+  const BG_LIGHT = '#f6f6f8'
+  const BG_DARK = '#17171f'
+  const resolveBackgroundColor = (theme?: string | null): string => {
+    if (theme === 'dark') return BG_DARK
+    if (theme === 'light') return BG_LIGHT
+    try {
+      return electronNativeTheme.shouldUseDarkColors ? BG_DARK : BG_LIGHT
+    } catch {
+      return BG_LIGHT
+    }
+  }
+  const currentTheme = (): string | null => {
+    try {
+      if (!database) return null
+      return (getSettings(database.db).theme as string | undefined) ?? null
+    } catch {
+      return null
+    }
   }
 
   const isTrustedUiUrl = (url: string): boolean => {
@@ -491,7 +520,7 @@ if (!singleInstance) {
       minHeight: 680,
       show: false,
       title: APP_NAME,
-      backgroundColor: '#eceae5',
+      backgroundColor: resolveBackgroundColor(currentTheme()),
       autoHideMenuBar: true,
       webPreferences: {
         preload: path.join(__dirname, 'preload.cjs'),
@@ -538,7 +567,7 @@ if (!singleInstance) {
       minHeight: 720,
       show: false,
       title: view === 'emitir' ? `${APP_NAME} · NFS-e · Emissão` : `${APP_NAME} · NFS-e · Painel`,
-      backgroundColor: '#eceae5',
+      backgroundColor: resolveBackgroundColor(currentTheme()),
       autoHideMenuBar: true,
       webPreferences: {
         preload: path.join(__dirname, 'preload.cjs'),

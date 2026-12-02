@@ -8,7 +8,7 @@ import { useNfseFila } from '@/lib/nfse-queries'
 import { AppShell } from '@/components/app-shell'
 import { PageHeader } from '@/components/page-header'
 import { useSearchParam } from '@/lib/hooks'
-import { NfseEmitterShell } from '@/components/nfse/nfse-emitter-shell'
+import { EmitterPageFrame } from '@/components/nfse/emitter-page-frame'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { ScreenSkeleton } from '@/components/ui/primitives'
@@ -149,9 +149,9 @@ export default function NfseFilaPage() {
 
   if (emitter && clientId) {
     return (
-      <NfseEmitterShell clientId={clientId} active="fila">
+      <EmitterPageFrame clientId={clientId} active="fila" isLoading={false}>
         {content}
-      </NfseEmitterShell>
+      </EmitterPageFrame>
     )
   }
 

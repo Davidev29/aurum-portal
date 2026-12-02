@@ -1,7 +1,14 @@
 'use client'
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { nfseApi } from './nfse-api'
+
+// Volatilidades: estável (catálogo/status) não pisca; painel acompanha o
+// global (30s); fila é volátil mas mantém dados anteriores.
+const STABLE_STALE = 5 * 60_000
+const PANEL_STALE = 30_000
+const QUEUE_STALE = 10_000
+const GC_LONG = 10 * 60_000
 
 export const nfseQueryKeys = {
   all: ['nfse'] as const,
@@ -26,6 +33,9 @@ export function useNfseStatus() {
   return useQuery({
     queryKey: nfseQueryKeys.status,
     queryFn: () => nfseApi().status(),
+    staleTime: STABLE_STALE,
+    gcTime: GC_LONG,
+    placeholderData: keepPreviousData,
   })
 }
 
@@ -33,6 +43,9 @@ export function useNfseCatalogos(params?: unknown) {
   return useQuery({
     queryKey: nfseQueryKeys.catalogos(params),
     queryFn: () => nfseApi().catalogos(),
+    staleTime: STABLE_STALE,
+    gcTime: 30 * 60_000,
+    placeholderData: keepPreviousData,
   })
 }
 
@@ -40,6 +53,9 @@ export function useNfseFila() {
   return useQuery({
     queryKey: nfseQueryKeys.fila,
     queryFn: () => nfseApi().fila.list(),
+    staleTime: QUEUE_STALE,
+    gcTime: 5 * 60_000,
+    placeholderData: keepPreviousData,
   })
 }
 
@@ -56,6 +72,9 @@ export function useNfseTomadores(clientId: string | null) {
     queryKey: nfseQueryKeys.tomadores(clientId ?? ''),
     queryFn: () => nfseApi().tomadores.list(clientId as string),
     enabled: Boolean(clientId),
+    staleTime: PANEL_STALE,
+    gcTime: GC_LONG,
+    placeholderData: keepPreviousData,
   })
 }
 
@@ -64,6 +83,9 @@ export function useNfseProfiles(clientId: string | null) {
     queryKey: nfseQueryKeys.profiles(clientId ?? ''),
     queryFn: () => nfseApi().profiles.list(clientId as string),
     enabled: Boolean(clientId),
+    staleTime: PANEL_STALE,
+    gcTime: GC_LONG,
+    placeholderData: keepPreviousData,
   })
 }
 
@@ -80,6 +102,9 @@ export function useNfseNotes(clientId: string | null) {
     queryKey: nfseQueryKeys.notes(clientId ?? ''),
     queryFn: () => nfseApi().notes.listByClient(clientId as string),
     enabled: Boolean(clientId),
+    staleTime: PANEL_STALE,
+    gcTime: GC_LONG,
+    placeholderData: keepPreviousData,
   })
 }
 
@@ -88,6 +113,9 @@ export function useNfseDashboard(clientId: string | null) {
     queryKey: nfseQueryKeys.dashboard(clientId ?? ''),
     queryFn: () => nfseApi().dashboard(clientId as string),
     enabled: Boolean(clientId),
+    staleTime: PANEL_STALE,
+    gcTime: GC_LONG,
+    placeholderData: keepPreviousData,
   })
 }
 
@@ -96,6 +124,9 @@ export function useNfseColetas(clientId: string | null) {
     queryKey: nfseQueryKeys.coletas(clientId ?? ''),
     queryFn: () => nfseApi().coletas.list(clientId as string),
     enabled: Boolean(clientId),
+    staleTime: PANEL_STALE,
+    gcTime: GC_LONG,
+    placeholderData: keepPreviousData,
   })
 }
 
@@ -104,6 +135,9 @@ export function useNfseTaxSettings(clientId: string | null) {
     queryKey: nfseQueryKeys.taxSettings(clientId ?? ''),
     queryFn: () => nfseApi().taxSettings.get(clientId as string),
     enabled: Boolean(clientId),
+    staleTime: STABLE_STALE,
+    gcTime: GC_LONG,
+    placeholderData: keepPreviousData,
   })
 }
 

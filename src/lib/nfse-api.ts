@@ -25,6 +25,12 @@ export const nfseProfilesCreateVersion = (input: unknown) => nfseApi().profiles.
 export const nfseEmitir = (input: unknown) => nfseApi().emitir(input)
 export const nfsePreview = (input: unknown) => nfseApi().preview(input)
 export const nfseReemitir = (input: unknown) => nfseApi().reemitir(input)
+export const nfseCancelar = (input: unknown) =>
+  (nfseApi() as unknown as Record<string, (v: unknown) => unknown>).cancelar?.(input)
+export const nfseConsultarDps = (input: unknown) =>
+  (nfseApi() as unknown as Record<string, (v: unknown) => unknown>).consultarDps?.(input)
+export const nfseRegistrarEvento = (input: unknown) =>
+  (nfseApi() as unknown as Record<string, (v: unknown) => unknown>).registrarEvento?.(input)
 export const nfseExportarLote = (input: unknown) => nfseApi().exportarLote(input)
 
 export const nfseFilaList = () => nfseApi().fila.list()

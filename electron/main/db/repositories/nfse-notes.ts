@@ -201,6 +201,8 @@ export function addEvent(
 ): NfseNoteEvent {
   if (!noteId) throw new AppError('VALIDATION', 'noteId obrigatorio')
   if (!tipo) throw new AppError('VALIDATION', 'tipo obrigatorio')
+  // Só códigos do Anexo II (ex.: 101101 cancelamento, 105102 substituição, emit). 'status' genérico é proibido.
+  if (tipo === 'status') throw new AppError('VALIDATION', 'Tipo de evento invalido (use codigo Anexo II)')
   const note = db.select().from(nfseNotes).where(eq(nfseNotes.id, noteId)).get()
   if (!note) throw new AppError('NOT_FOUND', 'Nota nao encontrada')
   const row: NfseNoteEventRow = {
@@ -236,6 +238,28 @@ export function addDocument(
   const note = db.select().from(nfseNotes).where(eq(nfseNotes.id, noteId)).get()
   if (!note) throw new AppError('NOT_FOUND', 'Nota nao encontrada')
   const now = new Date().toISOString()
+  // XML canônico é imutável byte-a-byte: INSERT OR FAIL, nunca upsert silencioso.
+  if (kind === 'xml') {
+    const row: NfseNoteDocumentRow = {
+      id: randomUUID(),
+      noteId,
+      kind,
+      relativePath,
+      sha256: sha256 ?? null,
+      canonicalized: canonicalized ?? false,
+      createdAt: now,
+      updatedAt: now,
+    }
+    try {
+      db.insert(nfseNoteDocuments).values(row).run()
+    } catch (error) {
+      if (error instanceof Error && /UNIQUE constraint failed/i.test(error.message)) {
+        throw new AppError('CONFLICT', 'Documento XML canonico ja existe (imutavel)')
+      }
+      throw error
+    }
+    return mapDocument(row)
+  }
   const row: NfseNoteDocumentRow = {
     id: randomUUID(),
     noteId,
@@ -322,6 +346,15 @@ export function markVerified(
   }
   db.update(nfseNotes).set(next).where(eq(nfseNotes.id, id)).run()
   return mapNote(next)
+}
+
+export function nextEventSeq(db: AppDatabase, noteId: string, tipo: string): number {
+  const rows = db
+    .select()
+    .from(nfseNoteEvents)
+    .where(and(eq(nfseNoteEvents.noteId, noteId), eq(nfseNoteEvents.tipo, tipo)))
+    .all()
+  return rows.reduce((max, r) => Math.max(max, r.seq), 0) + 1
 }
 
 export const listByClient = (db: AppDatabase, clientId: string) => list(db, { clientId })

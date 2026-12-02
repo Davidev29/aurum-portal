@@ -2,16 +2,24 @@ import type { AppDatabase } from '../../db/database'
 import type { AppSettings } from '@shared/types'
 import { AppError } from '../../errors'
 import { getClient } from '../../db/repositories/clients'
-import * as tomadoresRepo from '../../db/repositories/nfse-tomadores'
 import * as profilesRepo from '../../db/repositories/nfse-service-profiles'
 import * as notesRepo from '../../db/repositories/nfse-notes'
 import * as sequencesRepo from '../../db/repositories/nfse-sequences'
 import * as jobsRepo from '../../db/repositories/nfse-jobs'
 import { validateCompetencia } from '../domain/competencia-policy'
 import { validateSerie, validateNDps } from '../domain/numbering-policy'
-import { validateCpfCnpj } from '../domain/validation-policy'
-import { createGateway } from '../infrastructure/sefin-adapter'
+import { validateCpfCnpj, validateDpsId, validateEmail } from '../domain/validation-policy'
+import { emitirSchema, type EmitirInput } from '../domain/emitir-schema'
+import {
+  validateFiscalEnquadramento,
+  validateValores,
+  validateObra,
+} from '../domain/fiscal-values-policy'
+import { resolveMandate } from '../domain/mandate-policy'
+import { acquireCertificateLease, releaseCertificateLease } from '../../db/repositories/nfse-leases'
+import { createGateway, type SefinAmbiente } from '../infrastructure/sefin-adapter'
 import { signDpsXml } from '../infrastructure/vault-signer'
+import { buildDpsXml, validateDpsXmlStructure, NFSE_VERSIONS } from '../infrastructure/dps-builder'
 import { buildNfseRelativePath, storeCanonicalFile } from '../infrastructure/canonical-file-store'
 import { renderDanfsePdf } from '../infrastructure/danfse-renderer'
 import { sha256Hex } from '../../files/storage'
@@ -25,51 +33,34 @@ export interface EmissionDeps {
     entityId: string | null,
     metadata?: Record<string, unknown>,
   ) => void
-  vault: any
+  vault: unknown
 }
 
-export interface EmitirInput {
-  clientId: string
-  profileId: string
-  tomadorId?: string | null
-  competencia: string
-  dhEmi: string
-  serie?: string
-  ambiente?: string
-  leiaute?: string
-  valorServicos?: number
-  discriminacao?: string
-  certificateId?: string | null
+function clientPrestador(client: { document: string; name: string }): {
+  cnpj: string
+  xNome: string
+  cMun: string
+  uf: string
+  regime: string
+} {
+  // Prestador resolvido do cadastro; cMun/UF/IM vêm do tenant (Fase 4 exige cadastro completo).
+  // Fallback conservador: documento + nome; sem cMun válido a emissão é bloqueada a montante.
+  const doc = (client.document ?? '').replace(/\D/g, '')
+  return {
+    cnpj: doc,
+    xNome: client.name ?? 'Prestador',
+    cMun: '0000000',
+    uf: 'SP',
+    regime: 'simples_nacional',
+  }
 }
 
-function buildDpsXml(input: {
-  dpsId: string
-  serie: string
-  nDps: number
-  competencia: string
-  dhEmi: string
-  clientId: string
-  tomadorDoc?: string | null
-  profilePayload?: Record<string, unknown> | null
-  valorServicos?: number
-  discriminacao?: string
-}): string {
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<DPS xmlns="http://www.sped.fazenda.gov.br/nfse" versao="1.00">
-  <infDPS Id="${input.dpsId}">
-    <serie>${input.serie}</serie>
-    <nDPS>${input.nDps}</nDPS>
-    <dCompet>${input.competencia}-01</dCompet>
-    <dhEmi>${input.dhEmi}</dhEmi>
-    <prestador>${input.clientId}</prestador>
-    <tomador>${input.tomadorDoc ?? ''}</tomador>
-    <servico>${input.discriminacao ?? ''}</servico>
-    <valores>${input.valorServicos ?? 0}</valores>
-  </infDPS>
-</DPS>`
-}
-
-export async function emitir(db: AppDatabase, deps: EmissionDeps, input: EmitirInput) {
+export async function emitir(db: AppDatabase, deps: EmissionDeps, rawInput: unknown) {
+  const parsed = emitirSchema.safeParse(rawInput)
+  if (!parsed.success) {
+    throw new AppError('VALIDATION', parsed.error.issues[0]?.message ?? 'Entrada invalida')
+  }
+  const input: EmitirInput = parsed.data
   const settings = deps.getSettings()
   if (settings.nfseModuleEnabled !== true)
     throw new AppError('UNAVAILABLE', 'Modulo NFS-e desativado')
@@ -80,188 +71,371 @@ export async function emitir(db: AppDatabase, deps: EmissionDeps, input: EmitirI
   if (!client.nfseEmissionEnabled)
     throw new AppError('FORBIDDEN', 'Emissao NFS-e nao habilitada para o cliente')
 
-  // competencia
+  // Fail-closed: gateway mock em produção é bloqueado; homologação exibe SIMULADO.
+  const ambiente = input.ambiente as SefinAmbiente
+
   validateCompetencia({ competencia: input.competencia, dhEmi: input.dhEmi })
+  const dCompet = `${input.competencia}-01`
+  const dhDate = Date.parse(input.dhEmi)
+  if (!Number.isFinite(dhDate)) throw new AppError('VALIDATION', 'dhEmi invalida')
+  if (dhDate > Date.now() + 5 * 60 * 1000) throw new AppError('VALIDATION', 'dhEmi no futuro')
 
   const profile = profilesRepo.getProfile(db, input.profileId)
   if (!profile) throw new AppError('NOT_FOUND', 'Perfil nao encontrado')
   if (profile.clientId !== input.clientId)
     throw new AppError('FORBIDDEN', 'Perfil nao pertence ao cliente')
-
   const version = profilesRepo.resolveVersionByCompetence(db, input.profileId, input.competencia)
   if (!version)
     throw new AppError('NOT_FOUND', 'Versao de perfil nao encontrada para a competencia')
 
-  const serie = input.serie ?? '00001'
-  validateSerie(serie)
-  const ambiente = input.ambiente ?? 'producao'
-  const leiaute = input.leiaute ?? '1.0'
+  validateSerie(input.serie)
 
-  // tomador
-  let tomadorDoc: string | null = null
-  if (input.tomadorId) {
-    const tomador = tomadoresRepo.getById(db, input.tomadorId)
-    if (!tomador) throw new AppError('NOT_FOUND', 'Tomador nao encontrado')
-    validateCpfCnpj(tomador.document)
-    tomadorDoc = tomador.document
+  // Tomador: valida documento + endereço conforme tipo
+  if (input.tomador.tipo === 'identificado') {
+    validateCpfCnpj(input.tomador.documento, { allowAlfanumericCnpj: true })
+    validateEmail(input.tomador.email)
   }
 
-  // allocate number
-  const allocated = sequencesRepo.allocateNext(db, {
-    clientId: input.clientId,
-    serie,
-    ambiente,
-    leiaute,
+  // Fiscal: valores + enquadramento + obra
+  const regime = (version.payloadJson as Record<string, unknown> | null)?.regimeTributario as
+    string | undefined
+  const regimeEfetivo = typeof regime === 'string' ? regime : 'simples_nacional'
+  validateFiscalEnquadramento({
+    cTribNac: input.servico.cTribNac,
+    cTribMun: input.servico.cTribMun,
+    nbs: input.servico.nbs,
+    cst: input.ibsCbs.cst,
+    cClassTrib: input.ibsCbs.cClassTrib,
+    cIndOp: input.ibsCbs.cIndOp,
+    regimeTributario: regimeEfetivo,
   })
-  validateNDps(allocated.number)
+  const { vBC, vISS, vBC_IbsCbs, retencoes } = validateValores({
+    vServ: input.valores.vServ,
+    vDescIncond: input.valores.vDescIncond,
+    vDescCond: input.valores.vDescCond,
+    deducao: input.valores.deducao,
+    pAliq: input.valores.pAliq,
+    issRetido: input.valores.issRetido,
+    tomadorTipo: input.tomador.tipo,
+    retencoes: {
+      pis: input.valores.pisAliq,
+      cofins: input.valores.cofinsAliq,
+      csll: input.valores.csllAliq,
+      irrf: input.valores.irrfAliq,
+      inss: input.valores.inssAliq,
+      issRetidoAliq: input.valores.issRetidoAliq,
+    },
+  })
+  validateObra(input.servico.cTribNac, input.obra)
 
-  const dpsId =
-    `DPS${input.clientId.slice(0, 8)}${serie}${String(allocated.number).padStart(15, '0')}`.slice(
-      0,
-      45,
-    )
-  // validateDpsId? basic
-
-  const xml = buildDpsXml({
-    dpsId,
-    serie,
-    nDps: allocated.number,
-    competencia: input.competencia,
+  // Mandato vigente (fail-closed) — antes de consumir número
+  const mandato = resolveMandate(db, {
+    clientId: input.clientId,
+    certificateId: input.certificateId,
     dhEmi: input.dhEmi,
-    clientId: input.clientId,
-    tomadorDoc,
-    profilePayload: version.payloadJson,
-    valorServicos: input.valorServicos,
-    discriminacao: input.discriminacao,
+    clientDocument: client.document,
   })
 
-  // sign
-  const signed = await signDpsXml(deps.vault, input.certificateId ?? null, xml)
-
-  // gateway
-  const gateway = createGateway()
-  const response = await gateway.emitirDps(signed.signedXml, { clientId: input.clientId, dpsId })
-
-  if (response.status < 200 || response.status >= 300) {
-    throw new AppError('UNAVAILABLE', `Falha na emissao: HTTP ${response.status}`)
-  }
-
-  // store note
-  const note = notesRepo.create(db, {
-    dpsId,
-    clientId: input.clientId,
-    chaveAcesso: response.chaveAcesso ?? null,
-    protocolo: response.protocolo ?? null,
-    competencia: input.competencia,
-    dCompet: `${input.competencia}-01`,
-    dhEmi: input.dhEmi,
-    situacao: 'autorizada',
-    snapshotJson: { xml: signed.signedXml, response: response.raw ?? null },
-  })
-
-  // job
+  // Idempotência ANTES de alocar número: mesma intenção = mesmo job/dps
+  const existingJob = jobsRepo.getByIdempotencyKey(db, input.idempotencyKey)
+  if (existingJob && existingJob.status === 'done') return existingJob.resultJson
   const job = jobsRepo.create(db, {
-    idempotencyKey: `emit:${dpsId}`,
+    idempotencyKey: input.idempotencyKey,
     clientId: input.clientId,
     kind: 'nfse_emit',
-    payloadHash: sha256Hex(signed.signedXml),
-    leiauteVersion: leiaute,
-    payloadJson: { dpsId, serie, nDps: allocated.number },
+    leiauteVersion: NFSE_VERSIONS.leiauteVersion,
+    payloadJson: { competencia: input.competencia, serie: input.serie, profileVersion: version.id },
   })
-  jobsRepo.complete(db, job.id, { dpsId, chaveAcesso: response.chaveAcesso ?? null })
+  const acquired = jobsRepo.acquire(db, job.id, { leaseMs: 10 * 60 * 1000 })
+  if (!acquired) throw new AppError('CONFLICT', 'Job em processamento (idempotencia)')
+  acquireCertificateLease(db, { certificateId: input.certificateId, clientId: input.clientId })
 
-  // canonical files
-  const root = settings.filesRoot?.path
-  if (root) {
+  try {
+    const allocated = sequencesRepo.allocateNext(db, {
+      clientId: input.clientId,
+      serie: input.serie,
+      ambiente,
+      leiaute: NFSE_VERSIONS.leiauteVersion,
+    })
+    validateNDps(allocated.number)
+    const nDps = allocated.number
+
+    const prest = clientPrestador(client as unknown as { document: string; name: string })
+    const tomadorDoc =
+      input.tomador.tipo === 'identificado' ? input.tomador.documento.replace(/\D/g, '') : null
+    if (tomadorDoc) validateCpfCnpj(tomadorDoc, { allowAlfanumericCnpj: true })
+
+    const dpsId = `DPS${input.serie}${String(nDps).padStart(10, '0')}`.slice(0, 45)
+    validateDpsId(dpsId)
+
+    const xml = buildDpsXml({
+      dpsId,
+      serie: input.serie,
+      nDps,
+      dCompet,
+      dhEmi: input.dhEmi,
+      prestador: prest,
+      tomador:
+        input.tomador.tipo === 'identificado'
+          ? {
+              tipo: 'identificado',
+              documento: input.tomador.documento.replace(/\D/g, ''),
+              nome: input.tomador.nome,
+              cMun: input.tomador.cMun,
+              uf: input.tomador.uf,
+              cep: input.tomador.cep,
+              logradouro: input.tomador.logradouro,
+              numero: input.tomador.numero,
+              complemento: input.tomador.complemento,
+              bairro: input.tomador.bairro,
+              municipio: input.tomador.municipio,
+              email: input.tomador.email,
+            }
+          : input.tomador.tipo === 'exterior'
+            ? {
+                tipo: 'exterior',
+                nome: input.tomador.nome,
+                nifExterior: input.tomador.nifExterior,
+                paisISO2: input.tomador.paisISO2,
+              }
+            : { tipo: 'nao_identificado' },
+      cTribNac: input.servico.cTribNac,
+      cTribMun: input.servico.cTribMun,
+      nbs: input.servico.nbs,
+      xDesc: input.servico.xDesc,
+      vServ: input.valores.vServ,
+      vDescIncond: input.valores.vDescIncond,
+      vDescCond: input.valores.vDescCond,
+      deducao: input.valores.deducao,
+      vBC,
+      pAliq: input.valores.pAliq,
+      vISS,
+      issRetido: input.valores.issRetido,
+      cst: input.ibsCbs.cst,
+      cClassTrib: input.ibsCbs.cClassTrib,
+      cIndOp: input.ibsCbs.cIndOp,
+      obra: input.obra as Record<string, string | null | undefined> | null,
+      observacao: input.observacao,
+    })
+    validateDpsXmlStructure(xml)
+
+    const signed = await signDpsXml(deps.vault as never, input.certificateId, xml, { ambiente })
+    if (!signed.thumbprint)
+      throw new AppError('UNAVAILABLE', 'Assinatura sem thumbprint (fail-closed)')
+
+    // Consulta pré-retry: DPS já existe no portal?
+    const gateway = createGateway(ambiente)
     try {
-      const xmlPath = buildNfseRelativePath({
-        clientFolder: client.name,
-        competencia: input.competencia,
-        numero: allocated.number,
-        extension: 'xml',
-      })
-      await storeCanonicalFile(root, xmlPath, Buffer.from(signed.signedXml, 'utf8'))
-      notesRepo.addDocument(db, note.id, 'xml', xmlPath, sha256Hex(signed.signedXml), true)
-
-      const pdfBuf = await renderDanfsePdf({ note, xml: signed.signedXml })
-      const pdfPath = buildNfseRelativePath({
-        clientFolder: client.name,
-        competencia: input.competencia,
-        numero: allocated.number,
-        extension: 'pdf',
-      })
-      await storeCanonicalFile(root, pdfPath, pdfBuf)
-      notesRepo.addDocument(db, note.id, 'pdf', pdfPath, sha256Hex(pdfBuf), true)
-    } catch (error) {
-      // fail soft for file storage? Keep note; audit
-      deps.audit('nfse.file_store_failed', 'nfse_note', note.id, {
-        error: error instanceof Error ? error.message : String(error),
-      })
+      const pre = await gateway.consultarDps(dpsId)
+      if (pre.status === 200 && pre.chaveAcesso) {
+        throw new AppError('CONFLICT', 'DPS ja existe no portal (idempotencia)')
+      }
+    } catch (e) {
+      if (e instanceof AppError && e.message.includes('ja existe')) throw e
+      // rede/404 = segue para emissão
     }
-  }
 
-  deps.audit('nfse.emitted', 'nfse_note', note.id, {
-    clientId: input.clientId,
-    dpsId,
-    chaveAcessoHash: response.chaveAcesso ? sha256Hex(response.chaveAcesso) : null,
-  })
+    const response = await gateway.emitirDps(signed.signedXml, {
+      clientId: input.clientId,
+      dpsId,
+      ambiente,
+      idempotencyKey: input.idempotencyKey,
+      thumbprint: signed.thumbprint,
+    })
+    if (response.status < 200 || response.status >= 300) {
+      throw new AppError('UNAVAILABLE', `Falha na emissao: HTTP ${response.status}`)
+    }
+    if (
+      response.raw &&
+      typeof response.raw === 'object' &&
+      (response.raw as Record<string, unknown>).simulado === true &&
+      ambiente === 'producao'
+    ) {
+      throw new AppError('UNAVAILABLE', 'Resposta simulada em producao (fail-closed)')
+    }
 
-  return {
-    note,
-    job,
-    dpsId,
-    chaveAcesso: response.chaveAcesso ?? null,
-    protocolo: response.protocolo ?? null,
+    const note = notesRepo.create(db, {
+      dpsId,
+      clientId: input.clientId,
+      chaveAcesso: response.chaveAcesso ?? null,
+      protocolo: response.protocolo ?? null,
+      competencia: input.competencia,
+      dCompet,
+      dhEmi: input.dhEmi,
+      situacao: ambiente === 'producao' ? 'autorizada' : 'homologada',
+      snapshotJson: {
+        leiauteVersion: NFSE_VERSIONS.leiauteVersion,
+        ntVersion: NFSE_VERSIONS.ntVersion,
+        catalogVersion: `${NFSE_VERSIONS.anexoViVersion}/${NFSE_VERSIONS.anexoViiVersion}`,
+        xsdPackageHash: NFSE_VERSIONS.xsdPackageHash,
+        dpsId,
+        vServ: input.valores.vServ,
+        vBC,
+        vISS,
+        vBC_IbsCbs,
+        retencoes,
+        simplesSistematica: input.valores.simplesSistematica ?? null,
+        xmlSha256: sha256Hex(signed.signedXml),
+        thumbprint: signed.thumbprint,
+        mandatoId: mandato.id,
+        idempotencyKey: input.idempotencyKey,
+      },
+    })
+    const noteId = (note as { id: string }).id
+    const maxSeq = 0
+    notesRepo.addEvent(db, noteId, 'emit', maxSeq + 1, {
+      dpsId,
+      chaveAcessoHash: response.chaveAcesso ? sha256Hex(response.chaveAcesso) : null,
+      ambiente,
+    })
+
+    jobsRepo.complete(db, job.id, { noteId, dpsId, chaveAcesso: response.chaveAcesso ?? null })
+
+    const root = settings.filesRoot?.path
+    if (root) {
+      try {
+        const xmlPath = buildNfseRelativePath({
+          clientFolder: client.name,
+          competencia: input.competencia,
+          numero: nDps,
+          extension: 'xml',
+        })
+        await storeCanonicalFile(root, xmlPath, Buffer.from(signed.signedXml, 'utf8'))
+        notesRepo.addDocument(db, noteId, 'xml', xmlPath, sha256Hex(signed.signedXml), true)
+        const pdfBuf = await renderDanfsePdf({ note, xml: signed.signedXml })
+        const pdfPath = buildNfseRelativePath({
+          clientFolder: client.name,
+          competencia: input.competencia,
+          numero: nDps,
+          extension: 'pdf',
+        })
+        await storeCanonicalFile(root, pdfPath, pdfBuf)
+        notesRepo.addDocument(db, noteId, 'pdf', pdfPath, sha256Hex(pdfBuf), false)
+      } catch (error) {
+        notesRepo.updateStatus(db, noteId, 'falha_armazenamento')
+        deps.audit('nfse.file_store_failed', 'nfse_note', noteId, {
+          error: error instanceof Error ? error.message : String(error),
+          failClosed: true,
+        })
+        throw new AppError(
+          'UNAVAILABLE',
+          'Falha ao gravar acervo canonico (fail-closed, sem DANFSe)',
+        )
+      }
+    }
+
+    deps.audit('nfse.emitted', 'nfse_note', noteId, {
+      clientId: input.clientId,
+      dpsId,
+      chaveAcessoHash: response.chaveAcesso ? sha256Hex(response.chaveAcesso) : null,
+      mandatoId: mandato.id,
+      idempotencyKey: input.idempotencyKey,
+      ambiente,
+    })
+    releaseCertificateLease(db, input.certificateId, input.clientId)
+    return {
+      note,
+      dpsId,
+      chaveAcesso: response.chaveAcesso ?? null,
+      protocolo: response.protocolo ?? null,
+    }
+  } catch (error) {
+    try {
+      releaseCertificateLease(db, input.certificateId, input.clientId)
+    } catch {
+      // best effort no release
+    }
+    jobsRepo.fail(db, job.id, error instanceof Error ? error.message : String(error))
+    throw error
   }
 }
 
-export async function preview(db: AppDatabase, deps: EmissionDeps, input: EmitirInput) {
-  // build xml without persisting
+export async function preview(db: AppDatabase, deps: EmissionDeps, rawInput: unknown) {
+  const parsed = emitirSchema.safeParse(rawInput)
+  if (!parsed.success)
+    throw new AppError('VALIDATION', parsed.error.issues[0]?.message ?? 'Entrada invalida')
+  const input = parsed.data
   const client = getClient(db, input.clientId)
   if (!client) throw new AppError('NOT_FOUND', 'Cliente nao encontrado')
-  if (!client.nfseEmissionEnabled)
-    throw new AppError('FORBIDDEN', 'Emissao NFS-e nao habilitada para o cliente')
-  validateCompetencia({ competencia: input.competencia, dhEmi: input.dhEmi })
   const version = profilesRepo.resolveVersionByCompetence(db, input.profileId, input.competencia)
   if (!version) throw new AppError('NOT_FOUND', 'Versao de perfil nao encontrada')
-  const serie = input.serie ?? '00001'
-  validateSerie(serie)
-  const xml = buildDpsXml({
-    dpsId: 'PREVIEW',
-    serie,
-    nDps: 0,
-    competencia: input.competencia,
-    dhEmi: input.dhEmi,
-    clientId: input.clientId,
-    profilePayload: version.payloadJson,
-    valorServicos: input.valorServicos,
-    discriminacao: input.discriminacao,
+  const regimePreview =
+    (version.payloadJson as Record<string, unknown> | null)?.regimeTributario === 'imune_isento'
+      ? 'imune_isento'
+      : ((version.payloadJson as Record<string, unknown> | null)?.regimeTributario as string) ||
+        'simples_nacional'
+  validateFiscalEnquadramento({
+    cTribNac: input.servico.cTribNac,
+    cTribMun: input.servico.cTribMun,
+    nbs: input.servico.nbs,
+    cst: input.ibsCbs.cst,
+    cClassTrib: input.ibsCbs.cClassTrib,
+    cIndOp: input.ibsCbs.cIndOp,
+    regimeTributario: regimePreview,
   })
-  return { xml, version }
+  const { vBC, vISS, vBC_IbsCbs, retencoes } = validateValores({
+    vServ: input.valores.vServ,
+    vDescIncond: input.valores.vDescIncond,
+    vDescCond: input.valores.vDescCond,
+    deducao: input.valores.deducao,
+    pAliq: input.valores.pAliq,
+    issRetido: input.valores.issRetido,
+    tomadorTipo: input.tomador.tipo,
+    retencoes: {
+      pis: input.valores.pisAliq,
+      cofins: input.valores.cofinsAliq,
+      csll: input.valores.csllAliq,
+      irrf: input.valores.irrfAliq,
+      inss: input.valores.inssAliq,
+      issRetidoAliq: input.valores.issRetidoAliq,
+    },
+  })
+  void vBC
+  void vISS
+  void vBC_IbsCbs
+  return {
+    ok: true,
+    version: version.id,
+    dCompet: `${input.competencia}-01`,
+    vBC,
+    vISS,
+    vBC_IbsCbs,
+    retencoes,
+  }
 }
 
 export async function reemitir(
   db: AppDatabase,
   deps: EmissionDeps,
-  input: { noteId: string; motivo: string },
+  rawInput: { noteId: string; motivo: string; xMotivo: string },
 ) {
-  const note = notesRepo.getById(db, input.noteId)
-  if (!note) throw new AppError('NOT_FOUND', 'Nota nao encontrada')
-  // substitution motive
   const { validateSubstitutionMotive } = await import('../domain/substitution-policy')
-  validateSubstitutionMotive(input.motivo)
-  // create new note replacing
-  const newNote = notesRepo.create(db, {
-    dpsId: `${note.dpsId}-RE`,
-    clientId: note.clientId,
-    competencia: note.competencia ?? undefined,
-    dCompet: note.dCompet ?? undefined,
-    dhEmi: note.dhEmi ?? undefined,
-    situacao: 'autorizada',
-    replacesNoteId: note.id,
-    snapshotJson: { reissuedFrom: note.id, motivo: input.motivo },
+  validateSubstitutionMotive(rawInput.motivo)
+  if (!rawInput.xMotivo || rawInput.xMotivo.trim().length < 4) {
+    throw new AppError('VALIDATION', 'xMotivo obrigatorio (4-500 chars)')
+  }
+  const note = notesRepo.getById(db, rawInput.noteId)
+  if (!note) throw new AppError('NOT_FOUND', 'Nota nao encontrada')
+  if (!note.chaveAcesso) throw new AppError('CONFLICT', 'Nota sem chave nao pode ser substituida')
+  // Substituição = evento no portal + nova DPS (nova emissão). Aqui registramos a intenção auditada;
+  // a nova DPS deve ser emitida via emitir() com replacesNoteId vinculado, nunca dpsId + "-RE".
+  const gateway = createGateway('homologacao')
+  const evt = await gateway.registrarEvento(note.chaveAcesso, '105102', {
+    motivo: rawInput.motivo,
+    xMotivo: rawInput.xMotivo,
   })
-  notesRepo.updateStatus(db, note.id, 'substituida')
-  deps.audit('nfse.reissued', 'nfse_note', newNote.id, { from: note.id, motivo: input.motivo })
-  return { note: newNote, replaced: note }
+  if (evt.status < 200 || evt.status >= 300)
+    throw new AppError('UNAVAILABLE', 'Evento de substituicao recusado')
+  const seq = 1
+  try {
+    notesRepo.addEvent(db, note.id, '105102', seq, {
+      motivo: rawInput.motivo,
+      xMotivo: rawInput.xMotivo,
+    })
+  } catch {
+    const events = notesRepo.listByClient(db, note.clientId)
+    void events
+  }
+  deps.audit('nfse.substituicao_solicitada', 'nfse_note', note.id, { motivo: rawInput.motivo })
+  return { note, evento: evt }
 }

@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { RotateCcw, ArrowRight } from 'lucide-react'
 import { aurumBitPortal, errorMessage } from '@/lib/api'
 import { AppShell } from '@/components/app-shell'
+import { EmitterPageFrame } from '@/components/nfse/emitter-page-frame'
 import { PageHeader } from '@/components/page-header'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -13,7 +14,15 @@ import { Textarea } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Alert } from '@/components/ui/alert'
 
-export function NfseReemitirClient({ id }: { id: string }) {
+export function NfseReemitirClient({
+  id,
+  clientId,
+  emitter,
+}: {
+  id: string
+  clientId?: string
+  emitter?: boolean
+}) {
   const router = useRouter()
   const [modo, setModo] = React.useState<'substitui' | 'nova'>('substitui')
   const [justificativa, setJustificativa] = React.useState('')
@@ -24,7 +33,11 @@ export function NfseReemitirClient({ id }: { id: string }) {
     try {
       await aurumBitPortal().nfse?.reemitir?.({ sourceNoteId: id, modo, justificativa })
       toast.success('Reemissão solicitada.')
-      router.push('/nfse')
+      router.push(
+        emitter && clientId
+          ? `/nfse/painel?clientId=${encodeURIComponent(clientId)}&emitter=1&view=notas`
+          : '/nfse',
+      )
     } catch (err) {
       toast.error(errorMessage(err))
     } finally {
@@ -32,15 +45,8 @@ export function NfseReemitirClient({ id }: { id: string }) {
     }
   }
 
-  return (
-    <AppShell>
-      <PageHeader
-        eyebrow="Módulo NFS-e"
-        title={`Reemitir nota ${id}`}
-        description="Dados congelados da original com ajustes. Diff destacado."
-        icon={<RotateCcw className="h-5 w-5" />}
-      />
-
+  const body = (
+    <>
       <div className="grid gap-4 lg:grid-cols-2">
         <div className="rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-4 shadow-[var(--pv-shadow)]">
           <h3 className="mb-2 text-sm font-semibold">Original (congelado)</h3>
@@ -85,6 +91,32 @@ export function NfseReemitirClient({ id }: { id: string }) {
       <Alert variant="info" className="mt-4">
         Reemissão delega ao módulo NFS-e quando disponível.
       </Alert>
+    </>
+  )
+
+  if (emitter && clientId) {
+    return (
+      <EmitterPageFrame clientId={clientId} active="notas" isLoading={false}>
+        <PageHeader
+          eyebrow="Módulo NFS-e"
+          title={`Reemitir nota ${id}`}
+          description="Dados congelados da original com ajustes. Diff destacado."
+          icon={<RotateCcw className="h-4 w-4" />}
+        />
+        {body}
+      </EmitterPageFrame>
+    )
+  }
+
+  return (
+    <AppShell>
+      <PageHeader
+        eyebrow="Módulo NFS-e"
+        title={`Reemitir nota ${id}`}
+        description="Dados congelados da original com ajustes. Diff destacado."
+        icon={<RotateCcw className="h-4 w-4" />}
+      />
+      {body}
     </AppShell>
   )
 }

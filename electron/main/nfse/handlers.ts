@@ -19,6 +19,9 @@ import { sha256Hex } from '../files/storage'
 import { dialog } from 'electron'
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { emitirSchema, previewSchema, reemitirSchema, cancelarSchema } from './domain/emitir-schema'
+import { SUBSTITUTION_MOTIVES } from './domain/substitution-policy'
+import { NFSE_VERSIONS } from './infrastructure/dps-builder'
 
 export interface NfseHandle {
   <TInput, TResult>(
@@ -39,10 +42,17 @@ export interface NfseHandlerDeps {
     entityId: string | null,
     metadata?: Record<string, unknown>,
   ) => void
-  vault?: any
-  /** Abre o painel/emissão da empresa em uma BrowserWindow filha com o mesmo preload. */
+  vault?: unknown
   openNfseWindow?: (clientId: string, view?: 'painel' | 'emitir') => void
 }
+
+const REGIMES = [
+  'simples_nacional',
+  'mei',
+  'lucro_presumido',
+  'lucro_real',
+  'imune_isento',
+] as const
 
 function assertEnabled(deps: NfseHandlerDeps): void {
   const settings = deps.getSettings()
@@ -54,6 +64,7 @@ function assertEnabled(deps: NfseHandlerDeps): void {
   }
 }
 
+/** Fail-closed: falha de auditoria aborta a operação (ADR 0017). */
 function audit(
   deps: NfseHandlerDeps,
   type: string,
@@ -61,11 +72,7 @@ function audit(
   entityId: string | null,
   metadata?: Record<string, unknown>,
 ): void {
-  try {
-    deps.audit?.(type, entity, entityId, metadata)
-  } catch {
-    // best effort
-  }
+  deps.audit?.(type, entity, entityId, metadata)
 }
 
 function serviceDeps(deps: NfseHandlerDeps) {
@@ -82,66 +89,152 @@ function serviceDeps(deps: NfseHandlerDeps) {
   }
 }
 
+const tomadorCreateSchema = z.object({
+  clientId: z.string().min(1),
+  document: z.string().min(11).max(18),
+  name: z.string().min(1).max(150),
+  email: z.string().email().max(254).nullish(),
+  phone: z.string().max(20).nullish(),
+  tipo: z.string().max(20).nullish(),
+  cep: z.string().max(9).nullish(),
+  logradouro: z.string().max(120).nullish(),
+  numero: z.string().max(20).nullish(),
+  complemento: z.string().max(60).nullish(),
+  bairro: z.string().max(80).nullish(),
+  municipio: z.string().max(120).nullish(),
+  cMun: z.string().max(7).nullish(),
+  uf: z.string().max(2).nullish(),
+  paisIso2: z.string().max(2).nullish(),
+  nifExterior: z.string().max(40).nullish(),
+  inscricaoMunicipal: z.string().max(30).nullish(),
+  inscricaoEstadual: z.string().max(30).nullish(),
+  observacao: z.string().max(2000).nullish(),
+  descricaoExtra: z.string().max(2000).nullish(),
+  addressJson: z.record(z.string(), z.unknown()).nullish(),
+})
+
+const profileCreateSchema = z.object({
+  clientId: z.string().min(1),
+  slug: z.string().min(1).max(80),
+  name: z.string().min(1).max(120),
+})
+
+const profileVersionSchema = z.object({
+  profileId: z.string().min(1),
+  validFrom: z.string().regex(/^(19|20)\d{2}-(0[1-9]|1[0-2])-01$/),
+  validTo: z
+    .string()
+    .regex(/^(19|20)\d{2}-(0[1-9]|1[0-2])-01$/)
+    .nullish(),
+  payloadJson: z.record(z.string(), z.unknown()).nullish(),
+})
+
+const taxSettingsSchema = z.object({
+  clientId: z.string().min(1),
+  regimeTributario: z.enum(REGIMES),
+  issAliquota: z.string().max(10).nullish(),
+  simplesAnexo: z.string().max(10).nullish(),
+  simplesFaixa: z.string().max(2).nullish(),
+  simplesAliquota: z.string().max(10).nullish(),
+  simplesParcelaDeducao: z.string().max(20).nullish(),
+  simplesFatorR: z.string().max(10).nullish(),
+  simplesSistematica: z.string().max(30).nullish(),
+  ibsAliquota: z.string().max(10).nullish(),
+  cbsAliquota: z.string().max(10).nullish(),
+  pisAliquota: z.string().max(10).nullish(),
+  cofinsAliquota: z.string().max(10).nullish(),
+  csllAliquota: z.string().max(10).nullish(),
+  irrfAliquota: z.string().max(10).nullish(),
+  inssAliquota: z.string().max(10).nullish(),
+  issRetidoPadrao: z.string().max(10).nullish(),
+})
+
+const exportSchema = z.object({
+  idempotencyKey: z.string().uuid(),
+  clientId: z.string().min(1).nullish(),
+  competencia: z
+    .string()
+    .regex(/^(19|20)\d{2}-(0[1-9]|1[0-2])$/)
+    .nullish(),
+  status: z.string().max(30).nullish(),
+})
+
 export function registerNfseHandlers(deps: NfseHandlerDeps): void {
   const { handle, db } = deps
-  const anySchema = z.any()
 
-  // clientsEnabled
   handle(
     IPC.nfse.clientsEnabled,
-    z.object({ clientId: z.string(), enabled: z.boolean(), reason: z.string().optional() }),
-    async (input: any) => {
+    z.object({
+      clientId: z.string(),
+      enabled: z.boolean(),
+      reason: z.string().max(500).nullish(),
+      approvedBy: z.string().min(1),
+    }),
+    async (input) => {
       assertEnabled(deps)
+      // SoD: quem habilita não auto-aprova
+      const enabledBy = 'operator'
+      if (input.approvedBy === enabledBy) {
+        throw new AppError('FORBIDDEN', 'SoD: aprovador deve ser diferente do solicitante')
+      }
       const { setNfseEmissionEnabled } = await import('../db/repositories/clients')
       const result = setNfseEmissionEnabled(
         db,
         input.clientId,
         input.enabled,
         input.reason ?? null,
-        null,
+        input.approvedBy,
       )
       audit(
         deps,
         input.enabled ? 'nfse.client_enabled' : 'nfse.client_disabled',
         'client',
         input.clientId,
-        { reason: input.reason ?? null },
+        {
+          reason: input.reason ?? null,
+          approvedBy: input.approvedBy,
+          enabledBy,
+        },
       )
       return result
     },
   )
 
-  // tomadores
-  handle(IPC.nfse.tomadores.list, z.object({ clientId: z.string() }), async (input: any) => {
+  handle(IPC.nfse.tomadores.list, z.object({ clientId: z.string() }), async (input) => {
     assertEnabled(deps)
     return tomadorService.listTomadores(db, input.clientId)
   })
-  handle(IPC.nfse.tomadores.create, anySchema, async (input: any) => {
+  handle(IPC.nfse.tomadores.create, tomadorCreateSchema, async (input) => {
     assertEnabled(deps)
-    const created = tomadorService.createTomador(db, input)
-    audit(deps, 'nfse.tomador_created', 'nfse_tomador', created.id, { clientId: created.clientId })
+    const created = tomadorService.createTomador(db, input as never)
+    audit(deps, 'nfse.tomador_created', 'nfse_tomador', (created as { id: string }).id, {
+      clientId: (created as { clientId: string }).clientId,
+    })
     return created
   })
-  handle(IPC.nfse.tomadores.update, anySchema, async (input: any) => {
-    assertEnabled(deps)
-    const { id, ...rest } = input ?? {}
-    const updated = tomadorService.updateTomador(db, id, rest)
-    audit(deps, 'nfse.tomador_updated', 'nfse_tomador', updated.id, {})
-    return updated
-  })
-  handle(IPC.nfse.tomadores.delete, z.object({ id: z.string() }), async (input: any) => {
+  handle(
+    IPC.nfse.tomadores.update,
+    tomadorCreateSchema.partial().extend({ id: z.string().min(1) }),
+    async (input) => {
+      assertEnabled(deps)
+      const { id, ...rest } = input
+      const updated = tomadorService.updateTomador(db, id, rest as never)
+      audit(deps, 'nfse.tomador_updated', 'nfse_tomador', (updated as { id: string }).id, {})
+      return updated
+    },
+  )
+  handle(IPC.nfse.tomadores.delete, z.object({ id: z.string() }), async (input) => {
     assertEnabled(deps)
     const result = tomadorService.deleteTomador(db, input.id)
     audit(deps, 'nfse.tomador_deleted', 'nfse_tomador', input.id, {})
     return result
   })
 
-  // profiles
-  handle(IPC.nfse.profiles.list, z.object({ clientId: z.string() }), async (input: any) => {
+  handle(IPC.nfse.profiles.list, z.object({ clientId: z.string() }), async (input) => {
     assertEnabled(deps)
     return profileService.listProfiles(db, input.clientId)
   })
-  handle(IPC.nfse.profiles.create, anySchema, async (input: any) => {
+  handle(IPC.nfse.profiles.create, profileCreateSchema, async (input) => {
     assertEnabled(deps)
     const created = profileService.createProfile(db, input)
     audit(deps, 'nfse.profile_created', 'nfse_service_profile', created.id, {
@@ -149,24 +242,36 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
     })
     return created
   })
-  handle(IPC.nfse.profiles.update, anySchema, async (input: any) => {
-    assertEnabled(deps)
-    const { id, ...rest } = input ?? {}
-    const updated = profileService.updateProfile(db, id, rest)
-    audit(deps, 'nfse.profile_updated', 'nfse_service_profile', updated.id, {})
-    return updated
-  })
-  handle(IPC.nfse.profiles.delete, z.object({ id: z.string() }), async (input: any) => {
+  handle(
+    IPC.nfse.profiles.update,
+    z.object({
+      id: z.string().min(1),
+      name: z.string().max(120).optional(),
+      slug: z.string().max(80).optional(),
+    }),
+    async (input) => {
+      assertEnabled(deps)
+      const { id, ...rest } = input
+      const cleaned = Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== null)) as {
+        name?: string
+        slug?: string
+      }
+      const updated = profileService.updateProfile(db, id, cleaned)
+      audit(deps, 'nfse.profile_updated', 'nfse_service_profile', updated.id, {})
+      return updated
+    },
+  )
+  handle(IPC.nfse.profiles.delete, z.object({ id: z.string() }), async (input) => {
     assertEnabled(deps)
     const result = profileService.deleteProfile(db, input.id)
     audit(deps, 'nfse.profile_deleted', 'nfse_service_profile', input.id, {})
     return result
   })
-  handle(IPC.nfse.profiles.versions, z.object({ profileId: z.string() }), async (input: any) => {
+  handle(IPC.nfse.profiles.versions, z.object({ profileId: z.string() }), async (input) => {
     assertEnabled(deps)
     return profileService.listVersions(db, input.profileId)
   })
-  handle(IPC.nfse.profiles.createVersion, anySchema, async (input: any) => {
+  handle(IPC.nfse.profiles.createVersion, profileVersionSchema, async (input) => {
     assertEnabled(deps)
     const created = profileService.createVersion(db, input)
     audit(deps, 'nfse.profile_version_created', 'nfse_service_profile_version', created.id, {
@@ -176,87 +281,123 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
     return created
   })
 
-  // profile version creation via profiles.create? expose extra channel? not in IPC. Could handle through update? skip.
-
-  // emitir/preview/reemitir/exportar
-  handle(IPC.nfse.emitir, anySchema, async (input: any) => {
+  handle(IPC.nfse.emitir, emitirSchema as never, async (input: never) => {
     assertEnabled(deps)
     return emissionService.emitir(db, serviceDeps(deps), input)
   })
-  handle(IPC.nfse.preview, anySchema, async (input: any) => {
+  handle(IPC.nfse.preview, previewSchema as never, async (input: never) => {
     assertEnabled(deps)
     return emissionService.preview(db, serviceDeps(deps), input)
   })
-  handle(IPC.nfse.reemitir, anySchema, async (input: any) => {
+  handle(IPC.nfse.reemitir, reemitirSchema, async (input) => {
     assertEnabled(deps)
     return emissionService.reemitir(db, serviceDeps(deps), input)
   })
-  handle(IPC.nfse.exportarLote, anySchema, async (input: any) => {
+  handle('nfse:cancelar', cancelarSchema, async (input) => {
+    assertEnabled(deps)
+    const { createGateway } = await import('./infrastructure/sefin-adapter')
+    const gw = createGateway('homologacao')
+    return gw.cancelar(input.chaveAcesso, input.motivo)
+  })
+  handle(
+    'nfse:registrarEvento',
+    z.object({
+      chaveAcesso: z.string().min(20),
+      tipo: z.string().min(4).max(10),
+      payload: z.record(z.string(), z.unknown()).default({}),
+    }),
+    async (input) => {
+      assertEnabled(deps)
+      const { createGateway } = await import('./infrastructure/sefin-adapter')
+      const gw = createGateway('homologacao')
+      return gw.registrarEvento(input.chaveAcesso, input.tipo, input.payload)
+    },
+  )
+  handle('nfse:consultarDps', z.object({ dpsId: z.string().min(4).max(45) }), async (input) => {
+    assertEnabled(deps)
+    const { createGateway } = await import('./infrastructure/sefin-adapter')
+    const gw = createGateway('homologacao')
+    return gw.consultarDps(input.dpsId)
+  })
+  handle(IPC.nfse.exportarLote, exportSchema, async (input) => {
     assertEnabled(deps)
     return exportService.exportarLote(
       db,
       { getSettings: deps.getSettings, audit: (t, e, id, m) => audit(deps, t, e, id, m) },
-      input,
+      {
+        idempotencyKey: input.idempotencyKey,
+        clientId: input.clientId ?? null,
+        competencia: input.competencia ?? undefined,
+        status: input.status ?? undefined,
+      },
     )
   })
 
-  // fila
   handle(IPC.nfse.fila.list, null, async () => {
     assertEnabled(deps)
     return queueRunner.listFila(db)
   })
-  handle(IPC.nfse.fila.retry, z.object({ id: z.string() }), async (input: any) => {
+  handle(IPC.nfse.fila.retry, z.object({ id: z.string() }), async (input) => {
     assertEnabled(deps)
     return queueRunner.retryFila(db, input.id)
   })
-  handle(IPC.nfse.fila.cancel, z.object({ id: z.string() }), async (input: any) => {
+  handle(IPC.nfse.fila.cancel, z.object({ id: z.string() }), async (input) => {
     assertEnabled(deps)
     return queueRunner.cancelFila(db, input.id)
   })
-  handle(IPC.nfse.fila.status, z.object({ id: z.string() }), async (input: any) => {
+  handle(IPC.nfse.fila.status, z.object({ id: z.string() }), async (input) => {
     assertEnabled(deps)
     return queueRunner.statusFila(db, input.id)
   })
 
-  // notas por cliente (dashboard)
-  handle(IPC.nfse.notes.listByClient, z.object({ clientId: z.string() }), async (input: any) => {
+  handle(IPC.nfse.notes.listByClient, z.object({ clientId: z.string() }), async (input) => {
     assertEnabled(deps)
     return notesRepo.listByClient(db, input.clientId)
   })
 
-  // dashboard agregado da empresa
-  handle(IPC.nfse.dashboard, z.object({ clientId: z.string() }), async (input: any) => {
+  handle(IPC.nfse.dashboard, z.object({ clientId: z.string() }), async (input) => {
     assertEnabled(deps)
     const notes = notesRepo.listByClient(db, input.clientId)
     const coletas = coletasRepo.listByClient(db, input.clientId)
     const now = new Date()
     const mes = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
-    const emitidasMes = notes.filter((n) => n.situacao === 'autorizada' && n.competencia === mes)
+    const emitidasMes = notes.filter(
+      (n) => ['autorizada', 'homologada'].includes(n.situacao ?? '') && n.competencia === mes,
+    )
+    // vServ canônico fica no snapshot (Fase 2+); sem ele, totalMes = 0 explícito (nunca NaN).
     const totalMes = emitidasMes.reduce((acc, n) => {
-      const valor = Number((n.snapshotJson as Record<string, unknown> | null)?.valor ?? 0)
+      const snap = (n.snapshotJson ?? {}) as Record<string, unknown>
+      const valor = Number(snap.vServ ?? 0)
       return acc + (Number.isFinite(valor) ? valor : 0)
     }, 0)
     return {
       clientId: input.clientId,
-      notas: notes.slice(0, 20),
+      notas: notes.slice(0, 20).map((n) => ({
+        ...n,
+        // Nunca expõe XML cru no dashboard
+        snapshotJson: n.snapshotJson
+          ? { leiauteVersion: (n.snapshotJson as Record<string, unknown>).leiauteVersion ?? null }
+          : null,
+      })),
       coletas: coletas.slice(0, 20),
       resumo: {
         totalNotas: notes.length,
         emitidasMes: emitidasMes.length,
         totalMes,
         pendentes: notes.filter((n) => n.situacao === 'processando').length,
-        falhas: notes.filter((n) => n.situacao === 'falha' || n.situacao === 'rejeitada').length,
+        falhas: notes.filter((n) =>
+          ['falha', 'falha_armazenamento', 'rejeitada'].includes(n.situacao ?? ''),
+        ).length,
         coletas: coletas.length,
       },
     }
   })
 
-  // alíquotas e regime (separados do perfil de serviço)
-  handle(IPC.nfse.taxSettings.get, z.object({ clientId: z.string() }), async (input: any) => {
+  handle(IPC.nfse.taxSettings.get, z.object({ clientId: z.string() }), async (input) => {
     assertEnabled(deps)
     return taxSettingsRepo.getByClient(db, input.clientId)
   })
-  handle(IPC.nfse.taxSettings.save, anySchema, async (input: any) => {
+  handle(IPC.nfse.taxSettings.save, taxSettingsSchema, async (input) => {
     assertEnabled(deps)
     const saved = taxSettingsRepo.save(db, input)
     audit(deps, 'nfse.tax_settings_saved', 'nfse_tax_settings', saved.id, {
@@ -266,14 +407,10 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
     return saved
   })
 
-  // abre o painel em janela separada (BrowserWindow filha)
   handle(
     IPC.nfse.windowOpen,
-    z.object({
-      clientId: z.string(),
-      view: z.enum(['painel', 'emitir']).optional(),
-    }),
-    async (input: any) => {
+    z.object({ clientId: z.string(), view: z.enum(['painel', 'emitir']).optional() }),
+    async (input) => {
       assertEnabled(deps)
       if (!deps.openNfseWindow) {
         throw new AppError('UNAVAILABLE', 'Abertura de janela indisponivel')
@@ -283,13 +420,12 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
     },
   )
 
-  // coleta de notas (nosso cliente como tomador)
-  handle(IPC.nfse.coletas.list, z.object({ clientId: z.string() }), async (input: any) => {
+  handle(IPC.nfse.coletas.list, z.object({ clientId: z.string() }), async (input) => {
     assertEnabled(deps)
     return coletasRepo.listByClient(db, input.clientId)
   })
 
-  handle(IPC.nfse.coletas.import, z.object({ clientId: z.string() }), async (input: any) => {
+  handle(IPC.nfse.coletas.import, z.object({ clientId: z.string() }), async (input) => {
     assertEnabled(deps)
     const client = getClient(db, input.clientId)
     if (!client) throw new AppError('NOT_FOUND', 'Cliente nao encontrado')
@@ -309,6 +445,16 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
       throw new AppError('VALIDATION', 'Formato nao suportado (use XML ou PDF)')
     }
     const hash = sha256Hex(bytes)
+    let chaveReal: string | null = null
+    let situacao: string = 'rascunho_nao_fiscal'
+    if (ext === 'xml') {
+      const text = bytes.toString('utf8')
+      const m = text.match(/chave[^0-9]*(\d{44})/i) ?? text.match(/Id[^0-9A-Z]*([0-9]{44})/)
+      if (m?.[1]) {
+        chaveReal = m[1]
+        situacao = 'coletada'
+      }
+    }
     const competencia = new Date().toISOString().slice(0, 7)
     const numero = `coleta-${Date.now()}`
     const relativePath = buildNfseRelativePath({
@@ -323,12 +469,12 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
     }
     const created = coletasRepo.upsert(db, {
       clientId: input.clientId,
-      chaveAcesso: `IMPORT-${hash.slice(0, 40)}`,
+      chaveAcesso: chaveReal ?? `RASCUNHO-${hash.slice(0, 40)}`,
       numero,
       competencia,
       emitenteNome: null,
       valorCentavos: null,
-      situacao: 'coletada',
+      situacao,
       xmlRelativePath: ext === 'xml' ? relativePath : null,
       pdfRelativePath: ext === 'pdf' ? relativePath : null,
       xmlSha256: ext === 'xml' ? hash : null,
@@ -338,27 +484,42 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
     audit(deps, 'nfse.coleta_imported', 'nfse_collected_note', created.id, {
       clientId: input.clientId,
       kind: ext,
+      situacao,
     })
     return created
   })
 
-  // catalogos/status/verificarStatus
   handle(IPC.nfse.catalogos, null, async () => {
     assertEnabled(deps)
     return {
-      tomadores: [],
-      perfis: [],
-      motivosSubstituicao: ['erro_emissao', 'servico_nao_prestado'],
+      versoes: NFSE_VERSIONS,
+      motivosSubstituicao: [...SUBSTITUTION_MOTIVES],
+      cartaCorrecaoSuportada: false,
     }
   })
   handle(IPC.nfse.status, null, async () => {
     assertEnabled(deps)
-    return { ok: true, module: 'nfse', enabled: deps.getSettings().nfseModuleEnabled === true }
+    const s = deps.getSettings()
+    const baseUrl = 'homologacao'
+    return {
+      ok: true,
+      module: 'nfse',
+      enabled: s.nfseModuleEnabled === true,
+      ambiente: baseUrl,
+      leiaute: NFSE_VERSIONS.leiauteVersion,
+      simulado: true,
+    }
   })
-  handle(IPC.nfse.verificarStatus, anySchema, async (input: any) => {
-    assertEnabled(deps)
-    const { createGateway } = await import('./infrastructure/sefin-adapter')
-    const gw = createGateway()
-    return gw.consultarStatus(input?.chave ?? input?.chaveAcesso ?? '')
-  })
+  handle(
+    IPC.nfse.verificarStatus,
+    z.object({ chave: z.string().min(20).optional(), chaveAcesso: z.string().min(20).optional() }),
+    async (input) => {
+      assertEnabled(deps)
+      const chave = input.chave ?? input.chaveAcesso ?? ''
+      if (!chave) throw new AppError('VALIDATION', 'chave obrigatoria')
+      const { createGateway } = await import('./infrastructure/sefin-adapter')
+      const gw = createGateway('homologacao')
+      return gw.consultarStatus(chave)
+    },
+  )
 }

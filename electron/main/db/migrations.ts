@@ -901,4 +901,45 @@ CREATE INDEX IF NOT EXISTS nfse_export_batches_client_idx ON nfse_export_batches
 CREATE INDEX IF NOT EXISTS nfse_export_batches_status_idx ON nfse_export_batches(status);
 `,
   },
+  {
+    version: 24,
+    name: 'nfse_tomadores_modelo_completo',
+    sql: `
+-- Modelo completo do tomador (cadastro em lote, BrasilAPI, planilha).
+-- Aditiva: só ADD COLUMN; address_json histórico é preservado.
+ALTER TABLE nfse_tomadores ADD COLUMN phone TEXT;
+ALTER TABLE nfse_tomadores ADD COLUMN tipo TEXT;
+ALTER TABLE nfse_tomadores ADD COLUMN cep TEXT;
+ALTER TABLE nfse_tomadores ADD COLUMN logradouro TEXT;
+ALTER TABLE nfse_tomadores ADD COLUMN numero TEXT;
+ALTER TABLE nfse_tomadores ADD COLUMN complemento TEXT;
+ALTER TABLE nfse_tomadores ADD COLUMN bairro TEXT;
+ALTER TABLE nfse_tomadores ADD COLUMN municipio TEXT;
+ALTER TABLE nfse_tomadores ADD COLUMN c_mun TEXT;
+ALTER TABLE nfse_tomadores ADD COLUMN uf TEXT;
+ALTER TABLE nfse_tomadores ADD COLUMN pais_iso2 TEXT;
+ALTER TABLE nfse_tomadores ADD COLUMN nif_exterior TEXT;
+ALTER TABLE nfse_tomadores ADD COLUMN inscricao_municipal TEXT;
+ALTER TABLE nfse_tomadores ADD COLUMN inscricao_estadual TEXT;
+ALTER TABLE nfse_tomadores ADD COLUMN observacao TEXT;
+ALTER TABLE nfse_tomadores ADD COLUMN descricao_extra TEXT;
+`,
+  },
+  {
+    version: 25,
+    name: 'nfse_tax_settings_retencoes_sistematica',
+    sql: `
+-- Retenções padrão (% sobre o bruto) + sistemática IBS/CBS do Simples + IBS/CBS.
+-- Aditiva: só ADD COLUMN; valores existentes continuam válidos.
+ALTER TABLE nfse_tax_settings ADD COLUMN simples_sistematica TEXT;
+ALTER TABLE nfse_tax_settings ADD COLUMN ibs_aliquota TEXT;
+ALTER TABLE nfse_tax_settings ADD COLUMN cbs_aliquota TEXT;
+ALTER TABLE nfse_tax_settings ADD COLUMN pis_aliquota TEXT;
+ALTER TABLE nfse_tax_settings ADD COLUMN cofins_aliquota TEXT;
+ALTER TABLE nfse_tax_settings ADD COLUMN csll_aliquota TEXT;
+ALTER TABLE nfse_tax_settings ADD COLUMN irrf_aliquota TEXT;
+ALTER TABLE nfse_tax_settings ADD COLUMN inss_aliquota TEXT;
+ALTER TABLE nfse_tax_settings ADD COLUMN iss_retido_padrao TEXT;
+`,
+  },
 ]

@@ -36,7 +36,7 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { NfseStateBadge } from '@/components/nfse/nfse-state-badge'
 import { TomadorFormDialog } from '@/components/nfse/tomador-form-dialog'
 import { ProfileFormDialog } from '@/components/nfse/profile-form-dialog'
-import { NfseEmitterShell } from '@/components/nfse/nfse-emitter-shell'
+import { EmitterPageFrame } from '@/components/nfse/emitter-page-frame'
 import { NfseTaxSettingsPanel } from '@/components/nfse/tax-settings-panel'
 
 interface NoteRow {
@@ -88,6 +88,7 @@ interface DashboardData {
 }
 
 const TABS = [
+  { id: 'overview', label: 'Visão geral' },
   { id: 'notas', label: 'Últimas notas' },
   { id: 'coletas', label: 'Coletas (tomador)' },
   { id: 'perfis', label: 'Perfis de serviço' },
@@ -110,10 +111,13 @@ export default function NfseEmpresaDashboardPage() {
   const emitter = useSearchParam('emitter') === '1'
   const emitterQuery = emitter ? '&emitter=1' : ''
   const viewParam = useSearchParam('view')
-  const [tab, setTab] = React.useState<TabId>('notas')
+  const [tab, setTab] = React.useState<TabId>('overview')
   React.useEffect(() => {
+    if (viewParam === 'emitir' || viewParam === 'fila') return
     if (viewParam && TABS.some((item) => item.id === viewParam)) {
       setTab(viewParam as TabId)
+    } else if (!viewParam) {
+      setTab('overview')
     }
   }, [viewParam])
   const [tomadorDialogOpen, setTomadorDialogOpen] = React.useState(false)
@@ -137,29 +141,43 @@ export default function NfseEmpresaDashboardPage() {
   }
 
   if (!clientId) {
-    return (
-      <AppShell>
-        <EmptyState
-          icon={<Building2 className="h-6 w-6" />}
-          title="Empresa não informada"
-          description="Volte para a lista de empresas emissoras."
-          action={
-            <Link href="/nfse">
-              <Button>Voltar</Button>
-            </Link>
-          }
-        />
-      </AppShell>
+    const empty = (
+      <EmptyState
+        icon={<Building2 className="h-6 w-6" />}
+        title="Empresa não informada"
+        description="Volte para a lista de empresas emissoras."
+        action={
+          <Link href="/nfse">
+            <Button>Voltar</Button>
+          </Link>
+        }
+      />
     )
+    if (emitter) {
+      return (
+        <EmitterPageFrame clientId="" active="overview">
+          {empty}
+        </EmitterPageFrame>
+      )
+    }
+    return <AppShell>{empty}</AppShell>
   }
 
   if (clientLoading || dashLoading) {
-    return (
-      <AppShell>
+    const skeleton = (
+      <>
         <PageHeader title="Painel da empresa" icon={<Receipt className="h-5 w-5" />} />
         <ScreenSkeleton variant="table" />
-      </AppShell>
+      </>
     )
+    if (emitter) {
+      return (
+        <EmitterPageFrame clientId={clientId} active="overview" isLoading>
+          {skeleton}
+        </EmitterPageFrame>
+      )
+    }
+    return <AppShell>{skeleton}</AppShell>
   }
 
   const content = (
@@ -217,7 +235,7 @@ export default function NfseEmpresaDashboardPage() {
         </Badge>
       </div>
 
-      <div className="mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="pv-stagger mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard label="Notas emitidas no mês" value={resumo?.emitidasMes ?? 0} />
         <StatCard label="Pendentes" value={resumo?.pendentes ?? 0} />
         <StatCard label="Falhas" value={resumo?.falhas ?? 0} />
@@ -238,14 +256,44 @@ export default function NfseEmpresaDashboardPage() {
             onClick={() => setTab(item.id)}
             className={
               tab === item.id
-                ? 'rounded-full bg-[var(--pv-accent-solid)] px-4 py-2 text-xs font-semibold text-[var(--pv-on-accent)]'
-                : 'rounded-full px-4 py-2 text-xs font-semibold text-[var(--pv-muted)] hover:bg-[var(--pv-panel-2)]'
+                ? 'pv-pressable rounded-full bg-[var(--pv-accent-solid)] px-4 py-2 text-xs font-semibold text-[var(--pv-on-accent)]'
+                : 'pv-pressable rounded-full px-4 py-2 text-xs font-semibold text-[var(--pv-muted)] hover:bg-[var(--pv-panel-2)]'
             }
           >
             {item.label}
           </button>
         ))}
       </div>
+
+      {tab === 'overview' ? (
+        <div key={`overview-${clientId}`} className="pv-anim-slide-up grid gap-4 lg:grid-cols-2">
+          <div className="rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-5">
+            <h3 className="text-sm font-semibold">Emitir agora</h3>
+            <p className="mt-1 text-xs text-[var(--pv-muted)]">
+              {resumo?.pendentes
+                ? `${resumo.pendentes} nota(s) aguardando processamento.`
+                : 'Nenhuma pendência. Emita a próxima NFS-e com os tributos calculados.'}
+            </p>
+            <Link href={`/nfse/emitir?clientId=${encodeURIComponent(clientId)}${emitterQuery}`}>
+              <Button className="mt-4">
+                <Plus className="h-4 w-4" />
+                Nova emissão
+              </Button>
+            </Link>
+          </div>
+          <div className="rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-5">
+            <h3 className="text-sm font-semibold">IBS / CBS em destaque</h3>
+            <p className="mt-1 text-xs leading-relaxed text-[var(--pv-muted)]">
+              A base do IBS/CBS exclui o ISS (LC 214/2025, art. 12 §2º, V). O painel de emissão
+              mostra base, CST/cClassTrib e valores estimados antes de enviar.
+            </p>
+            <div className="mt-3 flex gap-2">
+              <Badge variant="outline">CST {'000 · 200 · 410'}</Badge>
+              <Badge variant="outline">Base sem ISS</Badge>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {tab === 'notas' ? (
         notaRows.length === 0 ? (
@@ -273,7 +321,10 @@ export default function NfseEmpresaDashboardPage() {
               </thead>
               <tbody>
                 {notaRows.map((note) => (
-                  <tr key={note.id} className="border-b border-[var(--pv-border)]/60">
+                  <tr
+                    key={note.id}
+                    className="pv-row-hover border-b border-[var(--pv-border)]/60 last:border-0"
+                  >
                     <td className="px-4 py-3 font-mono text-xs">{note.dpsId}</td>
                     <td className="px-4 py-3 font-mono text-xs">
                       {note.chaveAcesso ? `${note.chaveAcesso.slice(0, 8)}…` : '—'}
@@ -283,7 +334,9 @@ export default function NfseEmpresaDashboardPage() {
                       <NfseStateBadge state={note.situacao ?? 'rascunho'} />
                     </td>
                     <td className="px-4 py-3 text-right">
-                      <Link href={`/nfse/reemitir?id=${encodeURIComponent(note.id)}`}>
+                      <Link
+                        href={`/nfse/reemitir?id=${encodeURIComponent(note.id)}&clientId=${encodeURIComponent(clientId)}${emitterQuery}`}
+                      >
                         <Button variant="ghost" size="sm">
                           <RefreshCw className="h-4 w-4" />
                           Reemitir
@@ -492,9 +545,9 @@ export default function NfseEmpresaDashboardPage() {
 
   if (emitter) {
     return (
-      <NfseEmitterShell clientId={clientId} active={tab}>
+      <EmitterPageFrame clientId={clientId} active={tab}>
         {content}
-      </NfseEmitterShell>
+      </EmitterPageFrame>
     )
   }
 
