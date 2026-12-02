@@ -17,6 +17,7 @@ import {
 import type { Client } from '@shared/types'
 import { useClients } from '@/lib/queries'
 import { useNfseStatus } from '@/lib/nfse-queries'
+import { nfseApi } from '@/lib/nfse-api'
 import { errorMessage } from '@/lib/api'
 import { formatDocumentMasked, initials } from '@/lib/utils'
 import { AppShell } from '@/components/app-shell'
@@ -32,7 +33,7 @@ import { NfseStateBadge } from '@/components/nfse/nfse-state-badge'
 
 /**
  * Tela inicial do módulo NFS-e: cards das empresas habilitadas a emitir.
- * O detalhe (dashboard) abre em `/nfse/[clientId]` e também pode ser aberto
+ * O detalhe (dashboard) abre em `/nfse/painel?clientId=…` e também pode ser aberto
  * em uma janela separada pelo botão "Abrir em nova janela".
  */
 export default function NfseEmpresasPage() {
@@ -55,20 +56,24 @@ export default function NfseEmpresasPage() {
   }, [habilitadas, query])
 
   const abrirPainel = (client: Client) => {
-    router.push(`/nfse/${encodeURIComponent(client.id)}`)
+    router.push(`/nfse/painel?clientId=${encodeURIComponent(client.id)}`)
   }
 
-  const abrirNovaJanela = (client: Client) => {
-    // Em Electron, window.open com features abre uma BrowserWindow filha
-    // quando o main permite; o fallback é a navegação normal.
-    const win = window.open(
-      `/nfse/${encodeURIComponent(client.id)}`,
-      `nfse-${client.id}`,
-      'width=1280,height=900',
-    )
-    if (!win) {
-      toast.info('O bloqueador de pop-up impediu a janela. Abrindo no painel atual.')
-      abrirPainel(client)
+  const abrirNovaJanela = async (client: Client) => {
+    try {
+      // No Electron, o Main cria uma BrowserWindow filha com o mesmo preload.
+      await nfseApi().windowOpen(client.id)
+    } catch {
+      // Fallback web (dev/browser sem preload): janela do navegador.
+      const win = window.open(
+        `/nfse/painel?clientId=${encodeURIComponent(client.id)}`,
+        `nfse-${client.id}`,
+        'width=1280,height=900',
+      )
+      if (!win) {
+        toast.info('O bloqueador de pop-up impediu a janela. Abrindo no painel atual.')
+        abrirPainel(client)
+      }
     }
   }
 

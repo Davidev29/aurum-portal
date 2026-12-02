@@ -2,7 +2,6 @@
 
 import * as React from 'react'
 import Link from 'next/link'
-import { useParams } from 'next/navigation'
 import { toast } from 'sonner'
 import {
   ArrowLeft,
@@ -25,6 +24,7 @@ import {
   useNfseTomadores,
 } from '@/lib/nfse-queries'
 import { errorMessage } from '@/lib/api'
+import { useSearchParam } from '@/lib/hooks'
 import { formatDocumentMasked, initials } from '@/lib/utils'
 import { AppShell } from '@/components/app-shell'
 import { PageHeader } from '@/components/page-header'
@@ -81,8 +81,7 @@ const TABS = [
 type TabId = (typeof TABS)[number]['id']
 
 export default function NfseEmpresaDashboardPage() {
-  const params = useParams<{ clientId: string }>()
-  const clientId = typeof params?.clientId === 'string' ? params.clientId : ''
+  const clientId = useSearchParam('clientId') ?? ''
   const { data: client, isLoading: clientLoading } = useClient(clientId || null)
   const { data: dashboard, isLoading: dashLoading, error } = useNfseDashboard(clientId || null)
   const { data: notes } = useNfseNotes(clientId || null)
@@ -254,7 +253,7 @@ export default function NfseEmpresaDashboardPage() {
                       <NfseStateBadge state={note.situacao ?? 'rascunho'} />
                     </td>
                     <td className="px-4 py-3 text-right">
-                      <Link href={`/nfse/reemitir/${note.id}`}>
+                      <Link href={`/nfse/reemitir?id=${encodeURIComponent(note.id)}`}>
                         <Button variant="ghost" size="sm">
                           <RefreshCw className="h-4 w-4" />
                           Reemitir

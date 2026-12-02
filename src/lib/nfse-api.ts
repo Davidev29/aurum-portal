@@ -37,5 +37,6 @@ export const nfseVerificarStatus = (input: unknown) => nfseApi().verificarStatus
 
 export const nfseNotesByClient = (clientId: string) => nfseApi().notes.listByClient(clientId)
 export const nfseDashboard = (clientId: string) => nfseApi().dashboard(clientId)
+export const nfseWindowOpen = (clientId: string) => nfseApi().windowOpen(clientId)
 export const nfseColetasList = (clientId: string) => nfseApi().coletas.list(clientId)
 export const nfseColetasImport = (clientId: string) => nfseApi().coletas.import(clientId)

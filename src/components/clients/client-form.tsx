@@ -70,6 +70,34 @@ export function ClientForm({
     setDocument(formatDocumentPartial(value))
   }
 
+  /**
+   * A habilitação NFS-e é independente do salvamento do cadastro: ao abrir o
+   * modal, o operador já pode ligar/desligar. Para cliente existente a chamada
+   * é imediata e auditada; para cliente novo, aplica-se ao salvar.
+   */
+  const handleNfseToggle = async (checked: boolean) => {
+    setNfseEnabled(checked)
+    setNfseTogglePulse(true)
+    window.setTimeout(() => setNfseTogglePulse(false), 460)
+    if (!client) return
+    try {
+      await aurumBitPortal().nfse?.clientsEnabled(
+        client.id,
+        checked,
+        checked ? 'Habilitado no cadastro do cliente' : 'Desabilitado no cadastro do cliente',
+      )
+      toast.success(
+        checked
+          ? 'Emissor nacional habilitado para esta empresa.'
+          : 'Emissão NFS-e desabilitada para esta empresa.',
+      )
+      await Promise.all([invalidate.clients(), invalidate.client(client.id), invalidate.audit()])
+    } catch (caught) {
+      setNfseEnabled(!checked)
+      toast.error(errorMessage(caught))
+    }
+  }
+
   const lookupCnpj = async () => {
     if (lookupBusy || !canLookupCnpj) return
     setLookupBusy(true)
@@ -127,7 +155,9 @@ export function ClientForm({
       const saved = client
         ? await aurumBitPortal().clients.update(client.id, input)
         : await aurumBitPortal().clients.create(input)
-      const nfseChanged = nfseEnabled !== Boolean(client?.nfseEmissionEnabled)
+      // Cliente existente já teve o toggle aplicado na hora; aqui só tratamos
+      // a habilitação escolhida durante a criação de um novo cliente.
+      const nfseChanged = !client && nfseEnabled
       if (nfseChanged) {
         await aurumBitPortal().nfse?.clientsEnabled(
           saved.id,
@@ -316,11 +346,7 @@ export function ClientForm({
               <Switch
                 id="nfse-emissor-nacional"
                 checked={nfseEnabled}
-                onCheckedChange={(checked) => {
-                  setNfseEnabled(checked === true)
-                  setNfseTogglePulse(true)
-                  window.setTimeout(() => setNfseTogglePulse(false), 460)
-                }}
+                onCheckedChange={(checked) => void handleNfseToggle(checked === true)}
                 aria-label="Habilitar emissão de NFS-e pelo emissor nacional"
               />
             </div>

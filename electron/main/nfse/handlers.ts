@@ -39,6 +39,8 @@ export interface NfseHandlerDeps {
     metadata?: Record<string, unknown>,
   ) => void
   vault?: any
+  /** Abre o painel da empresa em uma BrowserWindow filha com o mesmo preload. */
+  openNfseWindow?: (clientId: string) => void
 }
 
 function assertEnabled(deps: NfseHandlerDeps): void {
@@ -237,6 +239,16 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
         coletas: coletas.length,
       },
     }
+  })
+
+  // abre o painel em janela separada (BrowserWindow filha)
+  handle(IPC.nfse.windowOpen, z.object({ clientId: z.string() }), async (input: any) => {
+    assertEnabled(deps)
+    if (!deps.openNfseWindow) {
+      throw new AppError('UNAVAILABLE', 'Abertura de janela indisponivel')
+    }
+    deps.openNfseWindow(input.clientId)
+    return { opened: true as const }
   })
 
   // coleta de notas (nosso cliente como tomador)

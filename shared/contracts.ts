@@ -327,6 +327,7 @@ export const IPC = {
       import: 'nfse:coletas:import',
     },
     dashboard: 'nfse:dashboard',
+    windowOpen: 'nfse:window:open',
     emitir: 'nfse:emitir',
     preview: 'nfse:preview',
     reemitir: 'nfse:reemitir',
@@ -2237,6 +2238,7 @@ export interface AurumBitPortalApi {
       import(clientId: string): Promise<unknown>
     }
     dashboard(clientId: string): Promise<unknown>
+    windowOpen(clientId: string): Promise<{ opened: true }>
   }
   app: {
     info(): Promise<AppInfo>

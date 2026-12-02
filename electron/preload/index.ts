@@ -298,6 +298,7 @@ const api: AurumBitPortalApi = {
       import: (clientId) => call('nfse:coletas:import', { clientId }),
     },
     dashboard: (clientId) => call('nfse:dashboard', { clientId }),
+    windowOpen: (clientId) => call('nfse:window:open', { clientId }),
   },
   app: {
     info: () => call('app:info'),

@@ -16,7 +16,7 @@ relatórios.
 ```text
 Trabalho → NFS-e
   └─ Empresas emissoras (cards)
-       ├─ Abrir painel → /nfse/[clientId]
+       ├─ Abrir painel → /nfse/painel?clientId=…
        │    ├─ Últimas notas emitidas (PDF/XML, reemitir)
        │    ├─ Coletas (nosso cliente como tomador)
        │    ├─ Perfis de serviço
@@ -39,7 +39,7 @@ Trabalho → NFS-e
 - Vazio: "Nenhuma empresa habilitada" com CTA para `/clients`.
 - Erro: `Alert` com "Tentar novamente".
 
-## Tela 2 — Painel da empresa (`/nfse/[clientId]`)
+## Tela 2 — Painel da empresa (`/nfse/painel?clientId=…`)
 
 - Cabeçalho: nome, CNPJ, badge "Emissor nacional ativo", voltar para Empresas.
 - Barra de ações: **Importar nota recebida**, **Exportar lote**, **Cadastro do

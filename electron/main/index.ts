@@ -392,6 +392,7 @@ if (!singleInstance) {
         databasePath,
         isShuttingDown: () => quitting,
         filesContainer: filesContainer ?? undefined,
+        openNfseWindow,
       })
 
       // C4 — avisa sobre gravação interrompida por crash/kill (nada foi salvo).
@@ -517,6 +518,53 @@ if (!singleInstance) {
       if (mainWindow === window) mainWindow = null
     })
     await window.loadURL(buildAppUrl('/'))
+  }
+
+  const nfseWindows = new Map<string, BrowserWindow>()
+
+  /** Painel NFS-e em janela separada, com o mesmo preload e isolamento da UI. */
+  function openNfseWindow(clientId: string): void {
+    const key = `nfse-${clientId}`
+    const existing = nfseWindows.get(key)
+    if (existing && !existing.isDestroyed()) {
+      existing.show()
+      existing.focus()
+      return
+    }
+    const window = new BrowserWindow({
+      width: 1280,
+      height: 900,
+      minWidth: 1024,
+      minHeight: 720,
+      show: false,
+      title: `${APP_NAME} · NFS-e`,
+      backgroundColor: '#eceae5',
+      autoHideMenuBar: true,
+      webPreferences: {
+        preload: path.join(__dirname, 'preload.cjs'),
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        nodeIntegrationInSubFrames: false,
+        webSecurity: true,
+        spellcheck: false,
+        devTools: isDev,
+      },
+    })
+    nfseWindows.set(key, window)
+    trusted.add(window.webContents)
+    window.setMenu(null)
+    window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    window.webContents.on('will-navigate', (event, url) => {
+      if (!isTrustedUiUrl(url)) event.preventDefault()
+    })
+    window.once('ready-to-show', () => {
+      if (!window.isDestroyed()) window.show()
+    })
+    window.on('closed', () => {
+      nfseWindows.delete(key)
+    })
+    void window.loadURL(buildAppUrl(`/nfse/painel?clientId=${encodeURIComponent(clientId)}`))
   }
 
   function installMainWindowLifecycle(): void {
