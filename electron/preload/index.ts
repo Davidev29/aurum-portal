@@ -44,6 +44,8 @@ const events: AurumBitPortalEvents = {
   onFilesWatcherDetected: (callback) => subscribe('files:watcherDetected', callback),
   onObligationsDocumentsChanged: (callback) => subscribe('obligations:documentsChanged', callback),
   onMandatesChanged: (callback) => subscribe('mandates:changed', callback),
+  onNfseProgress: (callback) => subscribe('nfse:progress', callback),
+  onNfseChanged: (callback) => subscribe('nfse:changed', callback),
 }
 
 const api: AurumBitPortalApi = {
@@ -258,6 +260,40 @@ const api: AurumBitPortalApi = {
     deactivate: (input) => call('mandates:deactivate', input),
     getAutoProtocol: (input) => call('mandates:getAutoProtocol', input),
     setAutoProtocol: (input) => call('mandates:setAutoProtocol', input),
+  },
+  nfse: {
+    clientsEnabled: (clientId, enabled, reason) =>
+      call('nfse:clientsEnabled', { clientId, enabled, reason }),
+    tomadores: {
+      list: (clientId) => call('nfse:tomadores:list', { clientId }),
+      create: (input) => call('nfse:tomadores:create', input),
+      update: (input) => call('nfse:tomadores:update', input),
+      delete: (id) => call('nfse:tomadores:delete', { id }),
+    },
+    profiles: {
+      list: (clientId) => call('nfse:profiles:list', { clientId }),
+      create: (input) => call('nfse:profiles:create', input),
+      update: (input) => call('nfse:profiles:update', input),
+      delete: (id) => call('nfse:profiles:delete', { id }),
+      versions: (profileId) => call('nfse:profiles:versions', { profileId }),
+    },
+    emitir: (input) => call('nfse:emitir', input),
+    preview: (input) => call('nfse:preview', input),
+    reemitir: (input) => call('nfse:reemitir', input),
+    exportarLote: (input) => call('nfse:exportarLote', input),
+    fila: {
+      list: () => call('nfse:fila:list'),
+      retry: (id) => call('nfse:fila:retry', { id }),
+      cancel: (id) => call('nfse:fila:cancel', { id }),
+      status: (id) => call('nfse:fila:status', { id }),
+    },
+    catalogos: () => call('nfse:catalogos'),
+    status: () => call('nfse:status'),
+    verificarStatus: (input) => call('nfse:verificarStatus', input),
+    notes: {
+      list: (filter) => call('nfse:notes:list', filter),
+      get: (id) => call('nfse:notes:get', { id }),
+    },
   },
   app: {
     info: () => call('app:info'),

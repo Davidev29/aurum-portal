@@ -219,6 +219,22 @@ function EventBridge() {
         }),
       )
     }
+    // Módulo NFS-e: status de job/nota chegam por eventos do Main e invalidam
+    // toda a árvore de queries ['nfse'] (ver design/ux/nfse-emissao.md).
+    if (api.events.onNfseProgress) {
+      unsubscribers.push(
+        api.events.onNfseProgress(() => {
+          void queryClient.invalidateQueries({ queryKey: ['nfse'] })
+        }),
+      )
+    }
+    if (api.events.onNfseChanged) {
+      unsubscribers.push(
+        api.events.onNfseChanged(() => {
+          void queryClient.invalidateQueries({ queryKey: ['nfse'] })
+        }),
+      )
+    }
 
     return () => {
       for (const unsubscribe of unsubscribers) unsubscribe()

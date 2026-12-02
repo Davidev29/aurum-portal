@@ -1,0 +1,212 @@
+'use client'
+
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { nfseApi } from './nfse-api'
+
+export const nfseQueryKeys = {
+  all: ['nfse'] as const,
+  status: ['nfse', 'status'] as const,
+  catalogos: (params?: unknown) => ['nfse', 'catalogos', params ?? {}] as const,
+  fila: ['nfse', 'fila'] as const,
+  filaStatus: (id: string) => ['nfse', 'fila', 'status', id] as const,
+  tomadores: (clientId: string) => ['nfse', 'tomadores', clientId] as const,
+  profiles: (clientId: string) => ['nfse', 'profiles', clientId] as const,
+  profileVersions: (profileId: string) => ['nfse', 'profileVersions', profileId] as const,
+  notes: (filter?: unknown) => ['nfse', 'notes', filter ?? {}] as const,
+  note: (id: string) => ['nfse', 'note', id] as const,
+}
+
+function invalidateNfse(queryClient: ReturnType<typeof useQueryClient>) {
+  void queryClient.invalidateQueries({ queryKey: ['nfse'] })
+}
+
+export function useNfseStatus() {
+  return useQuery({
+    queryKey: nfseQueryKeys.status,
+    queryFn: () => nfseApi().status(),
+  })
+}
+
+export function useNfseCatalogos(params?: unknown) {
+  return useQuery({
+    queryKey: nfseQueryKeys.catalogos(params),
+    queryFn: () => nfseApi().catalogos(),
+  })
+}
+
+export function useNfseFila() {
+  return useQuery({
+    queryKey: nfseQueryKeys.fila,
+    queryFn: () => nfseApi().fila.list(),
+  })
+}
+
+export function useNfseFilaStatus(id: string | null) {
+  return useQuery({
+    queryKey: nfseQueryKeys.filaStatus(id ?? ''),
+    queryFn: () => nfseApi().fila.status(id as string),
+    enabled: Boolean(id),
+  })
+}
+
+export function useNfseTomadores(clientId: string | null) {
+  return useQuery({
+    queryKey: nfseQueryKeys.tomadores(clientId ?? ''),
+    queryFn: () => nfseApi().tomadores.list(clientId as string),
+    enabled: Boolean(clientId),
+  })
+}
+
+export function useNfseProfiles(clientId: string | null) {
+  return useQuery({
+    queryKey: nfseQueryKeys.profiles(clientId ?? ''),
+    queryFn: () => nfseApi().profiles.list(clientId as string),
+    enabled: Boolean(clientId),
+  })
+}
+
+export function useNfseProfileVersions(profileId: string | null) {
+  return useQuery({
+    queryKey: nfseQueryKeys.profileVersions(profileId ?? ''),
+    queryFn: () => nfseApi().profiles.versions(profileId as string),
+    enabled: Boolean(profileId),
+  })
+}
+
+export function useNfseNotes(filter?: unknown) {
+  return useQuery({
+    queryKey: nfseQueryKeys.notes(filter),
+    queryFn: () => nfseApi().notes.list(filter),
+  })
+}
+
+export function useNfseNote(id: string | null) {
+  return useQuery({
+    queryKey: nfseQueryKeys.note(id ?? ''),
+    queryFn: () => nfseApi().notes.get(id as string),
+    enabled: Boolean(id),
+  })
+}
+
+// Mutations
+export function useNfseTomadorCreate() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (input: unknown) => nfseApi().tomadores.create(input),
+    onSuccess: () => invalidateNfse(queryClient),
+  })
+}
+
+export function useNfseTomadorUpdate() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (input: unknown) => nfseApi().tomadores.update(input),
+    onSuccess: () => invalidateNfse(queryClient),
+  })
+}
+
+export function useNfseTomadorDelete() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => nfseApi().tomadores.delete(id),
+    onSuccess: () => invalidateNfse(queryClient),
+  })
+}
+
+export function useNfseProfileCreate() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (input: unknown) => nfseApi().profiles.create(input),
+    onSuccess: () => invalidateNfse(queryClient),
+  })
+}
+
+export function useNfseProfileUpdate() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (input: unknown) => nfseApi().profiles.update(input),
+    onSuccess: () => invalidateNfse(queryClient),
+  })
+}
+
+export function useNfseProfileDelete() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => nfseApi().profiles.delete(id),
+    onSuccess: () => invalidateNfse(queryClient),
+  })
+}
+
+export function useNfseFilaRetry() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => nfseApi().fila.retry(id),
+    onSuccess: () => invalidateNfse(queryClient),
+  })
+}
+
+export function useNfseFilaCancel() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => nfseApi().fila.cancel(id),
+    onSuccess: () => invalidateNfse(queryClient),
+  })
+}
+
+export function useNfseEmitir() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (input: unknown) => nfseApi().emitir(input),
+    onSuccess: () => invalidateNfse(queryClient),
+  })
+}
+
+export function useNfsePreview() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (input: unknown) => nfseApi().preview(input),
+    onSuccess: () => invalidateNfse(queryClient),
+  })
+}
+
+export function useNfseReemitir() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (input: unknown) => nfseApi().reemitir(input),
+    onSuccess: () => invalidateNfse(queryClient),
+  })
+}
+
+export function useNfseExportarLote() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (input: unknown) => nfseApi().exportarLote(input),
+    onSuccess: () => invalidateNfse(queryClient),
+  })
+}
+
+export function useNfseVerificarStatus() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (input: unknown) => nfseApi().verificarStatus(input),
+    onSuccess: () => invalidateNfse(queryClient),
+  })
+}
+
+export function useNfseClientsEnabled() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (input: { clientId: string; enabled: boolean; reason?: string }) =>
+      nfseApi().clientsEnabled(input.clientId, input.enabled, input.reason),
+    onSuccess: () => invalidateNfse(queryClient),
+  })
+}
+
+export function useNfseInvalidate() {
+  const queryClient = useQueryClient()
+  return () => invalidateNfse(queryClient)
+}
+
+export function useInvalidateNfse() {
+  return useNfseInvalidate()
+}

@@ -43,6 +43,12 @@ export interface Client {
   tags: string[]
   status: ClientStatus
   consentAt: string | null
+  /** NFS-e: habilitacao de emissao (necessaria, nunca suficiente). */
+  nfseEmissionEnabled: boolean
+  nfseEnabledAt: string | null
+  nfseEnabledBy: string | null
+  nfseEnabledReason: string | null
+  nfseEnabledApprovedBy: string | null
   createdAt: string
   updatedAt: string
 }
@@ -648,6 +654,7 @@ export interface AppSettings {
   filesRoot: FilesRootConfig | null
   /** Módulo habilitado por padrão (decisão do dono, 28/nov/2026). */
   filesModuleEnabled: boolean
+  nfseModuleEnabled: boolean
   /** Teto de bytes por arquivo (padrão 50 MB). */
   filesMaxBytes: number
   /** Concorrência do robô/dropzone (padrão 5, teto 8). */

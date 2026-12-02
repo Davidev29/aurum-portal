@@ -33,6 +33,13 @@ export const clients = sqliteTable(
       .notNull()
       .default('active'),
     consentAt: text('consent_at'),
+    nfseEmissionEnabled: integer('nfse_emission_enabled', { mode: 'boolean' })
+      .notNull()
+      .default(false),
+    nfseEnabledAt: text('nfse_enabled_at'),
+    nfseEnabledBy: text('nfse_enabled_by'),
+    nfseEnabledReason: text('nfse_enabled_reason'),
+    nfseEnabledApprovedBy: text('nfse_enabled_approved_by'),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },
@@ -818,6 +825,261 @@ export type DepartmentRow = typeof departments.$inferSelect
 export type ObligationRow = typeof obligations.$inferSelect
 export type ObligationGroupRow = typeof obligationGroups.$inferSelect
 export type ObligationGroupItemRow = typeof obligationGroupItems.$inferSelect
+// ---------------------------------------------------------------------------
+// NFS-e (modulo de emissao) - fundacao aditiva.
+// ---------------------------------------------------------------------------
+
+export const nfseTomadores = sqliteTable(
+  'nfse_tomadores',
+  {
+    id: text('id').primaryKey(),
+    clientId: text('client_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    document: text('document').notNull(),
+    name: text('name').notNull(),
+    email: text('email'),
+    addressJson: text('address_json', { mode: 'json' }).$type<Record<string, unknown> | null>(),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('nfse_tomadores_client_document_unique').on(table.clientId, table.document),
+    index('nfse_tomadores_client_idx').on(table.clientId),
+  ],
+)
+
+export const nfseServiceProfiles = sqliteTable(
+  'nfse_service_profiles',
+  {
+    id: text('id').primaryKey(),
+    clientId: text('client_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    slug: text('slug').notNull(),
+    name: text('name').notNull(),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('nfse_service_profiles_client_slug_unique').on(table.clientId, table.slug),
+    index('nfse_service_profiles_client_idx').on(table.clientId),
+  ],
+)
+
+export const nfseServiceProfileVersions = sqliteTable(
+  'nfse_service_profile_versions',
+  {
+    id: text('id').primaryKey(),
+    profileId: text('profile_id')
+      .notNull()
+      .references(() => nfseServiceProfiles.id, { onDelete: 'cascade' }),
+    version: integer('version').notNull(),
+    validFrom: text('valid_from').notNull(),
+    validTo: text('valid_to'),
+    payloadJson: text('payload_json', { mode: 'json' }).$type<Record<string, unknown> | null>(),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('nfse_service_profile_versions_profile_version_unique').on(
+      table.profileId,
+      table.version,
+    ),
+    index('nfse_service_profile_versions_profile_idx').on(table.profileId),
+  ],
+)
+
+export const nfseDpsSequences = sqliteTable(
+  'nfse_dps_sequences',
+  {
+    id: text('id').primaryKey(),
+    clientId: text('client_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    serie: text('serie').notNull(),
+    ambiente: text('ambiente').notNull(),
+    leiaute: text('leiaute').notNull(),
+    nextNumber: integer('next_number').notNull().default(1),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('nfse_dps_sequences_unique').on(
+      table.clientId,
+      table.serie,
+      table.ambiente,
+      table.leiaute,
+    ),
+    index('nfse_dps_sequences_client_idx').on(table.clientId),
+  ],
+)
+
+export const nfseAuthorizations = sqliteTable(
+  'nfse_authorizations',
+  {
+    id: text('id').primaryKey(),
+    clientId: text('client_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    provider: text('provider').notNull(),
+    externalRef: text('external_ref').notNull(),
+    outorganteName: text('outorgante_name'),
+    outorganteDocument: text('outorgante_document'),
+    procuradorName: text('procurador_name'),
+    procuradorDocument: text('procurador_document'),
+    serviceName: text('service_name'),
+    validFrom: text('valid_from'),
+    validTo: text('valid_to'),
+    evidenceHash: text('evidence_hash'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('nfse_authorizations_client_provider_ref_unique').on(
+      table.clientId,
+      table.provider,
+      table.externalRef,
+    ),
+    index('nfse_authorizations_client_idx').on(table.clientId),
+  ],
+)
+
+export const nfseCertificateLeases = sqliteTable(
+  'nfse_certificate_leases',
+  {
+    id: text('id').primaryKey(),
+    certificateId: text('certificate_id')
+      .notNull()
+      .references(() => certificates.id, { onDelete: 'cascade' }),
+    clientId: text('client_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    leaseUntil: text('lease_until'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('nfse_certificate_leases_cert_client_unique').on(
+      table.certificateId,
+      table.clientId,
+    ),
+    index('nfse_certificate_leases_client_idx').on(table.clientId),
+  ],
+)
+
+export const nfseJobs = sqliteTable(
+  'nfse_jobs',
+  {
+    id: text('id').primaryKey(),
+    idempotencyKey: text('idempotency_key').notNull(),
+    clientId: text('client_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    status: text('status').notNull().default('queued'),
+    attempts: integer('attempts').notNull().default(0),
+    leaseUntil: text('lease_until'),
+    payloadHash: text('payload_hash'),
+    leiauteVersion: text('leiaute_version'),
+    payloadJson: text('payload_json', { mode: 'json' }).$type<Record<string, unknown> | null>(),
+    resultJson: text('result_json', { mode: 'json' }).$type<Record<string, unknown> | null>(),
+    error: text('error'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('nfse_jobs_idempotency_key_unique').on(table.idempotencyKey),
+    index('nfse_jobs_client_idx').on(table.clientId),
+    index('nfse_jobs_status_idx').on(table.status),
+  ],
+)
+
+export const nfseNotes = sqliteTable(
+  'nfse_notes',
+  {
+    id: text('id').primaryKey(),
+    dpsId: text('dps_id').notNull(),
+    clientId: text('client_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    chaveAcesso: text('chave_acesso'),
+    protocolo: text('protocolo'),
+    competencia: text('competencia'),
+    dCompet: text('d_compet'),
+    dhEmi: text('dh_emi'),
+    situacao: text('situacao'),
+    replacesNoteId: text('replaces_note_id').references((): AnySQLiteColumn => nfseNotes.id, {
+      onDelete: 'set null',
+    }),
+    snapshotJson: text('snapshot_json', { mode: 'json' }).$type<Record<string, unknown> | null>(),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('nfse_notes_dps_id_unique').on(table.dpsId),
+    uniqueIndex('nfse_notes_chave_acesso_unique').on(table.chaveAcesso),
+    index('nfse_notes_client_idx').on(table.clientId),
+    index('nfse_notes_competencia_idx').on(table.competencia),
+  ],
+)
+
+export const nfseNoteEvents = sqliteTable(
+  'nfse_note_events',
+  {
+    id: text('id').primaryKey(),
+    noteId: text('note_id')
+      .notNull()
+      .references(() => nfseNotes.id, { onDelete: 'cascade' }),
+    tipo: text('tipo').notNull(),
+    seq: integer('seq').notNull(),
+    payloadJson: text('payload_json', { mode: 'json' }).$type<Record<string, unknown> | null>(),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('nfse_note_events_note_tipo_seq_unique').on(table.noteId, table.tipo, table.seq),
+    index('nfse_note_events_note_idx').on(table.noteId),
+  ],
+)
+
+export const nfseNoteDocuments = sqliteTable(
+  'nfse_note_documents',
+  {
+    id: text('id').primaryKey(),
+    noteId: text('note_id')
+      .notNull()
+      .references(() => nfseNotes.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    relativePath: text('relative_path').notNull(),
+    sha256: text('sha256'),
+    canonicalized: integer('canonicalized', { mode: 'boolean' }).notNull().default(false),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('nfse_note_documents_note_kind_unique').on(table.noteId, table.kind),
+    index('nfse_note_documents_note_idx').on(table.noteId),
+  ],
+)
+
+export const nfseExportBatches = sqliteTable(
+  'nfse_export_batches',
+  {
+    id: text('id').primaryKey(),
+    idempotencyKey: text('idempotency_key').notNull(),
+    clientId: text('client_id').references(() => clients.id, { onDelete: 'set null' }),
+    filtersJson: text('filters_json', { mode: 'json' }).$type<Record<string, unknown> | null>(),
+    artifactId: text('artifact_id'),
+    zipHash: text('zip_hash'),
+    status: text('status').notNull().default('queued'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('nfse_export_batches_idempotency_key_unique').on(table.idempotencyKey),
+    index('nfse_export_batches_client_idx').on(table.clientId),
+    index('nfse_export_batches_status_idx').on(table.status),
+  ],
+)
+
 export type ClientObligationRow = typeof clientObligations.$inferSelect
 export type ObligationDeliveryRow = typeof obligationDeliveries.$inferSelect
 export type NotificationRow = typeof notifications.$inferSelect
@@ -856,3 +1118,15 @@ export type NewNotificationRow = typeof notifications.$inferInsert
 export type NewExtraHolidayRow = typeof extraHolidays.$inferInsert
 export type NewAuditEventRow = typeof auditEvents.$inferInsert
 export type SessionStatusDb = Extract<SessionStatus, string>
+
+export type NfseTomadorRow = typeof nfseTomadores.$inferSelect
+export type NfseServiceProfileRow = typeof nfseServiceProfiles.$inferSelect
+export type NfseServiceProfileVersionRow = typeof nfseServiceProfileVersions.$inferSelect
+export type NfseDpsSequenceRow = typeof nfseDpsSequences.$inferSelect
+export type NfseAuthorizationRow = typeof nfseAuthorizations.$inferSelect
+export type NfseCertificateLeaseRow = typeof nfseCertificateLeases.$inferSelect
+export type NfseJobRow = typeof nfseJobs.$inferSelect
+export type NfseNoteRow = typeof nfseNotes.$inferSelect
+export type NfseNoteEventRow = typeof nfseNoteEvents.$inferSelect
+export type NfseNoteDocumentRow = typeof nfseNoteDocuments.$inferSelect
+export type NfseExportBatchRow = typeof nfseExportBatches.$inferSelect

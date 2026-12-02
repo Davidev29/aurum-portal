@@ -12,6 +12,15 @@ Registro das decisões estruturantes do AurumBit Portal.
 | [0006](0006-gov-sso-certificate-urls.md) | Normalização de URLs e injeção de certificado gov.br | Aceita |
 | [0007](0007-external-cnpj-lookup-opt-in.md) | Consulta externa de CNPJ somente com opt-in | Aceita |
 | [0008](0008-pdf-signature-pades.md) | Módulo de assinatura de PDF (PAdES-B-T) | Aceita |
+| [0009](0009-arquivos-automacao-documental.md) | Módulo de Arquivos e Automação Documental | Aceita |
+| [0010](0010-comunicacao-e-entrega-clientes.md) | Comunicação e Entrega de Clientes | Aceita |
+| [0011](0011-nfse-modulo-main-local-only.md) | Módulo NFS-e no Main, local-only; renderer só IPC | Aceita |
+| [0012](0012-nfse-gateway-versionado.md) | Porta `NfseGateway` com adaptadores, leiaute versionado | Aceita |
+| [0013](0013-nfse-fila-lease-idempotencia.md) | Fila persistente com lease, idempotência e consulta pré-retry | Aceita |
+| [0014](0014-nfse-tenant-perfil-versionado.md) | Tenant = prestador; tomador filho; perfil versionado | Aceita |
+| [0015](0015-nfse-numeracao-reemissao.md) | Numeração transacional sem reutilização; reemissão | Aceita |
+| [0016](0016-nfse-armazenamento-canonico.md) | Caminho canônico e PDF local NT 008 | Aceita |
+| [0017](0017-nfse-fail-closed-auditoria.md) | Fail-closed e auditoria bloqueante | Aceita |
 
 ## Quando criar um novo ADR
 

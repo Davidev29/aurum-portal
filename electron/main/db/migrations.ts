@@ -678,4 +678,172 @@ CREATE INDEX IF NOT EXISTS protocol_records_client_idx ON protocol_records(clien
 CREATE INDEX IF NOT EXISTS protocol_records_competence_idx ON protocol_records(competence);
 `,
   },
+  {
+    version: 21,
+    name: 'nfse_core',
+    sql: `
+ALTER TABLE clients ADD COLUMN nfse_emission_enabled INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE clients ADD COLUMN nfse_enabled_at TEXT;
+ALTER TABLE clients ADD COLUMN nfse_enabled_by TEXT;
+ALTER TABLE clients ADD COLUMN nfse_enabled_reason TEXT;
+ALTER TABLE clients ADD COLUMN nfse_enabled_approved_by TEXT;
+
+CREATE TABLE IF NOT EXISTS nfse_tomadores (
+  id TEXT PRIMARY KEY NOT NULL,
+  client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  document TEXT NOT NULL,
+  name TEXT NOT NULL,
+  email TEXT,
+  address_json TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS nfse_tomadores_client_document_unique ON nfse_tomadores(client_id, document);
+CREATE INDEX IF NOT EXISTS nfse_tomadores_client_idx ON nfse_tomadores(client_id);
+
+CREATE TABLE IF NOT EXISTS nfse_service_profiles (
+  id TEXT PRIMARY KEY NOT NULL,
+  client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  slug TEXT NOT NULL,
+  name TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS nfse_service_profiles_client_slug_unique ON nfse_service_profiles(client_id, slug);
+CREATE INDEX IF NOT EXISTS nfse_service_profiles_client_idx ON nfse_service_profiles(client_id);
+
+CREATE TABLE IF NOT EXISTS nfse_service_profile_versions (
+  id TEXT PRIMARY KEY NOT NULL,
+  profile_id TEXT NOT NULL REFERENCES nfse_service_profiles(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL,
+  valid_from TEXT NOT NULL,
+  valid_to TEXT,
+  payload_json TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS nfse_service_profile_versions_profile_version_unique ON nfse_service_profile_versions(profile_id, version);
+CREATE INDEX IF NOT EXISTS nfse_service_profile_versions_profile_idx ON nfse_service_profile_versions(profile_id);
+
+CREATE TABLE IF NOT EXISTS nfse_dps_sequences (
+  id TEXT PRIMARY KEY NOT NULL,
+  client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  serie TEXT NOT NULL,
+  ambiente TEXT NOT NULL,
+  leiaute TEXT NOT NULL,
+  next_number INTEGER NOT NULL DEFAULT 1,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS nfse_dps_sequences_unique ON nfse_dps_sequences(client_id, serie, ambiente, leiaute);
+CREATE INDEX IF NOT EXISTS nfse_dps_sequences_client_idx ON nfse_dps_sequences(client_id);
+
+CREATE TABLE IF NOT EXISTS nfse_authorizations (
+  id TEXT PRIMARY KEY NOT NULL,
+  client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  provider TEXT NOT NULL,
+  external_ref TEXT NOT NULL,
+  outorgante_name TEXT,
+  outorgante_document TEXT,
+  procurador_name TEXT,
+  procurador_document TEXT,
+  service_name TEXT,
+  valid_from TEXT,
+  valid_to TEXT,
+  evidence_hash TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS nfse_authorizations_client_provider_ref_unique ON nfse_authorizations(client_id, provider, external_ref);
+CREATE INDEX IF NOT EXISTS nfse_authorizations_client_idx ON nfse_authorizations(client_id);
+
+CREATE TABLE IF NOT EXISTS nfse_certificate_leases (
+  id TEXT PRIMARY KEY NOT NULL,
+  certificate_id TEXT NOT NULL REFERENCES certificates(id) ON DELETE CASCADE,
+  client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  lease_until TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS nfse_certificate_leases_cert_client_unique ON nfse_certificate_leases(certificate_id, client_id);
+CREATE INDEX IF NOT EXISTS nfse_certificate_leases_client_idx ON nfse_certificate_leases(client_id);
+
+CREATE TABLE IF NOT EXISTS nfse_jobs (
+  id TEXT PRIMARY KEY NOT NULL,
+  idempotency_key TEXT NOT NULL UNIQUE,
+  client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'queued',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  lease_until TEXT,
+  payload_hash TEXT,
+  leiaute_version TEXT,
+  payload_json TEXT,
+  result_json TEXT,
+  error TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS nfse_jobs_idempotency_key_unique ON nfse_jobs(idempotency_key);
+CREATE INDEX IF NOT EXISTS nfse_jobs_client_idx ON nfse_jobs(client_id);
+CREATE INDEX IF NOT EXISTS nfse_jobs_status_idx ON nfse_jobs(status);
+
+CREATE TABLE IF NOT EXISTS nfse_notes (
+  id TEXT PRIMARY KEY NOT NULL,
+  dps_id TEXT NOT NULL UNIQUE,
+  client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  chave_acesso TEXT UNIQUE,
+  protocolo TEXT,
+  competencia TEXT,
+  d_compet TEXT,
+  dh_emi TEXT,
+  situacao TEXT,
+  replaces_note_id TEXT REFERENCES nfse_notes(id) ON DELETE SET NULL,
+  snapshot_json TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS nfse_notes_dps_id_unique ON nfse_notes(dps_id);
+CREATE UNIQUE INDEX IF NOT EXISTS nfse_notes_chave_acesso_unique ON nfse_notes(chave_acesso);
+CREATE INDEX IF NOT EXISTS nfse_notes_client_idx ON nfse_notes(client_id);
+CREATE INDEX IF NOT EXISTS nfse_notes_competencia_idx ON nfse_notes(competencia);
+
+CREATE TABLE IF NOT EXISTS nfse_note_events (
+  id TEXT PRIMARY KEY NOT NULL,
+  note_id TEXT NOT NULL REFERENCES nfse_notes(id) ON DELETE CASCADE,
+  tipo TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  payload_json TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS nfse_note_events_note_tipo_seq_unique ON nfse_note_events(note_id, tipo, seq);
+CREATE INDEX IF NOT EXISTS nfse_note_events_note_idx ON nfse_note_events(note_id);
+
+CREATE TABLE IF NOT EXISTS nfse_note_documents (
+  id TEXT PRIMARY KEY NOT NULL,
+  note_id TEXT NOT NULL REFERENCES nfse_notes(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  relative_path TEXT NOT NULL,
+  sha256 TEXT,
+  canonicalized INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS nfse_note_documents_note_kind_unique ON nfse_note_documents(note_id, kind);
+CREATE INDEX IF NOT EXISTS nfse_note_documents_note_idx ON nfse_note_documents(note_id);
+
+CREATE TABLE IF NOT EXISTS nfse_export_batches (
+  id TEXT PRIMARY KEY NOT NULL,
+  idempotency_key TEXT NOT NULL UNIQUE,
+  client_id TEXT REFERENCES clients(id) ON DELETE SET NULL,
+  filters_json TEXT,
+  artifact_id TEXT,
+  zip_hash TEXT,
+  status TEXT NOT NULL DEFAULT 'queued',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS nfse_export_batches_idempotency_key_unique ON nfse_export_batches(idempotency_key);
+CREATE INDEX IF NOT EXISTS nfse_export_batches_client_idx ON nfse_export_batches(client_id);
+CREATE INDEX IF NOT EXISTS nfse_export_batches_status_idx ON nfse_export_batches(status);
+`,
+  },
 ]

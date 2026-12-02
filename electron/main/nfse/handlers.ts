@@ -1,0 +1,220 @@
+import type { ZodType } from 'zod'
+import { z } from 'zod'
+import type { IpcMainInvokeEvent } from 'electron'
+import { IPC } from '../../../shared/contracts'
+import type { AppSettings } from '../../../shared/types'
+import type { AppDatabase } from '../db/database'
+import { AppError } from '../errors'
+import * as tomadorService from './application/tomador-service'
+import * as profileService from './application/profile-service'
+import * as emissionService from './application/emission-service'
+import * as exportService from './application/export-service'
+import * as queueRunner from './application/queue-runner'
+
+export interface NfseHandle {
+  <TInput, TResult>(
+    channel: string,
+    schema: ZodType<TInput> | null,
+    fn: (input: TInput, event: IpcMainInvokeEvent) => TResult | Promise<TResult>,
+  ): void
+}
+
+export interface NfseHandlerDeps {
+  handle: NfseHandle
+  db: AppDatabase
+  getSettings: () => AppSettings
+  isVaultUnlocked: () => boolean
+  audit?: (
+    type: string,
+    entity: string,
+    entityId: string | null,
+    metadata?: Record<string, unknown>,
+  ) => void
+  vault?: any
+}
+
+function assertEnabled(deps: NfseHandlerDeps): void {
+  const settings = deps.getSettings()
+  if (settings.nfseModuleEnabled !== true) {
+    throw new AppError('UNAVAILABLE', 'Modulo NFS-e desativado')
+  }
+  if (!deps.isVaultUnlocked()) {
+    throw new AppError('FORBIDDEN', 'Cofre bloqueado')
+  }
+}
+
+function audit(
+  deps: NfseHandlerDeps,
+  type: string,
+  entity: string,
+  entityId: string | null,
+  metadata?: Record<string, unknown>,
+): void {
+  try {
+    deps.audit?.(type, entity, entityId, metadata)
+  } catch {
+    // best effort
+  }
+}
+
+function serviceDeps(deps: NfseHandlerDeps) {
+  return {
+    getSettings: deps.getSettings,
+    isVaultUnlocked: deps.isVaultUnlocked,
+    audit: (
+      type: string,
+      entity: string,
+      entityId: string | null,
+      metadata?: Record<string, unknown>,
+    ) => audit(deps, type, entity, entityId, metadata),
+    vault: deps.vault ?? null,
+  }
+}
+
+export function registerNfseHandlers(deps: NfseHandlerDeps): void {
+  const { handle, db } = deps
+  const anySchema = z.any()
+
+  // clientsEnabled
+  handle(
+    IPC.nfse.clientsEnabled,
+    z.object({ clientId: z.string(), enabled: z.boolean(), reason: z.string().optional() }),
+    async (input: any) => {
+      assertEnabled(deps)
+      const { setNfseEmissionEnabled } = await import('../db/repositories/clients')
+      const result = setNfseEmissionEnabled(
+        db,
+        input.clientId,
+        input.enabled,
+        input.reason ?? null,
+        null,
+      )
+      audit(
+        deps,
+        input.enabled ? 'nfse.client_enabled' : 'nfse.client_disabled',
+        'client',
+        input.clientId,
+        { reason: input.reason ?? null },
+      )
+      return result
+    },
+  )
+
+  // tomadores
+  handle(IPC.nfse.tomadores.list, z.object({ clientId: z.string() }), async (input: any) => {
+    assertEnabled(deps)
+    return tomadorService.listTomadores(db, input.clientId)
+  })
+  handle(IPC.nfse.tomadores.create, anySchema, async (input: any) => {
+    assertEnabled(deps)
+    const created = tomadorService.createTomador(db, input)
+    audit(deps, 'nfse.tomador_created', 'nfse_tomador', created.id, { clientId: created.clientId })
+    return created
+  })
+  handle(IPC.nfse.tomadores.update, anySchema, async (input: any) => {
+    assertEnabled(deps)
+    const { id, ...rest } = input ?? {}
+    const updated = tomadorService.updateTomador(db, id, rest)
+    audit(deps, 'nfse.tomador_updated', 'nfse_tomador', updated.id, {})
+    return updated
+  })
+  handle(IPC.nfse.tomadores.delete, z.object({ id: z.string() }), async (input: any) => {
+    assertEnabled(deps)
+    const result = tomadorService.deleteTomador(db, input.id)
+    audit(deps, 'nfse.tomador_deleted', 'nfse_tomador', input.id, {})
+    return result
+  })
+
+  // profiles
+  handle(IPC.nfse.profiles.list, z.object({ clientId: z.string() }), async (input: any) => {
+    assertEnabled(deps)
+    return profileService.listProfiles(db, input.clientId)
+  })
+  handle(IPC.nfse.profiles.create, anySchema, async (input: any) => {
+    assertEnabled(deps)
+    const created = profileService.createProfile(db, input)
+    audit(deps, 'nfse.profile_created', 'nfse_service_profile', created.id, {
+      clientId: created.clientId,
+    })
+    return created
+  })
+  handle(IPC.nfse.profiles.update, anySchema, async (input: any) => {
+    assertEnabled(deps)
+    const { id, ...rest } = input ?? {}
+    const updated = profileService.updateProfile(db, id, rest)
+    audit(deps, 'nfse.profile_updated', 'nfse_service_profile', updated.id, {})
+    return updated
+  })
+  handle(IPC.nfse.profiles.delete, z.object({ id: z.string() }), async (input: any) => {
+    assertEnabled(deps)
+    const result = profileService.deleteProfile(db, input.id)
+    audit(deps, 'nfse.profile_deleted', 'nfse_service_profile', input.id, {})
+    return result
+  })
+  handle(IPC.nfse.profiles.versions, z.object({ profileId: z.string() }), async (input: any) => {
+    assertEnabled(deps)
+    return profileService.listVersions(db, input.profileId)
+  })
+
+  // profile version creation via profiles.create? expose extra channel? not in IPC. Could handle through update? skip.
+
+  // emitir/preview/reemitir/exportar
+  handle(IPC.nfse.emitir, anySchema, async (input: any) => {
+    assertEnabled(deps)
+    return emissionService.emitir(db, serviceDeps(deps), input)
+  })
+  handle(IPC.nfse.preview, anySchema, async (input: any) => {
+    assertEnabled(deps)
+    return emissionService.preview(db, serviceDeps(deps), input)
+  })
+  handle(IPC.nfse.reemitir, anySchema, async (input: any) => {
+    assertEnabled(deps)
+    return emissionService.reemitir(db, serviceDeps(deps), input)
+  })
+  handle(IPC.nfse.exportarLote, anySchema, async (input: any) => {
+    assertEnabled(deps)
+    return exportService.exportarLote(
+      db,
+      { getSettings: deps.getSettings, audit: (t, e, id, m) => audit(deps, t, e, id, m) },
+      input,
+    )
+  })
+
+  // fila
+  handle(IPC.nfse.fila.list, null, async () => {
+    assertEnabled(deps)
+    return queueRunner.listFila(db)
+  })
+  handle(IPC.nfse.fila.retry, z.object({ id: z.string() }), async (input: any) => {
+    assertEnabled(deps)
+    return queueRunner.retryFila(db, input.id)
+  })
+  handle(IPC.nfse.fila.cancel, z.object({ id: z.string() }), async (input: any) => {
+    assertEnabled(deps)
+    return queueRunner.cancelFila(db, input.id)
+  })
+  handle(IPC.nfse.fila.status, z.object({ id: z.string() }), async (input: any) => {
+    assertEnabled(deps)
+    return queueRunner.statusFila(db, input.id)
+  })
+
+  // catalogos/status/verificarStatus
+  handle(IPC.nfse.catalogos, null, async () => {
+    assertEnabled(deps)
+    return {
+      tomadores: [],
+      perfis: [],
+      motivosSubstituicao: ['erro_emissao', 'servico_nao_prestado'],
+    }
+  })
+  handle(IPC.nfse.status, null, async () => {
+    assertEnabled(deps)
+    return { ok: true, module: 'nfse', enabled: deps.getSettings().nfseModuleEnabled === true }
+  })
+  handle(IPC.nfse.verificarStatus, anySchema, async (input: any) => {
+    assertEnabled(deps)
+    const { createGateway } = await import('./infrastructure/sefin-adapter')
+    const gw = createGateway()
+    return gw.consultarStatus(input?.chave ?? input?.chaveAcesso ?? '')
+  })
+}

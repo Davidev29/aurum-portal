@@ -1,0 +1,36 @@
+import { aurumBitPortal } from './api'
+
+export function nfseApi() {
+  const api = aurumBitPortal()
+  if (!api.nfse) throw new Error('Modulo NFS-e indisponivel no preload')
+  return api.nfse
+}
+
+// Wrappers finos (foundation): delegam ao preload. Sem logica de negocio.
+export const nfseClientsEnabled = (clientId: string, enabled: boolean, reason?: string) =>
+  nfseApi().clientsEnabled(clientId, enabled, reason)
+
+export const nfseTomadoresList = (clientId: string) => nfseApi().tomadores.list(clientId)
+export const nfseTomadoresCreate = (input: unknown) => nfseApi().tomadores.create(input)
+export const nfseTomadoresUpdate = (input: unknown) => nfseApi().tomadores.update(input)
+export const nfseTomadoresDelete = (id: string) => nfseApi().tomadores.delete(id)
+
+export const nfseProfilesList = (clientId: string) => nfseApi().profiles.list(clientId)
+export const nfseProfilesCreate = (input: unknown) => nfseApi().profiles.create(input)
+export const nfseProfilesUpdate = (input: unknown) => nfseApi().profiles.update(input)
+export const nfseProfilesDelete = (id: string) => nfseApi().profiles.delete(id)
+export const nfseProfilesVersions = (profileId: string) => nfseApi().profiles.versions(profileId)
+
+export const nfseEmitir = (input: unknown) => nfseApi().emitir(input)
+export const nfsePreview = (input: unknown) => nfseApi().preview(input)
+export const nfseReemitir = (input: unknown) => nfseApi().reemitir(input)
+export const nfseExportarLote = (input: unknown) => nfseApi().exportarLote(input)
+
+export const nfseFilaList = () => nfseApi().fila.list()
+export const nfseFilaRetry = (id: string) => nfseApi().fila.retry(id)
+export const nfseFilaCancel = (id: string) => nfseApi().fila.cancel(id)
+export const nfseFilaStatus = (id: string) => nfseApi().fila.status(id)
+
+export const nfseCatalogos = () => nfseApi().catalogos()
+export const nfseStatus = () => nfseApi().status()
+export const nfseVerificarStatus = (input: unknown) => nfseApi().verificarStatus(input)

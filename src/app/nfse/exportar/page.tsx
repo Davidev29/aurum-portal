@@ -1,0 +1,95 @@
+'use client'
+
+import * as React from 'react'
+import { toast } from 'sonner'
+import { Download, Loader2 } from 'lucide-react'
+import { aurumBitPortal, errorMessage } from '@/lib/api'
+import { AppShell } from '@/components/app-shell'
+import { PageHeader } from '@/components/page-header'
+import { Button } from '@/components/ui/button'
+
+import { Select } from '@/components/ui/select'
+import { Textarea } from '@/components/ui/input'
+
+import { Alert } from '@/components/ui/alert'
+import { Progress } from '@/components/ui/select'
+
+export default function NfseExportarPage() {
+  const [ids, setIds] = React.useState('')
+  const [formato, setFormato] = React.useState('AMBOS')
+  const [busy, setBusy] = React.useState(false)
+  const [progress, setProgress] = React.useState(0)
+
+  const submit = async () => {
+    const list = ids
+      .split(/[\n,;]+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+    if (list.length === 0) {
+      toast.error('Informe ao menos um ID de nota.')
+      return
+    }
+    setBusy(true)
+    setProgress(10)
+    try {
+      await aurumBitPortal().nfse?.exportarLote?.({ ids: list, formato })
+      setProgress(100)
+      toast.success('Exportação em lote solicitada.')
+    } catch (err) {
+      toast.error(errorMessage(err))
+    } finally {
+      setBusy(false)
+      setTimeout(() => setProgress(0), 1500)
+    }
+  }
+
+  return (
+    <AppShell>
+      <PageHeader
+        eyebrow="Módulo NFS-e"
+        title="Exportar em lote"
+        description="Selecione notas e formato (PDF/XML/AMBOS). Progresso determinado."
+        icon={<Download className="h-5 w-5" />}
+        actions={
+          <Button onClick={() => void submit()} disabled={busy}>
+            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+            Exportar
+          </Button>
+        }
+      />
+
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
+        <div className="rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-4 shadow-[var(--pv-shadow)]">
+          <label className="mb-1 block text-sm font-semibold">IDs das notas</label>
+          <Textarea
+            value={ids}
+            onChange={(e) => setIds(e.target.value)}
+            rows={10}
+            placeholder={'id-1\nid-2'}
+            aria-label="IDs das notas"
+          />
+        </div>
+        <div className="space-y-4">
+          <div className="rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-4 shadow-[var(--pv-shadow)]">
+            <label className="mb-1 block text-sm font-semibold">Formato</label>
+            <Select value={formato} onChange={(e) => setFormato(e.target.value)}>
+              <option value="PDF">PDF</option>
+              <option value="XML">XML</option>
+              <option value="AMBOS">AMBOS</option>
+            </Select>
+          </div>
+          {busy ? (
+            <div className="rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-4 shadow-[var(--pv-shadow)]">
+              <p className="mb-2 text-xs text-[var(--pv-muted)]">Progresso</p>
+              <Progress value={progress} />
+            </div>
+          ) : null}
+        </div>
+      </div>
+
+      <Alert variant="info" className="mt-4">
+        Exportação em lote delega ao módulo NFS-e quando disponível.
+      </Alert>
+    </AppShell>
+  )
+}

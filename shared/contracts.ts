@@ -304,6 +304,39 @@ export const IPC = {
     suggestAnchors: 'templates:suggestAnchors',
     extractPreview: 'templates:extractPreview',
   },
+  nfse: {
+    clientsEnabled: 'nfse:clientsEnabled',
+    tomadores: {
+      list: 'nfse:tomadores:list',
+      create: 'nfse:tomadores:create',
+      update: 'nfse:tomadores:update',
+      delete: 'nfse:tomadores:delete',
+    },
+    profiles: {
+      list: 'nfse:profiles:list',
+      create: 'nfse:profiles:create',
+      update: 'nfse:profiles:update',
+      delete: 'nfse:profiles:delete',
+      versions: 'nfse:profiles:versions',
+    },
+    emitir: 'nfse:emitir',
+    preview: 'nfse:preview',
+    reemitir: 'nfse:reemitir',
+    exportarLote: 'nfse:exportarLote',
+    fila: {
+      list: 'nfse:fila:list',
+      retry: 'nfse:fila:retry',
+      cancel: 'nfse:fila:cancel',
+      status: 'nfse:fila:status',
+    },
+    catalogos: 'nfse:catalogos',
+    status: 'nfse:status',
+    verificarStatus: 'nfse:verificarStatus',
+    notes: {
+      list: 'nfse:notes:list',
+      get: 'nfse:notes:get',
+    },
+  },
   jobs: {
     submit: 'jobs:submit',
     commit: 'jobs:commit',
@@ -863,6 +896,7 @@ export const settingsUpdateSchema = z
     // Módulo de arquivos (habilitado por padrão por decisão do dono).
     filesRoot: filesRootSchema.optional(),
     filesModuleEnabled: z.boolean().optional(),
+    nfseModuleEnabled: z.boolean().optional(),
     filesMaxBytes: z
       .number()
       .int()
@@ -1836,6 +1870,8 @@ export interface AurumBitPortalEvents {
     callback: (payload: ObligationsDocumentsChangedEvent) => void,
   ): () => void
   onMandatesChanged?(callback: () => void): () => void
+  onNfseProgress?(callback: (progress: unknown) => void): () => void
+  onNfseChanged?(callback: () => void): () => void
 }
 
 export interface AurumBitPortalApi {
@@ -2158,6 +2194,39 @@ export interface AurumBitPortalApi {
     deactivate(input: z.input<typeof mandatePairSchema>): Promise<DocumentMandate | null>
     getAutoProtocol(input: z.input<typeof mandatePairSchema>): Promise<DocumentAutoProtocol | null>
     setAutoProtocol(input: z.input<typeof autoProtocolSetSchema>): Promise<DocumentAutoProtocol>
+  }
+  nfse?: {
+    clientsEnabled(clientId: string, enabled: boolean, reason?: string): Promise<Client>
+    tomadores: {
+      list(clientId: string): Promise<unknown[]>
+      create(input: unknown): Promise<unknown>
+      update(input: unknown): Promise<unknown>
+      delete(id: string): Promise<{ deleted: true }>
+    }
+    profiles: {
+      list(clientId: string): Promise<unknown[]>
+      create(input: unknown): Promise<unknown>
+      update(input: unknown): Promise<unknown>
+      delete(id: string): Promise<{ deleted: true }>
+      versions(profileId: string): Promise<unknown[]>
+    }
+    emitir(input: unknown): Promise<unknown>
+    preview(input: unknown): Promise<unknown>
+    reemitir(input: unknown): Promise<unknown>
+    exportarLote(input: unknown): Promise<unknown>
+    fila: {
+      list(): Promise<unknown[]>
+      retry(id: string): Promise<unknown>
+      cancel(id: string): Promise<unknown>
+      status(id: string): Promise<unknown>
+    }
+    catalogos(): Promise<unknown>
+    status(): Promise<unknown>
+    verificarStatus(input: unknown): Promise<unknown>
+    notes: {
+      list(filter?: unknown): Promise<unknown[]>
+      get(id: string): Promise<unknown>
+    }
   }
   app: {
     info(): Promise<AppInfo>
