@@ -9,6 +9,7 @@ import {
   LayoutDashboard,
   ListChecks,
   Receipt,
+  Settings2,
   SlidersHorizontal,
   Users,
   X,
@@ -22,7 +23,15 @@ import { ThemeToggle } from '@/components/theme-toggle'
 import { cn } from '@/lib/utils'
 
 export type NfseEmitterView =
-  'overview' | 'emitir' | 'notas' | 'coletas' | 'tomadores' | 'perfis' | 'relatorios' | 'fila'
+  | 'overview'
+  | 'emitir'
+  | 'notas'
+  | 'coletas'
+  | 'tomadores'
+  | 'perfis'
+  | 'relatorios'
+  | 'fila'
+  | 'configuracoes'
 
 interface EmitterNavItem {
   view: NfseEmitterView
@@ -52,6 +61,7 @@ const NAV_GROUPS: Array<{ section: string; items: EmitterNavItem[] }> = [
     items: [
       { view: 'relatorios', label: 'Relatórios', icon: FileDown },
       { view: 'fila', label: 'Fila e status', icon: ListChecks },
+      { view: 'configuracoes', label: 'Alíquotas e regime', icon: Settings2 },
     ],
   },
 ]

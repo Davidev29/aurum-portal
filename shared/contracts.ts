@@ -328,6 +328,10 @@ export const IPC = {
       import: 'nfse:coletas:import',
     },
     dashboard: 'nfse:dashboard',
+    taxSettings: {
+      get: 'nfse:taxSettings:get',
+      save: 'nfse:taxSettings:save',
+    },
     windowOpen: 'nfse:window:open',
     emitir: 'nfse:emitir',
     preview: 'nfse:preview',
@@ -2240,6 +2244,10 @@ export interface AurumBitPortalApi {
       import(clientId: string): Promise<unknown>
     }
     dashboard(clientId: string): Promise<unknown>
+    taxSettings: {
+      get(clientId: string): Promise<unknown>
+      save(input: unknown): Promise<unknown>
+    }
     windowOpen(clientId: string, view?: 'painel' | 'emitir'): Promise<{ opened: true }>
   }
   app: {

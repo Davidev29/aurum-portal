@@ -5,8 +5,11 @@ import { toast } from 'sonner'
 import { Loader2, SlidersHorizontal } from 'lucide-react'
 import { aurumBitPortal, errorMessage } from '@/lib/api'
 import { useNfseInvalidate } from '@/lib/nfse-queries'
+import { isConstrucaoCivilCode } from '@shared/nfse-catalogo'
 import { Button } from '@/components/ui/button'
 import { Field, Input, Textarea } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
+import { CtribNacCombobox } from '@/components/nfse/ctribnac-combobox'
 import {
   Dialog,
   DialogContent,
@@ -28,6 +31,16 @@ export interface ProfileFormValues {
   aliquotaIss: string
   descricaoPadrao: string
   validFrom: string
+  construcaoCivil: boolean
+  obraCno: string
+  obraInscricaoImobiliaria: string
+  obraCep: string
+  obraLogradouro: string
+  obraNumero: string
+  obraComplemento: string
+  obraBairro: string
+  obraCidade: string
+  obraUf: string
 }
 
 const EMPTY: ProfileFormValues = {
@@ -42,6 +55,16 @@ const EMPTY: ProfileFormValues = {
   aliquotaIss: '',
   descricaoPadrao: '',
   validFrom: new Date().toISOString().slice(0, 7),
+  construcaoCivil: false,
+  obraCno: '',
+  obraInscricaoImobiliaria: '',
+  obraCep: '',
+  obraLogradouro: '',
+  obraNumero: '',
+  obraComplemento: '',
+  obraBairro: '',
+  obraCidade: '',
+  obraUf: '',
 }
 
 function slugify(value: string): string {
@@ -112,6 +135,21 @@ export function ProfileFormDialog({
           cClassTrib: form.cClassTrib.trim() || null,
           aliquotaIss: form.aliquotaIss.trim() || null,
           descricaoPadrao: form.descricaoPadrao.trim() || null,
+          construcaoCivil: form.construcaoCivil
+            ? {
+                cno: form.obraCno.trim() || null,
+                inscricaoImobiliaria: form.obraInscricaoImobiliaria.trim() || null,
+                endereco: {
+                  cep: form.obraCep.trim() || null,
+                  logradouro: form.obraLogradouro.trim() || null,
+                  numero: form.obraNumero.trim() || null,
+                  complemento: form.obraComplemento.trim() || null,
+                  bairro: form.obraBairro.trim() || null,
+                  cidade: form.obraCidade.trim() || null,
+                  uf: form.obraUf.trim() || null,
+                },
+              }
+            : null,
         },
       })
       toast.success('Perfil de serviço criado com a versão vigente.')
@@ -179,11 +217,20 @@ export function ProfileFormDialog({
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            <Field label="cTribNac" required>
-              <Input
+            <Field
+              label="cTribNac"
+              required
+              hint="Sugestão conforme digita; auto-formatado no padrão 00.00.00."
+            >
+              <CtribNacCombobox
                 value={form.cTribNac}
-                onChange={(event) => set('cTribNac', event.target.value)}
-                placeholder="01.02.99"
+                onChange={(value, option) => {
+                  set('cTribNac', value)
+                  if (option?.construcaoCivil || isConstrucaoCivilCode(value)) {
+                    set('construcaoCivil', true)
+                  }
+                }}
+                aria-label="Código de tributação nacional"
               />
             </Field>
             <Field label="cTribMun">
@@ -230,6 +277,90 @@ export function ProfileFormDialog({
               placeholder="Assessoria tributária mensal — competência …"
             />
           </Field>
+
+          <div className="rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] p-3">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <div className="text-sm font-semibold">Construção civil</div>
+                <p className="text-xs text-[var(--pv-muted)]">
+                  Ative quando o serviço for de obra (cTribNac 07.x). Preencha os dados exigidos
+                  pelo portal.
+                </p>
+              </div>
+              <Switch
+                checked={form.construcaoCivil}
+                onCheckedChange={(checked) => set('construcaoCivil', checked === true)}
+                aria-label="Indicar serviço de construção civil"
+              />
+            </div>
+
+            {form.construcaoCivil ? (
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                <Field label="Código de obra (CNO/CEI)">
+                  <Input
+                    value={form.obraCno}
+                    onChange={(event) => set('obraCno', event.target.value)}
+                    placeholder="Cadastro Nacional de Obras"
+                  />
+                </Field>
+                <Field label="Inscrição imobiliária">
+                  <Input
+                    value={form.obraInscricaoImobiliaria}
+                    onChange={(event) => set('obraInscricaoImobiliaria', event.target.value)}
+                    placeholder="Conforme documentação da prefeitura"
+                  />
+                </Field>
+                <Field label="CEP da obra">
+                  <Input
+                    value={form.obraCep}
+                    onChange={(event) => set('obraCep', event.target.value)}
+                    inputMode="numeric"
+                    maxLength={9}
+                    placeholder="00000-000"
+                  />
+                </Field>
+                <Field label="Logradouro">
+                  <Input
+                    value={form.obraLogradouro}
+                    onChange={(event) => set('obraLogradouro', event.target.value)}
+                    placeholder="Rua / avenida"
+                  />
+                </Field>
+                <Field label="Número">
+                  <Input
+                    value={form.obraNumero}
+                    onChange={(event) => set('obraNumero', event.target.value)}
+                  />
+                </Field>
+                <Field label="Complemento">
+                  <Input
+                    value={form.obraComplemento}
+                    onChange={(event) => set('obraComplemento', event.target.value)}
+                  />
+                </Field>
+                <Field label="Bairro">
+                  <Input
+                    value={form.obraBairro}
+                    onChange={(event) => set('obraBairro', event.target.value)}
+                  />
+                </Field>
+                <Field label="Cidade">
+                  <Input
+                    value={form.obraCidade}
+                    onChange={(event) => set('obraCidade', event.target.value)}
+                  />
+                </Field>
+                <Field label="UF">
+                  <Input
+                    value={form.obraUf}
+                    onChange={(event) => set('obraUf', event.target.value.toUpperCase())}
+                    maxLength={2}
+                    placeholder="SP"
+                  />
+                </Field>
+              </div>
+            ) : null}
+          </div>
 
           {error ? (
             <p role="alert" className="text-sm font-medium text-[var(--pv-danger)]">

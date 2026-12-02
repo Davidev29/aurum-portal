@@ -38,6 +38,8 @@ export const nfseVerificarStatus = (input: unknown) => nfseApi().verificarStatus
 
 export const nfseNotesByClient = (clientId: string) => nfseApi().notes.listByClient(clientId)
 export const nfseDashboard = (clientId: string) => nfseApi().dashboard(clientId)
+export const nfseTaxSettingsGet = (clientId: string) => nfseApi().taxSettings.get(clientId)
+export const nfseTaxSettingsSave = (input: unknown) => nfseApi().taxSettings.save(input)
 export const nfseWindowOpen = (clientId: string, view?: 'painel' | 'emitir') =>
   nfseApi().windowOpen(clientId, view)
 export const nfseColetasList = (clientId: string) => nfseApi().coletas.list(clientId)

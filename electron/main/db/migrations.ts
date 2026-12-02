@@ -679,6 +679,27 @@ CREATE INDEX IF NOT EXISTS protocol_records_competence_idx ON protocol_records(c
 `,
   },
   {
+    version: 23,
+    name: 'nfse_tax_settings',
+    sql: `
+-- Alíquotas e regime ficam separados do perfil de serviço.
+CREATE TABLE IF NOT EXISTS nfse_tax_settings (
+  id TEXT PRIMARY KEY NOT NULL,
+  client_id TEXT NOT NULL UNIQUE REFERENCES clients(id) ON DELETE CASCADE,
+  regime_tributario TEXT NOT NULL DEFAULT 'simples_nacional',
+  iss_aliquota TEXT,
+  simples_anexo TEXT,
+  simples_faixa TEXT,
+  simples_aliquota TEXT,
+  simples_parcela_deducao TEXT,
+  simples_fator_r TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS nfse_tax_settings_client_idx ON nfse_tax_settings(client_id);
+`,
+  },
+  {
     version: 22,
     name: 'nfse_collected_notes_and_status',
     sql: `

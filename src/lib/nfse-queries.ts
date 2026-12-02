@@ -15,6 +15,7 @@ export const nfseQueryKeys = {
   notes: (clientId: string) => ['nfse', 'notes', clientId] as const,
   dashboard: (clientId: string) => ['nfse', 'dashboard', clientId] as const,
   coletas: (clientId: string) => ['nfse', 'coletas', clientId] as const,
+  taxSettings: (clientId: string) => ['nfse', 'taxSettings', clientId] as const,
 }
 
 function invalidateNfse(queryClient: ReturnType<typeof useQueryClient>) {
@@ -94,6 +95,14 @@ export function useNfseColetas(clientId: string | null) {
   return useQuery({
     queryKey: nfseQueryKeys.coletas(clientId ?? ''),
     queryFn: () => nfseApi().coletas.list(clientId as string),
+    enabled: Boolean(clientId),
+  })
+}
+
+export function useNfseTaxSettings(clientId: string | null) {
+  return useQuery({
+    queryKey: nfseQueryKeys.taxSettings(clientId ?? ''),
+    queryFn: () => nfseApi().taxSettings.get(clientId as string),
     enabled: Boolean(clientId),
   })
 }
@@ -216,6 +225,14 @@ export function useNfseClientsEnabled() {
   return useMutation({
     mutationFn: (input: { clientId: string; enabled: boolean; reason?: string }) =>
       nfseApi().clientsEnabled(input.clientId, input.enabled, input.reason),
+    onSuccess: () => invalidateNfse(queryClient),
+  })
+}
+
+export function useNfseTaxSettingsSave() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (input: unknown) => nfseApi().taxSettings.save(input),
     onSuccess: () => invalidateNfse(queryClient),
   })
 }

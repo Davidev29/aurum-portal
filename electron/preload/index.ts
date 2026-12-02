@@ -299,6 +299,10 @@ const api: AurumBitPortalApi = {
       import: (clientId) => call('nfse:coletas:import', { clientId }),
     },
     dashboard: (clientId) => call('nfse:dashboard', { clientId }),
+    taxSettings: {
+      get: (clientId) => call('nfse:taxSettings:get', { clientId }),
+      save: (input) => call('nfse:taxSettings:save', input),
+    },
     windowOpen: (clientId, view) => call('nfse:window:open', { clientId, view }),
   },
   app: {

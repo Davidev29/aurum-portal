@@ -12,6 +12,7 @@ import * as exportService from './application/export-service'
 import * as queueRunner from './application/queue-runner'
 import * as notesRepo from '../db/repositories/nfse-notes'
 import * as coletasRepo from '../db/repositories/nfse-collected-notes'
+import * as taxSettingsRepo from '../db/repositories/nfse-tax-settings'
 import { getClient } from '../db/repositories/clients'
 import { buildNfseRelativePath, storeCanonicalFile } from './infrastructure/canonical-file-store'
 import { sha256Hex } from '../files/storage'
@@ -248,6 +249,21 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
         coletas: coletas.length,
       },
     }
+  })
+
+  // alíquotas e regime (separados do perfil de serviço)
+  handle(IPC.nfse.taxSettings.get, z.object({ clientId: z.string() }), async (input: any) => {
+    assertEnabled(deps)
+    return taxSettingsRepo.getByClient(db, input.clientId)
+  })
+  handle(IPC.nfse.taxSettings.save, anySchema, async (input: any) => {
+    assertEnabled(deps)
+    const saved = taxSettingsRepo.save(db, input)
+    audit(deps, 'nfse.tax_settings_saved', 'nfse_tax_settings', saved.id, {
+      clientId: saved.clientId,
+      regime: saved.regimeTributario,
+    })
+    return saved
   })
 
   // abre o painel em janela separada (BrowserWindow filha)

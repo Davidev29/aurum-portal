@@ -37,6 +37,7 @@ import { NfseStateBadge } from '@/components/nfse/nfse-state-badge'
 import { TomadorFormDialog } from '@/components/nfse/tomador-form-dialog'
 import { ProfileFormDialog } from '@/components/nfse/profile-form-dialog'
 import { NfseEmitterShell } from '@/components/nfse/nfse-emitter-shell'
+import { NfseTaxSettingsPanel } from '@/components/nfse/tax-settings-panel'
 
 interface NoteRow {
   id: string
@@ -92,6 +93,7 @@ const TABS = [
   { id: 'perfis', label: 'Perfis de serviço' },
   { id: 'tomadores', label: 'Tomadores' },
   { id: 'relatorios', label: 'Relatórios' },
+  { id: 'configuracoes', label: 'Alíquotas e regime' },
 ] as const
 
 type TabId = (typeof TABS)[number]['id']
@@ -454,6 +456,10 @@ export default function NfseEmpresaDashboardPage() {
             </Link>
           </div>
         </div>
+      ) : null}
+
+      {tab === 'configuracoes' ? (
+        <NfseTaxSettingsPanel clientId={clientId} clientName={client?.name} />
       ) : null}
 
       <div className="mt-6 flex items-center gap-3 rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-4">

@@ -1111,6 +1111,27 @@ export const nfseCollectedNotes = sqliteTable(
   ],
 )
 
+export const nfseTaxSettings = sqliteTable(
+  'nfse_tax_settings',
+  {
+    id: text('id').primaryKey(),
+    clientId: text('client_id')
+      .notNull()
+      .unique()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    regimeTributario: text('regime_tributario').notNull().default('simples_nacional'),
+    issAliquota: text('iss_aliquota'),
+    simplesAnexo: text('simples_anexo'),
+    simplesFaixa: text('simples_faixa'),
+    simplesAliquota: text('simples_aliquota'),
+    simplesParcelaDeducao: text('simples_parcela_deducao'),
+    simplesFatorR: text('simples_fator_r'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [index('nfse_tax_settings_client_idx').on(table.clientId)],
+)
+
 export type ClientObligationRow = typeof clientObligations.$inferSelect
 export type ObligationDeliveryRow = typeof obligationDeliveries.$inferSelect
 export type NotificationRow = typeof notifications.$inferSelect
@@ -1161,5 +1182,7 @@ export type NfseNoteRow = typeof nfseNotes.$inferSelect
 export type NfseNoteEventRow = typeof nfseNoteEvents.$inferSelect
 export type NfseNoteDocumentRow = typeof nfseNoteDocuments.$inferSelect
 export type NfseExportBatchRow = typeof nfseExportBatches.$inferSelect
+export type NfseTaxSettingsRow = typeof nfseTaxSettings.$inferSelect
+export type NewNfseTaxSettingsRow = typeof nfseTaxSettings.$inferInsert
 export type NfseCollectedNoteRow = typeof nfseCollectedNotes.$inferSelect
 export type NewNfseCollectedNoteRow = typeof nfseCollectedNotes.$inferInsert

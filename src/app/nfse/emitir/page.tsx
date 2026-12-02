@@ -13,6 +13,7 @@ import { AppShell } from '@/components/app-shell'
 import { TomadorFormDialog } from '@/components/nfse/tomador-form-dialog'
 import { ProfileFormDialog } from '@/components/nfse/profile-form-dialog'
 import { NfseEmitterShell } from '@/components/nfse/nfse-emitter-shell'
+import { CtribNacCombobox } from '@/components/nfse/ctribnac-combobox'
 import { PageHeader } from '@/components/page-header'
 import { Button } from '@/components/ui/button'
 
@@ -374,11 +375,7 @@ export default function NfseEmitirPage() {
           </div>
           <div>
             <label className="mb-1 block text-xs font-semibold">cTribNac</label>
-            <Input
-              value={cTribNac}
-              onChange={(e) => setCTribNac(e.target.value)}
-              placeholder="01.02.99"
-            />
+            <CtribNacCombobox value={cTribNac} onChange={(value) => setCTribNac(value)} />
           </div>
           <div>
             <label className="mb-1 block text-xs font-semibold">cTribMun</label>
