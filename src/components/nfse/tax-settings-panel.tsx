@@ -97,8 +97,9 @@ export function NfseTaxSettingsPanel({
           Alíquotas e regime tributário
         </h3>
         <p className="text-xs text-[var(--pv-muted)]">
-          {clientName ? `${clientName}. ` : ''}Estes dados ficam separados do perfil de serviço e
-          são usados no cálculo da nota.
+          {clientName ? `${clientName}. ` : ''}Este é o cadastro fiscal da empresa: regime e
+          sistemática são herdados pelo perfil de serviço e pela emissão (que só exibem, não
+          perguntam). Retenções aqui são os padrões aplicados na nota.
         </p>
       </div>
 

@@ -11,7 +11,7 @@ import { AppShell } from '@/components/app-shell'
 import { PageHeader } from '@/components/page-header'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
-import { Input } from '@/components/ui/input'
+import { Field, Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { ScreenSkeleton } from '@/components/ui/primitives'
 import { EmptyState } from '@/components/ui/empty-state'
@@ -192,19 +192,21 @@ export default function NfsePerfisPage() {
               <h3 className="mb-3 text-sm font-semibold">
                 {selected ? 'Editar perfil' : 'Novo perfil'}
               </h3>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <Input
-                  value={form.name}
-                  onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
-                  placeholder="Nome"
-                  aria-label="Nome do perfil"
-                />
-                <Input
-                  value={form.slug}
-                  onChange={(e) => setForm((f) => ({ ...f, slug: e.target.value }))}
-                  placeholder="Slug"
-                  aria-label="Slug do perfil"
-                />
+              <div className="grid gap-4 sm:grid-cols-2 sm:gap-5">
+                <Field label="Nome do perfil">
+                  <Input
+                    value={form.name}
+                    onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
+                    placeholder="Consultoria mensal"
+                  />
+                </Field>
+                <Field label="Slug" hint="Identificador único por cliente.">
+                  <Input
+                    value={form.slug}
+                    onChange={(e) => setForm((f) => ({ ...f, slug: e.target.value }))}
+                    placeholder="consultoria-mensal"
+                  />
+                </Field>
               </div>
               <div className="mt-3 flex flex-wrap gap-2">
                 {selected ? (

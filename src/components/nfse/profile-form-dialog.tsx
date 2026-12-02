@@ -4,7 +4,8 @@ import * as React from 'react'
 import { toast } from 'sonner'
 import { Loader2, SlidersHorizontal } from 'lucide-react'
 import { aurumBitPortal, errorMessage } from '@/lib/api'
-import { useNfseInvalidate } from '@/lib/nfse-queries'
+import { useNfseInvalidate, useNfseTaxSettings } from '@/lib/nfse-queries'
+import { SIMPLES_SISTEMATICAS } from '@shared/nfse-tributos'
 import {
   findCclassTrib,
   findCindOp,
@@ -18,6 +19,7 @@ import {
   normalizeNbs,
 } from '@shared/nfse-catalogo'
 import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
 import { Field, Input, Textarea } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { CtribNacCombobox } from '@/components/nfse/ctribnac-combobox'
@@ -44,7 +46,6 @@ export interface ProfileFormValues {
   cst: string
   cClassTrib: string
   aliquotaIss: string
-  simplesSistematica: string
   pisAliq: string
   cofinsAliq: string
   csllAliq: string
@@ -76,7 +77,6 @@ const EMPTY: ProfileFormValues = {
   cst: '',
   cClassTrib: '',
   aliquotaIss: '',
-  simplesSistematica: 'simples_das',
   pisAliq: '',
   cofinsAliq: '',
   csllAliq: '',
@@ -122,9 +122,18 @@ export function ProfileFormDialog({
   onSaved?: (profile: { id: string; name: string }) => void
 }) {
   const invalidate = useNfseInvalidate()
+  const { data: taxSettings } = useNfseTaxSettings(open ? clientId : null)
   const [form, setForm] = React.useState<ProfileFormValues>(EMPTY)
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
+
+  // Sistemática IBS/CBS herdada do cadastro da empresa (aba "Alíquotas e
+  // regime"). O perfil NÃO pergunta: só exibe e grava o valor herdado.
+  const sistematicaEmpresa =
+    (taxSettings as { simplesSistematica?: string | null } | undefined)?.simplesSistematica ||
+    'simples_das'
+  const sistematicaInfo =
+    SIMPLES_SISTEMATICAS.find((s) => s.value === sistematicaEmpresa) ?? SIMPLES_SISTEMATICAS[0]!
 
   React.useEffect(() => {
     if (!open) {
@@ -189,7 +198,7 @@ export function ProfileFormDialog({
           cst: normalizeCst(form.cst) || null,
           cClassTrib: normalizeCclassTrib(form.cClassTrib) || null,
           aliquotaIss: form.aliquotaIss.trim() || null,
-          simplesSistematica: form.simplesSistematica || 'simples_das',
+          simplesSistematica: sistematicaEmpresa,
           retencoes: {
             pisAliq: form.pisAliq.trim() || null,
             cofinsAliq: form.cofinsAliq.trim() || null,
@@ -231,7 +240,7 @@ export function ProfileFormDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[88vh] max-w-3xl flex-col gap-0 overflow-hidden p-0">
-        <DialogHeader className="shrink-0 border-b border-[var(--pv-border)] px-6 py-5 pr-14">
+        <DialogHeader className="shrink-0 border-b border-[var(--pv-border)] px-5 py-4 pr-14 sm:px-6 sm:py-5">
           <DialogTitle className="flex items-center gap-2">
             <SlidersHorizontal className="h-4 w-4" />
             Novo perfil de serviço
@@ -246,7 +255,7 @@ export function ProfileFormDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="pv-scroll flex-1 overflow-y-auto overscroll-contain px-6 py-6">
+        <div className="pv-scroll flex-1 overflow-y-auto overscroll-contain px-5 py-5 sm:px-6 sm:py-6">
           <form
             id="nfse-profile-form"
             className="grid gap-6"
@@ -274,7 +283,7 @@ export function ProfileFormDialog({
               <p className="mt-1 text-xs text-[var(--pv-muted)]">
                 Nome, slug e vigência do perfil.
               </p>
-              <div className="mt-4 grid gap-5 sm:grid-cols-2">
+              <div className="mt-4 grid gap-4 sm:grid-cols-2 sm:gap-5">
                 <Field label="Nome do perfil" required>
                   <Input
                     value={form.name}
@@ -318,7 +327,7 @@ export function ProfileFormDialog({
               <p className="mt-1 text-xs text-[var(--pv-muted)]">
                 cTribNac, cTribMun e NBS usados na emissão municipal.
               </p>
-              <div className="mt-4 grid gap-5 sm:grid-cols-2">
+              <div className="mt-4 grid gap-4 sm:grid-cols-2 sm:gap-5">
                 <div className="sm:col-span-2">
                   <Field
                     label="cTribNac"
@@ -361,7 +370,7 @@ export function ProfileFormDialog({
                 cIndOp, CST e cClassTrib da reforma tributária. O cClassTrib é filtrado pelo CST
                 quando preenchido.
               </p>
-              <div className="mt-4 grid gap-5 sm:grid-cols-2">
+              <div className="mt-4 grid gap-4 sm:grid-cols-2 sm:gap-5">
                 <div className="sm:col-span-2">
                   <Field
                     label="cIndOp"
@@ -435,10 +444,10 @@ export function ProfileFormDialog({
               <h3 id="nfse-perfil-desc" className="text-sm font-bold">
                 04 — Descrição e sistemática IBS/CBS
               </h3>
-              <p className="mt-1 text-xs text-[var(--pv-muted)">
-                Texto padrão + sistemática do Simples (dentro do DAS, híbrido ou regular).
+              <p className="mt-1 text-xs text-[var(--pv-muted)]">
+                Texto padrão + sistemática herdada da empresa (aba Alíquotas e regime).
               </p>
-              <div className="mt-4 grid gap-5 sm:grid-cols-2">
+              <div className="mt-4 grid gap-4 sm:grid-cols-2 sm:gap-5">
                 <div className="sm:col-span-2">
                   <Field label="Descrição padrão do serviço">
                     <Textarea
@@ -448,32 +457,18 @@ export function ProfileFormDialog({
                     />
                   </Field>
                 </div>
-                <Field
-                  label="Sistemática IBS/CBS"
-                  hint="Simples: 1-DAS · 2-híbrido · 3-regular. Define CST sugerido."
-                >
-                  <select
-                    value={form.simplesSistematica}
-                    onChange={(event) => {
-                      const v = event.target.value
-                      set('simplesSistematica', v)
-                      if (v === 'imune_isenta') set('cst', '410')
-                      if (
-                        (v === 'simples_das' || v === 'regime_regular' || v === 'hibrido') &&
-                        form.cst === '410'
-                      ) {
-                        set('cst', '000')
-                      }
-                    }}
-                    className="pv-input h-11 w-full rounded-[var(--pv-radius-control)] px-3 text-sm"
-                    aria-label="Sistemática IBS/CBS do Simples"
-                  >
-                    <option value="simples_das">1 — Simples/DAS, sem destaque</option>
-                    <option value="hibrido">2 — Híbrido (CBS no DAS + IBS regular)</option>
-                    <option value="regime_regular">3 — Regime regular, com destaque</option>
-                    <option value="imune_isenta">Imune / isenta / exportação</option>
-                  </select>
-                </Field>
+                <div className="rounded-[var(--pv-radius-control)] border border-[var(--pv-accent-soft-border)] bg-[var(--pv-accent-soft)]/40 p-4">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-bold uppercase tracking-wide text-[var(--pv-muted)]">
+                      Sistemática herdada da empresa
+                    </span>
+                    <Badge variant="outline">{sistematicaInfo.titulo}</Badge>
+                  </div>
+                  <p className="mt-1.5 text-xs leading-relaxed text-[var(--pv-muted)]">
+                    {sistematicaInfo.descricao} Para trocar, ajuste em Alíquotas e regime no painel
+                    da empresa — o perfil acompanha automaticamente.
+                  </p>
+                </div>
               </div>
             </section>
 
@@ -482,7 +477,7 @@ export function ProfileFormDialog({
               className="rounded-[var(--pv-radius-panel)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-5 sm:p-6"
             >
               <div className="flex items-center justify-between gap-4">
-                <div>
+                <div className="min-w-0 flex-1">
                   <h3 id="nfse-perfil-obra" className="text-sm font-bold">
                     05 — Obra
                   </h3>
@@ -497,11 +492,12 @@ export function ProfileFormDialog({
                   aria-label="Indicar serviço de construção civil"
                   aria-controls="nfse-obra-fields"
                   aria-expanded={form.construcaoCivil}
+                  className="shrink-0"
                 />
               </div>
 
               {form.construcaoCivil ? (
-                <div id="nfse-obra-fields" className="mt-4 grid gap-5 sm:grid-cols-2">
+                <div id="nfse-obra-fields" className="mt-4 grid gap-4 sm:grid-cols-2 sm:gap-5">
                   <Field label="Código de obra (CNO/CEI)">
                     <Input
                       value={form.obraCno}
@@ -556,7 +552,7 @@ export function ProfileFormDialog({
                       onChange={(event) => set('obraCidade', event.target.value)}
                     />
                   </Field>
-                  <div className="sm:col-span-2 sm:max-w-[calc(50%-0.625rem)]">
+                  <div>
                     <Field label="UF">
                       <Input
                         value={form.obraUf}
@@ -574,23 +570,71 @@ export function ProfileFormDialog({
               aria-labelledby="nfse-perfil-ret"
               className="rounded-[var(--pv-radius-panel)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-5 sm:p-6"
             >
-              <div className="flex items-center justify-between gap-4">
-                <div>
+              <div className="flex items-start justify-between gap-4">
+                <div className="min-w-0 flex-1">
                   <h3 id="nfse-perfil-ret" className="text-sm font-bold">
-                    06 — Retenções (% sobre o bruto)
+                    06 — ISS e retenções
                   </h3>
-                  <p className="mt-1 text-xs text-[var(--pv-muted)]">
-                    PIS/COFINS próprios são informativos; IRRF, INSS, CSLL e ISS retido abatem o
-                    líquido. Na emissão, o valor (R$) é calculado automaticamente.
+                  <p className="mt-1 text-xs leading-relaxed text-[var(--pv-muted)]">
+                    A alíquota do ISS é parametrizada na seção 01. Aqui você define se o ISS é
+                    retido na fonte e as demais retenções (% sobre o bruto). PIS/COFINS próprios são
+                    informativos; IRRF, INSS, CSLL e ISS retido abatem o líquido.
                   </p>
                 </div>
-                <Switch
-                  checked={form.issRetidoPadrao}
-                  onCheckedChange={(checked) => set('issRetidoPadrao', checked === true)}
-                  aria-label="ISS retido por padrão neste perfil"
-                />
               </div>
-              <div className="mt-4 grid gap-5 sm:grid-cols-3">
+
+              <div className="mt-4 rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)] p-4">
+                <div className="flex items-center justify-between gap-4">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold">Reter ISS na fonte</p>
+                    <p className="mt-0.5 text-xs text-[var(--pv-muted)]">
+                      {form.issRetidoPadrao
+                        ? 'O emissor calculará o ISS retido sobre o bruto em cada nota.'
+                        : 'Padrão: ISS próprio, recolhido pelo prestador. Ative para retenção.'}
+                    </p>
+                  </div>
+                  <Switch
+                    checked={form.issRetidoPadrao}
+                    onCheckedChange={(checked) => {
+                      const on = checked === true
+                      set('issRetidoPadrao', on)
+                      if (on && !form.issRetidoAliq && form.aliquotaIss) {
+                        set('issRetidoAliq', form.aliquotaIss)
+                      }
+                    }}
+                    aria-label="Reter ISS na fonte por padrão neste perfil"
+                    className="shrink-0"
+                  />
+                </div>
+                {form.issRetidoPadrao ? (
+                  <div className="pv-anim-fade-up mt-4 grid gap-4 sm:grid-cols-2 sm:gap-5">
+                    <Field label="ISS retido (%)" hint="Alíquota do município (2–5).">
+                      <Input
+                        value={form.issRetidoAliq}
+                        onChange={(event) => set('issRetidoAliq', event.target.value)}
+                        inputMode="decimal"
+                        placeholder="5,00"
+                      />
+                    </Field>
+                    <div className="flex items-end pb-1">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        className="h-10"
+                        onClick={() => set('issRetidoAliq', form.aliquotaIss)}
+                        disabled={!form.aliquotaIss}
+                        title="Copiar a alíquota do ISS próprio (seção 01)"
+                      >
+                        Usar alíquota do perfil
+                        {form.aliquotaIss ? ` (${form.aliquotaIss}%)` : ''}
+                      </Button>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+
+              <div className="mt-4 grid gap-4 sm:grid-cols-2 sm:gap-5 lg:grid-cols-3">
                 <Field label="PIS (%)" hint="Típico 0,65.">
                   <Input
                     value={form.pisAliq}
@@ -631,27 +675,24 @@ export function ProfileFormDialog({
                     placeholder="11,00"
                   />
                 </Field>
-                <Field label="ISS retido (%)" hint="Alíquota do município (2–5).">
-                  <Input
-                    value={form.issRetidoAliq}
-                    onChange={(event) => set('issRetidoAliq', event.target.value)}
-                    inputMode="decimal"
-                    placeholder="5,00"
-                  />
-                </Field>
               </div>
             </section>
           </form>
         </div>
 
-        <DialogFooter className="sticky bottom-0 shrink-0 border-t border-[var(--pv-border)] bg-[var(--pv-panel-2)] px-6 py-4">
-          <span className="mr-auto hidden text-xs text-[var(--pv-muted)] sm:block">
+        <DialogFooter className="sticky bottom-0 mx-0 mb-0 shrink-0 gap-3 border-t border-[var(--pv-border)] bg-[var(--pv-panel-2)] px-6 py-5 sm:items-center">
+          <span className="mr-auto hidden pr-4 text-xs leading-relaxed text-[var(--pv-muted)] sm:block">
             Esta criação gera a versão vigente.
           </span>
-          <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => onOpenChange(false)}
+            className="h-10 px-4"
+          >
             Cancelar
           </Button>
-          <Button type="submit" form="nfse-profile-form" disabled={busy}>
+          <Button type="submit" form="nfse-profile-form" disabled={busy} className="h-10 px-4">
             {busy ? (
               <Loader2 className="h-4 w-4 animate-spin" />
             ) : (

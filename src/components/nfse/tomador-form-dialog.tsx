@@ -165,7 +165,7 @@ export function TomadorFormDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[88vh] max-w-2xl flex-col gap-0 overflow-hidden p-0">
-        <DialogHeader className="shrink-0 border-b border-[var(--pv-border)] px-6 py-5 pr-14">
+        <DialogHeader className="shrink-0 border-b border-[var(--pv-border)] px-5 py-4 pr-14 sm:px-6 sm:py-5">
           <DialogTitle className="flex items-center gap-2">
             <UserPlus className="h-4 w-4" />
             Novo tomador
@@ -175,15 +175,24 @@ export function TomadorFormDialog({
             preenche manualmente.
           </DialogDescription>
         </DialogHeader>
-        <div className="pv-scroll flex-1 overflow-y-auto overscroll-contain px-6 py-6">
+        <div className="pv-scroll flex-1 overflow-y-auto overscroll-contain px-5 py-5 sm:px-6 sm:py-6">
           <form
-            className="grid gap-5"
+            id="nfse-tomador-form"
+            className="grid gap-4 sm:gap-5"
             onSubmit={(event) => {
               event.preventDefault()
               void submit()
             }}
           >
-            <div className="grid gap-5 sm:grid-cols-2">
+            {error ? (
+              <p
+                role="alert"
+                className="rounded-[var(--pv-radius-control)] border border-[var(--pv-danger)] bg-[var(--pv-danger)]/5 p-3 text-sm font-medium text-[var(--pv-danger)]"
+              >
+                {error}
+              </p>
+            ) : null}
+            <div className="grid gap-4 sm:grid-cols-2 sm:gap-5">
               <div className="sm:col-span-2">
                 <Field label="Nome / razão social" required>
                   <Input
@@ -195,14 +204,14 @@ export function TomadorFormDialog({
                 </Field>
               </div>
               <Field label="CPF / CNPJ" required hint="Aceita CNPJ alfanumérico (pós-10/08/2026).">
-                <div className="flex gap-2">
+                <div className="flex items-stretch gap-2">
                   <Input
                     value={form.document}
                     onChange={(event) => set('document', event.target.value)}
                     inputMode="text"
                     maxLength={18}
                     placeholder="00.000.000/0000-00"
-                    className="flex-1"
+                    className="min-w-0 flex-1"
                   />
                   <Button
                     type="button"
@@ -210,6 +219,7 @@ export function TomadorFormDialog({
                     onClick={() => void buscarCnpj()}
                     disabled={lookingUp}
                     title="Buscar dados do CNPJ na BrasilAPI"
+                    className="h-10 shrink-0"
                   >
                     {lookingUp ? (
                       <Loader2 className="h-4 w-4 animate-spin" />
@@ -325,18 +335,21 @@ export function TomadorFormDialog({
                 </Field>
               </div>
             </div>
-            {error ? (
-              <p role="alert" className="text-sm font-medium text-[var(--pv-danger)]">
-                {error}
-              </p>
-            ) : null}
           </form>
         </div>
-        <DialogFooter className="shrink-0 border-t border-[var(--pv-border)] bg-[var(--pv-panel-2)] px-6 py-4">
-          <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
+        <DialogFooter className="mx-0 mb-0 shrink-0 gap-2 border-t border-[var(--pv-border)] bg-[var(--pv-panel-2)] px-5 py-3 sm:px-6 sm:py-4">
+          <p className="mr-auto hidden pr-4 text-xs leading-relaxed text-[var(--pv-muted)] sm:block">
+            CNPJ preenche via BrasilAPI (opt-in); CPF preenche manualmente.
+          </p>
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => onOpenChange(false)}
+            className="h-10 px-4"
+          >
             Cancelar
           </Button>
-          <Button type="button" onClick={() => void submit()} disabled={busy}>
+          <Button type="submit" form="nfse-tomador-form" disabled={busy} className="h-10 px-4">
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <UserPlus className="h-4 w-4" />}
             Salvar tomador
           </Button>

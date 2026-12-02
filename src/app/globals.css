@@ -1232,6 +1232,22 @@ html[data-emitter='1'] body::after {
   opacity: calc(var(--pv-grain-opacity) * 0.7);
 }
 
+/* Conteúdo do emissor: fade puro, sem translate — isolado de qualquer
+ * mudança futura no .pv-page-transition global (a "puladinha" vinha do
+ * translateY do page-transition combinado ao remount das seções). */
+.nfse-emitter-fade {
+  animation: nfse-emitter-fade 160ms ease-out both;
+}
+
+@keyframes nfse-emitter-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 /* Stepper do emissor: pílulas de progresso (só cor/borda, sem movimento). */
 .pv-step {
   transition:

@@ -103,7 +103,7 @@ export function NfseEmitterShell({
   }, [])
 
   return (
-    <div className="flex h-screen overflow-hidden bg-transparent">
+    <div className="nfse-emitter flex h-screen overflow-hidden bg-transparent">
       <a
         href="#emitter-content"
         className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-[60] focus:rounded-[var(--pv-radius-control)] focus:border focus:border-[var(--pv-border)] focus:bg-[var(--pv-panel)] focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-[var(--pv-text)] focus:shadow-lg"
@@ -250,7 +250,7 @@ export function NfseEmitterShell({
         <div className="min-h-0 flex-1 overflow-y-auto pv-scroll">
           <div
             key={`${active}-${clientId}`}
-            className="pv-page-transition mx-auto w-full max-w-[1440px] p-4 sm:p-6"
+            className="nfse-emitter-fade mx-auto w-full max-w-[1440px] p-4 sm:p-6"
           >
             {children}
           </div>

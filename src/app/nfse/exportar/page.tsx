@@ -11,7 +11,7 @@ import { EmitterPageFrame } from '@/components/nfse/emitter-page-frame'
 import { Button } from '@/components/ui/button'
 
 import { Select } from '@/components/ui/select'
-import { Textarea } from '@/components/ui/input'
+import { Field, Textarea } from '@/components/ui/input'
 
 import { Alert } from '@/components/ui/alert'
 import { Progress } from '@/components/ui/select'
@@ -70,23 +70,28 @@ export default function NfseExportarPage() {
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
         <div className="rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-4 shadow-[var(--pv-shadow)]">
-          <label className="mb-1 block text-sm font-semibold">IDs das notas</label>
-          <Textarea
-            value={ids}
-            onChange={(e) => setIds(e.target.value)}
-            rows={10}
-            placeholder={'id-1\nid-2'}
-            aria-label="IDs das notas"
-          />
+          <Field
+            label="IDs das notas"
+            hint="Um por linha (ou separados por vírgula/ponto-e-vígula)."
+          >
+            <Textarea
+              value={ids}
+              onChange={(e) => setIds(e.target.value)}
+              rows={10}
+              placeholder={'id-1\nid-2'}
+              aria-label="IDs das notas"
+            />
+          </Field>
         </div>
         <div className="space-y-4">
           <div className="rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-4 shadow-[var(--pv-shadow)]">
-            <label className="mb-1 block text-sm font-semibold">Formato</label>
-            <Select value={formato} onChange={(e) => setFormato(e.target.value)}>
-              <option value="PDF">PDF</option>
-              <option value="XML">XML</option>
-              <option value="AMBOS">AMBOS</option>
-            </Select>
+            <Field label="Formato">
+              <Select value={formato} onChange={(e) => setFormato(e.target.value)}>
+                <option value="PDF">PDF</option>
+                <option value="XML">XML</option>
+                <option value="AMBOS">AMBOS</option>
+              </Select>
+            </Field>
           </div>
           {busy ? (
             <div className="rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-4 shadow-[var(--pv-shadow)]">

@@ -311,8 +311,11 @@ export default function NfseTomadoresPage() {
       />
 
       <Dialog open={batchOpen} onOpenChange={setBatchOpen}>
-        <DialogContent className="max-w-2xl">
-          <DialogHeader>
+        <DialogContent
+          className="flex max-h-[88vh] max-w-2xl flex-col gap-0 overflow-hidden p-0"
+          animate={!batchBusy}
+        >
+          <DialogHeader className="shrink-0 border-b border-[var(--pv-border)] px-5 py-4 pr-14 sm:px-6 sm:py-5">
             <DialogTitle className="flex items-center gap-2">
               <FileSpreadsheet className="h-4 w-4" />
               Importar tomadores em lote
@@ -322,12 +325,12 @@ export default function NfseTomadoresPage() {
               BrasilAPI no cadastro manual.
             </DialogDescription>
           </DialogHeader>
-          <div className="grid gap-3">
-            <div className="flex flex-wrap gap-2">
-              <Button variant="secondary" size="sm" onClick={downloadModelo}>
+          <div className="pv-scroll grid flex-1 gap-4 overflow-y-auto overscroll-contain px-5 py-5 sm:gap-5 sm:px-6 sm:py-6">
+            <div className="flex flex-wrap items-stretch gap-2">
+              <Button variant="secondary" onClick={downloadModelo} className="h-10 px-4">
                 <Download className="h-4 w-4" /> Baixar modelo CSV
               </Button>
-              <label className="inline-flex cursor-pointer items-center gap-2 rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)] px-3 py-2 text-sm font-semibold">
+              <label className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)] px-4 text-sm font-semibold">
                 <Upload className="h-4 w-4" />
                 {batchBusy ? 'Processando…' : 'Escolher planilha'}
                 <input
@@ -367,8 +370,16 @@ export default function NfseTomadoresPage() {
               </div>
             ) : null}
           </div>
-          <DialogFooter>
-            <Button variant="secondary" onClick={() => setBatchOpen(false)} disabled={batchBusy}>
+          <DialogFooter className="mx-0 mb-0 shrink-0 gap-2 border-t border-[var(--pv-border)] bg-[var(--pv-panel-2)] px-5 py-3 sm:px-6 sm:py-4">
+            <p className="mr-auto hidden pr-4 text-xs leading-relaxed text-[var(--pv-muted)] sm:block">
+              Baixe o modelo — até 5.000 linhas, relatório linha-a-linha.
+            </p>
+            <Button
+              variant="secondary"
+              onClick={() => setBatchOpen(false)}
+              disabled={batchBusy}
+              className="h-10 px-4"
+            >
               {batchBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
               Fechar
             </Button>
