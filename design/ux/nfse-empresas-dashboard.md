@@ -39,6 +39,22 @@ Trabalho → NFS-e
 - Vazio: "Nenhuma empresa habilitada" com CTA para `/clients`.
 - Erro: `Alert` com "Tentar novamente".
 
+### Janela exclusiva do emissor
+
+A janela separada não usa o shell do sistema. Ela carrega `NfseEmitterShell`:
+
+- Sidebar própria com grupos **Emissor** (Visão geral, Emitir NFS-e, Notas
+  emitidas, Coletas), **Cadastros** (Tomadores, Perfis de serviço) e
+  **Operação** (Relatórios, Fila e status).
+- Cabeçalho com nome/CNPJ da empresa emissora, badge "Emissor Nacional" e
+  ambiente.
+- Rodapé "Fechar janela do emissor".
+- Nenhum atalho para Acessos, Clientes, Obrigações, Certificados, Assinatura,
+  Sessões, Arquivos, Auditoria ou Configurações gerais.
+- Rotas internas: `/nfse/painel?clientId=…&emitter=1&view=…`,
+  `/nfse/emitir?clientId=…&emitter=1`, `/nfse/exportar?…&emitter=1`,
+  `/nfse/fila?…&emitter=1`.
+
 ## Tela 2 — Painel da empresa (`/nfse/painel?clientId=…`)
 
 - Cabeçalho: nome, CNPJ, badge "Emissor nacional ativo", voltar para Empresas.

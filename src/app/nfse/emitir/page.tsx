@@ -12,6 +12,7 @@ import { useSearchParam } from '@/lib/hooks'
 import { AppShell } from '@/components/app-shell'
 import { TomadorFormDialog } from '@/components/nfse/tomador-form-dialog'
 import { ProfileFormDialog } from '@/components/nfse/profile-form-dialog'
+import { NfseEmitterShell } from '@/components/nfse/nfse-emitter-shell'
 import { PageHeader } from '@/components/page-header'
 import { Button } from '@/components/ui/button'
 
@@ -37,6 +38,7 @@ export default function NfseEmitirPage() {
   const { data: clients } = useClients({ status: 'active' })
   const { data: certificates } = useCertificates({ includeHistory: false })
   const queryClientId = useSearchParam('clientId') ?? ''
+  const emitter = useSearchParam('emitter') === '1'
   const [clientId, setClientId] = React.useState('')
   const [tomadorDialogOpen, setTomadorDialogOpen] = React.useState(false)
   const [profileDialogOpen, setProfileDialogOpen] = React.useState(false)
@@ -160,7 +162,11 @@ export default function NfseEmitirPage() {
         comExt: opType === 'exportacao' ? { moeda: comExtMoeda } : undefined,
       })
       toast.success('Emissão solicitada.')
-      router.push('/nfse')
+      router.push(
+        emitter
+          ? `/nfse/painel?clientId=${encodeURIComponent(clientId)}&emitter=1&view=notas`
+          : '/nfse',
+      )
     } catch (err) {
       toast.error(errorMessage(err))
     } finally {
@@ -172,38 +178,47 @@ export default function NfseEmitirPage() {
   const tomadorList = (tomadores ?? []) as Array<{ id?: string; nome?: string; documento?: string }>
 
   if (statusLoading) {
-    return (
-      <AppShell>
+    const skeleton = (
+      <>
         <PageHeader title="Emissão rápida" icon={<FileText className="h-5 w-5" />} />
         <ScreenSkeleton variant="detail" />
-      </AppShell>
+      </>
+    )
+    return emitter ? (
+      <NfseEmitterShell clientId={clientId} active="emitir">
+        {skeleton}
+      </NfseEmitterShell>
+    ) : (
+      <AppShell>{skeleton}</AppShell>
     )
   }
 
-  return (
-    <AppShell>
-      <PageHeader
-        eyebrow="Módulo NFS-e"
-        title="Emissão rápida"
-        description="Emita uma NFS-e com dados fiscais sugeridos. Ctrl+Enter envia."
-        icon={<FileText className="h-5 w-5" />}
-        actions={
-          <>
-            <Button variant="secondary" onClick={() => void preview()} disabled={busy}>
-              {busy ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <FileText className="h-4 w-4" />
-              )}
-              Prévia fiscal
-            </Button>
-            <Button onClick={() => void emitir()} disabled={busy}>
-              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-              Emitir
-            </Button>
-          </>
-        }
-      />
+  const content = (
+    <>
+      {!emitter ? (
+        <PageHeader
+          eyebrow="Módulo NFS-e"
+          title="Emissão rápida"
+          description="Emita uma NFS-e com dados fiscais sugeridos. Ctrl+Enter envia."
+          icon={<FileText className="h-5 w-5" />}
+          actions={
+            <>
+              <Button variant="secondary" onClick={() => void preview()} disabled={busy}>
+                {busy ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <FileText className="h-4 w-4" />
+                )}
+                Prévia fiscal
+              </Button>
+              <Button onClick={() => void emitir()} disabled={busy}>
+                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                Emitir
+              </Button>
+            </>
+          }
+        />
+      ) : null}
 
       {/* 1 contexto */}
       <section className="mb-4 rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-4 shadow-[var(--pv-shadow)]">
@@ -548,6 +563,16 @@ export default function NfseEmitirPage() {
         Emissão delega ao módulo NFS-e quando disponível; preview/emitir podem falhar até o backend
         ser implementado.
       </Alert>
-    </AppShell>
+    </>
   )
+
+  if (emitter) {
+    return (
+      <NfseEmitterShell clientId={clientId} active="emitir">
+        {content}
+      </NfseEmitterShell>
+    )
+  }
+
+  return <AppShell>{content}</AppShell>
 }

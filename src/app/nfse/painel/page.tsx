@@ -36,6 +36,7 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { NfseStateBadge } from '@/components/nfse/nfse-state-badge'
 import { TomadorFormDialog } from '@/components/nfse/tomador-form-dialog'
 import { ProfileFormDialog } from '@/components/nfse/profile-form-dialog'
+import { NfseEmitterShell } from '@/components/nfse/nfse-emitter-shell'
 
 interface NoteRow {
   id: string
@@ -104,7 +105,15 @@ export default function NfseEmpresaDashboardPage() {
   const { data: profiles } = useNfseProfiles(clientId || null)
   const { data: tomadores } = useNfseTomadores(clientId || null)
   const importar = useNfseColetasImport()
+  const emitter = useSearchParam('emitter') === '1'
+  const emitterQuery = emitter ? '&emitter=1' : ''
+  const viewParam = useSearchParam('view')
   const [tab, setTab] = React.useState<TabId>('notas')
+  React.useEffect(() => {
+    if (viewParam && TABS.some((item) => item.id === viewParam)) {
+      setTab(viewParam as TabId)
+    }
+  }, [viewParam])
   const [tomadorDialogOpen, setTomadorDialogOpen] = React.useState(false)
   const [profileDialogOpen, setProfileDialogOpen] = React.useState(false)
 
@@ -151,34 +160,36 @@ export default function NfseEmpresaDashboardPage() {
     )
   }
 
-  return (
-    <AppShell>
-      <PageHeader
-        eyebrow="Módulo NFS-e · Empresa emissora"
-        title={client?.name ?? 'Painel da empresa'}
-        description={
-          client
-            ? `${formatDocumentMasked(client.document)} · emissão nacional habilitada`
-            : 'Painel de emissão, notas e coletas.'
-        }
-        icon={<Receipt className="h-5 w-5" />}
-        actions={
-          <>
-            <Link href="/nfse">
-              <Button variant="secondary">
-                <ArrowLeft className="h-4 w-4" />
-                Empresas
-              </Button>
-            </Link>
-            <Link href={`/nfse/emitir?clientId=${encodeURIComponent(clientId)}`}>
-              <Button>
-                <Plus className="h-4 w-4" />
-                Nova emissão
-              </Button>
-            </Link>
-          </>
-        }
-      />
+  const content = (
+    <>
+      {!emitter ? (
+        <PageHeader
+          eyebrow="Módulo NFS-e · Empresa emissora"
+          title={client?.name ?? 'Painel da empresa'}
+          description={
+            client
+              ? `${formatDocumentMasked(client.document)} · emissão nacional habilitada`
+              : 'Painel de emissão, notas e coletas.'
+          }
+          icon={<Receipt className="h-5 w-5" />}
+          actions={
+            <>
+              <Link href="/nfse">
+                <Button variant="secondary">
+                  <ArrowLeft className="h-4 w-4" />
+                  Empresas
+                </Button>
+              </Link>
+              <Link href={`/nfse/emitir?clientId=${encodeURIComponent(clientId)}${emitterQuery}`}>
+                <Button>
+                  <Plus className="h-4 w-4" />
+                  Nova emissão
+                </Button>
+              </Link>
+            </>
+          }
+        />
+      ) : null}
 
       {error ? (
         <Alert variant="danger">Não foi possível carregar o painel: {errorMessage(error)}</Alert>
@@ -189,7 +200,7 @@ export default function NfseEmpresaDashboardPage() {
           <Import className="h-4 w-4" />
           Importar nota recebida
         </Button>
-        <Link href={`/nfse/exportar?clientId=${encodeURIComponent(clientId)}`}>
+        <Link href={`/nfse/exportar?clientId=${encodeURIComponent(clientId)}${emitterQuery}`}>
           <Button variant="secondary" size="sm">
             <Download className="h-4 w-4" />
             Exportar lote
@@ -241,7 +252,7 @@ export default function NfseEmpresaDashboardPage() {
             title="Nenhuma nota emitida"
             description="As notas autorizadas aparecem aqui com PDF e XML arquivados."
             action={
-              <Link href={`/nfse/emitir?clientId=${encodeURIComponent(clientId)}`}>
+              <Link href={`/nfse/emitir?clientId=${encodeURIComponent(clientId)}${emitterQuery}`}>
                 <Button>Nova emissão</Button>
               </Link>
             }
@@ -424,7 +435,7 @@ export default function NfseEmpresaDashboardPage() {
             <p className="mt-1 text-xs text-[var(--pv-muted)]">
               Gere ZIP por competência com PDF, XML e manifest.
             </p>
-            <Link href={`/nfse/exportar?clientId=${encodeURIComponent(clientId)}`}>
+            <Link href={`/nfse/exportar?clientId=${encodeURIComponent(clientId)}${emitterQuery}`}>
               <Button variant="secondary" className="mt-4">
                 <Download className="h-4 w-4" />
                 Exportar
@@ -436,7 +447,7 @@ export default function NfseEmpresaDashboardPage() {
             <p className="mt-1 text-xs text-[var(--pv-muted)]">
               Acompanhe jobs, tentativas e consultas de status em tempo real.
             </p>
-            <Link href="/nfse/fila">
+            <Link href={`/nfse/fila?clientId=${encodeURIComponent(clientId)}${emitterQuery}`}>
               <Button variant="secondary" className="mt-4">
                 Abrir fila
               </Button>
@@ -470,6 +481,16 @@ export default function NfseEmpresaDashboardPage() {
         clientId={clientId}
         clientName={client?.name}
       />
-    </AppShell>
+    </>
   )
+
+  if (emitter) {
+    return (
+      <NfseEmitterShell clientId={clientId} active={tab}>
+        {content}
+      </NfseEmitterShell>
+    )
+  }
+
+  return <AppShell>{content}</AppShell>
 }

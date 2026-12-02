@@ -566,8 +566,8 @@ if (!singleInstance) {
     })
     const route =
       view === 'emitir'
-        ? `/nfse/emitir?clientId=${encodeURIComponent(clientId)}`
-        : `/nfse/painel?clientId=${encodeURIComponent(clientId)}`
+        ? `/nfse/emitir?clientId=${encodeURIComponent(clientId)}&emitter=1`
+        : `/nfse/painel?clientId=${encodeURIComponent(clientId)}&emitter=1`
     void window.loadURL(buildAppUrl(route))
   }
 

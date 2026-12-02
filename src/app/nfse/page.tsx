@@ -62,8 +62,8 @@ export default function NfseEmpresasPage() {
       // Fallback web (dev/browser sem preload): navegação normal.
       const route =
         view === 'emitir'
-          ? `/nfse/emitir?clientId=${encodeURIComponent(client.id)}`
-          : `/nfse/painel?clientId=${encodeURIComponent(client.id)}`
+          ? `/nfse/emitir?clientId=${encodeURIComponent(client.id)}&emitter=1`
+          : `/nfse/painel?clientId=${encodeURIComponent(client.id)}&emitter=1`
       router.push(route)
     }
   }

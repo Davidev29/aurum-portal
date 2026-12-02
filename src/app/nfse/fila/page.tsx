@@ -7,6 +7,8 @@ import { aurumBitPortal, errorMessage } from '@/lib/api'
 import { useNfseFila } from '@/lib/nfse-queries'
 import { AppShell } from '@/components/app-shell'
 import { PageHeader } from '@/components/page-header'
+import { useSearchParam } from '@/lib/hooks'
+import { NfseEmitterShell } from '@/components/nfse/nfse-emitter-shell'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { ScreenSkeleton } from '@/components/ui/primitives'
@@ -14,6 +16,8 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { Alert } from '@/components/ui/alert'
 
 export default function NfseFilaPage() {
+  const clientId = useSearchParam('clientId') ?? ''
+  const emitter = useSearchParam('emitter') === '1'
   const { data, isLoading, isError, error, refetch } = useNfseFila()
   const [busyId, setBusyId] = React.useState<string | null>(null)
 
@@ -45,19 +49,21 @@ export default function NfseFilaPage() {
     }
   }
 
-  return (
-    <AppShell>
-      <PageHeader
-        eyebrow="Módulo NFS-e"
-        title="Fila de emissão"
-        description="Uso de recursos (certificado, perfil, fila, tentativas). Sem valores ou documentos."
-        icon={<Receipt className="h-5 w-5" />}
-        actions={
-          <Button variant="secondary" onClick={() => void refetch()}>
-            <RotateCcw className="h-4 w-4" /> Atualizar
-          </Button>
-        }
-      />
+  const content = (
+    <>
+      {!emitter ? (
+        <PageHeader
+          eyebrow="Módulo NFS-e"
+          title="Fila de emissão"
+          description="Uso de recursos (certificado, perfil, fila, tentativas). Sem valores ou documentos."
+          icon={<Receipt className="h-5 w-5" />}
+          actions={
+            <Button variant="secondary" onClick={() => void refetch()}>
+              <RotateCcw className="h-4 w-4" /> Atualizar
+            </Button>
+          }
+        />
+      ) : null}
 
       {isLoading ? (
         <ScreenSkeleton variant="table" />
@@ -138,6 +144,16 @@ export default function NfseFilaPage() {
       <Alert variant="info" className="mt-4">
         Dashboard de recursos apenas; nenhum dado de tomador ou valor é exibido.
       </Alert>
-    </AppShell>
+    </>
   )
+
+  if (emitter && clientId) {
+    return (
+      <NfseEmitterShell clientId={clientId} active="fila">
+        {content}
+      </NfseEmitterShell>
+    )
+  }
+
+  return <AppShell>{content}</AppShell>
 }

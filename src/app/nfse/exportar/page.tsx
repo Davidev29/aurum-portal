@@ -6,6 +6,8 @@ import { Download, Loader2 } from 'lucide-react'
 import { aurumBitPortal, errorMessage } from '@/lib/api'
 import { AppShell } from '@/components/app-shell'
 import { PageHeader } from '@/components/page-header'
+import { useSearchParam } from '@/lib/hooks'
+import { NfseEmitterShell } from '@/components/nfse/nfse-emitter-shell'
 import { Button } from '@/components/ui/button'
 
 import { Select } from '@/components/ui/select'
@@ -15,6 +17,8 @@ import { Alert } from '@/components/ui/alert'
 import { Progress } from '@/components/ui/select'
 
 export default function NfseExportarPage() {
+  const clientId = useSearchParam('clientId') ?? ''
+  const emitter = useSearchParam('emitter') === '1'
   const [ids, setIds] = React.useState('')
   const [formato, setFormato] = React.useState('AMBOS')
   const [busy, setBusy] = React.useState(false)
@@ -43,20 +47,26 @@ export default function NfseExportarPage() {
     }
   }
 
-  return (
-    <AppShell>
-      <PageHeader
-        eyebrow="Módulo NFS-e"
-        title="Exportar em lote"
-        description="Selecione notas e formato (PDF/XML/AMBOS). Progresso determinado."
-        icon={<Download className="h-5 w-5" />}
-        actions={
-          <Button onClick={() => void submit()} disabled={busy}>
-            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
-            Exportar
-          </Button>
-        }
-      />
+  const content = (
+    <>
+      {!emitter ? (
+        <PageHeader
+          eyebrow="Módulo NFS-e"
+          title="Exportar em lote"
+          description="Selecione notas e formato (PDF/XML/AMBOS). Progresso determinado."
+          icon={<Download className="h-5 w-5" />}
+          actions={
+            <Button onClick={() => void submit()} disabled={busy}>
+              {busy ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Download className="h-4 w-4" />
+              )}
+              Exportar
+            </Button>
+          }
+        />
+      ) : null}
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
         <div className="rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-4 shadow-[var(--pv-shadow)]">
@@ -90,6 +100,16 @@ export default function NfseExportarPage() {
       <Alert variant="info" className="mt-4">
         Exportação em lote delega ao módulo NFS-e quando disponível.
       </Alert>
-    </AppShell>
+    </>
   )
+
+  if (emitter && clientId) {
+    return (
+      <NfseEmitterShell clientId={clientId} active="relatorios">
+        {content}
+      </NfseEmitterShell>
+    )
+  }
+
+  return <AppShell>{content}</AppShell>
 }
