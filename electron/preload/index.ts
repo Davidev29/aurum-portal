@@ -276,6 +276,7 @@ const api: AurumBitPortalApi = {
       update: (input) => call('nfse:profiles:update', input),
       delete: (id) => call('nfse:profiles:delete', { id }),
       versions: (profileId) => call('nfse:profiles:versions', { profileId }),
+      createVersion: (input) => call('nfse:profiles:createVersion', input),
     },
     emitir: (input) => call('nfse:emitir', input),
     preview: (input) => call('nfse:preview', input),
@@ -298,7 +299,7 @@ const api: AurumBitPortalApi = {
       import: (clientId) => call('nfse:coletas:import', { clientId }),
     },
     dashboard: (clientId) => call('nfse:dashboard', { clientId }),
-    windowOpen: (clientId) => call('nfse:window:open', { clientId }),
+    windowOpen: (clientId, view) => call('nfse:window:open', { clientId, view }),
   },
   app: {
     info: () => call('app:info'),

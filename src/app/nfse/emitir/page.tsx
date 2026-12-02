@@ -3,12 +3,15 @@
 import * as React from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
-import { FileText, Loader2, Receipt, Save } from 'lucide-react'
+import { FileText, Loader2, Plus, Receipt, Save } from 'lucide-react'
 import type { Client, Certificate } from '@shared/types'
 import { aurumBitPortal, errorMessage } from '@/lib/api'
 import { useClients, useCertificates } from '@/lib/queries'
 import { useNfseProfiles, useNfseTomadores, useNfseStatus } from '@/lib/nfse-queries'
+import { useSearchParam } from '@/lib/hooks'
 import { AppShell } from '@/components/app-shell'
+import { TomadorFormDialog } from '@/components/nfse/tomador-form-dialog'
+import { ProfileFormDialog } from '@/components/nfse/profile-form-dialog'
 import { PageHeader } from '@/components/page-header'
 import { Button } from '@/components/ui/button'
 
@@ -33,7 +36,10 @@ export default function NfseEmitirPage() {
   const router = useRouter()
   const { data: clients } = useClients({ status: 'active' })
   const { data: certificates } = useCertificates({ includeHistory: false })
+  const queryClientId = useSearchParam('clientId') ?? ''
   const [clientId, setClientId] = React.useState('')
+  const [tomadorDialogOpen, setTomadorDialogOpen] = React.useState(false)
+  const [profileDialogOpen, setProfileDialogOpen] = React.useState(false)
   const [municipio, setMunicipio] = React.useState('')
   const [competencia, setCompetencia] = React.useState('')
   const [certificadoId, setCertificadoId] = React.useState('')
@@ -68,6 +74,15 @@ export default function NfseEmitirPage() {
 
   const [previewOpen, setPreviewOpen] = React.useState(false)
   const [busy, setBusy] = React.useState(false)
+
+  React.useEffect(() => {
+    if (queryClientId) setClientId(queryClientId)
+  }, [queryClientId])
+
+  const clienteSelecionado = React.useMemo(
+    () => (clients ?? []).find((c: Client) => c.id === clientId) ?? null,
+    [clients, clientId],
+  )
 
   const clientCerts = React.useMemo(
     () => (certificates ?? []).filter((c: Certificate) => !clientId || c.clientId === clientId),
@@ -195,15 +210,21 @@ export default function NfseEmitirPage() {
         <h3 className="mb-3 text-sm font-semibold">① Contexto</h3>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <div>
-            <label className="mb-1 block text-xs font-semibold">Cliente</label>
-            <Select value={clientId} onChange={(e) => setClientId(e.target.value)}>
-              <option value="">Selecione</option>
-              {(clients ?? []).map((c: Client) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </Select>
+            <label className="mb-1 block text-xs font-semibold">Cliente prestador</label>
+            {queryClientId ? (
+              <div className="flex h-11 items-center rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)] px-3 text-sm">
+                {clienteSelecionado?.name ?? 'Cliente selecionado'}
+              </div>
+            ) : (
+              <Select value={clientId} onChange={(e) => setClientId(e.target.value)}>
+                <option value="">Selecione</option>
+                {(clients ?? []).map((c: Client) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </Select>
+            )}
           </div>
           <div>
             <label className="mb-1 block text-xs font-semibold">Município emissor</label>
@@ -250,14 +271,29 @@ export default function NfseEmitirPage() {
         <div className="grid gap-3 sm:grid-cols-2">
           <div>
             <label className="mb-1 block text-xs font-semibold">Tomador</label>
-            <Select value={tomadorId} onChange={(e) => setTomadorId(e.target.value)}>
-              <option value="">Selecione</option>
-              {tomadorList.map((t) => (
-                <option key={t.id} value={t.id ?? ''}>
-                  {t.nome ?? t.id}
-                </option>
-              ))}
-            </Select>
+            <div className="flex gap-2">
+              <Select
+                value={tomadorId}
+                onChange={(e) => setTomadorId(e.target.value)}
+                className="flex-1"
+              >
+                <option value="">Selecione</option>
+                {tomadorList.map((t) => (
+                  <option key={t.id} value={t.id ?? ''}>
+                    {t.nome ?? t.id}
+                  </option>
+                ))}
+              </Select>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => setTomadorDialogOpen(true)}
+                disabled={!clientId}
+              >
+                <Plus className="h-4 w-4" />
+                Novo tomador
+              </Button>
+            </div>
           </div>
         </div>
         {!clientId ? (
@@ -297,14 +333,29 @@ export default function NfseEmitirPage() {
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <div>
             <label className="mb-1 block text-xs font-semibold">Perfil</label>
-            <Select value={perfilId} onChange={(e) => setPerfilId(e.target.value)}>
-              <option value="">Selecione</option>
-              {profileList.map((p) => (
-                <option key={p.id} value={p.id ?? ''}>
-                  {p.name ?? p.id} {p.version ? `v${p.version}` : ''}
-                </option>
-              ))}
-            </Select>
+            <div className="flex gap-2">
+              <Select
+                value={perfilId}
+                onChange={(e) => setPerfilId(e.target.value)}
+                className="flex-1"
+              >
+                <option value="">Selecione</option>
+                {profileList.map((p) => (
+                  <option key={p.id} value={p.id ?? ''}>
+                    {p.name ?? p.id} {p.version ? `v${p.version}` : ''}
+                  </option>
+                ))}
+              </Select>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => setProfileDialogOpen(true)}
+                disabled={!clientId}
+              >
+                <Plus className="h-4 w-4" />
+                Novo perfil
+              </Button>
+            </div>
           </div>
           <div>
             <label className="mb-1 block text-xs font-semibold">cTribNac</label>
@@ -446,6 +497,24 @@ export default function NfseEmitirPage() {
       <p className="mb-3 text-xs text-[var(--pv-muted)]">
         Catálogo congelado exibido quando disponível. Use Ctrl+Enter para enviar.
       </p>
+
+      <TomadorFormDialog
+        open={tomadorDialogOpen}
+        onOpenChange={setTomadorDialogOpen}
+        clientId={clientId}
+        onSaved={(tomador) => {
+          setTomadorId(tomador.id)
+        }}
+      />
+      <ProfileFormDialog
+        open={profileDialogOpen}
+        onOpenChange={setProfileDialogOpen}
+        clientId={clientId}
+        clientName={clienteSelecionado?.name}
+        onSaved={(profile) => {
+          setPerfilId(profile.id)
+        }}
+      />
 
       <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
         <DialogContent className="max-w-lg">

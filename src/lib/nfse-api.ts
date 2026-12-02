@@ -20,6 +20,7 @@ export const nfseProfilesCreate = (input: unknown) => nfseApi().profiles.create(
 export const nfseProfilesUpdate = (input: unknown) => nfseApi().profiles.update(input)
 export const nfseProfilesDelete = (id: string) => nfseApi().profiles.delete(id)
 export const nfseProfilesVersions = (profileId: string) => nfseApi().profiles.versions(profileId)
+export const nfseProfilesCreateVersion = (input: unknown) => nfseApi().profiles.createVersion(input)
 
 export const nfseEmitir = (input: unknown) => nfseApi().emitir(input)
 export const nfsePreview = (input: unknown) => nfseApi().preview(input)
@@ -37,6 +38,7 @@ export const nfseVerificarStatus = (input: unknown) => nfseApi().verificarStatus
 
 export const nfseNotesByClient = (clientId: string) => nfseApi().notes.listByClient(clientId)
 export const nfseDashboard = (clientId: string) => nfseApi().dashboard(clientId)
-export const nfseWindowOpen = (clientId: string) => nfseApi().windowOpen(clientId)
+export const nfseWindowOpen = (clientId: string, view?: 'painel' | 'emitir') =>
+  nfseApi().windowOpen(clientId, view)
 export const nfseColetasList = (clientId: string) => nfseApi().coletas.list(clientId)
 export const nfseColetasImport = (clientId: string) => nfseApi().coletas.import(clientId)

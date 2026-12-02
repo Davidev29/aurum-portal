@@ -523,8 +523,8 @@ if (!singleInstance) {
   const nfseWindows = new Map<string, BrowserWindow>()
 
   /** Painel NFS-e em janela separada, com o mesmo preload e isolamento da UI. */
-  function openNfseWindow(clientId: string): void {
-    const key = `nfse-${clientId}`
+  function openNfseWindow(clientId: string, view: 'painel' | 'emitir' = 'painel'): void {
+    const key = `nfse-${view}-${clientId}`
     const existing = nfseWindows.get(key)
     if (existing && !existing.isDestroyed()) {
       existing.show()
@@ -537,7 +537,7 @@ if (!singleInstance) {
       minWidth: 1024,
       minHeight: 720,
       show: false,
-      title: `${APP_NAME} · NFS-e`,
+      title: view === 'emitir' ? `${APP_NAME} · NFS-e · Emissão` : `${APP_NAME} · NFS-e · Painel`,
       backgroundColor: '#eceae5',
       autoHideMenuBar: true,
       webPreferences: {
@@ -564,7 +564,11 @@ if (!singleInstance) {
     window.on('closed', () => {
       nfseWindows.delete(key)
     })
-    void window.loadURL(buildAppUrl(`/nfse/painel?clientId=${encodeURIComponent(clientId)}`))
+    const route =
+      view === 'emitir'
+        ? `/nfse/emitir?clientId=${encodeURIComponent(clientId)}`
+        : `/nfse/painel?clientId=${encodeURIComponent(clientId)}`
+    void window.loadURL(buildAppUrl(route))
   }
 
   function installMainWindowLifecycle(): void {

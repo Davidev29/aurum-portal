@@ -34,6 +34,8 @@ import { Alert } from '@/components/ui/alert'
 import { ScreenSkeleton, StatCard } from '@/components/ui/primitives'
 import { EmptyState } from '@/components/ui/empty-state'
 import { NfseStateBadge } from '@/components/nfse/nfse-state-badge'
+import { TomadorFormDialog } from '@/components/nfse/tomador-form-dialog'
+import { ProfileFormDialog } from '@/components/nfse/profile-form-dialog'
 
 interface NoteRow {
   id: string
@@ -55,6 +57,19 @@ interface ColetaRow {
   valorCentavos: number | null
   situacao: string
   createdAt: string
+}
+
+interface ProfileRow {
+  id: string
+  name: string
+  slug: string
+}
+
+interface TomadorRow {
+  id: string
+  name: string
+  document: string
+  email: string | null
 }
 
 interface DashboardData {
@@ -90,11 +105,15 @@ export default function NfseEmpresaDashboardPage() {
   const { data: tomadores } = useNfseTomadores(clientId || null)
   const importar = useNfseColetasImport()
   const [tab, setTab] = React.useState<TabId>('notas')
+  const [tomadorDialogOpen, setTomadorDialogOpen] = React.useState(false)
+  const [profileDialogOpen, setProfileDialogOpen] = React.useState(false)
 
   const data = dashboard as DashboardData | undefined
   const resumo = data?.resumo
   const notaRows = (notes ?? data?.notas ?? []) as NoteRow[]
   const coletaRows = (coletas ?? data?.coletas ?? []) as ColetaRow[]
+  const profileRows = (profiles ?? []) as ProfileRow[]
+  const tomadorRows = (tomadores ?? []) as TomadorRow[]
 
   const importarColeta = async () => {
     try {
@@ -176,12 +195,10 @@ export default function NfseEmpresaDashboardPage() {
             Exportar lote
           </Button>
         </Link>
-        <Link href={`/clients/detail?id=${encodeURIComponent(clientId)}`}>
-          <Button variant="ghost" size="sm">
-            <Users className="h-4 w-4" />
-            Cadastro do cliente
-          </Button>
-        </Link>
+        <Button variant="ghost" size="sm" onClick={() => setTab('tomadores')}>
+          <Users className="h-4 w-4" />
+          Tomadores
+        </Button>
         <Badge variant="success" className="ml-auto">
           {client?.nfseEmissionEnabled ? 'Emissor nacional ativo' : 'Habilitação pendente'}
         </Badge>
@@ -314,29 +331,90 @@ export default function NfseEmpresaDashboardPage() {
       ) : null}
 
       {tab === 'perfis' ? (
-        <EmptyState
-          icon={<FileText className="h-6 w-6" />}
-          title="Perfis de serviço"
-          description={`${(profiles ?? []).length} perfil(is) cadastrado(s) para esta empresa.`}
-          action={
-            <Link href={`/nfse/perfis?clientId=${encodeURIComponent(clientId)}`}>
-              <Button variant="secondary">Gerenciar perfis</Button>
-            </Link>
-          }
-        />
+        <div className="space-y-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="text-sm font-semibold">Perfis de serviço desta empresa</h3>
+              <p className="text-xs text-[var(--pv-muted)]">
+                Dados obrigatórios e tributações usados na emissão.
+              </p>
+            </div>
+            <Button onClick={() => setProfileDialogOpen(true)} disabled={!clientId}>
+              <Plus className="h-4 w-4" />
+              Novo perfil
+            </Button>
+          </div>
+          {profileRows.length === 0 ? (
+            <EmptyState
+              icon={<FileText className="h-6 w-6" />}
+              title="Nenhum perfil cadastrado"
+              description="Crie um perfil com cTribNac, cTribMun, NBS, cIndOp, CST/cClassTrib e alíquota."
+              action={<Button onClick={() => setProfileDialogOpen(true)}>Novo perfil</Button>}
+            />
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-2">
+              {profileRows.map((profile) => (
+                <div
+                  key={profile.id}
+                  className="rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-4"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold">{profile.name}</span>
+                    <Badge variant="outline">{profile.slug}</Badge>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       ) : null}
 
       {tab === 'tomadores' ? (
-        <EmptyState
-          icon={<Users className="h-6 w-6" />}
-          title="Tomadores"
-          description={`${(tomadores ?? []).length} tomador(es) cadastrado(s) para esta empresa.`}
-          action={
-            <Link href={`/nfse/tomadores?clientId=${encodeURIComponent(clientId)}`}>
-              <Button variant="secondary">Gerenciar tomadores</Button>
-            </Link>
-          }
-        />
+        <div className="space-y-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="text-sm font-semibold">Tomadores desta empresa</h3>
+              <p className="text-xs text-[var(--pv-muted)]">
+                Clientes do prestador que recebem as NFS-e emitidas.
+              </p>
+            </div>
+            <Button onClick={() => setTomadorDialogOpen(true)} disabled={!clientId}>
+              <Plus className="h-4 w-4" />
+              Novo tomador
+            </Button>
+          </div>
+          {tomadorRows.length === 0 ? (
+            <EmptyState
+              icon={<Users className="h-6 w-6" />}
+              title="Nenhum tomador cadastrado"
+              description="Cadastre o cliente do prestador para emitir a NFS-e."
+              action={<Button onClick={() => setTomadorDialogOpen(true)}>Novo tomador</Button>}
+            />
+          ) : (
+            <div className="overflow-hidden rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)]">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-[var(--pv-border)] text-left text-xs text-[var(--pv-muted)]">
+                    <th className="px-4 py-3 font-medium">Nome</th>
+                    <th className="px-4 py-3 font-medium">Documento</th>
+                    <th className="px-4 py-3 font-medium">E-mail</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {tomadorRows.map((tomador) => (
+                    <tr key={tomador.id} className="border-b border-[var(--pv-border)]/60">
+                      <td className="px-4 py-3">{tomador.name}</td>
+                      <td className="px-4 py-3 font-mono text-xs">
+                        {formatDocumentMasked(tomador.document)}
+                      </td>
+                      <td className="px-4 py-3">{tomador.email ?? '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
       ) : null}
 
       {tab === 'relatorios' ? (
@@ -380,6 +458,18 @@ export default function NfseEmpresaDashboardPage() {
         </div>
         <NfseStateBadge state="emitida" label="Acervo canônico" />
       </div>
+
+      <TomadorFormDialog
+        open={tomadorDialogOpen}
+        onOpenChange={setTomadorDialogOpen}
+        clientId={clientId}
+      />
+      <ProfileFormDialog
+        open={profileDialogOpen}
+        onOpenChange={setProfileDialogOpen}
+        clientId={clientId}
+        clientName={client?.name}
+      />
     </AppShell>
   )
 }

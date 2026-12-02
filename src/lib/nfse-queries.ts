@@ -147,6 +147,14 @@ export function useNfseProfileDelete() {
   })
 }
 
+export function useNfseProfileVersionCreate() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (input: unknown) => nfseApi().profiles.createVersion(input),
+    onSuccess: () => invalidateNfse(queryClient),
+  })
+}
+
 export function useNfseFilaRetry() {
   const queryClient = useQueryClient()
   return useMutation({

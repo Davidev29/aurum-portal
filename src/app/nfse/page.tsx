@@ -3,7 +3,6 @@
 import * as React from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { toast } from 'sonner'
 import {
   ArrowUpRight,
   Building2,
@@ -55,27 +54,22 @@ export default function NfseEmpresasPage() {
     )
   }, [habilitadas, query])
 
-  const abrirPainel = (client: Client) => {
-    router.push(`/nfse/painel?clientId=${encodeURIComponent(client.id)}`)
-  }
-
-  const abrirNovaJanela = async (client: Client) => {
+  const abrirJanela = async (client: Client, view: 'painel' | 'emitir') => {
     try {
       // No Electron, o Main cria uma BrowserWindow filha com o mesmo preload.
-      await nfseApi().windowOpen(client.id)
+      await nfseApi().windowOpen(client.id, view)
     } catch {
-      // Fallback web (dev/browser sem preload): janela do navegador.
-      const win = window.open(
-        `/nfse/painel?clientId=${encodeURIComponent(client.id)}`,
-        `nfse-${client.id}`,
-        'width=1280,height=900',
-      )
-      if (!win) {
-        toast.info('O bloqueador de pop-up impediu a janela. Abrindo no painel atual.')
-        abrirPainel(client)
-      }
+      // Fallback web (dev/browser sem preload): navegação normal.
+      const route =
+        view === 'emitir'
+          ? `/nfse/emitir?clientId=${encodeURIComponent(client.id)}`
+          : `/nfse/painel?clientId=${encodeURIComponent(client.id)}`
+      router.push(route)
     }
   }
+
+  const abrirPainel = (client: Client) => void abrirJanela(client, 'painel')
+  const abrirEmissao = (client: Client) => void abrirJanela(client, 'emitir')
 
   if (isLoading) {
     return (
@@ -226,20 +220,12 @@ export default function NfseEmpresasPage() {
                   </Button>
                   <Button
                     variant="secondary"
-                    onClick={() => abrirNovaJanela(client)}
-                    title="Abrir o painel em uma janela separada"
+                    onClick={() => abrirEmissao(client)}
+                    title="Abrir a emissão em uma janela separada"
                   >
-                    Nova janela
+                    <FileText className="h-4 w-4" />
+                    Nova emissão
                   </Button>
-                  <Link href={`/nfse/emitir?clientId=${encodeURIComponent(client.id)}`}>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      aria-label={`Nova emissão para ${client.name}`}
-                    >
-                      <FileText className="h-4 w-4" />
-                    </Button>
-                  </Link>
                 </div>
               </article>
             ))}

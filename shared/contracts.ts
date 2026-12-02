@@ -318,6 +318,7 @@ export const IPC = {
       update: 'nfse:profiles:update',
       delete: 'nfse:profiles:delete',
       versions: 'nfse:profiles:versions',
+      createVersion: 'nfse:profiles:createVersion',
     },
     notes: {
       listByClient: 'nfse:notes:listByClient',
@@ -2216,6 +2217,7 @@ export interface AurumBitPortalApi {
       update(input: unknown): Promise<unknown>
       delete(id: string): Promise<{ deleted: true }>
       versions(profileId: string): Promise<unknown[]>
+      createVersion(input: unknown): Promise<unknown>
     }
     emitir(input: unknown): Promise<unknown>
     preview(input: unknown): Promise<unknown>
@@ -2238,7 +2240,7 @@ export interface AurumBitPortalApi {
       import(clientId: string): Promise<unknown>
     }
     dashboard(clientId: string): Promise<unknown>
-    windowOpen(clientId: string): Promise<{ opened: true }>
+    windowOpen(clientId: string, view?: 'painel' | 'emitir'): Promise<{ opened: true }>
   }
   app: {
     info(): Promise<AppInfo>

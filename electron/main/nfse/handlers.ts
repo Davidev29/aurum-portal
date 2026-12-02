@@ -39,8 +39,8 @@ export interface NfseHandlerDeps {
     metadata?: Record<string, unknown>,
   ) => void
   vault?: any
-  /** Abre o painel da empresa em uma BrowserWindow filha com o mesmo preload. */
-  openNfseWindow?: (clientId: string) => void
+  /** Abre o painel/emissão da empresa em uma BrowserWindow filha com o mesmo preload. */
+  openNfseWindow?: (clientId: string, view?: 'painel' | 'emitir') => void
 }
 
 function assertEnabled(deps: NfseHandlerDeps): void {
@@ -165,6 +165,15 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
     assertEnabled(deps)
     return profileService.listVersions(db, input.profileId)
   })
+  handle(IPC.nfse.profiles.createVersion, anySchema, async (input: any) => {
+    assertEnabled(deps)
+    const created = profileService.createVersion(db, input)
+    audit(deps, 'nfse.profile_version_created', 'nfse_service_profile_version', created.id, {
+      profileId: created.profileId,
+      version: created.version,
+    })
+    return created
+  })
 
   // profile version creation via profiles.create? expose extra channel? not in IPC. Could handle through update? skip.
 
@@ -242,14 +251,21 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
   })
 
   // abre o painel em janela separada (BrowserWindow filha)
-  handle(IPC.nfse.windowOpen, z.object({ clientId: z.string() }), async (input: any) => {
-    assertEnabled(deps)
-    if (!deps.openNfseWindow) {
-      throw new AppError('UNAVAILABLE', 'Abertura de janela indisponivel')
-    }
-    deps.openNfseWindow(input.clientId)
-    return { opened: true as const }
-  })
+  handle(
+    IPC.nfse.windowOpen,
+    z.object({
+      clientId: z.string(),
+      view: z.enum(['painel', 'emitir']).optional(),
+    }),
+    async (input: any) => {
+      assertEnabled(deps)
+      if (!deps.openNfseWindow) {
+        throw new AppError('UNAVAILABLE', 'Abertura de janela indisponivel')
+      }
+      deps.openNfseWindow(input.clientId, input.view)
+      return { opened: true as const }
+    },
+  )
 
   // coleta de notas (nosso cliente como tomador)
   handle(IPC.nfse.coletas.list, z.object({ clientId: z.string() }), async (input: any) => {
