@@ -752,23 +752,41 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
   handle(IPC.obligations.listLinksByClient, listLinksByClientSchema, ({ clientId }) =>
     listLinksByClient(db, clientId),
   )
-  handle(IPC.obligations.setLink, setLinkSchema, ({ clientId, obligationId, active }) => {
-    const result = setClientObligationLink(db, { clientId, obligationId, active })
-    if (result.changed) {
-      if (result.created) {
-        audit('obligation_link.created', 'client', clientId, { obligationId })
-      } else if (result.reactivated) {
-        audit('obligation_link.reactivated', 'client', clientId, { obligationId })
-      } else {
-        audit('obligation_link.removed', 'client', clientId, { obligationId })
+  handle(
+    IPC.obligations.setLink,
+    setLinkSchema,
+    ({ clientId, obligationId, active, dataInicio }) => {
+      const result = setClientObligationLink(db, { clientId, obligationId, active, dataInicio })
+      if (result.changed) {
+        if (result.created) {
+          audit('obligation_link.created', 'client', clientId, {
+            obligationId,
+            dataInicio: result.link.dataInicio,
+            origin: 'conference-protocol',
+          })
+        } else if (result.reactivated) {
+          audit('obligation_link.reactivated', 'client', clientId, {
+            obligationId,
+            dataInicio: result.link.dataInicio,
+            dataFim: result.link.dataFim,
+            origin: 'conference-protocol',
+          })
+        } else {
+          audit('obligation_link.removed', 'client', clientId, { obligationId })
+        }
       }
-    }
-    obligationsChanged()
-    return result
-  })
+      obligationsChanged()
+      return result
+    },
+  )
   handle(IPC.obligations.updateLink, updateLinkSchema, ({ id, ...rest }) => {
     const link = updateLink(db, { id, ...rest })
-    audit('obligation_link.updated', 'client', link.clientId, { obligationId: link.obligationId })
+    audit('obligation_link.updated', 'client', link.clientId, {
+      obligationId: link.obligationId,
+      dataInicio: link.dataInicio,
+      dataFim: link.dataFim,
+      origin: 'conference-protocol',
+    })
     obligationsChanged()
     return link
   })

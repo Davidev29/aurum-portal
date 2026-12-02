@@ -368,6 +368,7 @@ veredicto **APPROVED**.
 | [ADRs](docs/adr/README.md) | Decisões de arquitetura. |
 | [Sistema de cores](docs/COLOR_SYSTEM.md) · [Movimento](docs/motion-system.md) | Design system da interface. |
 | [Avaliação da proposta](docs/AVALIACAO_PROPOSTA_SISTEMA.md) | Avaliação completa (segurança, arquitetura, UX, QA, certificados) com veredito e plano P0/P1/P2. |
+| [Estudo e plano do módulo NFS-e](docs/ESTUDO_MODULO_NFSE_EMISSAO.md) | Estudo multiagente da API SNNFS-e, arquitetura de emissão, regras fiscais e plano P0/P1/P2. |
 | [Arquitetura de pastas por cliente](docs/ARQUITETURA_PASTAS_CLIENTES.md) | Árvore padrão semeada na raiz, gatilhos de sincronização, pastas de sócios e anexo manual. |
 | [Mídia promocional](media/README.md) | Vídeo promocional vertical 9:16 de 90 s (narração pt-BR, trilha e SFX) em `media/promocional-90s/`. |
 

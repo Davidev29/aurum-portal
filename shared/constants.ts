@@ -168,6 +168,8 @@ export const AUDIT_TYPES = [
   'file.exported',
   'file.moved',
   'file.canonical_saved',
+  'file.canonical_failed',
+  'file.canonical_pending',
   'file.properties_viewed',
   'audit.chain_bootstrapped',
   'audit.chain_invalid',
@@ -325,6 +327,8 @@ export const FILE_ERROR_CODES = [
   'CYCLE',
   'DEPTH_LIMIT',
   'ALREADY_QUARANTINED',
+  'MOVE_FAILED',
+  'CANONICAL_PENDING',
 ] as const
 export type FileErrorCode = (typeof FILE_ERROR_CODES)[number]
 

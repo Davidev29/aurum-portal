@@ -170,6 +170,30 @@ export function retryJob(db: AppDatabase, id: string): JobStatus {
   return requireJob(db, id)
 }
 
+/**
+ * Rearma um job cujo arquivo anterior foi excluído/quarentenado ou cujo
+ * staging mudou, mantendo a mesma chave de idempotência sem violar UNIQUE.
+ */
+export function reopenJob(
+  db: AppDatabase,
+  id: string,
+  patch: { sourcePath: string; preview: ArchivePreview },
+): JobStatus {
+  db.update(documentJobs)
+    .set({
+      sourcePath: patch.sourcePath,
+      preview: patch.preview,
+      status: 'queued',
+      attempts: 0,
+      leaseUntil: null,
+      lastErrorCode: null,
+      finishedAt: null,
+    })
+    .where(eq(documentJobs.id, id))
+    .run()
+  return requireJob(db, id)
+}
+
 /** Cancelamento nunca apaga o job — a trilha permanece observável. */
 export function cancelJob(db: AppDatabase, id: string): JobStatus {
   const current = requireJob(db, id)

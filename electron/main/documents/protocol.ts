@@ -2,6 +2,7 @@ import { AUTO_PROTOCOL_MIN_CONFIDENCE } from '../../../shared/constants'
 import type { FileErrorCode, ProtocolDecisionInput } from '../../../shared/constants'
 import type { AttentionReason, FileEntry, FileProtocolStatus } from '../../../shared/types'
 import {
+  findActiveProtocolForCompetence,
   findConflictingProtocol,
   findPreviouslyProtocolledIdentical,
   getDocumentFile,
@@ -174,7 +175,17 @@ export function registerProtocol(
     competence,
     sha256: file.sha256,
   })
-  const other = conflicting && conflicting.id !== file.id ? conflicting : undefined
+  const fallbackActive =
+    (input.decision === 'replace' || input.decision === 'complement') &&
+    (!conflicting || conflicting.id === file.id)
+      ? findActiveProtocolForCompetence(deps.db, {
+          clientId: file.clientId,
+          obligationId: file.obligationId,
+          competence,
+          excludeId: file.id,
+        })
+      : undefined
+  const other = conflicting && conflicting.id !== file.id ? conflicting : fallbackActive
   const identicalProtocolled = findPreviouslyProtocolledIdentical(deps.db, {
     clientId: file.clientId,
     obligationId: file.obligationId,

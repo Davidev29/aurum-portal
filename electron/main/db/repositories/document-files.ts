@@ -309,7 +309,30 @@ export function countDocumentFilesByStatus(
   return [...counts.entries()].map(([status, count]) => ({ status, count }))
 }
 
-/** Ajuda a detectar protocolo anterior conflitante (D16/D20). */
+/** Qualquer protocolo ativo da obrigação/competência (mesmo com hash diferente). */
+export function findActiveProtocolForCompetence(
+  db: AppDatabase,
+  input: { clientId: string; obligationId: string; competence: string; excludeId?: string },
+): DocumentFileRow | undefined {
+  const rows = db
+    .select()
+    .from(documentFiles)
+    .where(
+      and(
+        eq(documentFiles.clientId, input.clientId),
+        eq(documentFiles.obligationId, input.obligationId),
+        eq(documentFiles.competence, input.competence),
+        eq(documentFiles.status, 'archived'),
+        or(
+          eq(documentFiles.protocolStatus, 'registered'),
+          eq(documentFiles.protocolStatus, 'complemented'),
+        ),
+      ),
+    )
+    .orderBy(asc(documentFiles.createdAt))
+    .all()
+  return rows.find((row) => row.id !== input.excludeId)
+}
 export function findConflictingProtocol(
   db: AppDatabase,
   input: { clientId: string; obligationId: string; competence: string; sha256: string | null },

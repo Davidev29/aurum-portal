@@ -652,4 +652,30 @@ CREATE INDEX IF NOT EXISTS doc_templates_active_idx ON document_templates(active
 ALTER TABLE document_files ADD COLUMN manual_data_json TEXT;
 `,
   },
+  {
+    version: 20,
+    name: 'protocol_records',
+    sql: `
+-- Tabela específica de protocolos: 1 linha por arquivo protocolado, com o
+-- local final (canônico ou pendente). Aditiva: nada existente é alterado.
+CREATE TABLE IF NOT EXISTS protocol_records (
+  id TEXT PRIMARY KEY NOT NULL,
+  file_id TEXT NOT NULL UNIQUE REFERENCES document_files(id) ON DELETE CASCADE,
+  client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  obligation_id TEXT REFERENCES obligations(id) ON DELETE SET NULL,
+  competence TEXT,
+  due_date TEXT,
+  delivery_id TEXT REFERENCES obligation_deliveries(id) ON DELETE SET NULL,
+  relative_path TEXT NOT NULL,
+  stored_name TEXT NOT NULL,
+  sha256 TEXT,
+  origin TEXT NOT NULL DEFAULT 'conference' CHECK (origin IN ('conference','panel','batch','worker')),
+  canonicalized INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS protocol_records_client_idx ON protocol_records(client_id);
+CREATE INDEX IF NOT EXISTS protocol_records_competence_idx ON protocol_records(competence);
+`,
+  },
 ]

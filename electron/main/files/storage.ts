@@ -348,3 +348,54 @@ export async function writeUniqueFile(
   }
   throw new AppError('CONFLICT', 'Não foi possível alocar nome único para o arquivo')
 }
+
+/** Renomeio/movimento sem `unlink`: `rename` atômico, nunca sobrescreve. */
+export async function moveWithinRoot(
+  root: string,
+  fromRelative: string,
+  toRelative: string,
+): Promise<{ relativePath: string; storedName: string }> {
+  const source = await resolveVerified(root, fromRelative)
+  const safeTarget = assertSafeRelativePath(toRelative)
+  const target = resolveContainedPath(root, safeTarget)
+  const parentRelative = path.win32.dirname(safeTarget)
+  if (parentRelative && parentRelative !== '.') {
+    await fs.mkdir(resolveContainedPath(root, parentRelative), { recursive: true })
+    await assertNoReparsePoints(root, parentRelative)
+    const realRoot = await fs.realpath(root)
+    const realParent = await fs.realpath(resolveContainedPath(root, parentRelative))
+    assertRealContained(realRoot, realParent)
+  }
+  const baseName = path.win32.basename(safeTarget)
+  let finalName = baseName
+  let finalTarget = target
+  for (let occurrence = 2; occurrence <= 1000; occurrence += 1) {
+    try {
+      await fs.access(finalTarget)
+    } catch {
+      break
+    }
+    finalName = withCollisionSuffix(baseName, occurrence)
+    finalTarget = resolveContainedPath(root, `${parentRelative}\\${finalName}`)
+  }
+  try {
+    await fs.access(finalTarget)
+    throw fileAppError('CONFLICT', 'Não foi possível alocar nome único para o arquivo')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT' && error instanceof AppError)
+      throw error
+  }
+  try {
+    await fs.rename(source, finalTarget)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+      throw fileAppError('CONFLICT', 'O destino já existe')
+    }
+    throw error
+  }
+  return {
+    relativePath:
+      parentRelative && parentRelative !== '.' ? `${parentRelative}\\${finalName}` : finalName,
+    storedName: finalName,
+  }
+}

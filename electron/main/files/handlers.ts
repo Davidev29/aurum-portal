@@ -1,4 +1,4 @@
-import { promises as fs } from 'node:fs'
+﻿import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { and, eq } from 'drizzle-orm'
@@ -110,7 +110,7 @@ import {
   getObligationRow,
   listMonthOverview,
 } from '../db/repositories/obligations'
-import { obligationDeliveries } from '../db/schema'
+import { clientFolders, obligationDeliveries } from '../db/schema'
 import { saveSettings } from '../db/seed'
 import { commitArchive, prepareArchive } from '../documents/automation'
 import { assertNotEncrypted, detectMagic } from '../documents/extract-worker-client'
@@ -118,15 +118,13 @@ import { cachePdfFilePath } from '../pdf/pick'
 import { registerProtocol, isOfficialProtocol } from '../documents/protocol'
 import { AppError, asAppError, fileAppError } from '../errors'
 import {
-  assertNoReparsePoints,
   assertSafeRelativePath,
   buildCanonicalRelativePath,
-  resolveContainedPath,
+  moveWithinRoot,
   resolveVerified,
   sanitizeFileName,
   sha256Hex,
   validateFilesRoot,
-  withCollisionSuffix,
   writeUniqueFile,
 } from './storage'
 import {
@@ -139,8 +137,15 @@ import type { FilesContainer } from './container'
 import type { ClientFoldersService } from './client-folders'
 import type { FileAuditEventInput } from './audit'
 import { buildPurgePlan, executePurgePlan } from './purge'
+import {
+  countPendingCanonicalFiles,
+  isCanonicalRelativePath,
+  recoverBytesBySha256,
+  runCanonicalSweep,
+} from './canonical-worker'
+import { listRecentProtocols, recordProtocol } from '../db/repositories/protocol-records'
 
-/** Mesma forma do `handle()` existente — o event real é opaco para este módulo. */
+/** Mesma forma do `handle()` existente â€” o event real Ã© opaco para este mÃ³dulo. */
 export interface FilesHandle {
   <TInput, TResult>(
     channel: string,
@@ -154,16 +159,16 @@ export interface FilesHandlerDeps {
   db: AppDatabase
   getSettings: () => AppSettings
   container: FilesContainer
-  /** Cofre bloqueado ⇒ FORBIDDEN em todos os canais do módulo. */
+  /** Cofre bloqueado â‡’ FORBIDDEN em todos os canais do mÃ³dulo. */
   isVaultUnlocked: () => boolean
   broadcast: (channel: string, payload?: unknown) => void
-  /** Diálogo nativo no Main — nenhum acesso a `fs`/`path` no renderer. */
+  /** DiÃ¡logo nativo no Main â€” nenhum acesso a `fs`/`path` no renderer. */
   pickDirectory: (event: unknown) => Promise<string | null>
-  /** `shell.showItemInFolder` — chamado somente após a allowlist. */
+  /** `shell.showItemInFolder` â€” chamado somente apÃ³s a allowlist. */
   revealPath: (absolutePath: string) => void
-  /** Fallback APENAS em dev/e2e; a fonte primária é `document_mandates`. */
+  /** Fallback APENAS em dev/e2e; a fonte primÃ¡ria Ã© `document_mandates`. */
   devMandateFallback?: () => string | null
-  /** Estrutura padrão de pastas por cliente (opcional em testes legados). */
+  /** Estrutura padrÃ£o de pastas por cliente (opcional em testes legados). */
   clientFolders?: ClientFoldersService
   /** Explorador de disco (opcional em testes legados). */
   explorer?: ReturnType<typeof createExplorerService>
@@ -171,19 +176,19 @@ export interface FilesHandlerDeps {
 
 function requireExplorer(deps: FilesHandlerDeps): ReturnType<typeof createExplorerService> {
   if (!deps.explorer) {
-    throw new AppError('UNAVAILABLE', 'Explorador de arquivos indisponível')
+    throw new AppError('UNAVAILABLE', 'Explorador de arquivos indisponÃ­vel')
   }
   return deps.explorer
 }
 
 function requireClientFolders(deps: FilesHandlerDeps): ClientFoldersService {
   if (!deps.clientFolders) {
-    throw new AppError('UNAVAILABLE', 'Sincronização de pastas indisponível')
+    throw new AppError('UNAVAILABLE', 'SincronizaÃ§Ã£o de pastas indisponÃ­vel')
   }
   return deps.clientFolders
 }
 
-/** Semeadura após trocar a raiz: falha é auditada, nunca desfaz a raiz salva. */
+/** Semeadura apÃ³s trocar a raiz: falha Ã© auditada, nunca desfaz a raiz salva. */
 async function seedClientFolders(deps: FilesHandlerDeps, rootId: string): Promise<void> {
   if (!deps.clientFolders) return
   try {
@@ -205,7 +210,7 @@ function progress(deps: FilesHandlerDeps, event: FilesProgressEvent): void {
   deps.broadcast(IPC.events.filesProgress, event)
 }
 
-/** Progresso da semeadura enviado ao renderer para a animação da árvore. */
+/** Progresso da semeadura enviado ao renderer para a animaÃ§Ã£o da Ã¡rvore. */
 function foldersProgress(deps: FilesHandlerDeps, event: ClientFoldersProgressEvent): void {
   deps.broadcast(IPC.events.filesFoldersProgress, event)
 }
@@ -220,16 +225,8 @@ function documentsChanged(
     obligationId: payload.obligationId,
     competence: payload.competence,
   })
-}
-
-async function pathExists(target: string): Promise<boolean> {
-  try {
-    await fs.stat(target)
-    return true
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
-    throw error
-  }
+  // RobÃ´ reativo: qualquer mudanÃ§a documental re-checa pendentes de arquivamento.
+  scheduleCanonicalSweep(deps, 3000)
 }
 
 async function unlinkContainedIfPresent(rootPath: string, relativePath: string): Promise<void> {
@@ -245,62 +242,16 @@ async function unlinkContainedIfPresent(rootPath: string, relativePath: string):
   })
 }
 
-/** Renomeio/movimento sem `unlink`: `rename` atômico, nunca sobrescreve. */
-async function moveWithinRoot(
-  root: string,
-  fromRelative: string,
-  toRelative: string,
-): Promise<{ relativePath: string; storedName: string }> {
-  const source = await resolveVerified(root, fromRelative)
-  const safeTarget = assertSafeRelativePath(toRelative)
-  const target = resolveContainedPath(root, safeTarget)
-  const parentRelative = path.win32.dirname(safeTarget)
-  if (parentRelative) {
-    await fs.mkdir(resolveContainedPath(root, parentRelative), { recursive: true })
-    await assertNoReparsePoints(root, parentRelative)
-    const realRoot = await fs.realpath(root)
-    const realParent = await fs.realpath(resolveContainedPath(root, parentRelative))
-    const inside = path.win32.relative(realRoot, realParent)
-    if (!inside || inside.startsWith('..') || path.win32.isAbsolute(inside)) {
-      throw fileAppError('VALIDATION', 'Destino fora do diretório raiz', undefined, {
-        code: 'OUTSIDE_ROOT',
-      })
-    }
-  }
-  const baseName = path.win32.basename(safeTarget)
-  let finalName = baseName
-  let finalTarget = target
-  for (let occurrence = 2; occurrence <= 1000; occurrence += 1) {
-    if (!(await pathExists(finalTarget))) break
-    finalName = withCollisionSuffix(baseName, occurrence)
-    finalTarget = resolveContainedPath(root, `${parentRelative}\\${finalName}`)
-  }
-  if (await pathExists(finalTarget)) {
-    throw fileAppError('CONFLICT', 'Não foi possível alocar nome único para o arquivo')
-  }
-  try {
-    await fs.rename(source, finalTarget)
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
-      throw fileAppError('CONFLICT', 'O destino já existe')
-    }
-    throw error
-  }
-  return {
-    relativePath: parentRelative ? `${parentRelative}\\${finalName}` : finalName,
-    storedName: finalName,
-  }
-}
-
+/** Nomes de pasta do cliente/obrigaÃ§Ã£o para logs. */
 function fileFolderNames(
   deps: FilesHandlerDeps,
   clientId: string,
   obligationId: string,
 ): { clientFolder: string; obligationFolder: string; obligationLabel: string } {
   const client = getClient(deps.db, clientId)
-  if (!client) throw new AppError('NOT_FOUND', 'Cliente não encontrado')
+  if (!client) throw new AppError('NOT_FOUND', 'Cliente nÃ£o encontrado')
   const obligation = getObligationRow(deps.db, obligationId)
-  if (!obligation) throw new AppError('NOT_FOUND', 'Obrigação não encontrada')
+  if (!obligation) throw new AppError('NOT_FOUND', 'ObrigaÃ§Ã£o nÃ£o encontrada')
   const obligationLabel = obligation.sigla || obligation.name
   return {
     clientFolder: sanitizeFileName(client.name),
@@ -310,34 +261,104 @@ function fileFolderNames(
 }
 
 /**
- * Salvamento canônico pós-protocolo:
- * `<Cliente>\<Obrigação>\<MM.AAAA>\<Nome da Obrigação>.ext`
- * Atômico (rename), nunca sobrescreve, idempotente (já-canônico = noop).
+ * Salvamento canÃ´nico pÃ³s-protocolo:
+ * `<Cliente>\<ObrigaÃ§Ã£o>\<MM.AAAA>\<Nome da ObrigaÃ§Ã£o>.ext`
+ * AtÃ´mico (rename), nunca sobrescreve, idempotente (jÃ¡-canÃ´nico = noop).
  */
 async function moveToCanonical(deps: FilesHandlerDeps, file: FileEntry): Promise<FileEntry | null> {
-  if (!file.obligationId || !file.competence) return null
+  const failEarly = (reason: string): null => {
+    // Falha estrutural (sem raiz/cliente/obrigaÃ§Ã£o/departamento): audita e devolve
+    // null para o worker retomar â€” nunca derruba o protocolo jÃ¡ registrado.
+    console.error('[canonical] prÃ©-condiÃ§Ã£o falhou', { fileId: file.id, reason })
+    auditFile(deps, {
+      type: 'file.canonical_failed',
+      entity: 'file',
+      entityId: file.id,
+      clientId: file.clientId,
+      obligationId: file.obligationId,
+      competence: file.competence,
+      resource: deps.container.resource(file.relativePath),
+      sha256: file.sha256,
+      outcome: 'failure',
+      errorCode: 'MOVE_FAILED',
+      correlationId: file.id,
+      actorType: 'system',
+    })
+    return null
+  }
+  if (!file.obligationId || !file.competence) {
+    return failEarly('sem obrigaÃ§Ã£o/competÃªncia')
+  }
   const settings = deps.getSettings()
   const root = settings.filesRoot
-  if (!root) return null
+  if (!root) return failEarly('raiz nÃ£o configurada')
   const client = getClient(deps.db, file.clientId)
-  const obligation = getObligationRow(deps.db, file.obligationId)
-  if (!client || !obligation) return null
+  if (!client) return failEarly('cliente nÃ£o encontrado')
+  // ValidaÃ§Ã£o de salvamento: 1) CNPJ/documento do cliente; 2) razÃ£o social.
+  const digits = (client.document ?? '').replace(/\D/g, '')
+  if (digits.length !== 14 && digits.length !== 11) {
+    return failEarly('CNPJ/CPF do cliente invÃ¡lido')
+  }
+  const legalName = (client.name ?? '').trim()
+  if (!legalName) {
+    return failEarly('razÃ£o social do cliente ausente')
+  }
+  const obligation = file.obligationId ? getObligationRow(deps.db, file.obligationId) : null
+  if (!obligation) return failEarly('obrigaÃ§Ã£o nÃ£o encontrada')
   const department = getDepartmentRow(deps.db, obligation.departmentId)
-  if (!department) return null
+  if (!department) return failEarly('departamento nÃ£o encontrado')
+  if (deps.clientFolders) {
+    try {
+      await deps.clientFolders.ensureClient(client.id)
+    } catch {
+      // Semeadura Ã© melhor-esforÃ§o; segue com o mapeamento atual.
+    }
+  }
+  const seeded = deps.db
+    .select({ relativePath: clientFolders.relativePath, sourceName: clientFolders.sourceName })
+    .from(clientFolders)
+    .where(eq(clientFolders.clientId, client.id))
+    .get()
+  const folderForClient =
+    seeded?.relativePath &&
+    (!seeded.sourceName || seeded.sourceName.trim().toUpperCase() === legalName.toUpperCase())
+      ? seeded.relativePath
+      : legalName
   const ext = path.win32.extname(file.storedName) || '.pdf'
   const canonical = buildCanonicalRelativePath({
-    clientFolder: client.name,
+    clientFolder: folderForClient,
     departmentName: department.name,
     obligationName: obligation.name,
     competence: file.competence,
     extension: ext,
   })
-  if (canonical.toUpperCase() === file.relativePath.toUpperCase()) return null
+  if (file.status === 'archived' && canonical.toUpperCase() === file.relativePath.toUpperCase()) {
+    return null
+  }
   try {
-    const moved = await moveWithinRoot(root.path, file.relativePath, canonical)
+    let moved: { relativePath: string; storedName: string }
+    try {
+      moved = await moveWithinRoot(root.path, file.relativePath, canonical)
+    } catch (moveError) {
+      const recovered = await recoverBytesBySha256(root.path, file.sha256)
+      if (!recovered) throw moveError
+      try {
+        const written = await writeUniqueFile(
+          root.path,
+          path.win32.dirname(canonical),
+          path.win32.basename(canonical),
+          recovered,
+          { maxBytes: settings.filesMaxBytes },
+        )
+        moved = { relativePath: written.relativePath, storedName: written.storedName }
+      } finally {
+        recovered.fill(0)
+      }
+    }
     const updated = updateDocumentFile(deps.db, file.id, {
       relativePath: moved.relativePath,
       storedName: moved.storedName,
+      status: 'archived',
     })
     auditFile(deps, {
       type: 'file.canonical_saved',
@@ -354,33 +375,87 @@ async function moveToCanonical(deps: FilesHandlerDeps, file: FileEntry): Promise
     })
     return fileEntrySchema.parse(updated)
   } catch {
-    // Canônico é melhor-esforço: nunca falha o protocolo por causa do move.
+    // Antes era silencioso: protocolava e sumia da fila sem ir para Arquivos.
+    // Agora audita e devolve null para o worker de varredura retomar.
+    auditFile(deps, {
+      type: 'file.canonical_failed',
+      entity: 'file',
+      entityId: file.id,
+      clientId: file.clientId,
+      obligationId: file.obligationId,
+      competence: file.competence,
+      resource: deps.container.resource(file.relativePath),
+      sha256: file.sha256,
+      outcome: 'failure',
+      errorCode: 'MOVE_FAILED',
+      correlationId: file.id,
+      actorType: 'system',
+    })
     return null
   }
 }
 
-/** Todos os canais novos: flag desligada ⇒ UNAVAILABLE; cofre fechado ⇒ FORBIDDEN. */
+/** Agenda varredura do worker sem travar o protocolo (debounce + single-flight). */
+let canonicalSweepTimer: ReturnType<typeof setTimeout> | undefined
+let canonicalSweepStarted = false
+function scheduleCanonicalSweep(deps: FilesHandlerDeps, delayMs = 5000): void {
+  if (canonicalSweepTimer) clearTimeout(canonicalSweepTimer)
+  canonicalSweepTimer = setTimeout(() => {
+    canonicalSweepTimer = undefined
+    void runCanonicalSweep({
+      db: deps.db,
+      getSettings: () => {
+        const settings = deps.getSettings()
+        return { filesRoot: settings.filesRoot ?? null }
+      },
+      resource: (relativePath) => deps.container.resource(relativePath),
+      audit: (event) => auditFile(deps, event),
+      protocol: deps.container.protocol,
+      broadcast: (channel, payload) => deps.broadcast(channel, payload),
+    }).catch(() => {
+      // Varredura Ã© melhor-esforÃ§o; falha isolada nÃ£o derruba o app.
+    })
+  }, delayMs)
+  // Evita manter o processo vivo sÃ³ por causa do timer em testes.
+  if (typeof canonicalSweepTimer === 'object' && 'unref' in canonicalSweepTimer) {
+    ;(canonicalSweepTimer as unknown as { unref: () => void }).unref?.()
+  }
+}
+
+/** Worker de arquivamento canÃ´nico: boot + intervalo + canais manuais. */
+export function startCanonicalWorker(deps: FilesHandlerDeps): void {
+  if (canonicalSweepStarted) return
+  canonicalSweepStarted = true
+  // Boot: reconcilia tudo que protocolou mas nÃ£o canonicalizou (ex: move falhou).
+  scheduleCanonicalSweep(deps, 5000)
+  const interval = setInterval(() => scheduleCanonicalSweep(deps, 0), 30000)
+  if (typeof interval === 'object' && 'unref' in interval) {
+    ;(interval as unknown as { unref: () => void }).unref?.()
+  }
+}
+
+/** Todos os canais novos: flag desligada â‡’ UNAVAILABLE; cofre fechado â‡’ FORBIDDEN. */
 function assertEnabled(deps: FilesHandlerDeps): AppSettings {
   const settings = deps.getSettings()
   if (settings.filesModuleEnabled !== true) {
-    throw new AppError('UNAVAILABLE', 'Módulo de arquivos desativado')
+    throw new AppError('UNAVAILABLE', 'MÃ³dulo de arquivos desativado')
   }
   if (!deps.isVaultUnlocked()) {
-    throw new AppError('FORBIDDEN', 'Cofre bloqueado — desbloqueie para acessar arquivos')
+    throw new AppError('FORBIDDEN', 'Cofre bloqueado â€” desbloqueie para acessar arquivos')
   }
   return settings
 }
 
 function requireRoot(settings: AppSettings): NonNullable<AppSettings['filesRoot']> {
   if (!settings.filesRoot) {
-    throw fileAppError('CONFIG_INVALID', 'Diretório raiz dos arquivos não configurado')
+    throw fileAppError('CONFIG_INVALID', 'DiretÃ³rio raiz dos arquivos nÃ£o configurado')
   }
   return settings.filesRoot
 }
 
 function requireFile(deps: FilesHandlerDeps, id: string): FileEntry {
   const file = getDocumentFile(deps.db, id)
-  if (!file) throw new AppError('NOT_FOUND', 'Arquivo não encontrado')
+  if (!file) throw new AppError('NOT_FOUND', 'Arquivo nÃ£o encontrado')
   return file
 }
 
@@ -388,12 +463,12 @@ function auditFile(deps: FilesHandlerDeps, event: FileAuditEventInput): void {
   deps.container.audit(event)
 }
 
-/** Tabela é a fonte primária; env var só existe como fallback dev/e2e. */
+/** Tabela Ã© a fonte primÃ¡ria; env var sÃ³ existe como fallback dev/e2e. */
 function mandateFor(deps: FilesHandlerDeps, clientId: string, obligationId: string): string | null {
   return deps.container.mandateIdFor(clientId, obligationId) ?? deps.devMandateFallback?.() ?? null
 }
 
-/** Mandato ativo e configuração de auto-protocol RESOLVIDOS PELO PAR. */
+/** Mandato ativo e configuraÃ§Ã£o de auto-protocol RESOLVIDOS PELO PAR. */
 function pairGuardrails(
   deps: FilesHandlerDeps,
   file: FileEntry,
@@ -410,13 +485,13 @@ function pairGuardrails(
   }
 }
 
-/** Allowlist de revelação, no mesmo padrão de `signedOutputPaths` do PDF. */
+/** Allowlist de revelaÃ§Ã£o, no mesmo padrÃ£o de `signedOutputPaths` do PDF. */
 const revealedPaths = new Set<string>()
 
 /** Chamado no Main antes de `shell.showItemInFolder`. */
 export function assertFilesPathRevealed(absolutePath: string): void {
   if (!revealedPaths.has(path.resolve(absolutePath))) {
-    throw new AppError('NOT_FOUND', 'Arquivo não liberado para revelação')
+    throw new AppError('NOT_FOUND', 'Arquivo nÃ£o liberado para revelaÃ§Ã£o')
   }
 }
 
@@ -427,7 +502,7 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
   // -------------------------------------------------------------------------
   // files:*
   // -------------------------------------------------------------------------
-  // Conferência ANTES de qualquer gravação: nada é salvo, nada é semeado.
+  // ConferÃªncia ANTES de qualquer gravaÃ§Ã£o: nada Ã© salvo, nada Ã© semeado.
   handle(IPC.files.rootPreview, filesSetRootSchema, async ({ path: candidate }) => {
     assertEnabled(deps)
     return rootPreviewSchema.parse(await requireClientFolders(deps).preview(candidate))
@@ -437,7 +512,7 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
     assertEnabled(deps)
     const picked = await deps.pickDirectory(event)
     if (!picked) return null
-    // Somente inspeção — a decisão de adotar/semear vem do diálogo de prévia.
+    // Somente inspeÃ§Ã£o â€” a decisÃ£o de adotar/semear vem do diÃ¡logo de prÃ©via.
     return rootPreviewSchema.parse(await requireClientFolders(deps).preview(picked))
   })
 
@@ -480,7 +555,33 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
     return filesListResultSchema.parse(listDocumentFiles(db, input ?? {}))
   })
 
-  // Estrutura padrão de pastas — leitura sempre sincroniza (cria o que falta).
+  handle(IPC.files.canonicalSweep, null, async () => {
+    assertEnabled(deps)
+    return runCanonicalSweep({
+      db: deps.db,
+      getSettings: () => {
+        const settings = deps.getSettings()
+        return { filesRoot: settings.filesRoot ?? null }
+      },
+      resource: (relativePath) => deps.container.resource(relativePath),
+      audit: (event) => auditFile(deps, event),
+      protocol: deps.container.protocol,
+      broadcast: (channel, payload) => deps.broadcast(channel, payload),
+    })
+  })
+
+  handle(IPC.files.canonicalPending, null, () => {
+    assertEnabled(deps)
+    return countPendingCanonicalFiles(db)
+  })
+
+  handle(IPC.files.protocolRecords, null, (input: { limit?: number } | null | undefined) => {
+    assertEnabled(deps)
+    const limit = Math.min(Math.max(input?.limit ?? 50, 1), 200)
+    return listRecentProtocols(db, limit)
+  })
+
+  // Estrutura padrÃ£o de pastas â€” leitura sempre sincroniza (cria o que falta).
   handle(IPC.files.clientFolders, clientFoldersInputSchema, async ({ clientId }) => {
     assertEnabled(deps)
     const folders = requireClientFolders(deps)
@@ -597,7 +698,7 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
     const file = requireFile(deps, id)
     const absolute = await resolveVerified(root.path, file.relativePath)
     const info = await fs.stat(absolute).catch(() => null)
-    if (!info?.isFile()) throw new AppError('NOT_FOUND', 'Arquivo não encontrado no disco')
+    if (!info?.isFile()) throw new AppError('NOT_FOUND', 'Arquivo nÃ£o encontrado no disco')
     const normalized = path.resolve(absolute)
     revealedPaths.add(normalized)
     try {
@@ -690,7 +791,7 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
     const settings = assertEnabled(deps)
     const root = requireRoot(settings)
     const file = requireFile(deps, id)
-    // Nunca `unlink`: a origem é MOVIDA para `.quarantine/` e pode ser restaurada.
+    // Nunca `unlink`: a origem Ã© MOVIDA para `.quarantine/` e pode ser restaurada.
     const moved = await moveWithinRoot(
       root.path,
       file.relativePath,
@@ -724,7 +825,7 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
     const file = requireFile(deps, id)
     const prefix = '.quarantine\\'
     if (!file.relativePath.startsWith(prefix)) {
-      throw fileAppError('VALIDATION', 'Arquivo não está em quarentena')
+      throw fileAppError('VALIDATION', 'Arquivo nÃ£o estÃ¡ em quarentena')
     }
     const moved = await moveWithinRoot(
       root.path,
@@ -815,8 +916,8 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
     const settings = assertEnabled(deps)
     const root = requireRoot(settings)
     const current = getTemplate(db, input.id)
-    if (!current) throw new AppError('NOT_FOUND', 'Template não encontrado')
-    if (!current.active) throw new AppError('CONFLICT', 'Este molde está arquivado')
+    if (!current) throw new AppError('NOT_FOUND', 'Template nÃ£o encontrado')
+    if (!current.active) throw new AppError('CONFLICT', 'Este molde estÃ¡ arquivado')
     return updateTemplateInPlace(input, current, root.path, settings.filesMaxBytes)
   })
 
@@ -830,8 +931,8 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
         await removeTemplateSource(root.path, id, archived.visualSourcePath)
         clearTemplateVisualSource(db, id)
       } catch {
-        // O molde já foi arquivado. Mantém o caminho no DB para permitir
-        // repetir a limpeza sem reativar a parametrização.
+        // O molde jÃ¡ foi arquivado. MantÃ©m o caminho no DB para permitir
+        // repetir a limpeza sem reativar a parametrizaÃ§Ã£o.
         sourceRemoved = false
       }
     }
@@ -853,10 +954,11 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
     const settings = assertEnabled(deps)
     const root = requireRoot(settings)
     const template = getTemplate(db, id)
-    if (!template || !template.active) throw new AppError('NOT_FOUND', 'Molde ativo não encontrado')
+    if (!template || !template.active)
+      throw new AppError('NOT_FOUND', 'Molde ativo nÃ£o encontrado')
     const visualSource = getTemplateVisualSource(db, id)
     if (!visualSource) {
-      throw new AppError('NOT_FOUND', 'Este molde ainda não tem documento visual salvo')
+      throw new AppError('NOT_FOUND', 'Este molde ainda nÃ£o tem documento visual salvo')
     }
     const sourcePath = await resolveTemplateSource(root.path, id, visualSource.path)
     const mimeType = mimeForTemplateSource(visualSource.path)
@@ -954,7 +1056,7 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
   handle(IPC.templates.preview, templatesPreviewSchema, ({ id }) => {
     assertEnabled(deps)
     const template = getTemplate(db, id)
-    if (!template) throw new AppError('NOT_FOUND', 'Template não encontrado')
+    if (!template) throw new AppError('NOT_FOUND', 'Template nÃ£o encontrado')
     // Somente metadados: bytes nunca cruzam o IPC.
     return templatesPreviewResultSchema.parse({ pages: 1, anchors: template.anchors })
   })
@@ -1007,7 +1109,7 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
       const settings = assertEnabled(deps)
       requireRoot(settings)
       const job = getJob(db, jobId)
-      if (!job) throw new AppError('NOT_FOUND', 'Job não encontrado')
+      if (!job) throw new AppError('NOT_FOUND', 'Job nÃ£o encontrado')
       const pair =
         job.clientId && job.obligationId
           ? { clientId: job.clientId, obligationId: job.obligationId }
@@ -1045,10 +1147,43 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
           correlationId: jobId,
         })
         const canonical = await moveToCanonical(deps, result.file)
-        const finalFile = canonical ?? result.file
-        documentsChanged(deps, finalFile)
+        const finalDirect = canonical ?? result.file
+        try {
+          recordProtocol(db, {
+            fileId: result.file.id,
+            clientId: result.file.clientId,
+            obligationId: result.file.obligationId,
+            competence: result.file.competence,
+            deliveryId: result.deliveryId ?? null,
+            relativePath: finalDirect.relativePath,
+            storedName: finalDirect.storedName,
+            sha256: result.file.sha256,
+            origin: 'conference',
+            canonicalized: Boolean(canonical),
+          })
+        } catch {
+          // Registro Ã© melhor-esforÃ§o.
+        }
+        if (!canonical && result.file.obligationId) {
+          auditFile(deps, {
+            type: 'file.canonical_pending',
+            entity: 'file',
+            entityId: result.file.id,
+            clientId: result.file.clientId,
+            obligationId: result.file.obligationId,
+            competence: result.file.competence,
+            resource: container.resource(result.file.relativePath),
+            sha256: result.file.sha256,
+            outcome: 'failure',
+            errorCode: 'CANONICAL_PENDING',
+            correlationId: jobId,
+            actorType: 'system',
+          })
+          scheduleCanonicalSweep(deps)
+        }
+        documentsChanged(deps, finalDirect)
         progress(deps, { jobId, stage: 'done', pct: 100 })
-        return fileEntrySchema.parse(finalFile)
+        return fileEntrySchema.parse(finalDirect)
       }
       progress(deps, { jobId, stage: 'done', pct: 100 })
       return entry
@@ -1075,13 +1210,13 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
     if (safePath.split('\\')[0]?.toLowerCase() !== 'staging') {
       throw fileAppError(
         'FORBIDDEN',
-        'A prévia só pode abrir documentos temporários da conferência',
+        'A prÃ©via sÃ³ pode abrir documentos temporÃ¡rios da conferÃªncia',
       )
     }
     const absolutePath = await resolveVerified(root.path, safePath)
     const info = await fs.stat(absolutePath)
     if (!info.isFile() || info.size === 0 || info.size > settings.filesMaxBytes) {
-      throw fileAppError('FILE_TOO_LARGE', 'Documento inválido ou acima do limite configurado')
+      throw fileAppError('FILE_TOO_LARGE', 'Documento invÃ¡lido ou acima do limite configurado')
     }
     const fileName = path.win32.basename(safePath)
     const extension = path.win32.extname(fileName).toLowerCase()
@@ -1089,7 +1224,7 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
       const bytes = await fs.readFile(absolutePath)
       try {
         if (detectMagic(bytes) !== 'pdf') {
-          throw fileAppError('INVALID_PDF', 'O conteúdo do arquivo não corresponde a um PDF')
+          throw fileAppError('INVALID_PDF', 'O conteÃºdo do arquivo nÃ£o corresponde a um PDF')
         }
       } finally {
         bytes.fill(0)
@@ -1110,7 +1245,7 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
         const magic = detectMagic(bytes)
         const mimeType = magic === 'png' ? 'image/png' : magic === 'jpeg' ? 'image/jpeg' : null
         if (!mimeType || (extension === '.png') !== (magic === 'png')) {
-          throw fileAppError('VALIDATION', 'O conteúdo da imagem não corresponde à extensão')
+          throw fileAppError('VALIDATION', 'O conteÃºdo da imagem nÃ£o corresponde Ã  extensÃ£o')
         }
         const copy = Buffer.from(bytes)
         const data = copy.buffer.slice(copy.byteOffset, copy.byteOffset + copy.byteLength)
@@ -1120,39 +1255,43 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
         bytes.fill(0)
       }
     }
-    throw fileAppError('VALIDATION', 'Formato sem prévia disponível')
+    throw fileAppError('VALIDATION', 'Formato sem prÃ©via disponÃ­vel')
   })
 
   handle(IPC.jobs.discard, jobsDiscardSchema, async ({ stagingPath, jobId, fileId }) => {
     const settings = assertEnabled(deps)
     const root = requireRoot(settings)
     let job = jobId ? getJob(db, jobId) : null
-    if (jobId && !job) throw new AppError('NOT_FOUND', 'Job não encontrado')
+    if (jobId && !job) throw new AppError('NOT_FOUND', 'Job nÃ£o encontrado')
     let file = fileId ? getDocumentFile(db, fileId) : null
-    if (fileId && !file) throw new AppError('NOT_FOUND', 'Arquivo não encontrado')
+    if (fileId && !file) throw new AppError('NOT_FOUND', 'Arquivo nÃ£o encontrado')
     let safeSource = stagingPath ? assertSafeRelativePath(stagingPath) : null
     if (file?.jobId) {
       const fileJob = getJob(db, file.jobId)
       if (!fileJob) {
-        throw fileAppError('FORBIDDEN', 'O arquivo arquivado não pertence a esta fila')
+        throw fileAppError('FORBIDDEN', 'O arquivo arquivado nÃ£o pertence a esta fila')
       }
       if (job && job.id !== fileJob.id) {
-        throw fileAppError('FORBIDDEN', 'O job selecionado não corresponde ao arquivo')
+        throw fileAppError('FORBIDDEN', 'O job selecionado nÃ£o corresponde ao arquivo')
       }
       if (safeSource && fileJob.sourcePath.toLowerCase() !== safeSource.toLowerCase()) {
-        throw fileAppError('FORBIDDEN', 'O arquivo arquivado não pertence a esta fila')
+        throw fileAppError('FORBIDDEN', 'O arquivo arquivado nÃ£o pertence a esta fila')
       }
       job = fileJob
     } else if (file) {
-      throw fileAppError('FORBIDDEN', 'Só é possível descartar arquivos criados nesta fila')
+      throw fileAppError('FORBIDDEN', 'SÃ³ Ã© possÃ­vel descartar arquivos criados nesta fila')
     }
     if (!safeSource && job) safeSource = assertSafeRelativePath(job.sourcePath)
-    if (!safeSource) throw fileAppError('VALIDATION', 'Informe o arquivo temporário da conferência')
+    if (!safeSource)
+      throw fileAppError('VALIDATION', 'Informe o arquivo temporÃ¡rio da conferÃªncia')
     if (job && job.sourcePath.toLowerCase() !== safeSource.toLowerCase()) {
-      throw fileAppError('FORBIDDEN', 'O job não pertence ao arquivo selecionado')
+      throw fileAppError('FORBIDDEN', 'O job nÃ£o pertence ao arquivo selecionado')
     }
     if (safeSource.split('\\')[0]?.toLowerCase() !== 'staging') {
-      throw fileAppError('FORBIDDEN', 'Só é possível excluir arquivos temporários da conferência')
+      throw fileAppError(
+        'FORBIDDEN',
+        'SÃ³ Ã© possÃ­vel excluir arquivos temporÃ¡rios da conferÃªncia',
+      )
     }
 
     if (job?.status === 'running') {
@@ -1183,7 +1322,7 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
         })
         documentsChanged(deps, deleted)
       } else if (file.status !== 'deleted') {
-        throw fileAppError('CONFLICT', 'O arquivo não está em um estado descartável')
+        throw fileAppError('CONFLICT', 'O arquivo nÃ£o estÃ¡ em um estado descartÃ¡vel')
       }
     }
 
@@ -1231,7 +1370,7 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
         try {
           new TextDecoder('utf-8', { fatal: true }).decode(bytes)
         } catch {
-          throw fileAppError('VALIDATION', 'O arquivo TXT não contém texto UTF-8 válido')
+          throw fileAppError('VALIDATION', 'O arquivo TXT nÃ£o contÃ©m texto UTF-8 vÃ¡lido')
         }
       } else {
         detectMagic(bytes)
@@ -1319,7 +1458,10 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
     if (input.protocolo !== undefined) {
       const typed = input.protocolo.trim()
       if (typed && !isOfficialProtocol(typed)) {
-        throw fileAppError('VALIDATION', 'Protocolo inválido — use o número oficial com dígitos')
+        throw fileAppError(
+          'VALIDATION',
+          'Protocolo invÃ¡lido â€” use o nÃºmero oficial com dÃ­gitos',
+        )
       }
       if (typed && typed !== (file.protocolo ?? '')) {
         file = fileEntrySchema.parse(updateDocumentFile(deps.db, file.id, { protocolo: typed }))
@@ -1340,11 +1482,81 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
       mandateId,
       actorType: eligible ? 'system' : 'operator',
     })
-    // Só um protocolo registrado conclui a movimentação para a árvore final.
-    // "Salvar sem protocolar" mantém o documento na fila de conferência.
-    const canonical =
-      input.decision === 'register' ? await moveToCanonical(deps, result.file) : null
+    const shouldCanonicalize =
+      input.decision === 'register' ||
+      input.decision === 'replace' ||
+      input.decision === 'complement'
+    if (input.decision === 'replace' && result.file.obligationId && result.file.competence) {
+      // Substituir: retira o anterior (superseded) da pasta canÃ´nica para que o
+      // novo ocupe o nome principal sem virar (2), preservando o antigo em quarentena.
+      const settings = deps.getSettings()
+      if (settings.filesRoot) {
+        const siblings = listByClientObligationCompetence(db, {
+          clientId: result.file.clientId,
+          obligationId: result.file.obligationId,
+          competence: result.file.competence,
+        })
+        for (const sibling of siblings) {
+          if (sibling.fileId === result.file.id || sibling.protocolStatus !== 'superseded') continue
+          const prev = getDocumentFile(db, sibling.fileId)
+          if (prev && isCanonicalRelativePath(prev.relativePath)) {
+            try {
+              const movedOld = await moveWithinRoot(
+                settings.filesRoot.path,
+                prev.relativePath,
+                `.quarantine\\${prev.relativePath}`,
+              )
+              updateDocumentFile(db, prev.id, {
+                relativePath: movedOld.relativePath,
+                storedName: movedOld.storedName,
+                status: 'quarantined',
+              })
+            } catch {
+              // Melhor-esforÃ§o: se nÃ£o conseguir mover o antigo, moveToCanonical usa sufixo (2).
+            }
+          }
+        }
+      }
+    }
+    const canonical = shouldCanonicalize ? await moveToCanonical(deps, result.file) : null
     const finalFile = canonical ?? result.file
+    if (shouldCanonicalize) {
+      // Tabela especÃ­fica de protocolos: guarda o local final (canÃ´nico ou pendente).
+      try {
+        recordProtocol(db, {
+          fileId: result.file.id,
+          clientId: result.file.clientId,
+          obligationId: result.file.obligationId,
+          competence: result.file.competence,
+          deliveryId: result.deliveryId ?? null,
+          relativePath: finalFile.relativePath,
+          storedName: finalFile.storedName,
+          sha256: result.file.sha256,
+          origin: 'conference',
+          canonicalized: Boolean(canonical),
+        })
+      } catch {
+        // Registro Ã© melhor-esforÃ§o; o protocolo jÃ¡ foi confirmado.
+      }
+    }
+    if (shouldCanonicalize && !canonical && result.file.obligationId) {
+      // Protocolou mas nÃ£o canonicalizou (lock/OneDrive/root): worker retoma sozinho.
+      auditFile(deps, {
+        type: 'file.canonical_pending',
+        entity: 'file',
+        entityId: result.file.id,
+        clientId: result.file.clientId,
+        obligationId: result.file.obligationId,
+        competence: result.file.competence,
+        resource: deps.container.resource(result.file.relativePath),
+        sha256: result.file.sha256,
+        outcome: 'failure',
+        errorCode: 'CANONICAL_PENDING',
+        correlationId: result.file.id,
+        actorType: 'system',
+      })
+      scheduleCanonicalSweep(deps)
+    }
     documentsChanged(deps, finalFile)
     deps.broadcast(IPC.events.filesChanged, undefined)
     return obligationsProtocolResultSchema.parse({
@@ -1361,7 +1573,7 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
       try {
         const file = requireFile(deps, fileId)
         if (!file.autoProtocolEligible || file.attentionReason || file.status !== 'archived') {
-          throw fileAppError('VALIDATION', 'Documento não elegível para protocolo')
+          throw fileAppError('VALIDATION', 'Documento nÃ£o elegÃ­vel para protocolo')
         }
         const { mandateId, autoProtocolEnabled } = pairGuardrails(deps, file)
         const result = registerProtocol(container.protocol, {
@@ -1377,7 +1589,25 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
           actorType: 'system',
         })
         const canonical = await moveToCanonical(deps, result.file)
-        documentsChanged(deps, canonical ?? result.file)
+        const finalBatch = canonical ?? result.file
+        try {
+          recordProtocol(db, {
+            fileId: result.file.id,
+            clientId: result.file.clientId,
+            obligationId: result.file.obligationId,
+            competence: result.file.competence,
+            deliveryId: result.deliveryId ?? null,
+            relativePath: finalBatch.relativePath,
+            storedName: finalBatch.storedName,
+            sha256: result.file.sha256,
+            origin: 'batch',
+            canonicalized: Boolean(canonical),
+          })
+        } catch {
+          // Registro Ã© melhor-esforÃ§o.
+        }
+        documentsChanged(deps, finalBatch)
+        if (!canonical) scheduleCanonicalSweep(deps)
         done += 1
       } catch (error) {
         const appError = asAppError(error)
@@ -1392,7 +1622,7 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
   })
 
   // -------------------------------------------------------------------------
-  // mandates:* — mandato e auto-protocol por par cliente/obligação
+  // mandates:* â€” mandato e auto-protocol por par cliente/obligaÃ§Ã£o
   // -------------------------------------------------------------------------
   const mandateAudit = (
     type: 'mandate.created' | 'mandate.updated' | 'autoProtocol.updated',
@@ -1472,7 +1702,7 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
   )
 
   // -------------------------------------------------------------------------
-  // files:purgePreview / files:purge — retenção auditável
+  // files:purgePreview / files:purge â€” retenÃ§Ã£o auditÃ¡vel
   // -------------------------------------------------------------------------
   const purgeDeps = {
     db,
@@ -1491,4 +1721,7 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
     const plan = buildPurgePlan(purgeDeps)
     return purgeResultSchema.parse(await executePurgePlan(purgeDeps, plan))
   })
+
+  // Worker de arquivamento canÃ´nico: reconcilia protocolados fora de DEPARTAMENTOS.
+  startCanonicalWorker(deps)
 }

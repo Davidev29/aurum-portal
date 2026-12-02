@@ -274,6 +274,10 @@ export const IPC = {
     ensureClientFolders: 'files:ensureClientFolders',
     attach: 'files:attach',
     foldersTree: 'files:foldersTree',
+    /** Worker de arquivamento canônico: retry + status de pendentes. */
+    canonicalSweep: 'files:canonicalSweep',
+    canonicalPending: 'files:canonicalPending',
+    protocolRecords: 'files:protocolRecords',
     /** Conferência somente leitura antes de trocar a raiz. */
     rootPreview: 'files:rootPreview',
     explorer: {
@@ -1713,6 +1717,7 @@ export const setLinkSchema = z.object({
   clientId: idSchema,
   obligationId: idSchema,
   active: z.boolean(),
+  dataInicio: dateOnlySchema.optional(),
 })
 export const updateLinkSchema = z.object({
   id: idSchema,
@@ -2055,6 +2060,28 @@ export interface AurumBitPortalApi {
     attach(input: z.input<typeof filesAttachSchema>): Promise<FileEntry>
     foldersTree(): Promise<ClientFoldersTreeItem[]>
     rootPreview(input: z.input<typeof filesSetRootSchema>): Promise<RootPreview>
+    canonicalSweep(): Promise<{
+      checked: number
+      moved: number
+      alreadyCanonical: number
+      skipped: number
+      failed: Array<{ fileId: string; errorCode: string }>
+    }>
+    canonicalPending(): Promise<{ pending: number; sample: string[] }>
+    protocolRecords(input?: { limit?: number }): Promise<
+      Array<{
+        id: string
+        fileId: string
+        clientId: string
+        obligationId: string | null
+        competence: string | null
+        deliveryId: string | null
+        relativePath: string
+        storedName: string
+        canonicalized: boolean
+        createdAt: string
+      }>
+    >
     explorer?: {
       list(
         input?: z.input<typeof explorerListSchema>,

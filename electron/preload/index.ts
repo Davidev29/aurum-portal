@@ -214,6 +214,9 @@ const api: AurumBitPortalApi = {
     attach: (input) => call('files:attach', input),
     foldersTree: () => call('files:foldersTree'),
     rootPreview: (input) => call('files:rootPreview', input),
+    canonicalSweep: () => call('files:canonicalSweep'),
+    canonicalPending: () => call('files:canonicalPending'),
+    protocolRecords: (input) => call('files:protocolRecords', input),
     explorer: {
       list: (input) => call('files:explorer:list', input),
       createFolder: (input) => call('files:explorer:createFolder', input),

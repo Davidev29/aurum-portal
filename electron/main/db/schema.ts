@@ -654,6 +654,46 @@ export const documentFiles = sqliteTable(
   ],
 )
 
+/** Registro de protocolo de entrega: 1 linha por arquivo protocolado.
+ *  Guarda o local final (canônico ou pendente) — nada some sem rastro.
+ *  `canonicalized=0` = protocolou mas ainda não chegou em DEPARTAMENTOS (worker retoma).
+ */
+export const protocolRecords = sqliteTable(
+  'protocol_records',
+  {
+    id: text('id').primaryKey(),
+    fileId: text('file_id')
+      .notNull()
+      .unique()
+      .references(() => documentFiles.id, { onDelete: 'cascade' }),
+    clientId: text('client_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    obligationId: text('obligation_id').references(() => obligations.id, {
+      onDelete: 'set null',
+    }),
+    competence: text('competence'),
+    dueDate: text('due_date'),
+    deliveryId: text('delivery_id').references(() => obligationDeliveries.id, {
+      onDelete: 'set null',
+    }),
+    /** Caminho final no momento do registro (atualizado pelo worker ao mover). */
+    relativePath: text('relative_path').notNull(),
+    storedName: text('stored_name').notNull(),
+    sha256: text('sha256'),
+    origin: text('origin', { enum: ['conference', 'panel', 'batch', 'worker'] })
+      .notNull()
+      .default('conference'),
+    canonicalized: integer('canonicalized', { mode: 'boolean' }).notNull().default(false),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    index('protocol_records_client_idx').on(table.clientId),
+    index('protocol_records_competence_idx').on(table.competence),
+  ],
+)
+
 /** Auditoria aditiva: 1:1 com `audit_events`, sem ALTER na tabela antiga. */
 export const auditEventMeta = sqliteTable('audit_event_meta', {
   eventId: text('event_id')
@@ -760,6 +800,7 @@ export const schema = {
   documentFiles,
   documentMandates,
   documentAutoProtocol,
+  protocolRecords,
   settings,
 }
 
@@ -788,6 +829,7 @@ export type DocumentTemplateRow = typeof documentTemplates.$inferSelect
 export type DocumentTemplateClientRow = typeof documentTemplateClients.$inferSelect
 export type DocumentJobRow = typeof documentJobs.$inferSelect
 export type DocumentFileRow = typeof documentFiles.$inferSelect
+export type ProtocolRecordRow = typeof protocolRecords.$inferSelect
 export type DocumentMandateRow = typeof documentMandates.$inferSelect
 export type DocumentAutoProtocolRow = typeof documentAutoProtocol.$inferSelect
 export type SettingRow = typeof settings.$inferSelect

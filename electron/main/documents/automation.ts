@@ -27,6 +27,7 @@ import {
   getJob,
   getJobByIdempotencyKey,
   releaseStaleLeases,
+  reopenJob,
   setJobPreview,
 } from '../db/repositories/document-jobs'
 import {
@@ -599,8 +600,26 @@ export async function prepareArchive(
 
   const existing = getJobByIdempotencyKey(deps.db, idempotencyKey)
   if (existing?.preview) {
-    const stored = existing.preview as ArchivePreview & { mtimeMs?: number }
-    return internalPreview(existing.preview, stored.mtimeMs ?? stat.mtimeMs, idempotencyKey)
+    let reusable = existing.status !== 'dead' && existing.sourcePath === sourcePath
+    if (existing.status === 'done') {
+      const existingFile = listDocumentFiles(deps.db, {
+        clientId: existing.clientId ?? undefined,
+      }).items.find((file) => file.jobId === existing.id)
+      let fileOnDisk = false
+      if (existingFile && existingFile.status === 'archived') {
+        try {
+          await resolveVerified(root.path, existingFile.relativePath)
+          fileOnDisk = true
+        } catch {
+          fileOnDisk = false
+        }
+      }
+      reusable = fileOnDisk
+    }
+    if (reusable) {
+      const stored = existing.preview as ArchivePreview & { mtimeMs?: number }
+      return internalPreview(existing.preview, stored.mtimeMs ?? stat.mtimeMs, idempotencyKey)
+    }
   }
 
   const jobIdForPreview = input.jobId ?? existing?.id ?? randomUUID()
@@ -631,23 +650,21 @@ export async function prepareArchive(
     attentionReason,
   }
   const preview = validatedPreview(candidate as ArchivePreview)
-  const job = createJob(deps.db, {
-    id: jobIdForPreview,
-    idempotencyKey,
-    kind: 'extract',
-    clientId: input.clientId,
-    obligationId: input.obligationId,
-    templateId: input.templateId ?? null,
-    sourcePath,
-    sha256,
-    preview: internalPreview(preview, stat.mtimeMs, idempotencyKey) as ArchivePreview,
-  })
-  if (!job.preview)
-    setJobPreview(
-      deps.db,
-      job.id,
-      internalPreview(preview, stat.mtimeMs, idempotencyKey) as ArchivePreview,
-    )
+  const storedPreview = internalPreview(preview, stat.mtimeMs, idempotencyKey) as ArchivePreview
+  const job = existing
+    ? reopenJob(deps.db, existing.id, { sourcePath, preview: storedPreview })
+    : createJob(deps.db, {
+        id: jobIdForPreview,
+        idempotencyKey,
+        kind: 'extract',
+        clientId: input.clientId,
+        obligationId: input.obligationId,
+        templateId: input.templateId ?? null,
+        sourcePath,
+        sha256,
+        preview: storedPreview,
+      })
+  if (!job.preview) setJobPreview(deps.db, job.id, storedPreview)
 
   deps.audit({
     type: 'file.extracted',
@@ -704,8 +721,18 @@ export async function commitArchive(
     const existing = listDocumentFiles(deps.db, { clientId: job.clientId ?? undefined }).items.find(
       (file) => file.jobId === job.id,
     )
-    if (existing) return existing
-    throw fileAppError('NOT_FOUND', 'Arquivo do job não encontrado')
+    if (existing && existing.status === 'archived') {
+      try {
+        await resolveVerified(root.path, existing.relativePath)
+        return existing
+      } catch {
+        // Arquivo foi removido do disco — reabre o job para regravar.
+      }
+    }
+    reopenJob(deps.db, job.id, {
+      sourcePath: job.sourcePath,
+      preview: job.preview,
+    })
   }
   if (job.status === 'dead') throw fileAppError('CONFLICT', 'Job cancelado ou morto')
 
@@ -779,6 +806,28 @@ export async function commitArchive(
       guardrails.errorCode ?? 'PROTOCOL_CONFLICT',
       'Documento não é elegível para protocolar direto',
     )
+  }
+
+  // Validação de salvamento em ambos os modos: 1) CNPJ/CPF do cliente; 2) razão social.
+  // Sem isso, um cliente corrompido ou inativo poderia ser gravado na árvore.
+  // No modo review a confirmação humana na conferência permite salvar mesmo com
+  // template-mismatch; o modo direct já bloqueia em guardrails.
+  const commitClient = getClient(deps.db, preview.clientId)
+  if (!commitClient || commitClient.status !== 'active') {
+    bytes.fill(0)
+    failJob(deps.db, job.id, 'TEMPLATE_MISMATCH')
+    throw fileAppError('VALIDATION', 'Cliente inativo ou não encontrado para arquivamento')
+  }
+  const commitDigits = onlyDigits(commitClient.document ?? '')
+  if (commitDigits.length !== 14 && commitDigits.length !== 11) {
+    bytes.fill(0)
+    failJob(deps.db, job.id, 'TEMPLATE_MISMATCH')
+    throw fileAppError('VALIDATION', 'CNPJ/CPF do cliente inválido para arquivamento')
+  }
+  if (!(commitClient.name ?? '').trim()) {
+    bytes.fill(0)
+    failJob(deps.db, job.id, 'TEMPLATE_MISMATCH')
+    throw fileAppError('VALIDATION', 'Razão social do cliente ausente para arquivamento')
   }
 
   const directory = path.win32.dirname(preview.targetRelativePath)

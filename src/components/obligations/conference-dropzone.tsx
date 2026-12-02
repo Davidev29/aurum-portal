@@ -77,9 +77,97 @@ function describeQueueError(error: unknown): string {
   return original || friendly
 }
 
-/** Vínculo ausente: o Main responde NOT_FOUND com “Vínculo não encontrado…”. */
+/** Vínculo ausente/inativo/período: o Main responde NOT_FOUND/VALIDATION com “Vínculo…”.
+ *  Nunca pode bloquear o protocolo — abre o modal de início do vínculo. */
 function isMissingLinkError(error: unknown): boolean {
-  return apiErrorCode(error) === 'NOT_FOUND' && /vínculo/i.test(errorMessage(error))
+  const message = errorMessage(error)
+  if (/vínculo/i.test(message)) return true
+  if (/fora do período do vínculo/i.test(message)) return true
+  const code = apiErrorCode(error)
+  return (
+    (code === 'NOT_FOUND' && /v[ií]nculo|link/i.test(message)) ||
+    (code === 'VALIDATION' && /período do vínculo/i.test(message))
+  )
+}
+
+/** Mensagem de vínculo que deve oferecer "Vincular" inline sem novo protocolo falho. */
+function isLinkStartNeededMessage(message?: string): boolean {
+  if (!message) return false
+  return /vínculo/i.test(message) || /sem vínculo/i.test(message)
+}
+
+/** Conflito/duplicidade no protocolo: abre pergunta Substituir ou Complementar. */
+function isDuplicateConflictError(error: unknown): boolean {
+  const code = apiErrorCode(error)
+  const message = errorMessage(error)
+  return (
+    code === 'PROTOCOL_CONFLICT' ||
+    code === 'CONFLICT' ||
+    /já foi protocolado|já existe protocolo|duplicidade/i.test(message)
+  )
+}
+
+/** Encurta o nome do arquivo na listagem mantendo extensão e tooltip completo. */
+function shortConferenceFileName(fileName: string, maxBase = 20): string {
+  const trimmed = fileName.trim()
+  if (trimmed.length <= maxBase + 5) return trimmed
+  const dot = trimmed.lastIndexOf('.')
+  const ext = dot > 0 && trimmed.length - dot <= 6 ? trimmed.slice(dot) : ''
+  const base = ext ? trimmed.slice(0, dot) : trimmed
+  if (base.length <= maxBase) return trimmed
+  return `${base.slice(0, maxBase).trimEnd()}…${ext}`
+}
+
+/** Timeout para IPC não travar a fila em "sending" para sempre. */
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`${label} excedeu o tempo limite (${ms / 1000}s).`)),
+      ms,
+    )
+  })
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timer) clearTimeout(timer)
+  })
+}
+
+/** Arquivo fora de DEPARTAMENTOS ainda não está visível em Arquivos — worker retoma. */
+function isCanonicalUiPath(relativePath?: string | null): boolean {
+  if (!relativePath) return false
+  return `\\${relativePath.replace(/\//g, '\\')}\\`.toUpperCase().includes('\\DEPARTAMENTOS\\')
+}
+
+/** Após protocolar, garante arquivamento canônico; mostra o resultado real. */
+function ensureCanonicalArchived(file?: { relativePath?: string | null } | null): void {
+  if (file && !isCanonicalUiPath(file.relativePath)) {
+    try {
+      toast.info('Protocolado — arquivando na pasta do cliente…')
+      void aurumBitPortal()
+        .files?.canonicalSweep?.()
+        ?.then((result) => {
+          const sweep = result as unknown as {
+            moved?: number
+            failed?: Array<{ fileId: string; errorCode: string }>
+            checked?: number
+          }
+          if ((sweep?.moved ?? 0) > 0) {
+            toast.success('Arquivo movido para a pasta do cliente em Arquivos.')
+          } else if ((sweep?.failed?.length ?? 0) > 0) {
+            toast.error(
+              `Arquivado, mas a pasta falhou (${sweep.failed?.[0]?.errorCode ?? 'MOVE_FAILED'}) — o robô tenta de novo em 30s.`,
+            )
+          } else {
+            toast.info('Arquivamento em segundo plano — confira em Arquivos em instantes.')
+          }
+        })
+        .catch(() => {
+          toast.info('Arquivamento em segundo plano — o robô retoma sozinho.')
+        })
+    } catch {
+      // Worker retoma sozinho no boot/intervalo mesmo sem o disparo manual.
+    }
+  }
 }
 
 function hitForRole(
@@ -239,7 +327,11 @@ export function ConferenceDropzone() {
   const [linkTargetId, setLinkTargetId] = React.useState<string | null>(null)
   const [linkStart, setLinkStart] = React.useState('')
   const [linkSaving, setLinkSaving] = React.useState(false)
+  const [duplicateTargetId, setDuplicateTargetId] = React.useState<string | null>(null)
+  const [duplicateSaving, setDuplicateSaving] = React.useState(false)
   const linkFromBatchRef = React.useRef(false)
+  /** Evita loop modal→retry→modal quando a causa raiz não é vínculo. */
+  const linkRetryRef = React.useRef(new Map<string, number>())
   const inputRef = React.useRef<HTMLInputElement>(null)
   const itemsRef = React.useRef<ConferenceQueueItem[]>([])
   const restoredIdsRef = React.useRef(new Set<string>())
@@ -795,21 +887,41 @@ export function ConferenceDropzone() {
       enqueue(async () => {
         if (!isCurrent(item.id, run)) return
         try {
-          await documentsApi().protocol({
-            fileId: archivedFileId,
-            decision: 'register',
-            ...(archivedCompetence ? { competence: archivedCompetence } : {}),
-          })
+          const protocolResult = await withTimeout(
+            documentsApi().protocol({
+              fileId: archivedFileId,
+              decision: 'register',
+              ...(archivedCompetence ? { competence: archivedCompetence } : {}),
+            }),
+            60000,
+            'Registro do protocolo',
+          )
           if (!isCurrent(item.id, run)) return
           invalidateFiles.all()
           invalidateObligations.all()
+          const archivedDeliveryId = (protocolResult as unknown as { deliveryId?: string | null })
+            ?.deliveryId
           removeItem(item.id)
-          toast.success(`${item.fileName} protocolado automaticamente.`)
+          if (!archivedDeliveryId) {
+            toast.warning(
+              `${item.fileName} arquivado, mas sem baixa registrada — confira a competência e o vínculo na Matriz.`,
+            )
+          } else {
+            toast.success(`${item.fileName} protocolado automaticamente.`)
+          }
+          ensureCanonicalArchived(
+            (protocolResult as unknown as { file?: { relativePath?: string } })?.file,
+          )
           finishBatchItem()
         } catch (error) {
           if (!isCurrent(item.id, run)) return
           if (isMissingLinkError(error)) {
-            openLinkModal(item, fromBatch)
+            openLinkModal(item, fromBatch, describeQueueError(error))
+            return
+          }
+          if (isDuplicateConflictError(error)) {
+            patch(item.id, { status: 'attention', backendDuplicate: true })
+            setDuplicateTargetId(item.id)
             return
           }
           if (fromBatch) batchQueueRef.current = []
@@ -858,12 +970,16 @@ export function ConferenceDropzone() {
       try {
         let protocolEligible = item.protocolEligible === true
         if (item.competence) {
-          const existing = await documentsApi().documents({
-            clientId: item.clientId,
-            obligationId: item.obligationId,
-            competence: item.competence,
-            ...(item.fileHash ? { sha256: item.fileHash } : {}),
-          })
+          const existing = await withTimeout(
+            documentsApi().documents({
+              clientId: item.clientId,
+              obligationId: item.obligationId,
+              competence: item.competence,
+              ...(item.fileHash ? { sha256: item.fileHash } : {}),
+            }),
+            30000,
+            'Verificação de duplicidade',
+          )
           if (!isCurrent(item.id, run)) return
           if (existing.duplicateExists) {
             patch(item.id, {
@@ -881,14 +997,18 @@ export function ConferenceDropzone() {
         // podem ter mudado desde o reconhecimento, e o idempotency key agora
         // inclui mandato/auto/template para não devolver prévia obsoleta.
         try {
-          const prepared = await jobsApi().submit({
-            kind: 'extract',
-            clientId: item.clientId,
-            obligationId: item.obligationId,
-            sourcePath: item.stagingPath,
-            ...(item.templateId ? { templateId: item.templateId } : {}),
-            preconfirm: true,
-          })
+          const prepared = await withTimeout(
+            jobsApi().submit({
+              kind: 'extract',
+              clientId: item.clientId,
+              obligationId: item.obligationId,
+              sourcePath: item.stagingPath,
+              ...(item.templateId ? { templateId: item.templateId } : {}),
+              preconfirm: true,
+            }),
+            120000,
+            'Preparação do documento',
+          )
           const preview = 'preview' in prepared ? prepared.preview : prepared
           const freshJobId =
             'jobId' in prepared ? prepared.jobId : prepared.preview ? prepared.id : undefined
@@ -921,33 +1041,63 @@ export function ConferenceDropzone() {
         }
         if (!jobId) throw new Error('Não foi possível preparar o documento para protocolo.')
         if (!isCurrent(item.id, run)) return
-        const file = await jobsApi().commit({
-          jobId,
-          mode: !manuallyClassified && protocolEligible ? 'direct' : 'review',
-          ...(item.competence ? { competence: item.competence } : {}),
-          ...(manuallyClassified && item.manualData ? { manualData: item.manualData } : {}),
-        })
+        const file = await withTimeout(
+          jobsApi().commit({
+            jobId,
+            mode: !manuallyClassified && protocolEligible ? 'direct' : 'review',
+            ...(item.competence ? { competence: item.competence } : {}),
+            ...(manuallyClassified && item.manualData ? { manualData: item.manualData } : {}),
+          }),
+          120000,
+          'Arquivamento do documento',
+        )
         if (!isCurrent(item.id, run)) return
         if (!manuallyClassified && protocolEligible) {
-          invalidateFiles.all()
-          invalidateObligations.all()
-          removeItem(item.id)
-          toast.success(`${item.fileName} protocolado automaticamente.`)
-          finishBatchItem()
-          return
+          const committed = file as unknown as {
+            id?: string
+            protocolStatus?: string
+            relativePath?: string
+          }
+          // O commit direct só registra quando há mandato+auto-protocolo no Main.
+          // Se voltou sem registro, cai para o fluxo review+register em vez de
+          // sumir da fila sem baixa e sem pasta.
+          const registered =
+            committed?.protocolStatus === 'registered' ||
+            committed?.protocolStatus === 'complemented'
+          if (registered) {
+            invalidateFiles.all()
+            invalidateObligations.all()
+            removeItem(item.id)
+            toast.success(`${item.fileName} protocolado automaticamente.`)
+            ensureCanonicalArchived(committed)
+            finishBatchItem()
+            return
+          }
+          // Fallback: arquivou mas não registrou — segue para register explícito abaixo.
+          protocolEligible = false
         }
         // Verde vai direto: arquivou via review, registra em seguida sem abrir tela.
         // Em lote com 1000 arquivos, nenhum dialog pode travar a sequência.
+        let protocolResult: unknown = null
         try {
-          await documentsApi().protocol({
-            fileId: file.id,
-            decision: 'register',
-            ...(item.competence ? { competence: item.competence } : {}),
-          })
+          protocolResult = await withTimeout(
+            documentsApi().protocol({
+              fileId: file.id,
+              decision: 'register',
+              ...(item.competence ? { competence: item.competence } : {}),
+            }),
+            60000,
+            'Registro do protocolo',
+          )
         } catch (protocolError) {
           if (!isCurrent(item.id, run)) return
           if (isMissingLinkError(protocolError)) {
-            openLinkModal(item, fromBatch)
+            openLinkModal(item, fromBatch, describeQueueError(protocolError))
+            return
+          }
+          if (isDuplicateConflictError(protocolError)) {
+            patch(item.id, { status: 'attention', backendDuplicate: true })
+            setDuplicateTargetId(item.id)
             return
           }
           if (fromBatch) batchQueueRef.current = []
@@ -969,13 +1119,32 @@ export function ConferenceDropzone() {
         if (!isCurrent(item.id, run)) return
         invalidateFiles.all()
         invalidateObligations.all()
+        const registeredFile = (
+          protocolResult as unknown as {
+            file?: { relativePath?: string; protocolStatus?: string }
+            deliveryId?: string | null
+          }
+        )?.file
+        const deliveryId = (protocolResult as unknown as { deliveryId?: string | null })?.deliveryId
         removeItem(item.id)
-        toast.success(`${item.fileName} protocolado automaticamente.`)
+        if (!deliveryId) {
+          toast.warning(
+            `${item.fileName} arquivado, mas sem baixa registrada — confira a competência e o vínculo na Matriz.`,
+          )
+        } else {
+          toast.success(`${item.fileName} protocolado automaticamente.`)
+        }
+        ensureCanonicalArchived(registeredFile)
         finishBatchItem()
       } catch (error) {
         if (!isCurrent(item.id, run)) return
         if (isMissingLinkError(error)) {
-          openLinkModal(item, fromBatch)
+          openLinkModal(item, fromBatch, describeQueueError(error))
+          return
+        }
+        if (isDuplicateConflictError(error)) {
+          patch(item.id, { status: 'attention', backendDuplicate: true })
+          setDuplicateTargetId(item.id)
           return
         }
         if (fromBatch) batchQueueRef.current = []
@@ -995,16 +1164,49 @@ export function ConferenceDropzone() {
     })
   }
 
-  const openLinkModal = (item: ConferenceQueueItem, fromBatch: boolean): void => {
+  const openLinkModal = (item: ConferenceQueueItem, fromBatch: boolean, detail?: string): void => {
     // Pausa sem limpar o lote: após vincular, o mesmo item retoma e a fila segue.
+    // Guarda anti-loop: 2ª falha seguida do mesmo item vira atenção, sem reabrir modal.
+    const attempts = (linkRetryRef.current.get(item.id) ?? 0) + 1
+    linkRetryRef.current.set(item.id, attempts)
+    if (attempts > 2) {
+      linkRetryRef.current.delete(item.id)
+      patch(item.id, {
+        status: 'attention',
+        errorCode:
+          detail && /vínculo|período/i.test(detail)
+            ? detail
+            : 'Vínculo ainda pendente após 2 tentativas — ajuste na Matriz e tente protocolar de novo.',
+      })
+      if (fromBatch) advanceBatch()
+      else toast.error('Não foi possível vincular automaticamente. Ajuste na Matriz.')
+      return
+    }
     linkFromBatchRef.current = fromBatch
+    // Mantém verde/selecionável para retomar o protocolo (lote pausa e retoma).
+    // Preserva o motivo real (não encontrado vs fora do período) em vez de genérico.
     patch(item.id, {
       status: 'ready',
-      errorCode: 'Sem vínculo — informe o início para vincular e protocolar.',
+      errorCode:
+        detail && /vínculo|período/i.test(detail)
+          ? detail
+          : 'Sem vínculo — informe o início para vincular e protocolar.',
     })
     setLinkStart(item.competence ? `${item.competence}-01` : '')
     setLinkTargetId(item.id)
     if (!fromBatch) toast.info('Cliente sem vínculo com esta obrigação — informe o início abaixo.')
+  }
+
+  const closeLinkModal = (resumeBatch: boolean): void => {
+    setLinkTargetId(null)
+    if (resumeBatch && batchQueueRef.current.length > 0) {
+      const fromBatch = linkFromBatchRef.current
+      linkFromBatchRef.current = false
+      if (fromBatch) advanceBatch()
+    } else {
+      linkFromBatchRef.current = false
+      if (!resumeBatch) batchQueueRef.current = []
+    }
   }
 
   const saveLinkAndRetry = async (): Promise<void> => {
@@ -1013,46 +1215,232 @@ export function ConferenceDropzone() {
       setLinkTargetId(null)
       return
     }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(linkStart)) {
+    if (!target.clientId || !target.obligationId) {
+      toast.error('Classifique cliente e obrigação antes de vincular.')
+      return
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(linkStart) || Number.isNaN(Date.parse(linkStart))) {
       toast.error('Informe o início do vínculo no formato AAAA-MM-DD.')
+      return
+    }
+    const today = new Date().toISOString().slice(0, 10)
+    if (linkStart > today) {
+      toast.error('O início do vínculo não pode ser uma data futura.')
+      return
+    }
+    if (target.competence && linkStart.slice(0, 7) > target.competence) {
+      toast.error(
+        `Início ${linkStart} posterior à competência ${target.competence} — use ${target.competence}-01 ou anterior.`,
+      )
       return
     }
     setLinkSaving(true)
     try {
       const api = aurumBitPortal().obligations
-      const created = (await api.setLink({
+      // 1 chamada atômica com dataInicio (contrato estendido); reativação limpa dataFim no Main.
+      const created = await api.setLink({
         clientId: target.clientId,
         obligationId: target.obligationId,
         active: true,
-      })) as unknown as { link?: { id?: string } }
-      const linkId = created?.link?.id
+        dataInicio: linkStart,
+      })
+      const linkId = (created as unknown as { link?: { id?: string } })?.link?.id
       if (linkId) {
-        try {
-          await api.updateLink({ id: linkId, dataInicio: linkStart })
-        } catch (updateError) {
-          // Se o início já cobre a competência, o vínculo criado já basta.
-          console.warn('[conferencia] updateLink falhou, segue com vínculo criado', updateError)
+        // Garante vigência exata mesmo em Main antigo ou reativação com dataFim podre.
+        // Falha aqui é bloqueante: nunca protocola com data divergente.
+        await api.updateLink({ id: linkId, dataInicio: linkStart, dataFim: null, active: true })
+      }
+      // Verificação pós-vínculo antes do retry: garante que o mês enxerga o par.
+      // Evita retry cego que voltaria a "ready" sem sair da fila.
+      try {
+        const monthLinks = await api.listMonth({ month: target.competence })
+        const match = monthLinks.find(
+          (entry) =>
+            (entry as unknown as { clientId?: string; obligationId?: string })?.clientId ===
+              target.clientId &&
+            (entry as unknown as { clientId?: string; obligationId?: string })?.obligationId ===
+              target.obligationId,
+        )
+        if (!match) {
+          invalidateObligations.all()
+          const dueHint = `Use uma data de início anterior ao vencimento (sugestão: ${target.competence}-01).`
+          try {
+            const links = await api.listLinksByClient(target.clientId)
+            const link = links.find((l) => l.obligationId === target.obligationId)
+            if (link) {
+              toast.error(
+                `Vínculo salvo com início ${link.dataInicio}${link.dataFim ? ` e fim ${link.dataFim}` : ''}, mas a competência ${target.competence} ainda não está coberta. ${dueHint}`,
+              )
+            } else {
+              toast.error(
+                `Vínculo salvo com início ${linkStart}, mas a competência ${target.competence} ainda não está coberta. ${dueHint}`,
+              )
+            }
+          } catch {
+            toast.error(
+              `Vínculo salvo com início ${linkStart}, mas a competência ${target.competence} ainda não está coberta. ${dueHint}`,
+            )
+          }
+          return
         }
+      } catch {
+        // Verificação é melhor-esforço; o protocolo vai validar no Main de qualquer forma.
       }
       invalidateObligations.all()
+      linkRetryRef.current.delete(target.id)
+      // Força prévia fresca no retry: descarta job antigo (pode estar done do 1º commit)
+      // para não reutilizar arquivo arquivado antes do vínculo.
+      patch(target.id, {
+        jobId: undefined,
+        backendDuplicate: false,
+        errorCode: undefined,
+        status: 'ready',
+      })
       toast.success('Vínculo criado — retomando protocolo.')
       const fromBatch = linkFromBatchRef.current
+      const fresh =
+        itemsRef.current.find((entry) => entry.id === target.id) ??
+        ({
+          ...target,
+          jobId: undefined,
+          backendDuplicate: false,
+          errorCode: undefined,
+        } as typeof target)
       setLinkTargetId(null)
       linkFromBatchRef.current = false
-      protocolInConference(target, fromBatch)
+      protocolInConference(fresh, fromBatch)
     } catch (error) {
+      // Sem warn-e-segue: erro de data/vínculo aparece no modal, sem retry cego.
       toast.error(describeQueueError(error))
     } finally {
       setLinkSaving(false)
     }
   }
 
+  const resolveDuplicateInConference = async (
+    decision: 'replace' | 'complement',
+  ): Promise<void> => {
+    const target = itemsRef.current.find((entry) => entry.id === duplicateTargetId)
+    if (!target) {
+      setDuplicateTargetId(null)
+      return
+    }
+    const manuallyClassified = Boolean(target.manualClassification && target.manualData)
+    if (!target.clientId || !target.obligationId || !target.competence) {
+      toast.error('Classifique cliente, obrigação e competência antes de continuar.')
+      return
+    }
+    setDuplicateSaving(true)
+    const run = bumpRun(target.id)
+    patch(target.id, { status: 'sending', errorCode: undefined })
+    try {
+      let fileId = target.archivedItem?.fileId
+      if (!fileId) {
+        if (!target.stagingPath) {
+          throw new Error('Reanexe o documento antes de continuar; o arquivo não está disponível.')
+        }
+        let jobId = target.jobId
+        try {
+          const prepared = await withTimeout(
+            jobsApi().submit({
+              kind: 'extract',
+              clientId: target.clientId,
+              obligationId: target.obligationId,
+              sourcePath: target.stagingPath,
+              ...(target.templateId ? { templateId: target.templateId } : {}),
+              preconfirm: true,
+            }),
+            120000,
+            'Preparação do documento',
+          )
+          const freshJobId =
+            'jobId' in prepared ? prepared.jobId : prepared.preview ? prepared.id : undefined
+          if (freshJobId) jobId = freshJobId
+        } catch (prepareError) {
+          if (!jobId) throw prepareError
+        }
+        if (!jobId) throw new Error('Não foi possível preparar o documento.')
+        const committed = await withTimeout(
+          jobsApi().commit({
+            jobId,
+            mode: 'review',
+            competence: target.competence,
+            ...(manuallyClassified && target.manualData ? { manualData: target.manualData } : {}),
+          }),
+          120000,
+          'Arquivamento do documento',
+        )
+        fileId = committed.id
+      }
+      if (!isCurrent(target.id, run)) return
+      const protocolResult = await withTimeout(
+        documentsApi().protocol({
+          fileId,
+          decision,
+          competence: target.competence,
+        }),
+        60000,
+        'Registro do protocolo',
+      )
+      if (!isCurrent(target.id, run)) return
+      setDuplicateTargetId(null)
+      invalidateFiles.all()
+      invalidateObligations.all()
+      removeItem(target.id)
+      toast.success(
+        decision === 'replace'
+          ? `${target.fileName}: protocolo anterior substituído e salvo na pasta do cliente.`
+          : `${target.fileName}: documento complementar protocolado e salvo na pasta do cliente.`,
+      )
+      ensureCanonicalArchived(
+        (protocolResult as unknown as { file?: { relativePath?: string } })?.file,
+      )
+    } catch (error) {
+      if (!isCurrent(target.id, run)) return
+      if (isMissingLinkError(error)) {
+        setDuplicateTargetId(null)
+        openLinkModal(target, false, describeQueueError(error))
+        return
+      }
+      const detail = describeQueueError(error)
+      toast.error(detail)
+      patch(target.id, {
+        status: 'attention',
+        backendDuplicate: true,
+        errorCode: detail,
+      })
+    } finally {
+      setDuplicateSaving(false)
+    }
+  }
+
   const removeItem = async (id: string, discardDocument = false): Promise<void> => {
     const item = itemsRef.current.find((entry) => entry.id === id)
-    if (!item) return
-    if (item.status === 'sending') {
-      toast.info('Aguarde a conclusão do protocolo antes de excluir o documento.')
+    if (!item) {
+      linkRetryRef.current.delete(id)
       return
+    }
+    const wasSending = item.status === 'sending'
+    if (wasSending) {
+      // Destrava "Preparando protocolo..." preso: invalida o trabalho em curso,
+      // tira da cadeia serial e devolve a fila ao operador.
+      bumpRun(id)
+      runRef.current.delete(id)
+      linkRetryRef.current.delete(id)
+      batchQueueRef.current = batchQueueRef.current.filter((entry) => entry !== id)
+      if (batchQueueRef.current.length > 0) {
+        const next = batchQueueRef.current
+        batchQueueRef.current = []
+        void Promise.resolve().then(() => {
+          for (const nextId of next) {
+            const candidate = itemsRef.current.find((entry) => entry.id === nextId)
+            if (candidate && canProtocolQueueItem(candidate)) {
+              protocolInConference(candidate, true)
+              return
+            }
+          }
+        })
+      }
     }
     if (discardDocument && (item.stagingPath || item.archivedItem)) {
       try {
@@ -1070,6 +1458,7 @@ export function ConferenceDropzone() {
     }
     runRef.current.delete(id) // invalida qualquer trabalho em curso
     hitsByItemRef.current.delete(id)
+    linkRetryRef.current.delete(id)
     updateItems((current) => current.filter((item) => item.id !== id))
     if (discardDocument) {
       toast.success('Documento excluído da conferência; sem envio para quarentena.')
@@ -1175,6 +1564,7 @@ export function ConferenceDropzone() {
 
   const manualTarget = items.find((item) => item.id === manualTargetId) ?? null
   const linkTarget = items.find((item) => item.id === linkTargetId) ?? null
+  const duplicateTarget = items.find((item) => item.id === duplicateTargetId) ?? null
   const activeClients = (clients ?? []).filter((client) => client.status === 'active')
   const eligibleItems = items.filter(canProtocolQueueItem)
   const selectedCount = items.filter((item) => selectedIds.has(item.id)).length
@@ -1264,32 +1654,32 @@ export function ConferenceDropzone() {
               Protocolar selecionados{selectedCount ? ` (${selectedCount})` : ''}
             </Button>
           </div>
-          <div className="overflow-x-auto rounded-xl border border-[var(--pv-border)] bg-[var(--pv-panel)]">
-            <table className="w-full min-w-[880px] text-sm">
+          <div className="overflow-hidden rounded-xl border border-[var(--pv-border)] bg-[var(--pv-panel)]">
+            <table className="w-full table-fixed text-sm">
               <thead className="bg-[var(--pv-panel-2)] text-left text-[10px] uppercase tracking-wide text-[var(--pv-muted)]">
                 <tr>
-                  <th scope="col" className="w-10 px-2 py-2">
+                  <th scope="col" className="w-9 px-2 py-2">
                     Seleção
                   </th>
-                  <th scope="col" className="px-3 py-2">
+                  <th scope="col" className="w-44 px-2 py-2">
                     Documento
                   </th>
-                  <th scope="col" className="px-3 py-2">
+                  <th scope="col" className="hidden w-28 px-2 py-2 lg:table-cell">
                     Molde
                   </th>
-                  <th scope="col" className="px-3 py-2">
+                  <th scope="col" className="hidden w-32 px-2 py-2 xl:table-cell">
                     Cliente
                   </th>
-                  <th scope="col" className="px-3 py-2">
+                  <th scope="col" className="w-36 px-2 py-2">
                     Obrigação
                   </th>
-                  <th scope="col" className="px-3 py-2">
-                    Competência
+                  <th scope="col" className="w-20 px-2 py-2">
+                    Compet.
                   </th>
-                  <th scope="col" className="px-3 py-2">
+                  <th scope="col" className="w-44 px-2 py-2">
                     Leitura
                   </th>
-                  <th scope="col" className="px-3 py-2">
+                  <th scope="col" className="w-36 px-2 py-2 text-right">
                     Ação
                   </th>
                 </tr>
@@ -1380,8 +1770,8 @@ export function ConferenceDropzone() {
                               aria-label={`Selecionar ${item.fileName} para protocolo em lote`}
                             />
                           </td>
-                          <td className="max-w-64 px-3 py-2">
-                            <span className="flex items-center gap-2">
+                          <td className="w-44 min-w-0 px-2 py-2">
+                            <span className="flex min-w-0 items-center gap-1.5">
                               {busy ? (
                                 <Loader2
                                   className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--pv-accent)]"
@@ -1389,12 +1779,15 @@ export function ConferenceDropzone() {
                                   aria-label={dotLabel}
                                 />
                               ) : duplicate ? (
-                                <span
-                                  role="img"
-                                  aria-label={dotLabel}
-                                  title={duplicate ?? dotLabel}
-                                  className="inline-block h-2.5 w-2.5 shrink-0 rounded-full bg-[var(--pv-danger)]"
-                                />
+                                <button
+                                  type="button"
+                                  onClick={() => setDuplicateTargetId(item.id)}
+                                  aria-label="Duplicidade detectada — clique para escolher substituir ou complementar"
+                                  title="Duplicidade detectada — clique para substituir ou complementar"
+                                  className="inline-flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded-full ring-2 ring-[var(--pv-danger)]/35 transition-transform hover:scale-125 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pv-danger)]"
+                                >
+                                  <span className="inline-block h-2.5 w-2.5 rounded-full bg-[var(--pv-danger)]" />
+                                </button>
                               ) : manuallyClassified ? (
                                 <span
                                   role="img"
@@ -1425,8 +1818,11 @@ export function ConferenceDropzone() {
                                   <Pencil className="h-3 w-3" aria-hidden="true" />
                                 </span>
                               ) : null}
-                              <span className="truncate font-semibold" title={item.fileName}>
-                                {item.fileName}
+                              <span
+                                className="truncate text-xs font-semibold"
+                                title={item.fileName}
+                              >
+                                {shortConferenceFileName(item.fileName)}
                               </span>
                             </span>
                             {item.progress ? (
@@ -1435,7 +1831,7 @@ export function ConferenceDropzone() {
                               </span>
                             ) : null}
                           </td>
-                          <td className="max-w-48 px-3 py-2 text-xs">
+                          <td className="hidden w-28 px-2 py-2 text-xs lg:table-cell">
                             <span className="block truncate" title={item.templateName}>
                               {item.templateName ?? '—'}
                             </span>
@@ -1445,20 +1841,20 @@ export function ConferenceDropzone() {
                               </span>
                             ) : null}
                           </td>
-                          <td className="max-w-48 px-3 py-2 text-xs">
+                          <td className="hidden w-32 px-2 py-2 text-xs xl:table-cell">
                             <span className="block truncate" title={item.clientName}>
                               {item.clientName ?? '—'}
                             </span>
                           </td>
-                          <td className="max-w-48 px-3 py-2 text-xs">
+                          <td className="w-36 min-w-0 px-2 py-2 text-xs">
                             <span className="block truncate" title={item.obligationLabel}>
                               {item.obligationLabel ?? '—'}
                             </span>
                           </td>
-                          <td className="whitespace-nowrap px-3 py-2 text-xs tabular-nums">
+                          <td className="w-20 whitespace-nowrap px-2 py-2 text-xs tabular-nums">
                             {item.competence || '—'}
                           </td>
-                          <td className="px-3 py-2">
+                          <td className="w-44 min-w-0 px-2 py-2">
                             {busy ? (
                               <span className="flex items-center gap-1 text-[11px] text-[var(--pv-muted)]">
                                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -1475,11 +1871,25 @@ export function ConferenceDropzone() {
                                         : 'Na fila'}
                               </span>
                             ) : duplicate ? (
-                              <div className="max-w-48">
-                                <Badge variant="danger">Duplicidade</Badge>
-                                <p className="mt-0.5 truncate text-[10px] text-[var(--pv-muted)]">
+                              <div className="min-w-0">
+                                <button
+                                  type="button"
+                                  onClick={() => setDuplicateTargetId(item.id)}
+                                  className="cursor-pointer text-left hover:opacity-85"
+                                  title="Clique para escolher substituir ou complementar o protocolo"
+                                >
+                                  <Badge variant="danger">Duplicidade</Badge>
+                                </button>
+                                <p className="mt-0.5 break-words text-[10px] leading-tight text-[var(--pv-muted)]">
                                   {duplicate}
                                 </p>
+                                <button
+                                  type="button"
+                                  onClick={() => setDuplicateTargetId(item.id)}
+                                  className="mt-0.5 cursor-pointer text-[11px] font-semibold text-[var(--pv-accent)] underline underline-offset-2 hover:opacity-80"
+                                >
+                                  Substituir ou complementar…
+                                </button>
                               </div>
                             ) : manuallyClassified ? (
                               <div>
@@ -1494,7 +1904,7 @@ export function ConferenceDropzone() {
                                 ) : null}
                                 {item.manualData?.barcode ? (
                                   <p
-                                    className="mt-0.5 max-w-48 truncate text-[10px] text-[var(--pv-muted)]"
+                                    className="mt-0.5 break-words text-[10px] leading-tight text-[var(--pv-muted)]"
                                     title={item.manualData.barcode}
                                   >
                                     Código de barras: {item.manualData.barcode}
@@ -1502,7 +1912,7 @@ export function ConferenceDropzone() {
                                 ) : null}
                               </div>
                             ) : item.status === 'ready' ? (
-                              <div className="max-w-48">
+                              <div className="min-w-0">
                                 <Badge variant="success">
                                   {directReady
                                     ? '100% · pronto para protocolar'
@@ -1510,33 +1920,59 @@ export function ConferenceDropzone() {
                                 </Badge>
                                 {item.errorCode ? (
                                   <p
-                                    className="mt-0.5 truncate text-[10px] text-[var(--pv-warning)]"
+                                    className="mt-0.5 break-words text-[10px] leading-tight text-[var(--pv-warning)]"
                                     title={item.errorCode}
                                   >
                                     {item.errorCode}
                                   </p>
                                 ) : null}
+                                {isLinkStartNeededMessage(item.errorCode) &&
+                                item.clientId &&
+                                item.obligationId ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => openLinkModal(item, false)}
+                                    className="mt-0.5 text-[11px] font-semibold text-[var(--pv-accent)] underline underline-offset-2 hover:opacity-80"
+                                  >
+                                    Vincular…
+                                  </button>
+                                ) : null}
                               </div>
                             ) : item.status === 'protocol-review' ? (
                               <Badge variant="success">Aguardando protocolo</Badge>
                             ) : item.status === 'attention' || item.status === 'failed' ? (
-                              <div className="max-w-48">
+                              <div className="min-w-0">
                                 <Badge variant={classified ? 'warning' : 'danger'}>
-                                  {classified ? 'Requer conferência' : 'Não parametrizado'}
+                                  {isLinkStartNeededMessage(item.errorCode)
+                                    ? 'Sem vínculo'
+                                    : classified
+                                      ? 'Requer conferência'
+                                      : 'Não parametrizado'}
                                 </Badge>
                                 <p
-                                  className="mt-0.5 truncate text-[10px] text-[var(--pv-muted)]"
+                                  className="mt-0.5 break-words text-[10px] leading-tight text-[var(--pv-muted)]"
                                   title={item.errorCode}
                                 >
                                   {item.errorCode ?? 'Requer atenção'}
                                 </p>
+                                {isLinkStartNeededMessage(item.errorCode) &&
+                                item.clientId &&
+                                item.obligationId ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => openLinkModal(item, false)}
+                                    className="mt-0.5 text-[11px] font-semibold text-[var(--pv-accent)] underline underline-offset-2 hover:opacity-80"
+                                  >
+                                    Vincular…
+                                  </button>
+                                ) : null}
                               </div>
                             ) : (
                               <Badge variant="secondary">Na fila</Badge>
                             )}
                           </td>
-                          <td className="whitespace-nowrap px-3 py-2">
-                            <div className="flex items-center gap-1">
+                          <td className="w-36 px-2 py-2">
+                            <div className="flex items-center justify-end gap-1.5">
                               {item.stagingPath ? (
                                 <Button
                                   size="sm"
@@ -1599,17 +2035,21 @@ export function ConferenceDropzone() {
                               <Button
                                 size="sm"
                                 variant="destructive"
-                                disabled={item.status === 'sending'}
                                 onClick={() => void removeItem(item.id, true)}
-                                aria-label={`Excluir ${item.fileName} da conferência`}
+                                aria-label={
+                                  item.status === 'sending'
+                                    ? `Cancelar envio de ${item.fileName}`
+                                    : `Excluir ${item.fileName} da conferência`
+                                }
                                 title={
-                                  item.archivedItem
-                                    ? 'Excluir o arquivo arquivado sem enviá-lo para quarentena'
-                                    : 'Excluir o arquivo temporário e removê-lo da conferência'
+                                  item.status === 'sending'
+                                    ? 'Cancelar envio travado e remover da fila'
+                                    : item.archivedItem
+                                      ? 'Excluir o arquivo arquivado sem enviá-lo para quarentena'
+                                      : 'Excluir o arquivo temporário e removê-lo da conferência'
                                 }
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
-                                Excluir
                               </Button>
                             </div>
                           </td>
@@ -1747,20 +2187,19 @@ export function ConferenceDropzone() {
         open={linkTargetId !== null}
         onOpenChange={(open) => {
           if (!open && !linkSaving) {
-            setLinkTargetId(null)
-            linkFromBatchRef.current = false
-            batchQueueRef.current = []
+            // Cancelar/ESC mantém o item na fila e retoma o lote, sem descartar o restante.
+            closeLinkModal(true)
           }
         }}
       >
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>Vincular obrigação ao cliente</DialogTitle>
+            <DialogTitle>Sem vínculo para protocolar</DialogTitle>
             <DialogDescription>
-              Este cliente ainda não tem vínculo com esta obrigação. Informe a partir de quando vale
-              o vínculo — o sistema vincula e protocola direto, sem travar a fila.
+              Para protocolar é preciso ativar o vínculo. Vamos criar o vínculo a partir da data
+              abaixo e retomar o protocolo sozinho — a fila continua.
               {linkTarget
-                ? ` ${linkTarget.clientName ?? ''} · ${linkTarget.obligationLabel ?? ''} · ${linkTarget.competence || ''}`
+                ? ` ${linkTarget.clientName ?? ''} · ${linkTarget.obligationLabel ?? ''} · ${linkTarget.competence || ''} · ${linkTarget.fileName ?? ''}`
                 : ''}
             </DialogDescription>
           </DialogHeader>
@@ -1769,22 +2208,20 @@ export function ConferenceDropzone() {
             <Input
               type="date"
               value={linkStart}
+              max={new Date().toISOString().slice(0, 10)}
               onChange={(event) => setLinkStart(event.target.value)}
               aria-label="Início do vínculo"
               autoComplete="off"
             />
+            <span className="block font-normal">
+              Sugestão: dia 01 da competência
+              {linkTarget?.competence ? ` (${linkTarget.competence}-01)` : ''}. Se o início ficar
+              após a competência, o protocolo será recusado.
+            </span>
           </label>
           <DialogFooter>
-            <Button
-              variant="secondary"
-              onClick={() => {
-                setLinkTargetId(null)
-                linkFromBatchRef.current = false
-                batchQueueRef.current = []
-              }}
-              disabled={linkSaving}
-            >
-              Cancelar
+            <Button variant="secondary" onClick={() => closeLinkModal(true)} disabled={linkSaving}>
+              Cancelar (mantém na fila)
             </Button>
             <Button onClick={() => void saveLinkAndRetry()} disabled={linkSaving || !linkStart}>
               {linkSaving ? (
@@ -1793,6 +2230,80 @@ export function ConferenceDropzone() {
                 <FileCheck2 className="h-4 w-4" aria-hidden="true" />
               )}
               {linkSaving ? 'Vinculando…' : 'Vincular e protocolar'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog
+        open={duplicateTargetId !== null}
+        onOpenChange={(open) => {
+          if (!open && !duplicateSaving) setDuplicateTargetId(null)
+        }}
+      >
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <span
+                role="img"
+                aria-label="Duplicidade detectada"
+                className="inline-block h-3 w-3 rounded-full bg-[var(--pv-danger)]"
+              />
+              Duplicidade — o que deseja fazer?
+            </DialogTitle>
+            <DialogDescription>
+              Já existe um protocolo registrado para esta obrigação e competência. Escolha como
+              proceder — o sistema não decide sozinho, e o arquivo será salvo na pasta do cliente em
+              ambos os casos.
+              {duplicateTarget
+                ? ` ${duplicateTarget.clientName ?? ''} · ${duplicateTarget.obligationLabel ?? ''} · ${duplicateTarget.competence || ''}`
+                : ''}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-2">
+            <button
+              type="button"
+              disabled={duplicateSaving}
+              onClick={() => void resolveDuplicateInConference('replace')}
+              className="flex items-start gap-3 rounded-lg border border-[var(--pv-border)] p-3 text-left transition-colors hover:border-[var(--pv-danger)] hover:bg-[var(--pv-danger-soft)]/30 disabled:opacity-60"
+            >
+              <RefreshCw
+                className="mt-0.5 h-4 w-4 shrink-0 text-[var(--pv-danger)]"
+                aria-hidden="true"
+              />
+              <span className="space-y-0.5">
+                <span className="block text-sm font-bold">Substituir o arquivo já protocolado</span>
+                <span className="block text-xs text-[var(--pv-muted)]">
+                  O protocolo anterior vira histórico (superseded) e este documento passa a valer —
+                  ocupa o nome principal na pasta do cliente.
+                </span>
+              </span>
+            </button>
+            <button
+              type="button"
+              disabled={duplicateSaving}
+              onClick={() => void resolveDuplicateInConference('complement')}
+              className="flex items-start gap-3 rounded-lg border border-[var(--pv-border)] p-3 text-left transition-colors hover:border-[var(--pv-accent)] hover:bg-[var(--pv-accent-soft)]/30 disabled:opacity-60"
+            >
+              <FileCheck2
+                className="mt-0.5 h-4 w-4 shrink-0 text-[var(--pv-accent)]"
+                aria-hidden="true"
+              />
+              <span className="space-y-0.5">
+                <span className="block text-sm font-bold">Complementar o que já foi enviado</span>
+                <span className="block text-xs text-[var(--pv-muted)]">
+                  Mantém o protocolo anterior e registra este como documento complementar (segundo
+                  arquivo na pasta do cliente).
+                </span>
+              </span>
+            </button>
+          </div>
+          <DialogFooter>
+            <Button
+              variant="secondary"
+              disabled={duplicateSaving}
+              onClick={() => setDuplicateTargetId(null)}
+            >
+              Cancelar (mantém na fila)
             </Button>
           </DialogFooter>
         </DialogContent>

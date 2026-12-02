@@ -763,7 +763,7 @@ export function listLinksByClient(db: AppDatabase, clientId: string): ClientObli
 
 export function setClientObligationLink(
   db: AppDatabase,
-  input: { clientId: string; obligationId: string; active: boolean },
+  input: { clientId: string; obligationId: string; active: boolean; dataInicio?: string },
 ): SetLinkResult {
   const parsed = setLinkSchema.parse(input)
   const client = db
@@ -788,7 +788,16 @@ export function setClientObligationLink(
   const now = new Date().toISOString()
 
   if (existing) {
-    if (existing.active === parsed.active) {
+    const wantsActive = parsed.active
+    const wantsInicio = parsed.dataInicio ?? existing.dataInicio
+    // dataFim existente menor que novo início não pode ser mantido — será limpo na reativação.
+    const keepsFim =
+      existing.dataFim && wantsInicio && existing.dataFim < wantsInicio ? null : existing.dataFim
+    const sameState =
+      existing.active === wantsActive &&
+      existing.dataInicio === wantsInicio &&
+      (existing.dataFim ?? null) === (keepsFim ?? null)
+    if (sameState) {
       return {
         link: mapClientObligation(existing),
         created: false,
@@ -796,15 +805,35 @@ export function setClientObligationLink(
         changed: false,
       }
     }
-    const updated = { ...existing, active: parsed.active, updatedAt: now }
+    if (
+      keepsFim !== existing.dataFim &&
+      existing.dataFim &&
+      wantsInicio &&
+      existing.dataFim < wantsInicio
+    ) {
+      // Reativação com início posterior ao fim anterior: limpa dataFim para cobrir a competência.
+    }
+    if (keepsFim && keepsFim < wantsInicio) {
+      throw new AppError('VALIDATION', 'A data final não pode ser anterior à data inicial.')
+    }
     db.update(clientObligations)
-      .set({ active: parsed.active, updatedAt: now })
+      .set({
+        active: wantsActive,
+        dataInicio: wantsInicio,
+        dataFim: keepsFim ?? null,
+        updatedAt: now,
+      })
       .where(eq(clientObligations.id, existing.id))
       .run()
+    const refreshed = db
+      .select()
+      .from(clientObligations)
+      .where(eq(clientObligations.id, existing.id))
+      .get()!
     return {
-      link: mapClientObligation(updated),
+      link: mapClientObligation(refreshed),
       created: false,
-      reactivated: parsed.active,
+      reactivated: !existing.active && wantsActive,
       changed: true,
     }
   }
@@ -816,7 +845,7 @@ export function setClientObligationLink(
     id: randomUUID(),
     clientId: parsed.clientId,
     obligationId: parsed.obligationId,
-    dataInicio: todayStr(),
+    dataInicio: parsed.dataInicio ?? todayStr(),
     dataFim: null,
     active: true,
     createdAt: now,
@@ -1072,6 +1101,14 @@ export function setDelivery(db: AppDatabase, input: unknown): SetDeliveryResult 
     )
     .get()
   if (!link) throw new AppError('NOT_FOUND', 'Vínculo não encontrado para este cliente.')
+  // Vínculo inativo também exige pergunta do início para reativar — nunca bloqueia o protocolo.
+  // O renderer detecta "Vínculo" no erro e abre o modal de início do vínculo.
+  if (!link.active) {
+    throw new AppError(
+      'NOT_FOUND',
+      'Vínculo inativo para este cliente. Informe o início para reativar.',
+    )
+  }
 
   // A data precisa ser a ocorrência real da obrigação no mês dela.
   const year = Number(parsed.dueDate.slice(0, 4))
