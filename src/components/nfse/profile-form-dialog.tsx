@@ -5,12 +5,26 @@ import { toast } from 'sonner'
 import { Loader2, SlidersHorizontal } from 'lucide-react'
 import { aurumBitPortal, errorMessage } from '@/lib/api'
 import { useNfseInvalidate } from '@/lib/nfse-queries'
-import { isConstrucaoCivilCode } from '@shared/nfse-catalogo'
+import {
+  findCclassTrib,
+  findCindOp,
+  findCst,
+  isCclassTribOfCst,
+  isConstrucaoCivilCode,
+  normalizeCclassTrib,
+  normalizeCindOp,
+  normalizeCst,
+  normalizeCtribNac,
+  normalizeNbs,
+} from '@shared/nfse-catalogo'
 import { Button } from '@/components/ui/button'
 import { Field, Input, Textarea } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { CtribNacCombobox } from '@/components/nfse/ctribnac-combobox'
 import { NbsCombobox } from '@/components/nfse/nbs-combobox'
+import { CindOpCombobox } from '@/components/nfse/cindop-combobox'
+import { CstCombobox } from '@/components/nfse/cst-combobox'
+import { CclassTribCombobox } from '@/components/nfse/cclasstrib-combobox'
 import {
   Dialog,
   DialogContent,
@@ -106,13 +120,37 @@ export function ProfileFormDialog({
   const set = <K extends keyof ProfileFormValues>(key: K, value: ProfileFormValues[K]) =>
     setForm((current) => ({ ...current, [key]: value }))
 
+  const cIndOpDetail = form.cIndOp.length === 6 ? findCindOp(form.cIndOp) : null
+  const cstDetail = form.cst.length === 3 ? findCst(form.cst) : null
+  const cClassTribDetail = form.cClassTrib.length === 6 ? findCclassTrib(form.cClassTrib) : null
+  const cstMismatch =
+    form.cst.length === 3 &&
+    form.cClassTrib.length === 6 &&
+    !isCclassTribOfCst(form.cClassTrib, form.cst)
+
   const submit = async () => {
     if (!form.name.trim()) {
       setError('Informe o nome do perfil.')
       return
     }
-    if (!form.cTribNac.trim()) {
+    if (!normalizeCtribNac(form.cTribNac)) {
       setError('Informe o código de tributação nacional (cTribNac).')
+      return
+    }
+    if (form.cIndOp && normalizeCindOp(form.cIndOp).length !== 6) {
+      setError('cIndOp deve ter 6 dígitos.')
+      return
+    }
+    if (form.cst && normalizeCst(form.cst).length !== 3) {
+      setError('CST deve ter 3 dígitos.')
+      return
+    }
+    if (form.cClassTrib && normalizeCclassTrib(form.cClassTrib).length !== 6) {
+      setError('cClassTrib deve ter 6 dígitos.')
+      return
+    }
+    if (form.cst && form.cClassTrib && !isCclassTribOfCst(form.cClassTrib, form.cst)) {
+      setError(`cClassTrib ${form.cClassTrib} não pertence ao CST ${form.cst}.`)
       return
     }
     setBusy(true)
@@ -128,12 +166,12 @@ export function ProfileFormDialog({
         profileId: created.id,
         validFrom: `${form.validFrom || new Date().toISOString().slice(0, 7)}-01`,
         payloadJson: {
-          cTribNac: form.cTribNac.trim(),
+          cTribNac: normalizeCtribNac(form.cTribNac),
           cTribMun: form.cTribMun.trim() || null,
-          nbs: form.nbs.trim() || null,
-          cIndOp: form.cIndOp.trim() || null,
-          cst: form.cst.trim() || null,
-          cClassTrib: form.cClassTrib.trim() || null,
+          nbs: normalizeNbs(form.nbs) || null,
+          cIndOp: normalizeCindOp(form.cIndOp) || null,
+          cst: normalizeCst(form.cst) || null,
+          cClassTrib: normalizeCclassTrib(form.cClassTrib) || null,
           aliquotaIss: form.aliquotaIss.trim() || null,
           descricaoPadrao: form.descricaoPadrao.trim() || null,
           construcaoCivil: form.construcaoCivil
@@ -166,218 +204,334 @@ export function ProfileFormDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl">
-        <DialogHeader>
+      <DialogContent className="flex max-h-[88vh] max-w-3xl flex-col gap-0 overflow-hidden p-0">
+        <DialogHeader className="shrink-0 border-b border-[var(--pv-border)] px-6 py-5 pr-14">
           <DialogTitle className="flex items-center gap-2">
             <SlidersHorizontal className="h-4 w-4" />
             Novo perfil de serviço
           </DialogTitle>
           <DialogDescription>
-            {clientName ? `Vinculado a ${clientName}. ` : ''}
-            Preencha os dados obrigatórios e as tributações usadas na emissão.
+            {clientName ? (
+              <>
+                Você está parametrizando em nome de <strong>{clientName}</strong>.{' '}
+              </>
+            ) : null}
+            Esta criação será registrada com seu usuário e horário.
           </DialogDescription>
         </DialogHeader>
-        <form
-          className="grid gap-3"
-          onSubmit={(event) => {
-            event.preventDefault()
-            void submit()
-          }}
-        >
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Nome do perfil" required>
-              <Input
-                value={form.name}
-                onChange={(event) => set('name', event.target.value)}
-                placeholder="Consultoria fiscal mensal"
-                autoFocus
-              />
-            </Field>
-            <Field label="Slug" hint="Gerado automaticamente se vazio.">
-              <Input
-                value={form.slug}
-                onChange={(event) => set('slug', event.target.value)}
-                placeholder="consultoria-fiscal"
-              />
-            </Field>
-            <Field label="Vigência a partir de" hint="Competência (AAAA-MM).">
-              <Input
-                type="month"
-                value={form.validFrom}
-                onChange={(event) => set('validFrom', event.target.value)}
-              />
-            </Field>
-            <Field label="Alíquota ISS (%)">
-              <Input
-                value={form.aliquotaIss}
-                onChange={(event) => set('aliquotaIss', event.target.value)}
-                inputMode="decimal"
-                placeholder="5,00"
-              />
-            </Field>
-          </div>
 
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            <Field
-              label="cTribNac"
-              required
-              hint="Sugestão conforme digita; auto-formatado no padrão 00.00.00."
-            >
-              <CtribNacCombobox
-                value={form.cTribNac}
-                onChange={(value, option) => {
-                  set('cTribNac', value)
-                  if (option?.construcaoCivil || isConstrucaoCivilCode(value)) {
-                    set('construcaoCivil', true)
-                  }
-                }}
-                aria-label="Código de tributação nacional"
-              />
-            </Field>
-            <Field label="cTribMun">
-              <Input
-                value={form.cTribMun}
-                onChange={(event) => set('cTribMun', event.target.value)}
-                placeholder="0012"
-              />
-            </Field>
-            <Field label="NBS" hint="NBS 2.0, 9 dígitos; sugestão conforme digita.">
-              <NbsCombobox value={form.nbs} onChange={(value) => set('nbs', value)} />
-            </Field>
-            <Field label="cIndOp">
-              <Input
-                value={form.cIndOp}
-                onChange={(event) => set('cIndOp', event.target.value)}
-                placeholder="IND-01"
-              />
-            </Field>
-            <Field label="CST">
-              <Input
-                value={form.cst}
-                onChange={(event) => set('cst', event.target.value)}
-                placeholder="00"
-              />
-            </Field>
-            <Field label="cClassTrib">
-              <Input
-                value={form.cClassTrib}
-                onChange={(event) => set('cClassTrib', event.target.value)}
-                placeholder="000001"
-              />
-            </Field>
-          </div>
-
-          <Field label="Descrição padrão do serviço">
-            <Textarea
-              value={form.descricaoPadrao}
-              onChange={(event) => set('descricaoPadrao', event.target.value)}
-              placeholder="Assessoria tributária mensal — competência …"
-            />
-          </Field>
-
-          <div className="rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] p-3">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <div className="text-sm font-semibold">Construção civil</div>
-                <p className="text-xs text-[var(--pv-muted)]">
-                  Ative quando o serviço for de obra (cTribNac 07.x). Preencha os dados exigidos
-                  pelo portal.
-                </p>
-              </div>
-              <Switch
-                checked={form.construcaoCivil}
-                onCheckedChange={(checked) => set('construcaoCivil', checked === true)}
-                aria-label="Indicar serviço de construção civil"
-              />
-            </div>
-
-            {form.construcaoCivil ? (
-              <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                <Field label="Código de obra (CNO/CEI)">
-                  <Input
-                    value={form.obraCno}
-                    onChange={(event) => set('obraCno', event.target.value)}
-                    placeholder="Cadastro Nacional de Obras"
-                  />
-                </Field>
-                <Field label="Inscrição imobiliária">
-                  <Input
-                    value={form.obraInscricaoImobiliaria}
-                    onChange={(event) => set('obraInscricaoImobiliaria', event.target.value)}
-                    placeholder="Conforme documentação da prefeitura"
-                  />
-                </Field>
-                <Field label="CEP da obra">
-                  <Input
-                    value={form.obraCep}
-                    onChange={(event) => set('obraCep', event.target.value)}
-                    inputMode="numeric"
-                    maxLength={9}
-                    placeholder="00000-000"
-                  />
-                </Field>
-                <Field label="Logradouro">
-                  <Input
-                    value={form.obraLogradouro}
-                    onChange={(event) => set('obraLogradouro', event.target.value)}
-                    placeholder="Rua / avenida"
-                  />
-                </Field>
-                <Field label="Número">
-                  <Input
-                    value={form.obraNumero}
-                    onChange={(event) => set('obraNumero', event.target.value)}
-                  />
-                </Field>
-                <Field label="Complemento">
-                  <Input
-                    value={form.obraComplemento}
-                    onChange={(event) => set('obraComplemento', event.target.value)}
-                  />
-                </Field>
-                <Field label="Bairro">
-                  <Input
-                    value={form.obraBairro}
-                    onChange={(event) => set('obraBairro', event.target.value)}
-                  />
-                </Field>
-                <Field label="Cidade">
-                  <Input
-                    value={form.obraCidade}
-                    onChange={(event) => set('obraCidade', event.target.value)}
-                  />
-                </Field>
-                <Field label="UF">
-                  <Input
-                    value={form.obraUf}
-                    onChange={(event) => set('obraUf', event.target.value.toUpperCase())}
-                    maxLength={2}
-                    placeholder="SP"
-                  />
-                </Field>
-              </div>
+        <div className="pv-scroll flex-1 overflow-y-auto overscroll-contain px-6 py-6">
+          <form
+            id="nfse-profile-form"
+            className="grid gap-6"
+            onSubmit={(event) => {
+              event.preventDefault()
+              void submit()
+            }}
+          >
+            {error ? (
+              <p
+                role="alert"
+                className="rounded-[var(--pv-radius-control)] border border-[var(--pv-danger)] bg-[var(--pv-danger)]/5 p-3 text-sm font-medium text-[var(--pv-danger)]"
+              >
+                {error}
+              </p>
             ) : null}
-          </div>
 
-          {error ? (
-            <p role="alert" className="text-sm font-medium text-[var(--pv-danger)]">
-              {error}
-            </p>
-          ) : null}
-          <DialogFooter>
-            <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
-              Cancelar
-            </Button>
-            <Button type="submit" disabled={busy}>
-              {busy ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <SlidersHorizontal className="h-4 w-4" />
-              )}
-              Criar perfil
-            </Button>
-          </DialogFooter>
-        </form>
+            <section
+              aria-labelledby="nfse-perfil-ident"
+              className="rounded-[var(--pv-radius-panel)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-5 sm:p-6"
+            >
+              <h3 id="nfse-perfil-ident" className="text-sm font-bold">
+                01 — Identificação
+              </h3>
+              <p className="mt-1 text-xs text-[var(--pv-muted)]">
+                Nome, slug e vigência do perfil.
+              </p>
+              <div className="mt-4 grid gap-5 sm:grid-cols-2">
+                <Field label="Nome do perfil" required>
+                  <Input
+                    value={form.name}
+                    onChange={(event) => set('name', event.target.value)}
+                    placeholder="Consultoria fiscal mensal"
+                    autoFocus
+                  />
+                </Field>
+                <Field label="Slug" hint="Gerado automaticamente se vazio.">
+                  <Input
+                    value={form.slug}
+                    onChange={(event) => set('slug', event.target.value)}
+                    placeholder="consultoria-fiscal"
+                  />
+                </Field>
+                <Field label="Vigência a partir de" hint="Competência (AAAA-MM).">
+                  <Input
+                    type="month"
+                    value={form.validFrom}
+                    onChange={(event) => set('validFrom', event.target.value)}
+                  />
+                </Field>
+                <Field label="Alíquota ISS (%)">
+                  <Input
+                    value={form.aliquotaIss}
+                    onChange={(event) => set('aliquotaIss', event.target.value)}
+                    inputMode="decimal"
+                    placeholder="5,00"
+                  />
+                </Field>
+              </div>
+            </section>
+
+            <section
+              aria-labelledby="nfse-perfil-enq"
+              className="rounded-[var(--pv-radius-panel)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-5 sm:p-6"
+            >
+              <h3 id="nfse-perfil-enq" className="text-sm font-bold">
+                02 — Enquadramento fiscal
+              </h3>
+              <p className="mt-1 text-xs text-[var(--pv-muted)]">
+                cTribNac, cTribMun e NBS usados na emissão municipal.
+              </p>
+              <div className="mt-4 grid gap-5 sm:grid-cols-2">
+                <div className="sm:col-span-2">
+                  <Field
+                    label="cTribNac"
+                    required
+                    hint="Sugestão conforme digita; auto-formatado no padrão 00.00.00."
+                  >
+                    <CtribNacCombobox
+                      value={form.cTribNac}
+                      onChange={(value, option) => {
+                        set('cTribNac', value)
+                        if (option?.construcaoCivil || isConstrucaoCivilCode(value)) {
+                          set('construcaoCivil', true)
+                        }
+                      }}
+                      aria-label="Código de tributação nacional"
+                    />
+                  </Field>
+                </div>
+                <Field label="cTribMun" hint="Código municipal, quando houver.">
+                  <Input
+                    value={form.cTribMun}
+                    onChange={(event) => set('cTribMun', event.target.value)}
+                    placeholder="0012"
+                  />
+                </Field>
+                <Field label="NBS" hint="NBS 2.0, 9 dígitos; sugestão conforme digita.">
+                  <NbsCombobox value={form.nbs} onChange={(value) => set('nbs', value)} />
+                </Field>
+              </div>
+            </section>
+
+            <section
+              aria-labelledby="nfse-perfil-ibs"
+              className="rounded-[var(--pv-radius-panel)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-5 sm:p-6"
+            >
+              <h3 id="nfse-perfil-ibs" className="text-sm font-bold">
+                03 — IBS / CBS
+              </h3>
+              <p className="mt-1 text-xs text-[var(--pv-muted)]">
+                cIndOp, CST e cClassTrib da reforma tributária. O cClassTrib é filtrado pelo CST
+                quando preenchido.
+              </p>
+              <div className="mt-4 grid gap-5 sm:grid-cols-2">
+                <div className="sm:col-span-2">
+                  <Field
+                    label="cIndOp"
+                    hint="Indicador da operação (6 dígitos, sem máscara). Sugestão conforme digita."
+                  >
+                    <CindOpCombobox
+                      value={form.cIndOp}
+                      onChange={(value) => set('cIndOp', value)}
+                      aria-label="Código indicador da operação"
+                    />
+                  </Field>
+                  {cIndOpDetail ? (
+                    <p className="mt-2 text-xs leading-relaxed text-[var(--pv-muted)]">
+                      {cIndOpDetail.nome} · {cIndOpDetail.dispositivoLegal}
+                    </p>
+                  ) : null}
+                </div>
+                <div>
+                  <Field label="CST" hint="3 dígitos.">
+                    <CstCombobox
+                      value={form.cst}
+                      onChange={(value, option) => {
+                        set('cst', value)
+                        if (
+                          option &&
+                          form.cClassTrib &&
+                          !isCclassTribOfCst(form.cClassTrib, value)
+                        ) {
+                          set('cClassTrib', '')
+                        }
+                      }}
+                      aria-label="Código de situação tributária"
+                    />
+                  </Field>
+                  {cstDetail ? (
+                    <p className="mt-2 text-xs text-[var(--pv-muted)]">{cstDetail.descricao}</p>
+                  ) : null}
+                </div>
+                <div>
+                  <Field label="cClassTrib" hint="6 dígitos; filtrado pelo CST quando preenchido.">
+                    <CclassTribCombobox
+                      value={form.cClassTrib}
+                      cst={form.cst}
+                      onChange={(value, option) => {
+                        set('cClassTrib', value)
+                        if (option && option.cst !== form.cst) {
+                          set('cst', option.cst)
+                        }
+                      }}
+                      aria-label="Código de classificação tributária"
+                    />
+                  </Field>
+                  {cClassTribDetail ? (
+                    <p className="mt-2 text-xs text-[var(--pv-muted)]">
+                      CST {cClassTribDetail.cst} · {cClassTribDetail.descricaoCst}
+                    </p>
+                  ) : null}
+                </div>
+              </div>
+              {cstMismatch ? (
+                <p role="alert" className="mt-3 text-xs font-medium text-[var(--pv-danger)]">
+                  cClassTrib {form.cClassTrib} não pertence ao CST {form.cst}.
+                </p>
+              ) : null}
+            </section>
+
+            <section
+              aria-labelledby="nfse-perfil-desc"
+              className="rounded-[var(--pv-radius-panel)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-5 sm:p-6"
+            >
+              <h3 id="nfse-perfil-desc" className="text-sm font-bold">
+                04 — Descrição
+              </h3>
+              <p className="mt-1 text-xs text-[var(--pv-muted)]">Texto padrão impresso na NFS-e.</p>
+              <div className="mt-4">
+                <Field label="Descrição padrão do serviço">
+                  <Textarea
+                    value={form.descricaoPadrao}
+                    onChange={(event) => set('descricaoPadrao', event.target.value)}
+                    placeholder="Assessoria tributária mensal — competência …"
+                  />
+                </Field>
+              </div>
+            </section>
+
+            <section
+              aria-labelledby="nfse-perfil-obra"
+              className="rounded-[var(--pv-radius-panel)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-5 sm:p-6"
+            >
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <h3 id="nfse-perfil-obra" className="text-sm font-bold">
+                    05 — Obra
+                  </h3>
+                  <p className="mt-1 text-xs text-[var(--pv-muted)]">
+                    Ative quando o serviço for de obra (cTribNac 07.x). Preencha os dados exigidos
+                    pelo portal.
+                  </p>
+                </div>
+                <Switch
+                  checked={form.construcaoCivil}
+                  onCheckedChange={(checked) => set('construcaoCivil', checked === true)}
+                  aria-label="Indicar serviço de construção civil"
+                  aria-controls="nfse-obra-fields"
+                  aria-expanded={form.construcaoCivil}
+                />
+              </div>
+
+              {form.construcaoCivil ? (
+                <div id="nfse-obra-fields" className="mt-4 grid gap-5 sm:grid-cols-2">
+                  <Field label="Código de obra (CNO/CEI)">
+                    <Input
+                      value={form.obraCno}
+                      onChange={(event) => set('obraCno', event.target.value)}
+                      placeholder="Cadastro Nacional de Obras"
+                    />
+                  </Field>
+                  <Field label="Inscrição imobiliária">
+                    <Input
+                      value={form.obraInscricaoImobiliaria}
+                      onChange={(event) => set('obraInscricaoImobiliaria', event.target.value)}
+                      placeholder="Conforme documentação da prefeitura"
+                    />
+                  </Field>
+                  <Field label="CEP da obra">
+                    <Input
+                      value={form.obraCep}
+                      onChange={(event) => set('obraCep', event.target.value)}
+                      inputMode="numeric"
+                      maxLength={9}
+                      placeholder="00000-000"
+                    />
+                  </Field>
+                  <Field label="Logradouro">
+                    <Input
+                      value={form.obraLogradouro}
+                      onChange={(event) => set('obraLogradouro', event.target.value)}
+                      placeholder="Rua / avenida"
+                    />
+                  </Field>
+                  <Field label="Número">
+                    <Input
+                      value={form.obraNumero}
+                      onChange={(event) => set('obraNumero', event.target.value)}
+                    />
+                  </Field>
+                  <Field label="Complemento">
+                    <Input
+                      value={form.obraComplemento}
+                      onChange={(event) => set('obraComplemento', event.target.value)}
+                    />
+                  </Field>
+                  <Field label="Bairro">
+                    <Input
+                      value={form.obraBairro}
+                      onChange={(event) => set('obraBairro', event.target.value)}
+                    />
+                  </Field>
+                  <Field label="Cidade">
+                    <Input
+                      value={form.obraCidade}
+                      onChange={(event) => set('obraCidade', event.target.value)}
+                    />
+                  </Field>
+                  <div className="sm:col-span-2 sm:max-w-[calc(50%-0.625rem)]">
+                    <Field label="UF">
+                      <Input
+                        value={form.obraUf}
+                        onChange={(event) => set('obraUf', event.target.value.toUpperCase())}
+                        maxLength={2}
+                        placeholder="SP"
+                      />
+                    </Field>
+                  </div>
+                </div>
+              ) : null}
+            </section>
+          </form>
+        </div>
+
+        <DialogFooter className="sticky bottom-0 shrink-0 border-t border-[var(--pv-border)] bg-[var(--pv-panel-2)] px-6 py-4">
+          <span className="mr-auto hidden text-xs text-[var(--pv-muted)] sm:block">
+            Esta criação gera a versão vigente.
+          </span>
+          <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
+            Cancelar
+          </Button>
+          <Button type="submit" form="nfse-profile-form" disabled={busy}>
+            {busy ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <SlidersHorizontal className="h-4 w-4" />
+            )}
+            Criar perfil
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )

@@ -1,6 +1,9 @@
 import ctribnacJson from './catalogos/nfse-ctribnac.json'
 import lc116Json from './catalogos/nfse-lc116.json'
 import nbsSubitensJson from './catalogos/nfse-nbs-subitens.json'
+import cstJson from './catalogos/nfse-cst.json'
+import cclasstribJson from './catalogos/nfse-cclasstrib.json'
+import cindopJson from './catalogos/nfse-cindop.json'
 
 export interface NfseCtribNacOption {
   /** Código de 6 dígitos, sem pontos. */
@@ -137,4 +140,198 @@ export function searchCtribNac(query: string, limit = 8): NfseCtribNacOption[] {
     )
   })
   return matches.slice(0, limit)
+}
+
+export interface NfseCstOption {
+  /** 3 dígitos, como o portal espera. */
+  codigo: string
+  descricao: string
+  temNfse: boolean
+  totalClasses: number
+  classesNfse: string[]
+  indRedAliq: boolean
+  indRedBC: boolean
+  indTransfCred: boolean
+  indDif: boolean
+}
+
+export interface NfseCclassTribOption {
+  /** 6 dígitos sem máscara, como o portal espera. */
+  codigo: string
+  descricao: string
+  /** CST pai (3 dígitos). */
+  cst: string
+  descricaoCst: string
+  pRedIBS: number
+  pRedCBS: number
+  tipoAliquota: string
+  link: string
+  indCredPresOper: boolean
+  indEstornoCred: boolean
+  indTribRegular: boolean
+}
+
+export interface NfseCindOpOption {
+  /** 6 dígitos sem máscara, como o portal espera. */
+  codigo: string
+  nome: string
+  dispositivoLegal: string
+  localOperacao: string
+  localFornec: string
+  caracteristica: string
+  /** true quando plausível em NFS-e (serviço). */
+  servico: boolean
+  inicioVigencia: string
+  fimVigencia: string | null
+}
+
+export const NFSE_CST_OPTIONS: NfseCstOption[] = (cstJson as NfseCstOption[])
+  .filter((item) => item.codigo?.length === 3)
+  .sort((a, b) => a.codigo.localeCompare(b.codigo))
+
+export const NFSE_CCLASSTRIB_OPTIONS: NfseCclassTribOption[] = (
+  cclasstribJson as NfseCclassTribOption[]
+)
+  .filter((item) => item.codigo?.length === 6)
+  .sort((a, b) => a.codigo.localeCompare(b.codigo))
+
+export const NFSE_CINDOP_OPTIONS: NfseCindOpOption[] = (cindopJson as NfseCindOpOption[])
+  .filter((item) => item.codigo?.length === 6)
+  .sort((a, b) => a.codigo.localeCompare(b.codigo))
+
+export const NFSE_CINDOP_SERVICOS: NfseCindOpOption[] = NFSE_CINDOP_OPTIONS.filter(
+  (item) => item.servico,
+)
+
+export function normalizeCst(input: string): string {
+  return input.replace(/\D/g, '').slice(0, 3)
+}
+
+export function formatCst(input: string): string {
+  return normalizeCst(input)
+}
+
+export function findCst(input: string): NfseCstOption | null {
+  const code = normalizeCst(input)
+  if (code.length !== 3) return null
+  return NFSE_CST_OPTIONS.find((option) => option.codigo === code) ?? null
+}
+
+export function searchCst(query: string, limit = 8): NfseCstOption[] {
+  const trimmed = query.trim()
+  if (!trimmed) return []
+  const digits = trimmed.replace(/\D/g, '')
+  const text = normalize(trimmed)
+  const onlyCode = /^[\d.\s]+$/.test(trimmed)
+  return NFSE_CST_OPTIONS.filter((option) => {
+    if (onlyCode && digits) return option.codigo.startsWith(digits)
+    return (
+      (digits ? option.codigo.includes(digits) : false) ||
+      normalize(option.descricao).includes(text)
+    )
+  }).slice(0, limit)
+}
+
+export function normalizeCclassTrib(input: string): string {
+  return input.replace(/\D/g, '').slice(0, 6)
+}
+
+export function formatCclassTrib(input: string): string {
+  return normalizeCclassTrib(input)
+}
+
+export function findCclassTrib(
+  input: string,
+  opts?: { cst?: string | null },
+): NfseCclassTribOption | null {
+  const code = normalizeCclassTrib(input)
+  if (code.length !== 6) return null
+  const found = NFSE_CCLASSTRIB_OPTIONS.find((option) => option.codigo === code) ?? null
+  if (!found) return null
+  if (opts?.cst && normalizeCst(opts.cst).length === 3 && found.cst !== normalizeCst(opts.cst))
+    return null
+  return found
+}
+
+export function searchCclassTrib(
+  query: string,
+  limit = 8,
+  opts?: { cst?: string | null },
+): NfseCclassTribOption[] {
+  const trimmed = query.trim()
+  const cstFilter = opts?.cst ? normalizeCst(opts.cst) : ''
+  const scoped =
+    cstFilter.length === 3
+      ? NFSE_CCLASSTRIB_OPTIONS.filter((option) => option.cst === cstFilter)
+      : NFSE_CCLASSTRIB_OPTIONS
+  if (!trimmed) return scoped.slice(0, limit)
+  const digits = trimmed.replace(/\D/g, '')
+  const text = normalize(trimmed)
+  const onlyCode = /^[\d.\s]+$/.test(trimmed)
+  return scoped
+    .filter((option) => {
+      if (onlyCode && digits) return option.codigo.startsWith(digits)
+      return (
+        (digits ? option.codigo.includes(digits) : false) ||
+        normalize(`${option.descricao} ${option.descricaoCst}`).includes(text)
+      )
+    })
+    .slice(0, limit)
+}
+
+export function cstOfCclassTrib(input: string): NfseCstOption | null {
+  const found = findCclassTrib(input)
+  return found ? (findCst(found.cst) ?? null) : null
+}
+
+export function cclassTribsOfCst(cst: string): NfseCclassTribOption[] {
+  const code = normalizeCst(cst)
+  if (code.length !== 3) return []
+  return NFSE_CCLASSTRIB_OPTIONS.filter((option) => option.cst === code)
+}
+
+export function isCclassTribOfCst(cclassTrib: string, cst: string): boolean {
+  const cstCode = normalizeCst(cst)
+  if (cstCode.length !== 3) return false
+  const found = findCclassTrib(cclassTrib)
+  return found?.cst === cstCode
+}
+
+export function normalizeCindOp(input: string): string {
+  return input.replace(/\D/g, '').slice(0, 6)
+}
+
+export function formatCindOp(input: string): string {
+  return normalizeCindOp(input)
+}
+
+export function findCindOp(input: string): NfseCindOpOption | null {
+  const code = normalizeCindOp(input)
+  if (code.length !== 6) return null
+  return NFSE_CINDOP_OPTIONS.find((option) => option.codigo === code) ?? null
+}
+
+export function searchCindOp(
+  query: string,
+  limit = 8,
+  opts?: { onlyServicos?: boolean },
+): NfseCindOpOption[] {
+  const trimmed = query.trim()
+  const scoped =
+    opts?.onlyServicos === false
+      ? NFSE_CINDOP_OPTIONS
+      : NFSE_CINDOP_OPTIONS.filter((option) => option.servico)
+  if (!trimmed) return scoped.slice(0, limit)
+  const digits = trimmed.replace(/\D/g, '')
+  const text = normalize(trimmed)
+  const onlyCode = /^[\d.\s]+$/.test(trimmed)
+  return scoped
+    .filter((option) => {
+      if (onlyCode && digits) return option.codigo.startsWith(digits)
+      return (
+        (digits ? option.codigo.includes(digits) : false) ||
+        normalize(`${option.nome} ${option.caracteristica} ${option.localOperacao}`).includes(text)
+      )
+    })
+    .slice(0, limit)
 }

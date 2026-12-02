@@ -15,6 +15,10 @@ import { ProfileFormDialog } from '@/components/nfse/profile-form-dialog'
 import { NfseEmitterShell } from '@/components/nfse/nfse-emitter-shell'
 import { CtribNacCombobox } from '@/components/nfse/ctribnac-combobox'
 import { NbsCombobox } from '@/components/nfse/nbs-combobox'
+import { CindOpCombobox } from '@/components/nfse/cindop-combobox'
+import { CstCombobox } from '@/components/nfse/cst-combobox'
+import { CclassTribCombobox } from '@/components/nfse/cclasstrib-combobox'
+import { isCclassTribOfCst } from '@shared/nfse-catalogo'
 import { PageHeader } from '@/components/page-header'
 import { Button } from '@/components/ui/button'
 
@@ -392,22 +396,31 @@ export default function NfseEmitirPage() {
           </div>
           <div>
             <label className="mb-1 block text-xs font-semibold">cIndOp</label>
-            <Input
-              value={cIndOp}
-              onChange={(e) => setCIndOp(e.target.value)}
-              placeholder="IND-01"
-            />
+            <CindOpCombobox value={cIndOp} onChange={(value) => setCIndOp(value)} />
           </div>
           <div>
             <label className="mb-1 block text-xs font-semibold">CST</label>
-            <Input value={cst} onChange={(e) => setCst(e.target.value)} placeholder="00" />
+            <CstCombobox
+              value={cst}
+              onChange={(value, option) => {
+                setCst(value)
+                if (option && cClassTrib && !isCclassTribOfCst(cClassTrib, value)) {
+                  setCClassTrib('')
+                }
+              }}
+            />
           </div>
           <div>
             <label className="mb-1 block text-xs font-semibold">cClassTrib</label>
-            <Input
+            <CclassTribCombobox
               value={cClassTrib}
-              onChange={(e) => setCClassTrib(e.target.value)}
-              placeholder="000001"
+              cst={cst}
+              onChange={(value, option) => {
+                setCClassTrib(value)
+                if (option && option.cst !== cst) {
+                  setCst(option.cst)
+                }
+              }}
             />
           </div>
           <div className="sm:col-span-2 lg:col-span-3">
