@@ -1,7 +1,6 @@
 'use client'
 
 import * as React from 'react'
-import Link from 'next/link'
 import {
   ArrowLeft,
   FileDown,
@@ -145,7 +144,7 @@ export function NfseEmitterShell({
                 const Icon = item.icon
                 const isActive = item.view === active
                 return (
-                  <Link
+                  <a
                     key={item.view}
                     href={hrefFor(item.view, clientId)}
                     aria-current={isActive ? 'page' : undefined}
@@ -169,7 +168,7 @@ export function NfseEmitterShell({
                     <span className="hidden min-w-0 flex-1 leading-snug lg:block">
                       {item.label}
                     </span>
-                  </Link>
+                  </a>
                 )
               })}
             </div>
@@ -199,13 +198,13 @@ export function NfseEmitterShell({
       >
         <header className="pv-glass flex h-16 shrink-0 items-center justify-between gap-3 border-b border-[var(--pv-border)] px-3 sm:px-6">
           <div className="flex min-w-0 items-center gap-2 text-xs text-[var(--pv-muted)]">
-            <Link
+            <a
               href={`/nfse/painel?clientId=${encodeURIComponent(clientId)}&emitter=1&view=overview`}
               className="inline-flex items-center gap-1.5 rounded-full border border-[var(--pv-border-subtle)] bg-[var(--pv-panel-2)]/60 px-2.5 py-1 font-semibold text-[var(--pv-text)]"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               Emissor
-            </Link>
+            </a>
             <span className="truncate font-semibold text-[var(--pv-text)]">
               {current?.label ?? 'Painel'}
             </span>
