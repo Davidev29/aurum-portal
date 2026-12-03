@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import type { PortalTestWindow } from './helpers/portal-window'
 import os from 'node:os'
 import path from 'node:path'
 import { launchAurumBitPortal, createUserDataDir, removeUserDataDir } from './helpers/app'
@@ -12,7 +13,7 @@ test('obrigações — visão do mês: painel por empresa, calendário e baixa c
   try {
     const seeded = await page.evaluate(
       async ({ cpfA, cpfB }) => {
-        const api = (globalThis as any).aurumBitPortal
+        const api = (globalThis as unknown as PortalTestWindow).aurumBitPortal
         const department = await api.obligations.createDepartment({ name: 'Fiscal' })
         const obligation = await api.obligations.createObligation({
           name: 'DCTF',

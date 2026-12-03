@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import type { PortalTestWindow } from './helpers/portal-window'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -30,7 +31,7 @@ test('explorador cria pasta, copia/cola e a troca de raiz confere pastas existen
   try {
     const ready = await page.evaluate(
       async ({ root }) => {
-        const api = (globalThis as any).aurumBitPortal
+        const api = (globalThis as unknown as PortalTestWindow).aurumBitPortal
         if (!api?.files?.explorer?.createFolder || !api?.files?.rootPreview) return false
         await api.settings.set({ filesModuleEnabled: true })
         await api.clients.create({
@@ -51,10 +52,14 @@ test('explorador cria pasta, copia/cola e a troca de raiz confere pastas existen
     await expect(explorer).toBeVisible()
 
     // O nome real é o do mapeamento (pode ter sufixo de colisão).
-    const tree = await page.evaluate(async () =>
-      (globalThis as any).aurumBitPortal.files.foldersTree(),
-    )
-    const clientFolder: string = tree[0].clientFolder
+    const tree = await page.evaluate(async () => {
+      const api = (globalThis as unknown as PortalTestWindow).aurumBitPortal
+      if (!api.files) throw new Error('API files indisponivel no preload de teste')
+      return api.files.foldersTree()
+    })
+    const firstTree = tree[0]
+    if (!firstTree) throw new Error('Arvore de pastas vazia no teste')
+    const clientFolder: string = firstTree.clientFolder
 
     // Cria um documento na pasta já semeada e atualiza o explorador.
     const docPath = path.join(rootPath, clientFolder, 'ARMAZENAMENTO', 'doc.pdf')
@@ -95,26 +100,32 @@ test('explorador cria pasta, copia/cola e a troca de raiz confere pastas existen
     // A conferência da nova raiz é somente leitura e detecta a pasta existente.
     const report = await page.evaluate(
       async ({ root }) => {
-        const api = (globalThis as any).aurumBitPortal
+        const api = (globalThis as unknown as PortalTestWindow).aurumBitPortal
+        if (!api.files) throw new Error('API files indisponivel no preload de teste')
         return api.files.rootPreview({ path: root })
       },
       { root: nextRoot },
     )
     expect(report.valid).toBe(true)
-    expect(report.clients[0]).toMatchObject({ foundFolder: clientName, fileCount: 1 })
-    expect(['adopt', 'match']).toContain(report.clients[0].status)
+    const firstClient = report.clients[0]
+    if (!firstClient) throw new Error('Previa de raiz sem clientes no teste')
+    expect(firstClient).toMatchObject({ foundFolder: clientName, fileCount: 1 })
+    expect(['adopt', 'match']).toContain(firstClient.status)
 
     await page.evaluate(
       async ({ root }) => {
-        const api = (globalThis as any).aurumBitPortal
+        const api = (globalThis as unknown as PortalTestWindow).aurumBitPortal
+        if (!api.files) throw new Error('API files indisponivel no preload de teste')
         await api.files.setRoot({ path: root, adopt: true })
       },
       { root: nextRoot },
     )
     expect(
-      await page.evaluate(
-        async () => (await (globalThis as any).aurumBitPortal.files.foldersTree()).length,
-      ),
+      await page.evaluate(async () => {
+        const api = (globalThis as unknown as PortalTestWindow).aurumBitPortal
+        if (!api.files) throw new Error('API files indisponivel no preload de teste')
+        return (await api.files.foldersTree()).length
+      }),
     ).toBe(1)
     expect(existsSync(path.join(nextRoot, clientName, 'DEPARTAMENTOS', 'FISCAL'))).toBe(true)
     expect(existsSync(path.join(nextRoot, `${clientName} (2)`))).toBe(false)

@@ -20,6 +20,7 @@ import {
   displayStampSize,
   getPageView,
   stampContentsMatrix,
+  type PageLike,
 } from './page-geometry'
 import { create as createQr } from 'qrcode'
 import { concatTransformationMatrix, popGraphicsState, pushGraphicsState } from 'pdf-lib'
@@ -170,7 +171,7 @@ export function scaledStampSize(
  * Considera cropBox∩mediaBox e /Rotate — identico ao exibido na previa.
  */
 export function resolveStampRect(
-  page: PDFPage,
+  page: PageLike,
   xPct: number,
   yPct: number,
   size: SignatureStampSize,
@@ -199,7 +200,7 @@ export function resolveStampRect(
  * /Rect.
  */
 export function resolveCustomStampRect(
-  page: PDFPage,
+  page: PageLike,
   xPct: number,
   yPct: number,
   wPct: number,

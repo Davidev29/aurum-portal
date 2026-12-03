@@ -10,6 +10,7 @@
  * `npm run build` (ou `npm run test:e2e`, que compila antes).
  */
 import { test, expect } from '@playwright/test'
+import type { PortalTestWindow } from './helpers/portal-window'
 import { launchAurumBitPortal, createUserDataDir, removeUserDataDir } from './helpers/app'
 import { makeValidCnpj, syntheticPassword } from '../stress/helpers'
 
@@ -45,7 +46,7 @@ test.describe('AurumBit Portal - E2E volume (fluxo pesado)', () => {
       for (let i = 0; i < CLIENT_COUNT; i += 1) {
         const client = await page.evaluate(
           async ({ name, document }) => {
-            return (globalThis as any).aurumBitPortal.clients.create({
+            return (globalThis as unknown as PortalTestWindow).aurumBitPortal.clients.create({
               type: 'PJ',
               name,
               document,
@@ -69,11 +70,15 @@ test.describe('AurumBit Portal - E2E volume (fluxo pesado)', () => {
       const credentialIds: string[] = []
       for (let i = 0; i < CLIENT_COUNT; i += 1) {
         for (let j = 0; j < CREDENTIALS_PER_CLIENT; j += 1) {
-          const serviceId =
+          const rawServiceId =
             BUILTIN_SERVICE_IDS[(i * CREDENTIALS_PER_CLIENT + j) % BUILTIN_SERVICE_IDS.length]
+          if (!rawServiceId) throw new Error('BUILTIN_SERVICE_IDS vazio no teste de carga')
+          const rawClientId = clientIds[i]
+          if (!rawClientId) throw new Error('clientId ausente no teste de carga')
+          const serviceId = rawServiceId
           const credential = await page.evaluate(
             async ({ clientId, serviceId, label, username, password }) => {
-              return (globalThis as any).aurumBitPortal.credentials.create({
+              return (globalThis as unknown as PortalTestWindow).aurumBitPortal.credentials.create({
                 clientId,
                 serviceId,
                 label,
@@ -84,7 +89,7 @@ test.describe('AurumBit Portal - E2E volume (fluxo pesado)', () => {
               })
             },
             {
-              clientId: clientIds[i],
+              clientId: rawClientId,
               serviceId,
               label: `Stress acesso ${j + 1}`,
               username: `52998224725`,
@@ -107,9 +112,12 @@ test.describe('AurumBit Portal - E2E volume (fluxo pesado)', () => {
       // --- 100 revelações de senha pela ponte (login assistido sob carga) ---
       const t2 = Date.now()
       for (let i = 0; i < credentialIds.length; i += 3) {
+        const revealId = credentialIds[i]
+        if (!revealId) throw new Error('credentialId ausente no teste de carga')
         const reveal = await page.evaluate(
-          async (id) => (globalThis as any).aurumBitPortal.credentials.reveal(id),
-          credentialIds[i],
+          async (id) =>
+            (globalThis as unknown as PortalTestWindow).aurumBitPortal.credentials.reveal(id),
+          revealId,
         )
         expect(typeof reveal.password).toBe('string')
       }
@@ -119,7 +127,7 @@ test.describe('AurumBit Portal - E2E volume (fluxo pesado)', () => {
       // --- Auditoria agregada: todos os eventos presentes ---
       const t3 = Date.now()
       const audit = await page.evaluate(async () => {
-        return (globalThis as any).aurumBitPortal.audit.list({ limit: 500 })
+        return (globalThis as unknown as PortalTestWindow).aurumBitPortal.audit.list({ limit: 500 })
       })
       timings.auditListMs = Date.now() - t3
       const types = (audit as { events: Array<{ type: string }> }).events.map((event) => event.type)
@@ -151,8 +159,12 @@ test.describe('AurumBit Portal - E2E volume (fluxo pesado)', () => {
       expect(app.windows()).toHaveLength(1)
 
       // --- Fronteira de segurança intacta sob volume ---
-      expect(await page.evaluate(() => typeof (globalThis as any).require)).toBe('undefined')
-      expect(await page.evaluate(() => typeof (globalThis as any).process)).toBe('undefined')
+      expect(
+        await page.evaluate(() => typeof (globalThis as unknown as PortalTestWindow).require),
+      ).toBe('undefined')
+      expect(
+        await page.evaluate(() => typeof (globalThis as unknown as PortalTestWindow).process),
+      ).toBe('undefined')
     } finally {
       await app.close()
       removeUserDataDir(userData)

@@ -166,7 +166,7 @@ export function setNfseEmissionEnabled(
   const current = db.select().from(clients).where(eq(clients.id, id)).get()
   if (!current) throw new AppError('NOT_FOUND', 'Cliente nao encontrado')
   const now = new Date().toISOString()
-  const row = {
+  const row: ClientRow = {
     ...current,
     nfseEmissionEnabled: enabled,
     nfseEnabledAt: now,
@@ -176,7 +176,7 @@ export function setNfseEmissionEnabled(
     updatedAt: now,
   }
   db.update(clients).set(row).where(eq(clients.id, id)).run()
-  return mapClient(row as any)
+  return mapClient(row)
 }
 
 export function setClientStatus(

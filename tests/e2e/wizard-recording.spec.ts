@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import type { PortalTestWindow } from './helpers/portal-window'
 import { createUserDataDir, launchAurumBitPortal, removeUserDataDir } from './helpers/app'
 import { startTestPortal } from './helpers/https-server'
 
@@ -16,7 +17,7 @@ test.describe('Gravação Assistida — criar → ensinar → salvar', () => {
 
       // Cliente de teste via API do renderer
       const client = await page.evaluate(async () => {
-        const api = (globalThis as unknown as { aurumBitPortal: any }).aurumBitPortal
+        const api = (globalThis as unknown as PortalTestWindow).aurumBitPortal
         return api.clients.create({
           type: 'PF',
           name: 'E2E Gravação',
@@ -69,9 +70,10 @@ test.describe('Gravação Assistida — criar → ensinar → salvar', () => {
 
       // Receita persistida com origin recorded
       const recipe = await page.evaluate(async () => {
-        const api = (globalThis as unknown as { aurumBitPortal: any }).aurumBitPortal
+        const api = (globalThis as unknown as PortalTestWindow).aurumBitPortal
         const list = await api.services.list()
-        const service = list.find((item: { name: string }) => item.name === 'Portal Gravação E2E')
+        const service = list.find((item) => item.name === 'Portal Gravação E2E')
+        if (!service) throw new Error('Servico Portal Gravação E2E nao encontrado no teste')
         return api.recipes.get(service.id)
       })
       expect(recipe?.definition?.origin).toBe('recorded')
@@ -82,9 +84,10 @@ test.describe('Gravação Assistida — criar → ensinar → salvar', () => {
       const relaunched = await launchAurumBitPortal({ userData })
       try {
         const bootRecipe = await relaunched.page.evaluate(async () => {
-          const api = (globalThis as unknown as { aurumBitPortal: any }).aurumBitPortal
+          const api = (globalThis as unknown as PortalTestWindow).aurumBitPortal
           const list = await api.services.list()
-          const service = list.find((item: { name: string }) => item.name === 'Portal Gravação E2E')
+          const service = list.find((item) => item.name === 'Portal Gravação E2E')
+          if (!service) throw new Error('Servico Portal Gravação E2E nao encontrado no teste')
           return api.recipes.get(service.id)
         })
         expect(bootRecipe?.definition?.origin).toBe('recorded')

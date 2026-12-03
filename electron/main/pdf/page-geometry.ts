@@ -38,7 +38,7 @@ interface RectLike {
   height: number
 }
 
-interface PageLike {
+export interface PageLike {
   getMediaBox?: () => RectLike
   getCropBox?: () => RectLike
   getRotation?: () => { angle: number }

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import type { PortalTestWindow } from './helpers/portal-window'
 import path from 'node:path'
 import {
   createUserDataDir,
@@ -12,7 +13,7 @@ const APP_NAME = 'Novo acesso'
 
 async function createClient(page: import('@playwright/test').Page, name: string) {
   return page.evaluate(async (clientName) => {
-    const api = (globalThis as unknown as { aurumBitPortal: any }).aurumBitPortal
+    const api = (globalThis as unknown as PortalTestWindow).aurumBitPortal
     return api.clients.create({
       type: 'PF',
       name: clientName,
@@ -27,7 +28,7 @@ async function findServiceIdByName(
   name: string,
 ): Promise<string | undefined> {
   return page.evaluate(async (target) => {
-    const api = (globalThis as unknown as { aurumBitPortal: any }).aurumBitPortal
+    const api = (globalThis as unknown as PortalTestWindow).aurumBitPortal
     const list = await api.services.list()
     return list.find((item: { name: string }) => item.name === target)?.id
   }, name)
@@ -38,7 +39,7 @@ async function findRecordedSessionUrl(
   serviceId: string,
 ): Promise<string> {
   const list = await page.evaluate(async () => {
-    const api = (globalThis as unknown as { aurumBitPortal: any }).aurumBitPortal
+    const api = (globalThis as unknown as PortalTestWindow).aurumBitPortal
     return api.sessions.list()
   })
   const session = list.find((item: { serviceId: string }) => item.serviceId === serviceId)
@@ -103,9 +104,10 @@ test.describe('Gravação Assistida — variantes negativas e autopilot', () => 
       })
 
       const recipe = await page.evaluate(async () => {
-        const api = (globalThis as unknown as { aurumBitPortal: any }).aurumBitPortal
+        const api = (globalThis as unknown as PortalTestWindow).aurumBitPortal
         const list = await api.services.list()
-        const service = list.find((item: { name: string }) => item.name === 'Quebrado E2E')
+        const service = list.find((item) => item.name === 'Quebrado E2E')
+        if (!service) throw new Error('Servico Quebrado E2E nao encontrado no teste')
         return api.recipes.get(service.id)
       })
       expect(recipe?.definition?.origin).toBe('recorded')
@@ -155,9 +157,10 @@ test.describe('Gravação Assistida — variantes negativas e autopilot', () => 
       // preencher o formulário de verdade.
       const serviceId = await findServiceIdByName(page, 'Portal Autopilot E2E')
       expect(serviceId).toBeTruthy()
+      if (!serviceId) throw new Error('Servico Portal Autopilot E2E nao encontrado no teste')
       const credential = await page.evaluate(
         async (input) => {
-          const api = (globalThis as unknown as { aurumBitPortal: any }).aurumBitPortal
+          const api = (globalThis as unknown as PortalTestWindow).aurumBitPortal
           return api.credentials.create(input)
         },
         {
@@ -223,7 +226,7 @@ test.describe('Gravação Assistida — variantes negativas e autopilot', () => 
       })
 
       const saved = await page.evaluate(async (id) => {
-        const api = (globalThis as unknown as { aurumBitPortal: any }).aurumBitPortal
+        const api = (globalThis as unknown as PortalTestWindow).aurumBitPortal
         return api.recipes.get(id)
       }, serviceId)
       expect(saved?.definition?.origin).toBe('recorded')
@@ -246,7 +249,7 @@ test.describe('Gravação Assistida — variantes negativas e autopilot', () => 
         .poll(
           async () => {
             const current = await page.evaluate(async (id) => {
-              const api = (globalThis as unknown as { aurumBitPortal: any }).aurumBitPortal
+              const api = (globalThis as unknown as PortalTestWindow).aurumBitPortal
               return api.recipes.get(id)
             }, serviceId)
             return current?.status ?? ''

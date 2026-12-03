@@ -210,7 +210,7 @@ import {
   type RegisterGeneratedInput,
 } from '../generated-artifacts/service'
 import { assertFilesPathRevealed, registerFilesHandlers } from '../files/handlers'
-import { registerNfseHandlers } from '../nfse/handlers'
+import { registerNfseHandlers, type NfseHandle } from '../nfse/handlers'
 import { createClientFoldersService } from '../files/client-folders'
 import { assertExplorerPathRevealed, createExplorerService } from '../files/explorer'
 import type { FilesHandle } from '../files/handlers'
@@ -1082,7 +1082,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     listServiceRows(db, filter).map((row) => serviceView(row.id)),
   )
   handle(IPC.services.get, idPayloadSchema, ({ id }) => serviceView(id))
-  handle(IPC.services.create, serviceInputSchema as any, (input) => {
+  handle(IPC.services.create, serviceInputSchema as unknown as ZodType<ServiceInput>, (input) => {
     // Slug único por baixo dos panos: o usuário comum não vê nem edita o slug.
     const requested = input as ServiceInput
     const row = createService(db, { ...requested, slug: ensureUniqueSlug(db, requested.slug) })
@@ -1963,13 +1963,15 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
   // Módulo NFS-e (fundação): handlers registrados sempre; guard por flag/cofre
   // interno. Sem container dedicado.
   {
-    const nfseHandle = <TInput, TResult>(
+    const nfseHandle: NfseHandle = <TInput, TResult>(
       channel: string,
-      schema: any,
+      schema: ZodType<TInput> | null,
       fn: (input: TInput, event: IpcMainInvokeEvent) => TResult | Promise<TResult>,
-    ) => handle(channel, schema, (input: any, event: IpcMainInvokeEvent) => fn(input, event))
+    ): void => {
+      handle(channel, schema, (input, event) => fn(input, event))
+    }
     registerNfseHandlers({
-      handle: nfseHandle as any,
+      handle: nfseHandle,
       db,
       getSettings: () => getSettings(db),
       isVaultUnlocked: vaultUnlockedNow,

@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
+import type { PortalTestWindow } from './helpers/portal-window'
 import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -29,7 +30,7 @@ test.afterEach(() => {
 
 async function seedApi(page: Page): Promise<boolean> {
   return page.evaluate(async (root) => {
-    const api = (globalThis as any).aurumBitPortal
+    const api = (globalThis as unknown as PortalTestWindow).aurumBitPortal
     if (
       !api?.mandates?.upsert ||
       !api?.mandates?.getAutoProtocol ||
@@ -55,7 +56,7 @@ async function seedApi(page: Page): Promise<boolean> {
 async function seedPair(page: Page, cpf: string, name: string) {
   return page.evaluate(
     async ({ cpf, name }) => {
-      const api = (globalThis as any).aurumBitPortal
+      const api = (globalThis as unknown as PortalTestWindow).aurumBitPortal
       const department = await api.obligations.createDepartment({ name: `Fiscal Mandato ${name}` })
       const obligation = await api.obligations.createObligation({
         name: `DCTF Mandato ${name}`,
@@ -99,7 +100,10 @@ test('configurar mandato permite protocolar em 1 clique; sem mandato cai em aten
 
     const withoutMandate = await page.evaluate(
       async ({ pair, competence, bytes }) => {
-        const api = (globalThis as any).aurumBitPortal
+        const api = (globalThis as unknown as PortalTestWindow).aurumBitPortal
+        if (!api.mandates || !api.jobs) {
+          throw new Error('APIs mandates/jobs indisponiveis no preload de teste')
+        }
         await api.mandates.deactivate(pair)
         const upload = await api.jobs.upload({ fileName: 'sem-mandato.pdf', bytesBase64: bytes })
         const submitted = await api.jobs.submit({
@@ -109,14 +113,17 @@ test('configurar mandato permite protocolar em 1 clique; sem mandato cai em aten
           sourcePath: upload.stagingPath,
           preconfirm: true,
         })
-        if (!submitted?.jobId) return null
+        if (!('jobId' in submitted)) return null
         // Sem template não há extração de competência: a conferência informa o período.
         await api.jobs.commit({ jobId: submitted.jobId, mode: 'review', competence })
+        if (!api.obligations.documents) {
+          throw new Error('API obligations.documents indisponivel no preload de teste')
+        }
         const result = await api.obligations.documents({ ...pair, competence })
         return {
           attentionCount: result.attention.length,
           readyCount: result.ready.length,
-          reasons: result.attention.map((item: any) => item.attentionReason),
+          reasons: result.attention.map((item) => item.attentionReason),
         }
       },
       { pair, competence, bytes },
@@ -128,7 +135,8 @@ test('configurar mandato permite protocolar em 1 clique; sem mandato cai em aten
 
     const withMandate = await page.evaluate(
       async ({ pair }) => {
-        const api = (globalThis as any).aurumBitPortal
+        const api = (globalThis as unknown as PortalTestWindow).aurumBitPortal
+        if (!api.mandates) throw new Error('API mandates indisponivel no preload de teste')
         const mandate = await api.mandates.upsert({
           ...pair,
           mandateId: 'MANDATO-E2E-001',
@@ -169,7 +177,8 @@ test('toggle de protocolo direto por par sobrescreve o padrão global', async ()
     const pairB = await seedPair(page, CPF_B, 'Empresa Beta')
     const values = await page.evaluate(
       async ({ pairA, pairB }) => {
-        const api = (globalThis as any).aurumBitPortal
+        const api = (globalThis as unknown as PortalTestWindow).aurumBitPortal
+        if (!api.mandates) throw new Error('API mandates indisponivel no preload de teste')
         await api.mandates.setAutoProtocol({ ...pairA, enabled: false })
         return {
           a: (await api.mandates.getAutoProtocol(pairA))?.enabled,
@@ -190,7 +199,8 @@ test('prévia e execução da purga preservam protocolos registrados (keep)', as
   expect(await seedApi(page)).toBe(true)
   try {
     const plan = await page.evaluate(async () => {
-      const api = (globalThis as any).aurumBitPortal
+      const api = (globalThis as unknown as PortalTestWindow).aurumBitPortal
+      if (!api.files) throw new Error('API files indisponivel no preload de teste')
       const before = await api.files.purgePreview()
       const result = await api.files.purge()
       const after = await api.files.purgePreview()

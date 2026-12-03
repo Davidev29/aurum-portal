@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import type { PortalTestWindow } from './helpers/portal-window'
 import path from 'node:path'
 import { launchAurumBitPortal, createUserDataDir, removeUserDataDir } from './helpers/app'
 
@@ -9,7 +10,7 @@ test('pagina de assinaturas renderiza e lista certificado elegivel', async () =>
     const pfxPath = path.resolve(process.cwd(), 'scripts/spike/.certs/spike-a1-test.pfx')
     const imported = await page.evaluate(
       async (args) => {
-        return (globalThis as any).aurumBitPortal.certificates.import({
+        return (globalThis as unknown as PortalTestWindow).aurumBitPortal.certificates.import({
           filePath: args.pfxPath,
           password: args.password,
           install: false,

@@ -1,4 +1,6 @@
 import { test, expect } from '@playwright/test'
+import type { View, WebContents } from 'electron'
+import type { PortalTestWindow } from './helpers/portal-window'
 import path from 'node:path'
 import { startTestPortal, TEST_USER, TEST_PASSWORD } from './helpers/https-server'
 import {
@@ -29,14 +31,24 @@ test.describe('AurumBit Portal - E2E', () => {
       expect(preferences.webSecurity).toBe(true)
 
       const csp = await page.evaluate(async () =>
-        (await fetch((globalThis as any).location.href)).headers.get('content-security-policy'),
+        (await fetch((globalThis as unknown as PortalTestWindow).location.href)).headers.get(
+          'content-security-policy',
+        ),
       )
       expect(csp).toContain("object-src 'none'")
       expect(csp).toContain("frame-ancestors 'none'")
 
-      expect(await page.evaluate(() => typeof (globalThis as any).aurumBitPortal)).toBe('object')
-      expect(await page.evaluate(() => typeof (globalThis as any).require)).toBe('undefined')
-      expect(await page.evaluate(() => typeof (globalThis as any).process)).toBe('undefined')
+      expect(
+        await page.evaluate(
+          () => typeof (globalThis as unknown as PortalTestWindow).aurumBitPortal,
+        ),
+      ).toBe('object')
+      expect(
+        await page.evaluate(() => typeof (globalThis as unknown as PortalTestWindow).require),
+      ).toBe('undefined')
+      expect(
+        await page.evaluate(() => typeof (globalThis as unknown as PortalTestWindow).process),
+      ).toBe('undefined')
 
       await page.getByRole('link', { name: 'Clientes' }).first().click()
       await expect(page.getByRole('heading', { name: 'Clientes' })).toBeVisible()
@@ -45,7 +57,7 @@ test.describe('AurumBit Portal - E2E', () => {
       await expect(page.getByRole('heading', { name: 'Configurações' })).toBeVisible()
 
       const client = await page.evaluate(async (document) => {
-        return (globalThis as any).aurumBitPortal.clients.create({
+        return (globalThis as unknown as PortalTestWindow).aurumBitPortal.clients.create({
           type: 'PF',
           name: 'Empresa E2E',
           document,
@@ -56,7 +68,7 @@ test.describe('AurumBit Portal - E2E', () => {
 
       const credential = await page.evaluate(
         async ({ clientId, serviceId }) => {
-          return (globalThis as any).aurumBitPortal.credentials.create({
+          return (globalThis as unknown as PortalTestWindow).aurumBitPortal.credentials.create({
             clientId,
             serviceId,
             label: 'Acesso E2E',
@@ -71,13 +83,16 @@ test.describe('AurumBit Portal - E2E', () => {
       expect(credential.id).toBeTruthy()
 
       const reveal = await page.evaluate(
-        async (credentialId) => (globalThis as any).aurumBitPortal.credentials.reveal(credentialId),
+        async (credentialId) =>
+          (globalThis as unknown as PortalTestWindow).aurumBitPortal.credentials.reveal(
+            credentialId,
+          ),
         credential.id,
       )
       expect(reveal.password).toBe('SenhaE2E!2026')
 
       const audit = await page.evaluate(() =>
-        (globalThis as any).aurumBitPortal.audit.list({ limit: 200 }),
+        (globalThis as unknown as PortalTestWindow).aurumBitPortal.audit.list({ limit: 200 }),
       )
       const types = audit.events.map((event: { type: string }) => event.type)
       expect(types).toContain('client.created')
@@ -112,7 +127,7 @@ test.describe('AurumBit Portal - E2E', () => {
     const { app, page } = await launchAurumBitPortal({ userData })
     try {
       const client = await page.evaluate(async (document) => {
-        return (globalThis as any).aurumBitPortal.clients.create({
+        return (globalThis as unknown as PortalTestWindow).aurumBitPortal.clients.create({
           type: 'PF',
           name: 'Empresa E2E',
           document,
@@ -122,7 +137,7 @@ test.describe('AurumBit Portal - E2E', () => {
 
       const credential = await page.evaluate(
         async ({ clientId, serviceId }) => {
-          return (globalThis as any).aurumBitPortal.credentials.create({
+          return (globalThis as unknown as PortalTestWindow).aurumBitPortal.credentials.create({
             clientId,
             serviceId,
             label: 'Acesso E2E',
@@ -137,7 +152,7 @@ test.describe('AurumBit Portal - E2E', () => {
 
       const opened = await page.evaluate(
         async ({ serviceId, clientId, credentialId }) => {
-          return (globalThis as any).aurumBitPortal.sessions.open({
+          return (globalThis as unknown as PortalTestWindow).aurumBitPortal.sessions.open({
             serviceId,
             clientId,
             authMethod: 'password',
@@ -163,12 +178,18 @@ test.describe('AurumBit Portal - E2E', () => {
         )
         if (!win) return null
         const [width, height] = win.getContentSize()
-        const child = (win.contentView.children as any[]).find((item: any) => item?.webContents)
-        return { width, height, bounds: child?.getBounds?.() ?? null }
+        if (width === undefined || height === undefined) {
+          throw new Error('Tamanho da janela da sessao indisponivel para assercao de layout')
+        }
+        const child = win.contentView.children.find(
+          (item): item is View & { webContents: WebContents } => 'webContents' in item,
+        )
+        return { width, height, bounds: child?.getBounds() ?? null }
       }, sessionId)
       expect(layout).not.toBeNull()
-      expect(layout!.bounds).toMatchObject({ x: 0, y: 96 })
-      expect((layout as any).bounds.height).toBe((layout as any).height - 96 - 26)
+      expect(layout?.bounds).toMatchObject({ x: 0, y: 96 })
+      if (!layout?.bounds) throw new Error('Janela da sessao sem bounds para assercao de layout')
+      expect(layout.bounds.height).toBe(layout.height - 96 - 26)
 
       await expect
         .poll(
@@ -221,7 +242,8 @@ test.describe('AurumBit Portal - E2E', () => {
         .poll(
           async () => {
             const details = await sessionWindow.evaluate(
-              async (id) => (globalThis as any).aurumBitPortal.sessions.details(id),
+              async (id) =>
+                (globalThis as unknown as PortalTestWindow).aurumBitPortal.sessions.details(id),
               sessionId,
             )
             return details?.status
@@ -239,7 +261,7 @@ test.describe('AurumBit Portal - E2E', () => {
       await expect(sessionWindow.getByLabel('Senha da credencial')).toHaveValue(TEST_PASSWORD)
 
       const audit = await page.evaluate(() =>
-        (globalThis as any).aurumBitPortal.audit.list({ limit: 200 }),
+        (globalThis as unknown as PortalTestWindow).aurumBitPortal.audit.list({ limit: 200 }),
       )
       expect(
         audit.events.some((event: { type: string }) => event.type === 'credential.revealed'),
@@ -273,7 +295,8 @@ test.describe('AurumBit Portal - E2E', () => {
         .poll(
           async () => {
             const details = await sessionWindow.evaluate(
-              async (id) => (globalThis as any).aurumBitPortal.sessions.details(id),
+              async (id) =>
+                (globalThis as unknown as PortalTestWindow).aurumBitPortal.sessions.details(id),
               sessionId,
             )
             return details?.status
@@ -283,7 +306,7 @@ test.describe('AurumBit Portal - E2E', () => {
         .toBe('authenticated')
 
       const auditAfterLogin = await page.evaluate(() =>
-        (globalThis as any).aurumBitPortal.audit.list({ limit: 200 }),
+        (globalThis as unknown as PortalTestWindow).aurumBitPortal.audit.list({ limit: 200 }),
       )
       expect(
         auditAfterLogin.events.some(
@@ -294,7 +317,10 @@ test.describe('AurumBit Portal - E2E', () => {
       await expect(
         sessionWindow.evaluate(
           async (id) =>
-            (globalThis as any).aurumBitPortal.sessions.navigate(id, 'https://evil.example'),
+            (globalThis as unknown as PortalTestWindow).aurumBitPortal.sessions.navigate(
+              id,
+              'https://evil.example',
+            ),
           sessionId,
         ),
       ).rejects.toThrow(/allowlist do servico/)
@@ -327,7 +353,7 @@ test.describe('AurumBit Portal - E2E', () => {
     const { app, page } = await launchAurumBitPortal({ userData })
     try {
       const clientA = await page.evaluate(async (document) => {
-        return (globalThis as any).aurumBitPortal.clients.create({
+        return (globalThis as unknown as PortalTestWindow).aurumBitPortal.clients.create({
           type: 'PF',
           name: 'Cliente A',
           document,
@@ -336,7 +362,7 @@ test.describe('AurumBit Portal - E2E', () => {
       }, CLIENT_A)
 
       const clientB = await page.evaluate(async (document) => {
-        return (globalThis as any).aurumBitPortal.clients.create({
+        return (globalThis as unknown as PortalTestWindow).aurumBitPortal.clients.create({
           type: 'PF',
           name: 'Cliente B',
           document,
@@ -346,7 +372,7 @@ test.describe('AurumBit Portal - E2E', () => {
 
       const credentialA = await page.evaluate(
         async ({ clientId, serviceId }) => {
-          return (globalThis as any).aurumBitPortal.credentials.create({
+          return (globalThis as unknown as PortalTestWindow).aurumBitPortal.credentials.create({
             clientId,
             serviceId,
             label: 'Acesso A',
@@ -361,7 +387,7 @@ test.describe('AurumBit Portal - E2E', () => {
 
       const credentialB = await page.evaluate(
         async ({ clientId, serviceId }) => {
-          return (globalThis as any).aurumBitPortal.credentials.create({
+          return (globalThis as unknown as PortalTestWindow).aurumBitPortal.credentials.create({
             clientId,
             serviceId,
             label: 'Acesso B',
@@ -376,7 +402,7 @@ test.describe('AurumBit Portal - E2E', () => {
 
       const openedA = await page.evaluate(
         async ({ serviceId, clientId, credentialId }) => {
-          return (globalThis as any).aurumBitPortal.sessions.open({
+          return (globalThis as unknown as PortalTestWindow).aurumBitPortal.sessions.open({
             serviceId,
             clientId,
             authMethod: 'password',
@@ -388,7 +414,7 @@ test.describe('AurumBit Portal - E2E', () => {
 
       const openedB = await page.evaluate(
         async ({ serviceId, clientId, credentialId }) => {
-          return (globalThis as any).aurumBitPortal.sessions.open({
+          return (globalThis as unknown as PortalTestWindow).aurumBitPortal.sessions.open({
             serviceId,
             clientId,
             authMethod: 'password',
@@ -409,13 +435,17 @@ test.describe('AurumBit Portal - E2E', () => {
         .toBe(2)
 
       const detailsA = await page.evaluate(
-        async (id) => (globalThis as any).aurumBitPortal.sessions.details(id),
+        async (id) =>
+          (globalThis as unknown as PortalTestWindow).aurumBitPortal.sessions.details(id),
         openedA.sessionId,
       )
       const detailsB = await page.evaluate(
-        async (id) => (globalThis as any).aurumBitPortal.sessions.details(id),
+        async (id) =>
+          (globalThis as unknown as PortalTestWindow).aurumBitPortal.sessions.details(id),
         openedB.sessionId,
       )
+      if (!detailsA) throw new Error('Sessao A sem detalhes no teste de isolamento')
+      if (!detailsB) throw new Error('Sessao B sem detalhes no teste de isolamento')
       expect(detailsA.partition).not.toBe(detailsB.partition)
 
       await app.evaluate(async ({ webContents, session }, partition) => {
@@ -465,7 +495,7 @@ test.describe('AurumBit Portal - E2E', () => {
 
       const reopened = await page.evaluate(
         async ({ serviceId, clientId, credentialId }) => {
-          return (globalThis as any).aurumBitPortal.sessions.open({
+          return (globalThis as unknown as PortalTestWindow).aurumBitPortal.sessions.open({
             serviceId,
             clientId,
             authMethod: 'password',

@@ -37,6 +37,7 @@ import {
   type SignPdfResult,
 } from '@shared/signature'
 import { aurumBitPortal, errorMessage, errorCode, isPdfSessionExpired } from '@/lib/api'
+import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist'
 import { AppShell } from '@/components/app-shell'
 import { PageHeader } from '@/components/page-header'
 import { Button } from '@/components/ui/button'
@@ -206,13 +207,13 @@ export default function AssinaturasPage() {
   const [renderingPage, setRenderingPage] = React.useState(false)
   const [containerSize, setContainerSize] = React.useState({ width: 0, height: 0 })
   const renderTokenRef = React.useRef(0)
-  const renderTaskRef = React.useRef<any>(null)
+  const renderTaskRef = React.useRef<RenderTask | null>(null)
   const [docToken, setDocToken] = React.useState<string | null>(null)
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null)
   const containerRef = React.useRef<HTMLDivElement | null>(null)
   const pageWrapperRef = React.useRef<HTMLDivElement | null>(null)
   const stampRef = React.useRef<HTMLDivElement | null>(null)
-  const pdfDocRef = React.useRef<any>(null)
+  const pdfDocRef = React.useRef<PDFDocumentProxy | null>(null)
   const pdfDocTokenRef = React.useRef<string | null>(null)
   const pickRequestRef = React.useRef(0)
   const dragRef = React.useRef<{
@@ -573,7 +574,7 @@ export default function AssinaturasPage() {
     let cancelled = false
     void (async () => {
       try {
-        const pdfjs: any = await import('pdfjs-dist')
+        const pdfjs = await import('pdfjs-dist')
         if (pdfjs.GlobalWorkerOptions) {
           pdfjs.GlobalWorkerOptions.workerSrc = '/pdfjs/pdf.worker.min.mjs'
         }
@@ -581,7 +582,9 @@ export default function AssinaturasPage() {
         const doc = await loadingTask.promise
         if (cancelled) {
           try {
-            await doc.destroy?.()
+            // pdf.js v6 removeu `PDFDocumentProxy.destroy()` — `cleanup()`
+            // libera os recursos do documento (o loadingTask é descartado).
+            await doc.cleanup()
           } catch {
             // ignora
           }
@@ -599,7 +602,7 @@ export default function AssinaturasPage() {
           if (renderTaskRef.current === prevTask) renderTaskRef.current = null
         }
         try {
-          await pdfDocRef.current?.destroy?.()
+          await pdfDocRef.current?.cleanup()
         } catch {
           // ignore
         }
@@ -629,7 +632,7 @@ export default function AssinaturasPage() {
     return () => {
       void (async () => {
         try {
-          await pdfDocRef.current?.destroy?.()
+          await pdfDocRef.current?.cleanup()
         } catch {
           // ignore
         }
@@ -755,7 +758,7 @@ export default function AssinaturasPage() {
         canvas.style.height = `${Math.floor(viewport.height)}px`
         const ctx = canvas.getContext('2d')
         if (!ctx) return
-        const task = page.render({ canvasContext: ctx, viewport })
+        const task = page.render({ canvas, canvasContext: ctx, viewport })
         renderTaskRef.current = task
         await task.promise
         if (cancelled || token !== renderTokenRef.current) return

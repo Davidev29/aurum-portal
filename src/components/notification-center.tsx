@@ -28,6 +28,9 @@ export function NotificationCenter() {
 
   React.useEffect(() => {
     if (!open) return
+    // Captura o gatilho no momento da abertura: o cleanup do React pode rodar
+    // após a ref ser destacada, e ler `triggerRef.current` lá é instável.
+    const trigger = triggerRef.current
     // Move o foco para dentro do painel ao abrir.
     const first = panelRef.current?.querySelector<HTMLElement>(
       'button, a[href], input, [tabindex]:not([tabindex="-1"])',
@@ -41,7 +44,7 @@ export function NotificationCenter() {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setOpen(false)
-        triggerRef.current?.focus()
+        trigger?.focus()
       }
     }
     document.addEventListener('mousedown', onPointerDown)
@@ -50,7 +53,7 @@ export function NotificationCenter() {
       document.removeEventListener('mousedown', onPointerDown)
       document.removeEventListener('keydown', onKeyDown)
       // Devolve o foco ao gatilho ao fechar.
-      triggerRef.current?.focus()
+      trigger?.focus()
     }
   }, [open])
 

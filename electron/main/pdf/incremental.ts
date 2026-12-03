@@ -9,6 +9,7 @@ import {
   PDFRef,
   PDFStream,
   PDFString,
+  type PDFContext,
   type PDFObject,
 } from 'pdf-lib'
 import {
@@ -232,10 +233,9 @@ export async function createIncrementalPlaceholder(
     }
     throw new CmsError('Nao foi possivel ler o PDF (arquivo corrompido ou formato nao suportado)')
   }
-  const ctx: any = doc.context
-  const trailerInfo: { Root: PDFRef; Info?: PDFRef; ID?: unknown; Encrypt?: unknown } =
-    ctx.trailerInfo ?? {}
-  const rootRef = trailerInfo.Root as PDFRef
+  const ctx: PDFContext = doc.context
+  const trailerInfo = ctx.trailerInfo ?? {}
+  const rootRef = trailerInfo.Root as PDFRef | undefined
   if (!rootRef)
     throw new CmsError('Nao foi possivel ler o catalogo do PDF para assinatura incremental')
   const infoRef = trailerInfo.Info as PDFRef | undefined
@@ -370,14 +370,17 @@ export async function createIncrementalPlaceholder(
     ? `q ${relative.join(' ')} cm\n${contentString}Q\n`
     : contentString
   const contentBytes = Buffer.from(finalContentString, 'latin1')
-  const resources: Record<string, unknown> = {
+  /** Literal aceito por `PDFContext.stream/obj` (dicts aninhados + PDFObject). */
+  type PdfLiteralValue =
+    string | number | boolean | null | PDFObject | { [key: string]: PdfLiteralValue }
+  const resources: { [key: string]: PdfLiteralValue } = {
     Font: {
       F1: { Type: 'Font', Subtype: 'Type1', BaseFont: 'Helvetica' },
       F2: { Type: 'Font', Subtype: 'Type1', BaseFont: 'Helvetica-Bold' },
       F3: { Type: 'Font', Subtype: 'Type1', BaseFont: 'Helvetica-Oblique' },
     },
   }
-  const xobjects: Record<string, unknown> = {}
+  const xobjects: { [key: string]: PdfLiteralValue } = {}
   if (seal) xobjects.Im1 = seal.ref
   if (watermark) xobjects.Im2 = watermark.ref
   if (Object.keys(xobjects).length > 0) resources.XObject = xobjects

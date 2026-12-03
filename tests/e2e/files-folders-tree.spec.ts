@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import type { PortalTestWindow } from './helpers/portal-window'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -22,7 +23,7 @@ test('sincronizar pastas cria a árvore e reflete imediatamente na tela', async 
   try {
     const ready = await page.evaluate(
       async ({ root }) => {
-        const api = (globalThis as any).aurumBitPortal
+        const api = (globalThis as unknown as PortalTestWindow).aurumBitPortal
         if (!api?.files?.setRoot || !api?.files?.foldersTree) return false
         await api.settings.set({ filesModuleEnabled: true })
         await api.clients.create({
@@ -53,11 +54,14 @@ test('sincronizar pastas cria a árvore e reflete imediatamente na tela', async 
     await expect(list.getByText('Empresa Alfa LTDA', { exact: true })).toBeVisible()
 
     const tree = await page.evaluate(async () => {
-      const api = (globalThis as any).aurumBitPortal
+      const api = (globalThis as unknown as PortalTestWindow).aurumBitPortal
+      if (!api.files) throw new Error('API files indisponivel no preload de teste')
       return api.files.foldersTree()
     })
     expect(tree).toHaveLength(1)
-    expect(tree[0].folders.length).toBeGreaterThanOrEqual(9)
+    const first = tree[0]
+    if (!first) throw new Error('Arvore de pastas vazia no teste')
+    expect(first.folders.length).toBeGreaterThanOrEqual(9)
 
     // A sincronização é idempotente e fica em Configurações → Diretório e pastas.
     await page.getByRole('link', { name: 'Configurações' }).click()

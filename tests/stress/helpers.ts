@@ -46,6 +46,5 @@ export function syntheticPassword(seq: number): string {
 
 /** Imprime métrica estruturada no console para coleta pelo orquestrador. */
 export function logMetric(metric: string, data: Record<string, unknown>): void {
-  // eslint-disable-next-line no-console
   console.log('[stress]', JSON.stringify({ metric, ...data }))
 }

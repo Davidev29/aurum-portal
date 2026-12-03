@@ -1,4 +1,7 @@
 import { test, expect, type Page } from '@playwright/test'
+import type { PortalTestWindow } from './helpers/portal-window'
+import type { AurumBitPortalApi } from '../../shared/contracts'
+import type { ArchivePreview, FileEntry } from '../../shared/types'
 import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
@@ -53,8 +56,13 @@ async function pdfBase64(
   return { bytes: bytes.toString('base64'), hash: createHash('sha256').update(bytes).digest('hex') }
 }
 
+/** Âncora aceita por `templates.create` (mantém literais do schema). */
+type TemplateAnchorInput = Parameters<
+  NonNullable<AurumBitPortalApi['templates']>['create']
+>[0]['anchors'][number]
+
 /** Bboxes das duas âncoras de `pdfBase64` — regiões separadas do rótulo. */
-function templateAnchors() {
+function templateAnchors(): TemplateAnchorInput[] {
   return [
     {
       page: 1,
@@ -80,7 +88,7 @@ function templateAnchors() {
 async function seedApi(page: Page, rootPath: string, options: LaunchOptions): Promise<boolean> {
   return page.evaluate(
     async ({ root, auto }) => {
-      const api = (globalThis as any).aurumBitPortal
+      const api = (globalThis as unknown as PortalTestWindow).aurumBitPortal
       if (
         !api?.files?.list ||
         !api?.templates?.create ||
@@ -107,7 +115,7 @@ async function seedApi(page: Page, rootPath: string, options: LaunchOptions): Pr
 async function createClientAndObligation(page: Page, cpf: string, name: string): Promise<Seeded> {
   return page.evaluate(
     async ({ cpf, name }) => {
-      const api = (globalThis as any).aurumBitPortal
+      const api = (globalThis as unknown as PortalTestWindow).aurumBitPortal
       const department = await api.obligations.createDepartment({ name: `Fiscal E2E ${name}` })
       const obligation = await api.obligations.createObligation({
         name: 'DCTF E2E',
@@ -133,22 +141,24 @@ async function createClientAndObligation(page: Page, cpf: string, name: string):
 }
 
 interface Archived {
-  preview: Record<string, unknown>
-  file: Record<string, unknown>
+  preview: ArchivePreview
+  file: FileEntry
 }
 
 /** Mandato em tabela — a env var só vale quando NODE_ENV !== 'production'. */
 async function seedMandate(page: Page, seeded: Seeded, autoProtocol: boolean): Promise<void> {
   await page.evaluate(
     async ({ seeded, autoProtocol }) => {
-      const api = (globalThis as any).aurumBitPortal
-      await api.mandates.upsert({
+      const api = (globalThis as unknown as PortalTestWindow).aurumBitPortal
+      const mandates = api.mandates
+      if (!mandates) throw new Error('API mandates indisponivel no preload de teste')
+      await mandates.upsert({
         ...seeded,
         mandateId: 'MANDATO-E2E-FLOW',
         finalidade: 'Protocolo de obrigações fiscais',
         consentAt: new Date().toISOString(),
       })
-      if (autoProtocol) await api.mandates.setAutoProtocol({ ...seeded, enabled: true })
+      if (autoProtocol) await mandates.setAutoProtocol({ ...seeded, enabled: true })
     },
     { seeded, autoProtocol },
   )
@@ -163,9 +173,11 @@ async function archiveSample(
 ): Promise<Archived> {
   return page.evaluate(
     async ({ seeded, bytes, templateId, mode }) => {
-      const api = (globalThis as any).aurumBitPortal
-      const upload = await api.jobs.upload({ fileName: 'anchor-basic.pdf', bytesBase64: bytes })
-      const preview = await api.jobs.submit({
+      const api = (globalThis as unknown as PortalTestWindow).aurumBitPortal
+      const jobs = api.jobs
+      if (!jobs) throw new Error('API jobs indisponivel no preload de teste')
+      const upload = await jobs.upload({ fileName: 'anchor-basic.pdf', bytesBase64: bytes })
+      const preview = await jobs.submit({
         kind: 'archive',
         clientId: seeded.clientId,
         obligationId: seeded.obligationId,
@@ -173,7 +185,8 @@ async function archiveSample(
         sourcePath: upload.stagingPath,
         preconfirm: true,
       })
-      const file = await api.jobs.commit({ jobId: preview.jobId, mode })
+      if (!('jobId' in preview)) throw new Error('submit nao retornou preview com jobId')
+      const file = await jobs.commit({ jobId: preview.jobId, mode })
       return { preview, file }
     },
     { seeded, bytes, templateId, mode },
@@ -245,27 +258,30 @@ test('criar âncora: editor abre com gesto contínuo e aceita tamanho livre', as
     // Tamanho livre também é validado pela fronteira IPC: 1 caractere (0,05%)
     // e página inteira (0,9 × 0,9) no mesmo template, com sobreposição.
     const anchors = await page.evaluate(async () => {
-      const api = (globalThis as any).aurumBitPortal
+      const api = (globalThis as unknown as PortalTestWindow).aurumBitPortal
+      const templates = api.templates
+      if (!templates) throw new Error('API templates indisponivel no preload de teste')
       const tiny = {
         page: 1,
         bbox: { x: 0.1, y: 0.1, width: 0.0005, height: 0.0005 },
         fieldName: 'um-caractere',
-        type: 'free',
-        strategy: 'region-text',
+        type: 'free' as const,
+        strategy: 'region-text' as const,
       }
       const full = {
         page: 1,
         bbox: { x: 0.05, y: 0.05, width: 0.9, height: 0.9 },
         fieldName: 'pagina-inteira',
-        type: 'free',
-        strategy: 'region-text',
+        type: 'free' as const,
+        strategy: 'region-text' as const,
       }
-      const created = await api.templates.create({
+      const created = await templates.create({
         name: 'Modelo tamanho livre E2E',
         anchors: [tiny, full],
         sourceHash: 'a'.repeat(64),
       })
-      const found = await api.templates.get(created.id)
+      const found = await templates.get(created.id)
+      if (!found) throw new Error('Template criado nao encontrado')
       return found.anchors
     })
     expect(anchors).toHaveLength(2)
@@ -287,7 +303,8 @@ test('protocolar direto: guardrails com mandato, 1 clique e nome lógico/físico
     await seedMandate(page, seeded, true)
     const templateId = await page.evaluate(
       async ({ anchors, hash }) => {
-        const api = (globalThis as any).aurumBitPortal
+        const api = (globalThis as unknown as PortalTestWindow).aurumBitPortal
+        if (!api.templates) throw new Error('API templates indisponivel no preload de teste')
         return (await api.templates.create({ name: 'DCTF E2E', anchors, sourceHash: hash })).id
       },
       { anchors: templateAnchors(), hash: sample.hash },
@@ -315,7 +332,10 @@ test('protocolar direto: guardrails com mandato, 1 clique e nome lógico/físico
 
     const panel = await page.evaluate(
       async ({ seeded, competence }) => {
-        const api = (globalThis as any).aurumBitPortal
+        const api = (globalThis as unknown as PortalTestWindow).aurumBitPortal
+        if (!api.obligations.documents) {
+          throw new Error('API obligations.documents indisponivel no preload de teste')
+        }
         return api.obligations.documents({
           clientId: seeded.clientId,
           obligationId: seeded.obligationId,
@@ -342,7 +362,8 @@ test('conflito de protocolo: Substituir / Complementar / Manter atual sem sobres
     await seedMandate(page, seeded, true)
     const templateId = await page.evaluate(
       async ({ anchors, hash }) => {
-        const api = (globalThis as any).aurumBitPortal
+        const api = (globalThis as unknown as PortalTestWindow).aurumBitPortal
+        if (!api.templates) throw new Error('API templates indisponivel no preload de teste')
         return (
           await api.templates.create({ name: 'DCTF Conflito E2E', anchors, sourceHash: hash })
         ).id
@@ -351,7 +372,10 @@ test('conflito de protocolo: Substituir / Complementar / Manter atual sem sobres
     )
     const original = await archiveSample(page, seeded, sample.bytes, templateId, 'review')
     await page.evaluate(async (fileId: string) => {
-      const api = (globalThis as any).aurumBitPortal
+      const api = (globalThis as unknown as PortalTestWindow).aurumBitPortal
+      if (!api.obligations.protocol) {
+        throw new Error('API obligations.protocol indisponivel no preload de teste')
+      }
       await api.obligations.protocol({ fileId, decision: 'register' })
     }, String(original.file.id))
 
@@ -359,7 +383,10 @@ test('conflito de protocolo: Substituir / Complementar / Manter atual sem sobres
     const incoming = await archiveSample(page, seeded, incomingSample.bytes, templateId, 'review')
     expect(incoming.preview.attentionReason).toBe('protocol-exists')
     const conflictMessage = await page.evaluate(async (fileId: string) => {
-      const api = (globalThis as any).aurumBitPortal
+      const api = (globalThis as unknown as PortalTestWindow).aurumBitPortal
+      if (!api.obligations.protocol) {
+        throw new Error('API obligations.protocol indisponivel no preload de teste')
+      }
       try {
         await api.obligations.protocol({ fileId, decision: 'register' })
         return null
@@ -370,23 +397,29 @@ test('conflito de protocolo: Substituir / Complementar / Manter atual sem sobres
     expect(conflictMessage).toContain('Já existe protocolo')
 
     const replaced = await page.evaluate(async (fileId: string) => {
-      const api = (globalThis as any).aurumBitPortal
+      const api = (globalThis as unknown as PortalTestWindow).aurumBitPortal
+      if (!api.obligations.protocol) {
+        throw new Error('API obligations.protocol indisponivel no preload de teste')
+      }
       return api.obligations.protocol({ fileId, decision: 'replace' })
     }, String(incoming.file.id))
     expect(replaced.file.protocolStatus).toBe('registered')
     expect(replaced.file.protocolDecision).toBe('replace')
     const oldStatus = await page.evaluate(async (fileId: string) => {
-      const api = (globalThis as any).aurumBitPortal
-      return (await api.files.list({ limit: 50 })).items.find(
-        (item: { id: string }) => item.id === fileId,
-      )?.protocolStatus
+      const api = (globalThis as unknown as PortalTestWindow).aurumBitPortal
+      if (!api.files) throw new Error('API files indisponivel no preload de teste')
+      return (await api.files.list({ limit: 50 })).items.find((item) => item.id === fileId)
+        ?.protocolStatus
     }, String(original.file.id))
     expect(oldStatus).toBe('superseded')
 
     const thirdSample = await pdfBase64(competence, 'VIA 3')
     const third = await archiveSample(page, seeded, thirdSample.bytes, templateId, 'review')
     const complemented = await page.evaluate(async (fileId: string) => {
-      const api = (globalThis as any).aurumBitPortal
+      const api = (globalThis as unknown as PortalTestWindow).aurumBitPortal
+      if (!api.obligations.protocol) {
+        throw new Error('API obligations.protocol indisponivel no preload de teste')
+      }
       return api.obligations.protocol({ fileId, decision: 'complement' })
     }, String(third.file.id))
     expect(complemented.file.protocolStatus).toBe('complemented')
@@ -395,7 +428,10 @@ test('conflito de protocolo: Substituir / Complementar / Manter atual sem sobres
     const fourthSample = await pdfBase64(competence, 'VIA 4')
     const fourth = await archiveSample(page, seeded, fourthSample.bytes, templateId, 'review')
     const kept = await page.evaluate(async (fileId: string) => {
-      const api = (globalThis as any).aurumBitPortal
+      const api = (globalThis as unknown as PortalTestWindow).aurumBitPortal
+      if (!api.obligations.protocol) {
+        throw new Error('API obligations.protocol indisponivel no preload de teste')
+      }
       return api.obligations.protocol({ fileId, decision: 'keep' })
     }, String(fourth.file.id))
     expect(kept.file.protocolStatus).toBe('pending')
@@ -437,14 +473,15 @@ test('isolamento A/B: a visão de A não mostra arquivos de B e a auditoria é l
 
     const lists = await page.evaluate(
       async ({ a, b }) => {
-        const api = (globalThis as any).aurumBitPortal
+        const api = (globalThis as unknown as PortalTestWindow).aurumBitPortal
+        if (!api.files) throw new Error('API files indisponivel no preload de teste')
         const filesA = await api.files.list({ clientId: a.clientId, limit: 50 })
         const filesB = await api.files.list({ clientId: b.clientId, limit: 50 })
         return {
           countA: filesA.items.length,
           countB: filesB.items.length,
-          leaked: filesA.items.some((file: any) => file.clientId === b.clientId),
-          leakedBack: filesB.items.some((file: any) => file.clientId === a.clientId),
+          leaked: filesA.items.some((file) => file.clientId === b.clientId),
+          leakedBack: filesB.items.some((file) => file.clientId === a.clientId),
           absoluteLeak: JSON.stringify([...filesA.items, ...filesB.items]).includes('C:\\'),
         }
       },
@@ -466,7 +503,15 @@ test('flag desligada: canais negados e menu oculto após reinício', async () =>
   expect(ready).toBe(true)
   try {
     const codes = await page.evaluate(async () => {
-      const api = (globalThis as any).aurumBitPortal
+      const api = (globalThis as unknown as PortalTestWindow).aurumBitPortal
+      // Locais (não acesso direto): o narrowing do TS atravessa closures
+      // apenas para `const` locais, nunca para acesso a propriedade.
+      const files = api.files
+      const templates = api.templates
+      const jobs = api.jobs
+      if (!files || !templates || !jobs) {
+        throw new Error('APIs de arquivos indisponiveis no preload de teste')
+      }
       const afterSet = await api.settings.set({ filesModuleEnabled: false })
       const messageOf = async (fn: () => Promise<unknown>): Promise<string | null> => {
         try {
@@ -478,10 +523,10 @@ test('flag desligada: canais negados e menu oculto após reinício', async () =>
       }
       return {
         afterSetFlag: afterSet?.filesModuleEnabled,
-        list: await messageOf(() => api.files.list({ limit: 10 })),
-        templates: await messageOf(() => api.templates.list()),
+        list: await messageOf(() => files.list({ limit: 10 })),
+        templates: await messageOf(() => templates.list()),
         submit: await messageOf(() =>
-          api.jobs.submit({
+          jobs.submit({
             kind: 'archive',
             clientId: 'x',
             obligationId: 'x',

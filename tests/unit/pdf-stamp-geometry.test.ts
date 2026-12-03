@@ -5,7 +5,7 @@
  */
 import { describe, expect, it, beforeAll, vi, afterEach } from 'vitest'
 import forge from 'node-forge'
-import { PDFDocument, PDFDict, PDFName, degrees } from 'pdf-lib'
+import { PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRef, degrees } from 'pdf-lib'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import {
@@ -15,7 +15,7 @@ import {
 } from '../../electron/main/pdf/page-geometry'
 import { inspectPdf } from '../../electron/main/pdf/pick'
 import { resolveCustomStampRect } from '../../electron/main/pdf/stamp'
-import { signPdfDocument } from '../../electron/main/pdf/sign'
+import { signPdfDocument, type PdfSignCertificate } from '../../electron/main/pdf/sign'
 import { pdfSignSchema } from '../../shared/contracts'
 import { makeValidTsaMock } from '../helpers/tsa-mock'
 
@@ -277,8 +277,8 @@ describe('pdfSignSchema', () => {
 
 describe('assinatura end-to-end: posição do widget == prévia', () => {
   let pfxBuffer: Buffer
-  let material: any
-  let privateKey: any
+  let material: PdfSignCertificate
+  let privateKey: forge.pki.rsa.PrivateKey
   let cert: forge.pki.Certificate
 
   beforeAll(() => {
@@ -290,14 +290,19 @@ describe('assinatura end-to-end: posição do widget == prévia', () => {
     )
     const keyBags = (p12.getBags({ bagType: forge.pki.oids.pkcs8ShroudedKeyBag as string })[
       forge.pki.oids.pkcs8ShroudedKeyBag as string
-    ] ?? []) as any[]
+    ] ?? []) as forge.pkcs12.Bag[]
     const certBags = (p12.getBags({ bagType: forge.pki.oids.certBag as string })[
       forge.pki.oids.certBag as string
-    ] ?? []) as any[]
-    privateKey = keyBags[0].key
-    cert =
-      certBags.find((b: any) => b.cert.publicKey.n.compareTo(privateKey.n) === 0)?.cert ??
-      certBags[0].cert
+    ] ?? []) as forge.pkcs12.Bag[]
+    const pk = keyBags[0]?.key
+    if (!pk) throw new Error('Chave privada nao encontrada no PFX de teste')
+    privateKey = pk
+    const found =
+      certBags.find(
+        (b) => (b.cert?.publicKey as forge.pki.rsa.PublicKey | undefined)?.n?.compareTo(pk.n) === 0,
+      )?.cert ?? certBags[0]?.cert
+    if (!found) throw new Error('Certificado nao encontrado no PFX de teste')
+    cert = found
     material = {
       pfx: pfxBuffer,
       password: PFX_PASSWORD,
@@ -305,7 +310,7 @@ describe('assinatura end-to-end: posição do widget == prévia', () => {
       document: '12345678909',
       documentType: 'CPF',
       issuerDn: cert.issuer.attributes
-        .map((a: any) => `${a.shortName ?? a.name}=${a.value}`)
+        .map((a: forge.pki.CertificateField) => `${a.shortName ?? a.name}=${a.value}`)
         .join(', '),
       thumbprintSha256: '052295E95BB4DB1BAFDC0A1FB2CB61A54FFD737FB159E4F02F25973C93FBDB01',
       validTo: '2027-11-04T11:18:17.628Z',
@@ -327,14 +332,18 @@ describe('assinatura end-to-end: posição do widget == prévia', () => {
       const annots = page.node.Annots()
       if (!annots) continue
       for (const ref of annots.asArray()) {
-        const w = doc.context.lookup(ref as any) as PDFDict | undefined
+        const w = doc.context.lookup(ref as PDFRef) as PDFDict | undefined
         if (!(w instanceof PDFDict)) continue
         const ft = w.get(PDFName.of('FT'))
         if (ft?.toString?.() !== '/Sig') continue
         const rect = w.get(PDFName.of('Rect'))
         if (!rect) continue
-        const nums = (rect as any).asArray().map((n: any) => n.asNumber())
-        rects.push([nums[0], nums[1], nums[2], nums[3]])
+        const nums = (rect as PDFArray).asArray().map((n) => (n as PDFNumber).asNumber())
+        const [x0, y0, x1, y1] = nums
+        if (x0 === undefined || y0 === undefined || x1 === undefined || y1 === undefined) {
+          throw new Error('Retangulo do widget de assinatura incompleto')
+        }
+        rects.push([x0, y0, x1, y1])
       }
     }
     return rects

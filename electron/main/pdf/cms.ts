@@ -120,10 +120,12 @@ function forgeCertToDer(cert: forge.pki.Certificate): Uint8Array<ArrayBuffer> {
   )
 }
 
-async function getSubtle(): Promise<any> {
+async function getSubtle(): Promise<SubtleCrypto> {
   if (globalThis.crypto?.subtle) return globalThis.crypto.subtle
   const { webcrypto } = await import('node:crypto')
-  return webcrypto.subtle
+  // Mesma capacidade runtime (WebCrypto); as declarações DOM × Node divergem
+  // apenas no sistema de tipos (KeyUsage/BufferSource extras no Node).
+  return webcrypto.subtle as unknown as SubtleCrypto
 }
 
 const OID_CONTENT_TYPE_DATA = '1.2.840.113549.1.9.3'
@@ -160,17 +162,21 @@ export async function buildDetachedCmsWithInfo(options: {
 
   const subtle = await getSubtle()
   const pkcs8Der = exportPkcs8Der(material.privateKey)
+  // Cópia ArrayBuffer-backed para o BufferSource do DOM; a original e a cópia
+  // são zeroizadas (a chave importada já existe no subtle).
+  const pkcs8Bytes = new Uint8Array(pkcs8Der)
   const privateKey = await subtle.importKey(
     'pkcs8',
-    pkcs8Der,
+    pkcs8Bytes,
     { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
     false,
     ['sign'],
   )
   // Zeroiza o PKCS#8 intermediário assim que a chave importada existe.
   pkcs8Der.fill(0)
+  pkcs8Bytes.fill(0)
 
-  const digest = await subtle.digest('SHA-256', data)
+  const digest = await subtle.digest('SHA-256', toFreshUint8Array(data))
 
   const signedAttrs = new pkijs.SignedAndUnsignedAttributes({
     type: 0,

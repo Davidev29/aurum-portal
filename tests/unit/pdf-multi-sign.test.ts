@@ -3,7 +3,7 @@ import forge from 'node-forge'
 import { PDFDocument } from 'pdf-lib'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
-import { signPdfDocument } from '../../electron/main/pdf/sign'
+import { signPdfDocument, type PdfSignCertificate } from '../../electron/main/pdf/sign'
 import { verifySignedPdf } from '../../electron/main/pdf/verify'
 import { makeValidTsaMock } from '../helpers/tsa-mock'
 
@@ -11,9 +11,9 @@ const PFX_PATH = path.resolve(process.cwd(), 'scripts/spike/.certs/spike-a1-test
 const PFX_PASSWORD = 'SpikeSenha123!'
 
 let pfxBuffer: Buffer
-let material: any
-let privateKey: any
-let cert: any
+let material: PdfSignCertificate
+let privateKey: forge.pki.rsa.PrivateKey
+let cert: forge.pki.Certificate
 
 beforeAll(() => {
   pfxBuffer = readFileSync(PFX_PATH)
@@ -24,14 +24,19 @@ beforeAll(() => {
   )
   const keyBags = (p12.getBags({ bagType: forge.pki.oids.pkcs8ShroudedKeyBag as string })[
     forge.pki.oids.pkcs8ShroudedKeyBag as string
-  ] ?? []) as any[]
+  ] ?? []) as forge.pkcs12.Bag[]
   const certBags = (p12.getBags({ bagType: forge.pki.oids.certBag as string })[
     forge.pki.oids.certBag as string
-  ] ?? []) as any[]
-  privateKey = keyBags[0].key
-  cert =
-    certBags.find((b: any) => b.cert.publicKey.n.compareTo(privateKey.n) === 0)?.cert ??
-    certBags[0].cert
+  ] ?? []) as forge.pkcs12.Bag[]
+  const pk = keyBags[0]?.key
+  if (!pk) throw new Error('Chave privada nao encontrada no PFX de teste')
+  privateKey = pk
+  const found =
+    certBags.find(
+      (b) => (b.cert?.publicKey as forge.pki.rsa.PublicKey | undefined)?.n?.compareTo(pk.n) === 0,
+    )?.cert ?? certBags[0]?.cert
+  if (!found) throw new Error('Certificado nao encontrado no PFX de teste')
+  cert = found
   material = {
     pfx: pfxBuffer,
     password: PFX_PASSWORD,
@@ -39,7 +44,7 @@ beforeAll(() => {
     document: '12345678909',
     documentType: 'CPF',
     issuerDn: cert.issuer.attributes
-      .map((a: any) => `${a.shortName ?? a.name}=${a.value}`)
+      .map((a: forge.pki.CertificateField) => `${a.shortName ?? a.name}=${a.value}`)
       .join(', '),
     thumbprintSha256: '052295E95BB4DB1BAFDC0A1FB2CB61A54FFD737FB159E4F02F25973C93FBDB01',
     validTo: '2027-11-04T11:18:17.628Z',

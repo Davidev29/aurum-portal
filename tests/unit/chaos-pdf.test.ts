@@ -1,13 +1,14 @@
 import { describe, expect, it, vi, afterEach, beforeAll } from 'vitest'
+import forge from 'node-forge'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { PDFDocument } from 'pdf-lib'
-import { signPdfDocument } from '../../electron/main/pdf/sign'
+import { signPdfDocument, type PdfSignCertificate } from '../../electron/main/pdf/sign'
 import { resolveStampRect } from '../../electron/main/pdf/stamp'
+import type { PageLike } from '../../electron/main/pdf/page-geometry'
 
-let material: any
-beforeAll(async () => {
-  const { readFileSync } = await import('node:fs')
-  const path = await import('node:path')
-  const forge = (await import('node-forge')).default
+let material: PdfSignCertificate
+beforeAll(() => {
   const buf = readFileSync(
     path.resolve(process.cwd(), 'scripts', 'spike', '.certs', 'spike-a1-test.pfx'),
   )
@@ -18,13 +19,17 @@ beforeAll(async () => {
   )
   const keyBags = (p12.getBags({ bagType: forge.pki.oids.pkcs8ShroudedKeyBag as string })[
     forge.pki.oids.pkcs8ShroudedKeyBag as string
-  ] ?? []) as any[]
+  ] ?? []) as forge.pkcs12.Bag[]
   const certBags = (p12.getBags({ bagType: forge.pki.oids.certBag as string })[
     forge.pki.oids.certBag as string
-  ] ?? []) as any[]
-  const pk = keyBags[0].key
+  ] ?? []) as forge.pkcs12.Bag[]
+  const pk = keyBags[0]?.key
+  if (!pk) throw new Error('Chave privada nao encontrada no PFX de teste')
   const cert =
-    certBags.find((b: any) => b.cert.publicKey.n.compareTo(pk.n) === 0)?.cert ?? certBags[0].cert
+    certBags.find(
+      (b) => (b.cert?.publicKey as forge.pki.rsa.PublicKey | undefined)?.n?.compareTo(pk.n) === 0,
+    )?.cert ?? certBags[0]?.cert
+  if (!cert) throw new Error('Certificado nao encontrado no PFX de teste')
   material = {
     pfx: buf,
     password: 'SpikeSenha123!',
@@ -32,7 +37,7 @@ beforeAll(async () => {
     document: '12345678909',
     documentType: 'CPF',
     issuerDn: cert.issuer.attributes
-      .map((a: any) => `${a.shortName ?? a.name}=${a.value}`)
+      .map((a: forge.pki.CertificateField) => `${a.shortName ?? a.name}=${a.value}`)
       .join(', '),
     thumbprintSha256: '052295E95BB4DB1BAFDC0A1FB2CB61A54FFD737FB159E4F02F25973C93FBDB01',
     validTo: '2027-11-04T11:18:17.628Z',
@@ -147,7 +152,7 @@ describe('chaos: assinatura de PDF', () => {
   }, 20_000)
 
   it('clamp de coordenadas no carimbo', () => {
-    const fakePage = { getSize: () => ({ width: 300, height: 400 }) } as any
+    const fakePage: PageLike = { getSize: () => ({ width: 300, height: 400 }) }
     const rect = resolveStampRect(fakePage, 0.99, 0.99, 'large')
     expect(rect.x + rect.width).toBeLessThanOrEqual(300)
     expect(rect.y + rect.height).toBeGreaterThanOrEqual(0)
