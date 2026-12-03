@@ -57,6 +57,12 @@ export interface NfseXmlMapeado {
   rotulo: string
   valor: string
   destino: string
+  /**
+   * true = enquadramento fiscal (códigos) aplicado automaticamente ao perfil.
+   * false = alíquota/descrição/retenção: só referência — o usuário preenche
+   * manualmente (decisão de parametrização).
+   */
+  auto: boolean
 }
 
 export interface NfseXmlImport {
@@ -193,8 +199,8 @@ export function parseNfseXml(input: string): NfseXmlImport {
     )
   }
 
-  const push = (rotulo: string, valor: string | undefined, destino: string) => {
-    if (valor) mapeados.push({ rotulo, valor, destino })
+  const push = (rotulo: string, valor: string | undefined, destino: string, auto = true) => {
+    if (valor) mapeados.push({ rotulo, valor, destino, auto })
   }
 
   // ---- Serviço (prioriza a seção serv/serviço; IBS/CBS mora em IBSCBS) ----
@@ -242,7 +248,8 @@ export function parseNfseXml(input: string): NfseXmlImport {
   push(
     'Alíquota ISS',
     servico.aliquotaIss ? `${servico.aliquotaIss}%` : undefined,
-    'Alíquota do ISS',
+    'Preenchimento manual (referência do XML)',
+    false,
   )
 
   const descricao = firstValue(secServ, [...TAGS.descricao])
@@ -252,7 +259,8 @@ export function parseNfseXml(input: string): NfseXmlImport {
     servico.descricao
       ? `${servico.descricao.slice(0, 80)}${servico.descricao.length > 80 ? '…' : ''}`
       : undefined,
-    'Descrição padrão',
+    'Preenchimento manual (referência do XML)',
+    false,
   )
 
   const vServ =
@@ -279,7 +287,12 @@ export function parseNfseXml(input: string): NfseXmlImport {
     const aliq = toAliq(valor, vServ)
     if (aliq) {
       servico[ret.chave] = aliq
-      push(`${ret.rotulo} (derivado)`, `${aliq}% de ${vServ}`, `Retenção ${ret.rotulo}`)
+      push(
+        `${ret.rotulo} (XML)`,
+        `${aliq}% de ${vServ}`,
+        'Preenchimento manual (referência do XML)',
+        false,
+      )
     }
   }
   const indRet = firstValue(secServ, [...TAGS.indRet]) ?? firstValue(xml, [...TAGS.indRet])
@@ -349,9 +362,9 @@ export function parseNfseXml(input: string): NfseXmlImport {
   if (!tomador.documento && !tomador.nome) {
     avisos.push('Tomador não identificado no XML — só os campos de serviço serão aproveitados.')
   }
-  if (mapeados.some((m) => m.rotulo.includes('derivado'))) {
+  if (mapeados.some((m) => !m.auto)) {
     avisos.push(
-      'Alíquotas de retenção derivadas de valor ÷ base do próprio documento — confira antes de salvar.',
+      'Alíquotas, retenções e descrição NÃO são aplicados — use os valores como referência e preencha manualmente.',
     )
   }
 

@@ -55,7 +55,18 @@ describe('nfse-xml-import', () => {
     expect(parsed.tomador.municipio).toBe('Sao Paulo')
     expect(parsed.tomador.uf).toBe('SP')
     expect(parsed.tomador.cMun).toBe('3550308')
-    expect(parsed.avisos).toHaveLength(1) // aviso de alíquotas derivadas
+    expect(parsed.avisos).toHaveLength(1) // aviso de preenchimento manual
+    // Regra de parametrização: só códigos aplicam automaticamente.
+    const auto = Object.fromEntries(parsed.mapeados.map((m) => [m.rotulo, m.auto]))
+    expect(auto['cTribNac']).toBe(true)
+    expect(auto['cTribMun']).toBe(true)
+    expect(auto['NBS']).toBe(true)
+    expect(auto['CST']).toBe(true)
+    expect(auto['cClassTrib']).toBe(true)
+    expect(auto['cIndOp']).toBe(true)
+    expect(auto['Alíquota ISS']).toBe(false)
+    expect(auto['Descrição']).toBe(false)
+    expect(auto['PIS (XML)']).toBe(false)
   })
 
   it('extrai por melhor esforço do layout municipal', () => {

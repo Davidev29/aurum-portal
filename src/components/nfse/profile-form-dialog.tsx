@@ -182,6 +182,8 @@ export function ProfileFormDialog({
   const aplicarXml = () => {
     const xml = xmlPreview
     if (!xml) return
+    // Parametrização automática restrita ao enquadramento fiscal (códigos).
+    // Alíquotas, retenções e descrição são escolha manual — o XML serve de referência.
     const s = xml.servico
     if (s.cTribNac) set('cTribNac', s.cTribNac)
     if (s.cTribMun) set('cTribMun', s.cTribMun)
@@ -189,17 +191,8 @@ export function ProfileFormDialog({
     if (s.cIndOp) set('cIndOp', s.cIndOp)
     if (s.cst) set('cst', s.cst)
     if (s.cClassTrib) set('cClassTrib', s.cClassTrib)
-    if (s.aliquotaIss) set('aliquotaIss', s.aliquotaIss)
-    if (s.descricao) set('descricaoPadrao', s.descricao)
-    if (s.pisAliq) set('pisAliq', s.pisAliq)
-    if (s.cofinsAliq) set('cofinsAliq', s.cofinsAliq)
-    if (s.csllAliq) set('csllAliq', s.csllAliq)
-    if (s.irrfAliq) set('irrfAliq', s.irrfAliq)
-    if (s.inssAliq) set('inssAliq', s.inssAliq)
-    if (s.issRetidoAliq) set('issRetidoAliq', s.issRetidoAliq)
-    if (s.issRetido) set('issRetidoPadrao', true)
     setXmlPreview(null)
-    toast.success('Campos preenchidos a partir do XML — confira antes de salvar.')
+    toast.success('Enquadramento fiscal aplicado — alíquotas e descrição são manuais.')
   }
 
   const submit = async () => {
@@ -327,8 +320,9 @@ export function ProfileFormDialog({
                 <div className="min-w-0">
                   <p className="text-sm font-bold">Preencher a partir de XML</p>
                   <p className="mt-0.5 text-xs leading-relaxed text-[var(--pv-muted)]">
-                    Anexe o XML de uma nota já emitida (nacional ou municipal) e o perfil herda
-                    serviço, tributos e descrição. Nada sai da máquina até você salvar.
+                    Anexe o XML de uma nota já emitida: o perfil herda o enquadramento fiscal
+                    (cTribNac, NBS, CST/cClassTrib/cIndOp). Alíquotas e descrição você escolhe
+                    manualmente. Nada sai da máquina até você salvar.
                   </p>
                 </div>
                 <Button
@@ -365,20 +359,48 @@ export function ProfileFormDialog({
                     </span>
                     <Badge variant="outline">{origemRotulo(xmlPreview.origem)}</Badge>
                     <span className="pv-num text-xs text-[var(--pv-muted)]">
-                      {xmlPreview.mapeados.length} campo(s) reconhecido(s)
+                      {xmlPreview.mapeados.filter((m) => m.auto).length} aplicado(s) ·{' '}
+                      {xmlPreview.mapeados.filter((m) => !m.auto).length} manual(is)
                     </span>
                   </div>
-                  {xmlPreview.mapeados.length ? (
-                    <dl className="mt-2 grid gap-x-4 gap-y-1 text-xs sm:grid-cols-2">
-                      {xmlPreview.mapeados.slice(0, 14).map((m, i) => (
-                        <div key={i} className="flex min-w-0 justify-between gap-2">
-                          <dt className="shrink-0 text-[var(--pv-muted)]">{m.rotulo}</dt>
-                          <dd className="truncate font-semibold" title={m.valor}>
-                            {m.valor}
-                          </dd>
-                        </div>
-                      ))}
-                    </dl>
+                  {xmlPreview.mapeados.some((m) => m.auto) ? (
+                    <>
+                      <p className="mt-2 text-[11px] font-bold uppercase tracking-wide text-[var(--pv-success)]">
+                        Aplicados ao perfil
+                      </p>
+                      <dl className="mt-1 grid gap-x-4 gap-y-1 text-xs sm:grid-cols-2">
+                        {xmlPreview.mapeados
+                          .filter((m) => m.auto)
+                          .map((m, i) => (
+                            <div key={i} className="flex min-w-0 justify-between gap-2">
+                              <dt className="shrink-0 text-[var(--pv-muted)]">{m.rotulo}</dt>
+                              <dd className="truncate font-semibold" title={m.valor}>
+                                {m.valor}
+                              </dd>
+                            </div>
+                          ))}
+                      </dl>
+                    </>
+                  ) : null}
+                  {xmlPreview.mapeados.some((m) => !m.auto) ? (
+                    <>
+                      <p className="mt-2 text-[11px] font-bold uppercase tracking-wide text-[var(--pv-muted)]">
+                        Referência — preencher manualmente
+                      </p>
+                      <dl className="mt-1 grid gap-x-4 gap-y-1 text-xs sm:grid-cols-2">
+                        {xmlPreview.mapeados
+                          .filter((m) => !m.auto)
+                          .slice(0, 8)
+                          .map((m, i) => (
+                            <div key={i} className="flex min-w-0 justify-between gap-2">
+                              <dt className="shrink-0 text-[var(--pv-muted)]">{m.rotulo}</dt>
+                              <dd className="truncate font-semibold" title={m.valor}>
+                                {m.valor}
+                              </dd>
+                            </div>
+                          ))}
+                      </dl>
+                    </>
                   ) : null}
                   {xmlPreview.avisos.map((a, i) => (
                     <p key={i} className="mt-1.5 text-xs leading-relaxed text-[var(--pv-warning)]">
@@ -391,9 +413,9 @@ export function ProfileFormDialog({
                       size="sm"
                       className="h-9"
                       onClick={aplicarXml}
-                      disabled={!xmlPreview.mapeados.length}
+                      disabled={!xmlPreview.mapeados.some((m) => m.auto)}
                     >
-                      Aplicar no perfil
+                      Aplicar códigos fiscais
                     </Button>
                     <Button
                       type="button"
