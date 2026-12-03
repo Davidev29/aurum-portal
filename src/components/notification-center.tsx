@@ -118,7 +118,7 @@ export function NotificationCenter() {
           ref={panelRef}
           role="dialog"
           aria-label="Central de avisos"
-          className="absolute right-0 z-50 mt-2 flex w-[380px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-[var(--pv-radius-panel)] border border-[var(--pv-border)] bg-[var(--pv-panel)] shadow-[var(--pv-shadow-lg)]"
+          className="fixed right-4 top-[72px] z-[9999] mt-2 flex w-[380px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-[var(--pv-radius-panel)] border border-[var(--pv-border)] bg-[var(--pv-panel)] shadow-[var(--pv-shadow-lg)]"
         >
           <div className="flex items-center justify-between gap-2 border-b border-[var(--pv-border)] px-4 py-3">
             <div className="flex items-center gap-2">
