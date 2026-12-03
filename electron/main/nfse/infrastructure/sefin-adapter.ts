@@ -277,8 +277,7 @@ export class SefinNacionalAdapter implements NfseGateway {
           emitenteNome: typeof item['emitenteNome'] === 'string' ? item['emitenteNome'] : null,
           emitenteDocumento:
             typeof item['emitenteDocumento'] === 'string' ? item['emitenteDocumento'] : null,
-          valorCentavos:
-            typeof item['valorCentavos'] === 'number' ? item['valorCentavos'] : null,
+          valorCentavos: typeof item['valorCentavos'] === 'number' ? item['valorCentavos'] : null,
           situacao: typeof item['situacao'] === 'string' ? item['situacao'] : 'coletada',
           xmlBase64: typeof item['xmlBase64'] === 'string' ? item['xmlBase64'] : null,
           pdfBase64: typeof item['pdfBase64'] === 'string' ? item['pdfBase64'] : null,

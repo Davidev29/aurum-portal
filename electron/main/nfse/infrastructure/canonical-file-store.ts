@@ -54,7 +54,9 @@ export function buildNfseRelativePath(input: CanonicalNfsePathInput): string {
  * Detecta a direção a partir de um `relativePath` do acervo.
  * Retorna `null` para o layout legado (sem `Entradas/`/`Saidas/`).
  */
-export function parseNfseDirecaoFromPath(relativePath: string | null | undefined): NfseDirecao | null {
+export function parseNfseDirecaoFromPath(
+  relativePath: string | null | undefined,
+): NfseDirecao | null {
   if (!relativePath) return null
   const normalized = relativePath.replace(/\//g, '\\').toLowerCase()
   if (normalized.includes('\\entradas\\')) return 'entradas'

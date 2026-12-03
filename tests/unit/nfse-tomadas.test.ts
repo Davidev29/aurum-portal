@@ -9,7 +9,10 @@ import {
   buildNfseRelativePath,
   parseNfseDirecaoFromPath,
 } from '../../electron/main/nfse/infrastructure/canonical-file-store'
-import { buscarTomadas, importarArquivo } from '../../electron/main/nfse/application/tomadas-service'
+import {
+  buscarTomadas,
+  importarArquivo,
+} from '../../electron/main/nfse/application/tomadas-service'
 
 const CNPJ_CLIENTE = '11222333000181'
 const CHAVE_OK = '12345678901234567890123456789012345678901234'
@@ -20,7 +23,12 @@ function deps(filesRoot?: string) {
       ({
         nfseModuleEnabled: true,
         filesRoot: filesRoot
-          ? { path: filesRoot, canonicalPath: filesRoot, rootId: 'root-test', validatedAt: new Date().toISOString() }
+          ? {
+              path: filesRoot,
+              canonicalPath: filesRoot,
+              rootId: 'root-test',
+              validatedAt: new Date().toISOString(),
+            }
           : undefined,
       }) as never,
     isVaultUnlocked: () => true,
@@ -51,7 +59,9 @@ describe('NFS-e Entradas x Saídas — acervo separado', () => {
     expect(parseNfseDirecaoFromPath(saida)).toBe('saidas')
     // Legado (sem segmento de direção) continua legível.
     expect(
-      parseNfseDirecaoFromPath('Empresa\\DEPARTAMENTOS\\FISCAL\\NFS-e\\2026\\11.2026\\NFS-E N° 1.xml'),
+      parseNfseDirecaoFromPath(
+        'Empresa\\DEPARTAMENTOS\\FISCAL\\NFS-e\\2026\\11.2026\\NFS-E N° 1.xml',
+      ),
     ).toBeNull()
   })
 })
@@ -96,10 +106,14 @@ describe('Bloco de tomadas — buscar + PDF/XML nas Entradas', () => {
           raw: { simulado: false },
         }),
       })
-      const out = await buscarTomadas(db, { ...deps(root), gatewayFactory: fakeGateway }, {
-        clientId: cli.id,
-        competencia: '2026-11',
-      })
+      const out = await buscarTomadas(
+        db,
+        { ...deps(root), gatewayFactory: fakeGateway },
+        {
+          clientId: cli.id,
+          competencia: '2026-11',
+        },
+      )
       expect(out.simulado).toBe(false)
       expect(out.novas).toBe(1)
       const [row] = coletasRepo.listByClient(db, cli.id)

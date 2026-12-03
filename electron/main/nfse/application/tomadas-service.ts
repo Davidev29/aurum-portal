@@ -33,7 +33,9 @@ export interface TomadasDeps {
   vault?: unknown
   /** Injeção para testes/spikes (default: `createGateway` com mTLS do cofre). */
   gatewayFactory?: (ambiente: SefinAmbiente) => {
-    consultarTomadas(f: TomadasFiltro): Promise<{ status: number; tomadas: TomadaConsultada[]; raw?: unknown }>
+    consultarTomadas(
+      f: TomadasFiltro,
+    ): Promise<{ status: number; tomadas: TomadaConsultada[]; raw?: unknown }>
   }
 }
 
@@ -194,14 +196,28 @@ export async function buscarTomadas(
 
     // Completa o par: arquiva o que chegou e ainda não estava guardado.
     if (xmlBytes && !xmlPath) {
-      const saved = await arquivarDocumento(root, client.name, competencia, numeroArquivo, 'xml', xmlBytes)
+      const saved = await arquivarDocumento(
+        root,
+        client.name,
+        competencia,
+        numeroArquivo,
+        'xml',
+        xmlBytes,
+      )
       if (saved) {
         xmlPath = saved.relativePath
         xmlHash = saved.sha256
       }
     }
     if (pdfBytes && !pdfPath) {
-      const saved = await arquivarDocumento(root, client.name, competencia, numeroArquivo, 'pdf', pdfBytes)
+      const saved = await arquivarDocumento(
+        root,
+        client.name,
+        competencia,
+        numeroArquivo,
+        'pdf',
+        pdfBytes,
+      )
       if (saved) {
         pdfPath = saved.relativePath
         pdfHash = saved.sha256
@@ -210,8 +226,18 @@ export async function buscarTomadas(
     // XML sem PDF: gera o DANFSe auxiliar localmente para fechar o par.
     if (xmlBytes && !pdfBytes && !pdfPath) {
       try {
-        const pdfBuf = await renderDanfsePdf({ chaveAcesso: tomada.chaveAcesso, xml: xmlBytes.toString('utf8') })
-        const saved = await arquivarDocumento(root, client.name, competencia, numeroArquivo, 'pdf', pdfBuf)
+        const pdfBuf = await renderDanfsePdf({
+          chaveAcesso: tomada.chaveAcesso,
+          xml: xmlBytes.toString('utf8'),
+        })
+        const saved = await arquivarDocumento(
+          root,
+          client.name,
+          competencia,
+          numeroArquivo,
+          'pdf',
+          pdfBuf,
+        )
         if (saved) {
           pdfPath = saved.relativePath
           pdfHash = saved.sha256
@@ -311,8 +337,12 @@ export async function importarArquivo(
     competenciaCorrente(),
   )
   const numeroBase = (input.fileName.replace(/\.[^.]+$/, '') || 'tomada').slice(0, 60)
-  const numero = chaveReal ? numeroParaArquivo({ chaveAcesso: chaveReal, numero: numeroBase }) : `rascunho-${hash.slice(0, 12)}`
-  const chave = chaveReal ?? `RASCUNHO-${hash.slice(0, 40).toUpperCase()}-${randomUUID().slice(0, 8).toUpperCase()}`
+  const numero = chaveReal
+    ? numeroParaArquivo({ chaveAcesso: chaveReal, numero: numeroBase })
+    : `rascunho-${hash.slice(0, 12)}`
+  const chave =
+    chaveReal ??
+    `RASCUNHO-${hash.slice(0, 40).toUpperCase()}-${randomUUID().slice(0, 8).toUpperCase()}`
   const existente = chaveReal ? coletasRepo.getByChave(db, input.clientId, chaveReal) : null
 
   const root = deps.getSettings().filesRoot?.path
@@ -321,7 +351,14 @@ export async function importarArquivo(
   let xmlHash = existente?.xmlSha256 ?? null
   let pdfHash = existente?.pdfSha256 ?? null
 
-  const arch = await arquivarDocumento(root, client.name, competencia, numero, ext as 'xml' | 'pdf', input.bytes)
+  const arch = await arquivarDocumento(
+    root,
+    client.name,
+    competencia,
+    numero,
+    ext as 'xml' | 'pdf',
+    input.bytes,
+  )
   if (arch) {
     if (ext === 'xml') {
       xmlPath = arch.relativePath

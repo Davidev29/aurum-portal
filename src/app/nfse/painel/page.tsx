@@ -144,7 +144,9 @@ export default function NfseEmpresaDashboardPage() {
     try {
       const result = await importar.mutateAsync(clientId)
       if ((result as { canceled?: boolean })?.canceled) return
-      toast.success('Documento fiscal importado e arquivado em Entradas (com PDF+XML quando possível).')
+      toast.success(
+        'Documento fiscal importado e arquivado em Entradas (com PDF+XML quando possível).',
+      )
     } catch (caught) {
       toast.error(errorMessage(caught))
     }

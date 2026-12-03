@@ -511,14 +511,10 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
     return result
   })
 
-  handle(
-    IPC.nfse.notes.documents,
-    z.object({ noteId: z.string().min(1) }),
-    async (input) => {
-      assertEnabled(deps)
-      return notesRepo.listDocuments(db, input.noteId)
-    },
-  )
+  handle(IPC.nfse.notes.documents, z.object({ noteId: z.string().min(1) }), async (input) => {
+    assertEnabled(deps)
+    return notesRepo.listDocuments(db, input.noteId)
+  })
 
   handle(IPC.nfse.catalogos, null, async () => {
     assertEnabled(deps)
