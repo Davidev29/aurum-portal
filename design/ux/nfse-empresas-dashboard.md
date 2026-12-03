@@ -17,8 +17,8 @@ relatórios.
 Trabalho → NFS-e
   └─ Empresas emissoras (cards)
        ├─ Abrir painel → /nfse/painel?clientId=…
-       │    ├─ Últimas notas emitidas (PDF/XML, reemitir)
-       │    ├─ Coletas (nosso cliente como tomador)
+       │    ├─ Saídas — notas emitidas (PDF/XML, reemitir)
+       │    ├─ Entradas — notas tomadas via SEFIN/API ou importação (PDF+XML)
        │    ├─ Perfis de serviço
        │    ├─ Tomadores
        │    ├─ Relatórios / exportação em lote
@@ -58,18 +58,21 @@ A janela separada não usa o shell do sistema. Ela carrega `NfseEmitterShell`:
 ## Tela 2 — Painel da empresa (`/nfse/painel?clientId=…`)
 
 - Cabeçalho: nome, CNPJ, badge "Emissor nacional ativo", voltar para Empresas.
-- Barra de ações: **Importar nota recebida**, **Exportar lote**, **Cadastro do
-  cliente**.
-- 4 `StatCard`: emitidas no mês, pendentes, falhas, coletas.
+- Barra de ações: **Buscar tomadas na SEFIN**, **Importar nota tomada
+  (Entradas)**, **Exportar lote**, **Cadastro do cliente**.
+- 4 `StatCard`: saídas emitidas no mês, pendentes, falhas, entradas (tomadas).
 - Abas (`role="tablist"`):
-  1. **Últimas notas**: tabela DPS, chave mascarada, competência, situação
-     (`NfseStateBadge`), ação Reemitir.
-  2. **Coletas (tomador)**: tabela número, emitente, competência, situação,
-     chave; CTA importar.
+  1. **Saídas (emitidas)**: tabela DPS, chave mascarada, competência, situação
+     (`NfseStateBadge`), ações XML / PDF (download do acervo) + Reemitir.
+  2. **Entradas (tomadas)**: tabela número, emitente, competência, situação,
+     origem (`SEFIN (API)` / `Importado`), chave; ações XML / PDF (download
+     do acervo) + Remover do índice; CTAs Buscar na SEFIN + Importar.
   3. **Perfis de serviço**: contador + link para `/nfse/perfis`.
   4. **Tomadores**: contador + link para `/nfse/tomadores`.
   5. **Relatórios**: exportação em lote + fila/status.
-- Rodapé: acervo canônico `DEPARTAMENTOS/FISCAL/NFS-e`.
+- Rodapé: acervo canônico separado — Saídas em
+  `DEPARTAMENTOS/FISCAL/NFS-e/Saidas`, Entradas (tomadas) em
+  `DEPARTAMENTOS/FISCAL/NFS-e/Entradas`.
 
 ## Habilitação no cadastro do cliente
 
@@ -90,14 +93,20 @@ A janela separada não usa o shell do sistema. Ela carrega `NfseEmitterShell`:
 
 ## Backend e dados
 
-- `nfse_collected_notes` (migração v22): notas recebidas pelo cliente como
-  tomador; unique `(client_id, chave_acesso)`; paths XML/PDF + sha256.
+- `nfse_collected_notes` (migração v22): notas tomadas pelo cliente
+  (cliente = tomador); unique `(client_id, chave_acesso)`; paths XML/PDF +
+  sha256; `origem` = `api` (busca SEFIN) ou `import` (arquivo avulso).
+- Bloco de tomadas (`application/tomadas-service.ts`): `buscarTomadas`
+  (automática via `NfseGateway.consultarTomadas`) e `importarArquivo`; ambos
+  arquivam o par PDF+XML nas **Entradas** (XML do portal + DANFSe auxiliar
+  local quando só o XML existe). Auditoria `nfse.tomadas_buscadas`.
 - `nfse_notes.ultima_verificacao` e `situacao_evento`: worker de status.
 - Worker `startNfseStatusWorker` (Main): single-flight, 45 s, máx. 50 notas,
   fail-closed, atualiza situação e registra evento/auditoria.
 - Arquivamento: `CanonicalFileStore` grava
-  `DEPARTAMENTOS/FISCAL/NFS-e/ANO/COMPETENCIA/NFS-E N° numero.pdf|xml` com
-  staging → rename atômico, sem sobrescrever.
+  `DEPARTAMENTOS/FISCAL/NFS-e/{Entradas|Saidas}/ANO/COMPETENCIA/NFS-E N° numero.pdf|xml`
+  com staging → rename atômico, sem sobrescrever (ADR 0018; layout legado sem
+  o segmento de direção continua legível).
 
 ## Acessibilidade
 
@@ -115,3 +124,8 @@ A janela separada não usa o shell do sistema. Ela carrega `NfseEmitterShell`:
 - [ ] Toggle no modal persiste e audita; lista de clientes reflete o badge.
 - [ ] Worker atualiza situação sem reenviar DPS e sem logar PII.
 - [ ] Documentos coletados são arquivados no caminho canônico.
+- [ ] Entradas e Saídas gravam em segmentos separados (`Entradas`/`Saidas`).
+- [ ] Buscar na SEFIN arquiva o par PDF+XML da tomada; simulado retorna
+  lista vazia sem inventar chave fiscal.
+- [ ] Aba Entradas mostra origem e botões XML/PDF funcionais; aba Saídas
+  expõe XML/PDF de cada nota emitida.
