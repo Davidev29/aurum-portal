@@ -917,6 +917,10 @@ export const nfseDpsSequences = sqliteTable(
     ambiente: text('ambiente').notNull(),
     leiaute: text('leiaute').notNull(),
     nextNumber: integer('next_number').notNull().default(1),
+    /** NSU e último número autorizado conforme portal nacional (alinhamento). */
+    nsu: text('nsu'),
+    ultimoNumeroPortal: integer('ultimo_numero_portal'),
+    sincronizadoEm: text('sincronizado_em'),
     updatedAt: text('updated_at').notNull(),
   },
   (table) => [
@@ -1026,6 +1030,13 @@ export const nfseNotes = sqliteTable(
     situacao: text('situacao'),
     ultimaVerificacao: text('ultima_verificacao'),
     situacaoEvento: text('situacao_evento'),
+    /** Erro normalizado do portal quando a nota é rejeitada. */
+    erroNormalizado: text('erro_normalizado', { mode: 'json' }).$type<Record<
+      string,
+      unknown
+    > | null>(),
+    /** Payload original da tentativa — permite reprocessar corrigindo o dado. */
+    draftPayload: text('draft_payload', { mode: 'json' }).$type<Record<string, unknown> | null>(),
     replacesNoteId: text('replaces_note_id').references((): AnySQLiteColumn => nfseNotes.id, {
       onDelete: 'set null',
     }),

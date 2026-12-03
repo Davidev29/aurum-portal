@@ -65,6 +65,7 @@ export interface ProfileFormValues {
   obraComplemento: string
   obraBairro: string
   obraCidade: string
+  obraCmun: string
   obraUf: string
 }
 
@@ -96,6 +97,7 @@ const EMPTY: ProfileFormValues = {
   obraComplemento: '',
   obraBairro: '',
   obraCidade: '',
+  obraCmun: '',
   obraUf: '',
 }
 
@@ -244,6 +246,9 @@ export function ProfileFormDialog({
           cClassTrib: normalizeCclassTrib(form.cClassTrib) || null,
           aliquotaIss: form.aliquotaIss.trim() || null,
           simplesSistematica: sistematicaEmpresa,
+          regimeTributario:
+            (taxSettings as { regimeTributario?: string | null } | undefined)?.regimeTributario ??
+            'simples_nacional',
           retencoes: {
             pisAliq: form.pisAliq.trim() || null,
             cofinsAliq: form.cofinsAliq.trim() || null,
@@ -265,6 +270,7 @@ export function ProfileFormDialog({
                   complemento: form.obraComplemento.trim() || null,
                   bairro: form.obraBairro.trim() || null,
                   cidade: form.obraCidade.trim() || null,
+                  cMun: form.obraCmun.replace(/\D/g, '') || null,
                   uf: form.obraUf.trim() || null,
                 },
               }
@@ -711,6 +717,16 @@ export function ProfileFormDialog({
                     <Input
                       value={form.obraCidade}
                       onChange={(event) => set('obraCidade', event.target.value)}
+                    />
+                  </Field>
+                  <Field label="cMun (IBGE)">
+                    <Input
+                      value={form.obraCmun}
+                      onChange={(event) =>
+                        set('obraCmun', event.target.value.replace(/\D/g, '').slice(0, 7))
+                      }
+                      inputMode="numeric"
+                      maxLength={7}
                     />
                   </Field>
                   <div>

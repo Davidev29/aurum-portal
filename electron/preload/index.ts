@@ -298,6 +298,10 @@ const api: AurumBitPortalApi = {
       listByClient: (clientId) => call('nfse:notes:listByClient', { clientId }),
       documents: (noteId) => call('nfse:notes:documents', { noteId }),
     },
+    rejeicoes: {
+      list: (clientId) => call('nfse:rejeicoes:list', { clientId }),
+      get: (id) => call('nfse:rejeicoes:get', { id }),
+    },
     coletas: {
       list: (clientId) => call('nfse:coletas:list', { clientId }),
       import: (clientId) => call('nfse:coletas:import', { clientId }),

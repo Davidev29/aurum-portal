@@ -375,6 +375,27 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
     return notesRepo.listByClient(db, input.clientId)
   })
 
+  // Central de rejeições — devolve o erro normalizado e o payload original
+  // para que o operador corrija o campo e reprocesse a nota.
+  handle(IPC.nfse.rejeicoes.list, z.object({ clientId: z.string() }), async (input) => {
+    assertEnabled(deps)
+    return notesRepo.listRejected(db, input.clientId).map((note) => ({
+      id: note.id,
+      dpsId: note.dpsId,
+      competencia: note.competencia,
+      dhEmi: note.dhEmi,
+      erro: note.erroNormalizado,
+      draft: note.draftPayload,
+      createdAt: note.createdAt,
+    }))
+  })
+  handle(IPC.nfse.rejeicoes.get, z.object({ id: z.string().min(1) }), async (input) => {
+    assertEnabled(deps)
+    const note = notesRepo.getById(db, input.id)
+    if (!note) throw new AppError('NOT_FOUND', 'Nota rejeitada não encontrada')
+    return { id: note.id, erro: note.erroNormalizado, draft: note.draftPayload }
+  })
+
   handle(IPC.nfse.dashboard, z.object({ clientId: z.string() }), async (input) => {
     assertEnabled(deps)
     const notes = notesRepo.listByClient(db, input.clientId)

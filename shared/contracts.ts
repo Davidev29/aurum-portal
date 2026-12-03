@@ -324,6 +324,10 @@ export const IPC = {
       listByClient: 'nfse:notes:listByClient',
       documents: 'nfse:notes:documents',
     },
+    rejeicoes: {
+      list: 'nfse:rejeicoes:list',
+      get: 'nfse:rejeicoes:get',
+    },
     coletas: {
       list: 'nfse:coletas:list',
       import: 'nfse:coletas:import',
@@ -2252,6 +2256,20 @@ export interface AurumBitPortalApi {
     notes: {
       listByClient(clientId: string): Promise<unknown[]>
       documents(noteId: string): Promise<unknown[]>
+    }
+    rejeicoes: {
+      list(clientId: string): Promise<
+        Array<{
+          id: string
+          dpsId: string
+          competencia: string | null
+          dhEmi: string | null
+          erro: unknown
+          draft: unknown
+          createdAt: string
+        }>
+      >
+      get(id: string): Promise<{ id: string; erro: unknown; draft: unknown }>
     }
     coletas: {
       list(clientId: string): Promise<unknown[]>

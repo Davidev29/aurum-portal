@@ -7,6 +7,7 @@ import * as taxSettingsRepo from '../../db/repositories/nfse-tax-settings'
 import * as certificatesRepo from '../../db/repositories/certificates'
 import * as notesRepo from '../../db/repositories/nfse-notes'
 import * as sequencesRepo from '../../db/repositories/nfse-sequences'
+import { normalizePortalError } from '@shared/nfse-emissao'
 import * as jobsRepo from '../../db/repositories/nfse-jobs'
 import { validateCompetencia } from '../domain/competencia-policy'
 import { validateSerie, validateNDps } from '../domain/numbering-policy'
@@ -187,6 +188,39 @@ export async function emitir(db: AppDatabase, deps: EmissionDeps, rawInput: unkn
   acquireCertificateLease(db, { certificateId: certificateId, clientId: input.clientId })
 
   try {
+    // Concilia a numeração com o portal nacional (NSU + último número) antes
+    // de alocar. Sem transporte real o gateway devolve `sequencia: null`.
+    const gatewaySync = createGateway(
+      ambiente,
+      resolveRealTransportFetch({
+        db,
+        vault: deps.vault,
+        certificateId,
+        realTransportEnabled: settings.nfseRealTransportEnabled === true,
+      }),
+    )
+    const seqPortal =
+      typeof gatewaySync.consultarSequencia === 'function'
+        ? await gatewaySync.consultarSequencia(input.serie)
+        : { sequencia: null }
+    if (seqPortal.sequencia) {
+      const alinhamento = sequencesRepo.sincronizarComPortal(db, {
+        clientId: input.clientId,
+        serie: input.serie,
+        ambiente,
+        leiaute: NFSE_VERSIONS.leiauteVersion,
+        nsu: seqPortal.sequencia.nsu,
+        ultimoNumeroPortal: seqPortal.sequencia.ultimoNumero,
+      })
+      deps.audit('nfse.sequence_aligned', 'nfse_client', input.clientId, {
+        nsu: seqPortal.sequencia.nsu,
+        serie: input.serie,
+        local: alinhamento.local,
+        portal: alinhamento.portal,
+        alinhado: alinhamento.alinhado,
+      })
+    }
+
     const allocated = sequencesRepo.allocateNext(db, {
       clientId: input.clientId,
       serie: input.serie,
@@ -291,7 +325,41 @@ export async function emitir(db: AppDatabase, deps: EmissionDeps, rawInput: unkn
       thumbprint: signed.thumbprint,
     })
     if (response.status < 200 || response.status >= 300) {
-      throw new AppError('UNAVAILABLE', `Falha na emissao: HTTP ${response.status}`)
+      const erro = normalizePortalError({
+        codigo: response.codigo ?? `HTTP_${response.status}`,
+        mensagem: response.mensagem ?? `Falha na emissão: HTTP ${response.status}`,
+        ...(typeof response.raw === 'object' && response.raw !== null
+          ? (response.raw as Record<string, unknown>)
+          : {}),
+      })
+      const notaRejeitada = notesRepo.create(db, {
+        dpsId,
+        clientId: input.clientId,
+        chaveAcesso: null,
+        protocolo: null,
+        competencia: input.competencia,
+        dCompet,
+        dhEmi: input.dhEmi,
+        situacao: 'rejeitada',
+        situacaoEvento: 'rejeitada',
+        erroNormalizado: erro as unknown as Record<string, unknown>,
+        draftPayload: rawInput as Record<string, unknown>,
+        snapshotJson: { dpsId, ambiente, idempotencyKey: input.idempotencyKey },
+      })
+      notesRepo.addEvent(
+        db,
+        (notaRejeitada as { id: string }).id,
+        'rejeicao',
+        1,
+        erro as unknown as Record<string, unknown>,
+      )
+      deps.audit('nfse.rejected', 'nfse_note', (notaRejeitada as { id: string }).id, {
+        clientId: input.clientId,
+        codigo: erro.codigo,
+        campo: erro.campo,
+        dpsId,
+      })
+      throw new AppError('UNAVAILABLE', `${erro.codigo}: ${erro.mensagem}`)
     }
     if (
       response.raw &&
@@ -311,6 +379,8 @@ export async function emitir(db: AppDatabase, deps: EmissionDeps, rawInput: unkn
       dCompet,
       dhEmi: input.dhEmi,
       situacao: ambiente === 'producao' ? 'autorizada' : 'homologada',
+      draftPayload: rawInput as Record<string, unknown>,
+      erroNormalizado: null,
       snapshotJson: {
         leiauteVersion: NFSE_VERSIONS.leiauteVersion,
         ntVersion: NFSE_VERSIONS.ntVersion,
@@ -336,8 +406,6 @@ export async function emitir(db: AppDatabase, deps: EmissionDeps, rawInput: unkn
       chaveAcessoHash: response.chaveAcesso ? sha256Hex(response.chaveAcesso) : null,
       ambiente,
     })
-
-    jobsRepo.complete(db, job.id, { noteId, dpsId, chaveAcesso: response.chaveAcesso ?? null })
 
     const root = settings.filesRoot?.path
     if (root) {
@@ -373,6 +441,8 @@ export async function emitir(db: AppDatabase, deps: EmissionDeps, rawInput: unkn
         )
       }
     }
+
+    jobsRepo.complete(db, job.id, { noteId, dpsId, chaveAcesso: response.chaveAcesso ?? null })
 
     deps.audit('nfse.emitted', 'nfse_note', noteId, {
       clientId: input.clientId,

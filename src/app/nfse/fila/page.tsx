@@ -20,6 +20,35 @@ export default function NfseFilaPage() {
   const emitter = useIsEmitter()
   const { data, isLoading, isError, error, refetch } = useNfseFila()
   const [busyId, setBusyId] = React.useState<string | null>(null)
+  const [rejeicoes, setRejeicoes] = React.useState<
+    Array<{
+      id: string
+      dpsId: string
+      competencia: string | null
+      erro: unknown
+      draft: unknown
+    }>
+  >([])
+
+  React.useEffect(() => {
+    if (!clientId) {
+      setRejeicoes([])
+      return
+    }
+    void aurumBitPortal()
+      .nfse?.rejeicoes?.list?.(clientId)
+      .then((list) => setRejeicoes((list ?? []) as typeof rejeicoes))
+      .catch(() => setRejeicoes([]))
+  }, [clientId])
+
+  const reabrir = (note: (typeof rejeicoes)[number]) => {
+    try {
+      sessionStorage.setItem(`nfse:reprocessar:${note.id}`, JSON.stringify(note.draft ?? null))
+      window.location.href = `/nfse/emitir?clientId=${encodeURIComponent(clientId)}&reprocessar=${encodeURIComponent(note.id)}`
+    } catch {
+      toast.info('Não foi possível preparar a reabertura.')
+    }
+  }
 
   const items = (data ?? []) as Array<{ id?: string; status?: string; attempts?: number }>
 
@@ -152,6 +181,47 @@ export default function NfseFilaPage() {
           </table>
         </div>
       )}
+
+      {rejeicoes.length > 0 ? (
+        <section className="mt-5 overflow-hidden rounded-[var(--pv-radius)] border border-[var(--pv-danger-border)] bg-[var(--pv-panel)]">
+          <div className="border-b border-[var(--pv-danger-border)] bg-[var(--pv-danger-soft)] px-4 py-2">
+            <h3 className="text-sm font-bold text-[var(--pv-danger)]">Central de rejeições</h3>
+            <p className="text-xs text-[var(--pv-muted)]">
+              Erros normalizados do portal. Reabra a nota, corrija o campo destacado e reemita.
+            </p>
+          </div>
+          <ul className="divide-y divide-[var(--pv-border)]">
+            {rejeicoes.map((note) => {
+              const erro = (note.erro ?? {}) as {
+                codigo?: string
+                mensagem?: string
+                campo?: string | null
+              }
+              return (
+                <li key={note.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
+                  <div className="min-w-0 flex-1">
+                    <p className="font-mono text-xs text-[var(--pv-muted)]">
+                      {note.dpsId} · {note.competencia ?? '—'}
+                    </p>
+                    <p className="text-sm">
+                      <Badge variant="danger">{erro.codigo ?? 'ERRO_PORTAL'}</Badge>{' '}
+                      {erro.mensagem ?? 'Falha na emissão'}
+                    </p>
+                    {erro.campo ? (
+                      <p className="mt-1 inline-block rounded bg-[var(--pv-warning-soft)] px-2 py-0.5 text-xs font-semibold text-[var(--pv-warning)]">
+                        Campo: {erro.campo}
+                      </p>
+                    ) : null}
+                  </div>
+                  <Button variant="secondary" size="sm" onClick={() => reabrir(note)}>
+                    Reabrir e corrigir
+                  </Button>
+                </li>
+              )
+            })}
+          </ul>
+        </section>
+      ) : null}
 
       <Alert variant="info" className="mt-4">
         Dashboard de recursos apenas; nenhum dado de tomador ou valor é exibido.

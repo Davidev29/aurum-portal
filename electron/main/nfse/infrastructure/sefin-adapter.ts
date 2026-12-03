@@ -31,6 +31,9 @@ export interface NfseGatewayResponse {
   status: number
   protocolo?: string | null
   chaveAcesso?: string | null
+  /** Código e mensagem normalizados do portal (ex.: E0010, xMotivo). */
+  codigo?: string | null
+  mensagem?: string | null
   raw?: unknown
 }
 
@@ -79,6 +82,16 @@ export interface NfseGateway {
   consultarTomadas(filtro: TomadasFiltro): Promise<{
     status: number
     tomadas: TomadaConsultada[]
+    raw?: unknown
+  }>
+  /**
+   * Consulta a numeração oficial do portal nacional (NSU + último número
+   * autorizado por série). Sem transporte real retorna `simulado: true` e
+   * `sequencia: null` — nunca inventa numeração fiscal.
+   */
+  consultarSequencia(serie: string): Promise<{
+    status: number
+    sequencia: { nsu: string; serie: string; ultimoNumero: number } | null
     raw?: unknown
   }>
   /**
@@ -173,6 +186,20 @@ export class SefinNacionalAdapter implements NfseGateway {
         status: res.status,
         protocolo: typeof out?.protocolo === 'string' ? out.protocolo : null,
         chaveAcesso: typeof out?.chaveAcesso === 'string' ? out.chaveAcesso : null,
+        codigo:
+          typeof out?.codigo === 'string'
+            ? out.codigo
+            : typeof out?.cStat === 'string'
+              ? out.cStat
+              : null,
+        mensagem:
+          typeof out?.mensagem === 'string'
+            ? out.mensagem
+            : typeof out?.xMotivo === 'string'
+              ? out.xMotivo
+              : typeof out?.message === 'string'
+                ? out.message
+                : null,
         raw,
       }
     } finally {
@@ -283,6 +310,52 @@ export class SefinNacionalAdapter implements NfseGateway {
           pdfBase64: typeof item['pdfBase64'] === 'string' ? item['pdfBase64'] : null,
         }))
       return { status: res.status, tomadas, raw }
+    } finally {
+      clearTimeout(t)
+    }
+  }
+
+  async consultarSequencia(serie: string): Promise<{
+    status: number
+    sequencia: { nsu: string; serie: string; ultimoNumero: number } | null
+    raw?: unknown
+  }> {
+    if (!this.fetchImpl) {
+      return {
+        status: 200,
+        sequencia: null,
+        raw: { simulado: true, ambiente: this.ambiente, serie },
+      }
+    }
+    const params = new URLSearchParams({ serie })
+    const url = `${this.resolveBaseUrl(this.ambiente)}/SefinNacional/sequencia?${params.toString()}`
+    const ctrl = new AbortController()
+    const t = setTimeout(() => ctrl.abort(), 15000)
+    try {
+      const res = await this.fetchImpl(url, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal: ctrl.signal,
+      })
+      const text = await res.text().catch(() => '')
+      let raw: unknown = text
+      try {
+        raw = text ? JSON.parse(text) : null
+      } catch {
+        /* mantém texto */
+      }
+      const obj = raw as Record<string, unknown> | null
+      const sequencia = obj?.['sequencia'] as Record<string, unknown> | undefined
+      if (!res.ok || !sequencia) return { status: res.status, sequencia: null, raw }
+      const ultimoNumero = Number(sequencia['ultimoNumero'] ?? sequencia['numero'])
+      const nsu = String(sequencia['nsu'] ?? sequencia['NSU'] ?? '')
+      if (!Number.isInteger(ultimoNumero) || !nsu)
+        return { status: res.status, sequencia: null, raw }
+      return {
+        status: res.status,
+        sequencia: { nsu, serie: String(sequencia['serie'] ?? serie), ultimoNumero },
+        raw,
+      }
     } finally {
       clearTimeout(t)
     }

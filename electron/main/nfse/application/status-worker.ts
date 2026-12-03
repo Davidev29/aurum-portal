@@ -1,11 +1,13 @@
 import type { AppDatabase } from '../../db/database'
 import type { AppSettings } from '@shared/types'
+import { normalizePortalError } from '@shared/nfse-emissao'
 import { appendAuditEvent } from '../../db/repositories/audit'
 import {
   listForStatusCheck,
   markVerified,
   addEvent,
   nextEventSeq,
+  markRejected,
 } from '../../db/repositories/nfse-notes'
 import {
   createGateway,
@@ -85,16 +87,46 @@ export function startNfseStatusWorker(deps: NfseStatusWorkerDeps): () => void {
         try {
           const response = await gateway.consultarStatus(note.chaveAcesso)
           if (response.status === 429) continue // throttle: tenta no próximo ciclo
-          const situacao =
+          const rawObj =
             typeof response.raw === 'object' && response.raw !== null
-              ? String((response.raw as Record<string, unknown>).status ?? '').toLowerCase()
-              : ''
-          const next =
-            situacao === 'cancelada' || situacao === 'canceled'
+              ? (response.raw as Record<string, unknown>)
+              : {}
+          const situacao = String(rawObj.status ?? rawObj.situacao ?? '').toLowerCase()
+          const erro = normalizePortalError({
+            codigo: response.codigo ?? rawObj.codigo ?? `HTTP_${response.status}`,
+            mensagem: response.mensagem ?? rawObj.xMotivo ?? 'Nota rejeitada pelo portal',
+            campo: rawObj.campo,
+          })
+          const isRejected =
+            situacao === 'rejeitada' ||
+            situacao === 'rejected' ||
+            response.status === 400 ||
+            response.status === 422
+          const next = isRejected
+            ? 'rejeitada'
+            : situacao === 'cancelada' || situacao === 'canceled'
               ? 'cancelada'
               : situacao === 'autorizada' || situacao === 'authorized' || response.status === 200
                 ? 'autorizada'
                 : (note.situacao ?? 'processando')
+          if (next === 'rejeitada') {
+            markRejected(deps.db, note.id, erro as unknown as Record<string, unknown>)
+            addEvent(
+              deps.db,
+              note.id,
+              'rejeicao',
+              nextEventSeq(deps.db, note.id, 'rejeicao'),
+              erro as unknown as Record<string, unknown>,
+            )
+            appendAuditEvent(deps.db, {
+              type: 'nfse.rejected',
+              entity: 'nfse_note',
+              entityId: note.id,
+              metadata: { codigo: erro.codigo, campo: erro.campo, clientId: note.clientId },
+            })
+            updated += 1
+            continue
+          }
           if (next !== note.situacao) {
             markVerified(deps.db, note.id, next, situacao || null)
             const tipo = next === 'cancelada' ? '101101' : 'emit'

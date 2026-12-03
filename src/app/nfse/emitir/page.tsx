@@ -35,6 +35,12 @@ import { CindOpCombobox } from '@/components/nfse/cindop-combobox'
 import { CstCombobox } from '@/components/nfse/cst-combobox'
 import { CclassTribCombobox } from '@/components/nfse/cclasstrib-combobox'
 import { isCclassTribOfCst, isConstrucaoCivilCode } from '@shared/nfse-catalogo'
+import type {
+  NfseEmissionPayload,
+  NfseProfileField,
+  NfseProfilePayload,
+} from '@shared/nfse-emissao'
+import { profileToDraftUpdates } from '@shared/nfse-emissao'
 import { erroSerieForaDaFaixa, formatarSerie, isSerieApi } from '@shared/nfse-series'
 import { formatDocumentMasked } from '@/lib/utils'
 import { PageHeader } from '@/components/page-header'
@@ -61,6 +67,7 @@ export default function NfseEmitirPage() {
   const router = useRouter()
   const { data: clients } = useClients({ status: 'active' })
   const queryClientId = useSearchParam('clientId') ?? ''
+  const reprocessarId = useSearchParam('reprocessar') ?? ''
   const emitter = useIsEmitter()
   const [selectedClientId, setClientId] = React.useState(queryClientId)
   const clientId = queryClientId || selectedClientId
@@ -91,6 +98,7 @@ export default function NfseEmitirPage() {
 
   const [tomadorId, setTomadorId] = React.useState('')
   const [perfilId, setPerfilId] = React.useState('')
+  const [touched, setTouched] = React.useState<ReadonlySet<NfseProfileField>>(new Set())
   const [cTribNac, setCTribNac] = React.useState('')
   const [cTribMun, setCTribMun] = React.useState('')
   const [nbs, setNbs] = React.useState('')
@@ -128,6 +136,64 @@ export default function NfseEmitirPage() {
     if (queryClientId) setClientId(queryClientId)
   }, [queryClientId])
 
+  // Reabertura de nota rejeitada: restaura o payload original para correção.
+  React.useEffect(() => {
+    if (!reprocessarId) return
+    try {
+      const raw = sessionStorage.getItem(`nfse:reprocessar:${reprocessarId}`)
+      if (!raw) return
+      const draft = JSON.parse(raw) as Record<string, unknown>
+      const servico = (draft.servico ?? {}) as Record<string, unknown>
+      const valores = (draft.valores ?? {}) as Record<string, unknown>
+      const ibsCbs = (draft.ibsCbs ?? {}) as Record<string, unknown>
+      const tomador = (draft.tomador ?? {}) as Record<string, unknown>
+      const obra = (draft.obra ?? {}) as Record<string, unknown>
+      const str = (v: unknown) => (v == null ? '' : String(v))
+      if (servico.cTribNac) setCTribNac(str(servico.cTribNac))
+      if (servico.cTribMun) setCTribMun(str(servico.cTribMun))
+      if (servico.nbs) setNbs(str(servico.nbs))
+      if (ibsCbs.cIndOp) setCIndOp(str(ibsCbs.cIndOp))
+      if (ibsCbs.cst) setCst(str(ibsCbs.cst))
+      if (ibsCbs.cClassTrib) setCClassTrib(str(ibsCbs.cClassTrib))
+      if (servico.xDesc) setDescricao(str(servico.xDesc))
+      if (servico.cLocPrestacao) setLocPrestacao(str(servico.cLocPrestacao))
+      if (draft.competencia) setCompetencia(str(draft.competencia))
+      if (valores.vServ) setVServ(str(valores.vServ).replace('.', ','))
+      if (valores.pAliq) setAliquotaIss(str(valores.pAliq).replace('.', ','))
+      if (valores.pisAliq) setPisAliq(str(valores.pisAliq).replace('.', ','))
+      if (valores.cofinsAliq) setCofinsAliq(str(valores.cofinsAliq).replace('.', ','))
+      if (valores.csllAliq) setCsllAliq(str(valores.csllAliq).replace('.', ','))
+      if (valores.irrfAliq) setIrrfAliq(str(valores.irrfAliq).replace('.', ','))
+      if (valores.inssAliq) setInssAliq(str(valores.inssAliq).replace('.', ','))
+      setIssRetido(Boolean(valores.issRetido))
+      if (obra.cno) {
+        setOpType('obra')
+        setObraCno(str(obra.cno))
+        setObraInscricaoImobiliaria(str(obra.inscricaoImobiliaria))
+        setObraCep(str(obra.cep))
+        setObraLogradouro(str(obra.logradouro))
+        setObraNumero(str(obra.numero))
+        setObraComplemento(str(obra.complemento))
+        setObraBairro(str(obra.bairro))
+        setObraCidade(str(obra.cidade))
+        setObraCmun(str(obra.cMun))
+        setObraUf(str(obra.uf))
+      }
+      const doc = str(tomador.documento).replace(/\D/g, '')
+      const found = (tomadores ?? []).find((t) =>
+        doc && String((t as Record<string, unknown>).document ?? '').replace(/\D/g, '') === doc
+          ? true
+          : false,
+      ) as { id?: string } | undefined
+      if (found?.id) setTomadorId(found.id)
+      if (draft.profileId) setPerfilId(str(draft.profileId))
+      toast.info('Nota rejeitada reaberta — corrija os campos destacados e reemita.')
+      sessionStorage.removeItem(`nfse:reprocessar:${reprocessarId}`)
+    } catch {
+      toast.info('Não foi possível restaurar o rascunho desta nota.')
+    }
+  }, [reprocessarId, tomadores])
+
   React.useEffect(() => {
     if (isConstrucaoCivilCode(cTribNac)) {
       setOpType('obra')
@@ -149,6 +215,8 @@ export default function NfseEmitirPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [taxSettings])
 
+  const mark = (field: NfseProfileField) => setTouched((current) => new Set(current).add(field))
+
   // Autofill a partir da versão vigente do perfil
   const aplicarPerfil = async (profileId: string) => {
     setPerfilId(profileId)
@@ -156,44 +224,48 @@ export default function NfseEmitirPage() {
     try {
       const versions = (await aurumBitPortal().nfse?.profiles?.versions?.(profileId)) as Array<{
         payloadJson?: Record<string, unknown> | null
+        validFrom?: string | null
+        validTo?: string | null
       }>
-      const latest = versions?.[0]?.payloadJson as Record<string, unknown> | undefined
+      // Usa a versão VIGENTE para a competência — não a última por número.
+      const vigente =
+        versions?.find((v) => {
+          const from = v.validFrom?.slice(0, 7)
+          const to = v.validTo?.slice(0, 7)
+          return (!from || from <= competencia) && (!to || to >= competencia)
+        }) ?? versions?.[0]
+      const latest = vigente?.payloadJson as NfseProfilePayload | undefined
       if (!latest) return
-      const str = (v: unknown) => (v == null ? '' : String(v).replace('.', ','))
-      if (latest.cTribNac) setCTribNac(String(latest.cTribNac))
-      if (latest.cTribMun) setCTribMun(String(latest.cTribMun))
-      if (latest.nbs) setNbs(String(latest.nbs))
-      if (latest.cIndOp) setCIndOp(String(latest.cIndOp))
-      if (latest.cst) setCst(String(latest.cst))
-      if (latest.cClassTrib) setCClassTrib(String(latest.cClassTrib))
-      if (latest.aliquotaIss) setAliquotaIss(str(latest.aliquotaIss))
-      const cc = latest.construcaoCivil as Record<string, unknown> | null | undefined
-      if (cc) {
+      const updates = profileToDraftUpdates(latest, { touched })
+      const f = updates.fields
+      if (f.cTribNac) setCTribNac(f.cTribNac)
+      if (f.cTribMun) setCTribMun(f.cTribMun)
+      if (f.nbs) setNbs(f.nbs)
+      if (f.cIndOp) setCIndOp(f.cIndOp)
+      if (f.cst) setCst(f.cst)
+      if (f.cClassTrib) setCClassTrib(f.cClassTrib)
+      if (f.aliquotaIss) setAliquotaIss(f.aliquotaIss)
+      if (f.descricao) setDescricao(f.descricao)
+      if (f.pisAliq) setPisAliq(f.pisAliq)
+      if (f.cofinsAliq) setCofinsAliq(f.cofinsAliq)
+      if (f.csllAliq) setCsllAliq(f.csllAliq)
+      if (f.irrfAliq) setIrrfAliq(f.irrfAliq)
+      if (f.inssAliq) setInssAliq(f.inssAliq)
+      if (f.issRetAliq) setIssRetAliq(f.issRetAliq)
+      if (updates.issRetido === true) setIssRetido(true)
+      if (updates.obra) {
+        const o = updates.obra
         setOpType('obra')
-        if (cc.cno) setObraCno(String(cc.cno))
-        if (cc.inscricaoImobiliaria) setObraInscricaoImobiliaria(String(cc.inscricaoImobiliaria))
-        const end = cc.endereco as Record<string, unknown> | undefined
-        if (end) {
-          if (end.cep) setObraCep(String(end.cep))
-          if (end.logradouro) setObraLogradouro(String(end.logradouro))
-          if (end.numero) setObraNumero(String(end.numero))
-          if (end.complemento) setObraComplemento(String(end.complemento))
-          if (end.bairro) setObraBairro(String(end.bairro))
-          if (end.cidade) setObraCidade(String(end.cidade))
-          if (end.cMun ?? end.cmun) setObraCmun(String(end.cMun ?? end.cmun))
-          if (end.uf) setObraUf(String(end.uf))
-        }
-      }
-      if (latest.descricaoPadrao && !descricao) setDescricao(String(latest.descricaoPadrao))
-      const ret = latest.retencoes as Record<string, unknown> | undefined
-      if (ret) {
-        if (ret.pisAliq) setPisAliq(str(ret.pisAliq))
-        if (ret.cofinsAliq) setCofinsAliq(str(ret.cofinsAliq))
-        if (ret.csllAliq) setCsllAliq(str(ret.csllAliq))
-        if (ret.irrfAliq) setIrrfAliq(str(ret.irrfAliq))
-        if (ret.inssAliq) setInssAliq(str(ret.inssAliq))
-        if (ret.issRetidoAliq) setIssRetAliq(str(ret.issRetidoAliq))
-        if (ret.issRetidoPadrao === true) setIssRetido(true)
+        setObraCno(o.cno)
+        setObraInscricaoImobiliaria(o.inscricaoImobiliaria)
+        setObraCep(o.cep)
+        setObraLogradouro(o.logradouro)
+        setObraNumero(o.numero)
+        setObraComplemento(o.complemento)
+        setObraBairro(o.bairro)
+        setObraCidade(o.cidade)
+        setObraCmun(o.cMun)
+        setObraUf(o.uf)
       }
       toast.success('Perfil aplicado — confira os tributos.')
     } catch (err) {
@@ -258,7 +330,7 @@ export default function NfseEmitirPage() {
     locPrestacao.replace(/\D/g, '').length === 7,
   )
 
-  const buildPayload = () => {
+  const buildPayload = (): NfseEmissionPayload => {
     const tomadorList = (tomadores ?? []) as Array<Record<string, unknown>>
     const t = tomadorList.find((x) => (x.id as string) === tomadorId) as
       Record<string, unknown> | undefined
@@ -746,26 +818,48 @@ export default function NfseEmitirPage() {
                 </div>
               </Field>
               <Field label="cTribNac">
-                <CtribNacCombobox value={cTribNac} onChange={(value) => setCTribNac(value)} />
+                <CtribNacCombobox
+                  value={cTribNac}
+                  onChange={(value) => {
+                    setCTribNac(value)
+                    mark('cTribNac')
+                  }}
+                />
               </Field>
               <Field label="cTribMun">
                 <Input
                   value={cTribMun}
-                  onChange={(e) => setCTribMun(e.target.value)}
+                  onChange={(e) => {
+                    setCTribMun(e.target.value)
+                    mark('cTribMun')
+                  }}
                   placeholder="0012"
                 />
               </Field>
               <Field label="NBS">
-                <NbsCombobox value={nbs} onChange={(value) => setNbs(value)} />
+                <NbsCombobox
+                  value={nbs}
+                  onChange={(value) => {
+                    setNbs(value)
+                    mark('nbs')
+                  }}
+                />
               </Field>
               <Field label="cIndOp">
-                <CindOpCombobox value={cIndOp} onChange={(value) => setCIndOp(value)} />
+                <CindOpCombobox
+                  value={cIndOp}
+                  onChange={(value) => {
+                    setCIndOp(value)
+                    mark('cIndOp')
+                  }}
+                />
               </Field>
               <Field label="CST">
                 <CstCombobox
                   value={cst}
                   onChange={(value, option) => {
                     setCst(value)
+                    mark('cst')
                     if (option && cClassTrib && !isCclassTribOfCst(cClassTrib, value)) {
                       setCClassTrib('')
                     }
@@ -778,6 +872,7 @@ export default function NfseEmitirPage() {
                   cst={cst}
                   onChange={(value, option) => {
                     setCClassTrib(value)
+                    mark('cClassTrib')
                     if (option && option.cst !== cst) {
                       setCst(option.cst)
                     }
@@ -801,7 +896,10 @@ export default function NfseEmitirPage() {
                 <Field label="Descrição">
                   <Textarea
                     value={descricao}
-                    onChange={(e) => setDescricao(e.target.value)}
+                    onChange={(e) => {
+                      setDescricao(e.target.value)
+                      mark('descricao')
+                    }}
                     placeholder="Descrição do serviço"
                   />
                 </Field>
@@ -940,7 +1038,10 @@ export default function NfseEmitirPage() {
                 <Field label="Alíquota ISS (%)" hint="2–5%.">
                   <Input
                     value={aliquotaIss}
-                    onChange={(e) => setAliquotaIss(e.target.value)}
+                    onChange={(e) => {
+                      setAliquotaIss(e.target.value)
+                      mark('aliquotaIss')
+                    }}
                     placeholder="5,00"
                     inputMode="decimal"
                   />
@@ -979,7 +1080,10 @@ export default function NfseEmitirPage() {
                 >
                   <Input
                     value={pisAliq}
-                    onChange={(e) => setPisAliq(e.target.value)}
+                    onChange={(e) => {
+                      setPisAliq(e.target.value)
+                      mark('pisAliq')
+                    }}
                     placeholder="0,65"
                     inputMode="decimal"
                   />
@@ -992,7 +1096,10 @@ export default function NfseEmitirPage() {
                 >
                   <Input
                     value={cofinsAliq}
-                    onChange={(e) => setCofinsAliq(e.target.value)}
+                    onChange={(e) => {
+                      setCofinsAliq(e.target.value)
+                      mark('cofinsAliq')
+                    }}
                     placeholder="3,00"
                     inputMode="decimal"
                   />
@@ -1005,7 +1112,10 @@ export default function NfseEmitirPage() {
                 >
                   <Input
                     value={csllAliq}
-                    onChange={(e) => setCsllAliq(e.target.value)}
+                    onChange={(e) => {
+                      setCsllAliq(e.target.value)
+                      mark('csllAliq')
+                    }}
                     placeholder="1,00"
                     inputMode="decimal"
                   />
@@ -1018,7 +1128,10 @@ export default function NfseEmitirPage() {
                 >
                   <Input
                     value={irrfAliq}
-                    onChange={(e) => setIrrfAliq(e.target.value)}
+                    onChange={(e) => {
+                      setIrrfAliq(e.target.value)
+                      mark('irrfAliq')
+                    }}
                     placeholder="1,50"
                     inputMode="decimal"
                   />
@@ -1031,7 +1144,10 @@ export default function NfseEmitirPage() {
                 >
                   <Input
                     value={inssAliq}
-                    onChange={(e) => setInssAliq(e.target.value)}
+                    onChange={(e) => {
+                      setInssAliq(e.target.value)
+                      mark('inssAliq')
+                    }}
                     placeholder="11,00"
                     inputMode="decimal"
                   />
@@ -1061,7 +1177,10 @@ export default function NfseEmitirPage() {
                       <div className="flex items-stretch gap-2">
                         <Input
                           value={issRetAliq}
-                          onChange={(e) => setIssRetAliq(e.target.value)}
+                          onChange={(e) => {
+                            setIssRetAliq(e.target.value)
+                            mark('issRetAliq')
+                          }}
                           placeholder={aliquotaIss || '5,00'}
                           inputMode="decimal"
                           className="min-w-0 flex-1"

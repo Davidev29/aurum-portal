@@ -23,6 +23,8 @@ export interface NfseNote {
   situacao: string | null
   ultimaVerificacao: string | null
   situacaoEvento: string | null
+  erroNormalizado: Record<string, unknown> | null
+  draftPayload: Record<string, unknown> | null
   replacesNoteId: string | null
   snapshotJson: Record<string, unknown> | null
   createdAt: string
@@ -58,6 +60,9 @@ export interface CreateNoteInput {
   dCompet?: string | null
   dhEmi?: string | null
   situacao?: string | null
+  situacaoEvento?: string | null
+  erroNormalizado?: Record<string, unknown> | null
+  draftPayload?: Record<string, unknown> | null
   replacesNoteId?: string | null
   snapshotJson?: Record<string, unknown> | null
 }
@@ -75,6 +80,8 @@ function mapNote(row: NfseNoteRow): NfseNote {
     situacao: row.situacao ?? null,
     ultimaVerificacao: row.ultimaVerificacao ?? null,
     situacaoEvento: row.situacaoEvento ?? null,
+    erroNormalizado: (row.erroNormalizado as Record<string, unknown> | null) ?? null,
+    draftPayload: (row.draftPayload as Record<string, unknown> | null) ?? null,
     replacesNoteId: row.replacesNoteId ?? null,
     snapshotJson: (row.snapshotJson as Record<string, unknown> | null) ?? null,
     createdAt: row.createdAt,
@@ -121,7 +128,9 @@ export function create(db: AppDatabase, input: CreateNoteInput): NfseNote {
     dhEmi: input.dhEmi ?? null,
     situacao: input.situacao ?? null,
     ultimaVerificacao: null,
-    situacaoEvento: null,
+    situacaoEvento: input.situacaoEvento ?? null,
+    erroNormalizado: input.erroNormalizado ?? null,
+    draftPayload: input.draftPayload ?? null,
     replacesNoteId: input.replacesNoteId ?? null,
     snapshotJson: input.snapshotJson ?? null,
     createdAt: now,
@@ -318,7 +327,9 @@ export function listForStatusCheck(db: AppDatabase, limit = 50): NfseNote[] {
     .all()
     .filter((row) => Boolean(row.chaveAcesso))
     .filter((row) =>
-      ['processando', 'autorizada', 'emitida', 'pendente'].includes(row.situacao ?? ''),
+      ['processando', 'autorizada', 'homologada', 'emitida', 'pendente'].includes(
+        row.situacao ?? '',
+      ),
     )
     .sort((a, b) => {
       const aTime = a.ultimaVerificacao ? Date.parse(a.ultimaVerificacao) : 0
@@ -347,6 +358,30 @@ export function markVerified(
   }
   db.update(nfseNotes).set(next).where(eq(nfseNotes.id, id)).run()
   return mapNote(next)
+}
+
+export function listRejected(db: AppDatabase, clientId: string): NfseNote[] {
+  if (!clientId) return []
+  return db
+    .select()
+    .from(nfseNotes)
+    .where(and(eq(nfseNotes.clientId, clientId), eq(nfseNotes.situacao, 'rejeitada')))
+    .orderBy(desc(nfseNotes.createdAt))
+    .all()
+    .map(mapNote)
+}
+
+export function markRejected(
+  db: AppDatabase,
+  id: string,
+  erro: Record<string, unknown>,
+  situacaoEvento = 'rejeitada',
+): void {
+  const now = new Date().toISOString()
+  db.update(nfseNotes)
+    .set({ situacao: 'rejeitada', situacaoEvento, erroNormalizado: erro, updatedAt: now })
+    .where(eq(nfseNotes.id, id))
+    .run()
 }
 
 export function nextEventSeq(db: AppDatabase, noteId: string, tipo: string): number {

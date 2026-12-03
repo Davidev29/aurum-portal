@@ -942,4 +942,17 @@ ALTER TABLE nfse_tax_settings ADD COLUMN inss_aliquota TEXT;
 ALTER TABLE nfse_tax_settings ADD COLUMN iss_retido_padrao TEXT;
 `,
   },
+  {
+    version: 26,
+    name: 'nfse_nsu_rejeicao_normalizada',
+    sql: `
+-- Alinhamento de numeração com o portal nacional e central de rejeições.
+-- Aditiva: apenas ADD COLUMN; registros existentes continuam válidos.
+ALTER TABLE nfse_dps_sequences ADD COLUMN nsu TEXT;
+ALTER TABLE nfse_dps_sequences ADD COLUMN ultimo_numero_portal INTEGER;
+ALTER TABLE nfse_dps_sequences ADD COLUMN sincronizado_em TEXT;
+ALTER TABLE nfse_notes ADD COLUMN erro_normalizado TEXT;
+ALTER TABLE nfse_notes ADD COLUMN draft_payload TEXT;
+`,
+  },
 ]
