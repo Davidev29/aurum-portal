@@ -10,15 +10,13 @@ import * as profileService from './application/profile-service'
 import * as emissionService from './application/emission-service'
 import * as exportService from './application/export-service'
 import * as queueRunner from './application/queue-runner'
+import * as tomadasService from './application/tomadas-service'
 import * as notesRepo from '../db/repositories/nfse-notes'
 import * as coletasRepo from '../db/repositories/nfse-collected-notes'
 import * as taxSettingsRepo from '../db/repositories/nfse-tax-settings'
 import { getClient } from '../db/repositories/clients'
-import { buildNfseRelativePath, storeCanonicalFile } from './infrastructure/canonical-file-store'
-import { sha256Hex } from '../files/storage'
 import { dialog } from 'electron'
 import fs from 'node:fs/promises'
-import path from 'node:path'
 import { emitirSchema, previewSchema, reemitirSchema, cancelarSchema } from './domain/emitir-schema'
 import { SUBSTITUTION_MOTIVES } from './domain/substitution-policy'
 import { NFSE_VERSIONS } from './infrastructure/dps-builder'
@@ -447,12 +445,40 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
     return coletasRepo.listByClient(db, input.clientId)
   })
 
+  handle(
+    IPC.nfse.coletas.buscar,
+    z.object({
+      clientId: z.string().min(1),
+      competencia: z
+        .string()
+        .regex(/^(19|20)\d{2}-(0[1-9]|1[0-2])$/)
+        .optional(),
+      periodoInicio: z.string().max(10).optional(),
+      periodoFim: z.string().max(10).optional(),
+      limite: z.number().int().min(1).max(200).optional(),
+      certificateId: z.string().min(1).optional(),
+      ambiente: z.enum(['homologacao', 'producao']).optional(),
+    }),
+    async (input) => {
+      assertEnabled(deps)
+      return tomadasService.buscarTomadas(db, serviceDeps(deps), {
+        clientId: input.clientId,
+        competencia: input.competencia,
+        periodoInicio: input.periodoInicio,
+        periodoFim: input.periodoFim,
+        limite: input.limite,
+        certificateId: input.certificateId ?? null,
+        ambiente: input.ambiente,
+      })
+    },
+  )
+
   handle(IPC.nfse.coletas.import, z.object({ clientId: z.string() }), async (input) => {
     assertEnabled(deps)
     const client = getClient(db, input.clientId)
     if (!client) throw new AppError('NOT_FOUND', 'Cliente nao encontrado')
     const picked = await dialog.showOpenDialog({
-      title: 'Importar nota fiscal recebida (XML/PDF)',
+      title: 'Importar nota tomada — Entradas (XML/PDF)',
       properties: ['openFile'],
       filters: [
         { name: 'Documentos fiscais', extensions: ['xml', 'pdf'] },
@@ -462,54 +488,37 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
     if (picked.canceled || picked.filePaths.length === 0) return { canceled: true }
     const filePath = picked.filePaths[0]!
     const bytes = await fs.readFile(filePath)
-    const ext = path.extname(filePath).replace(/^\./, '').toLowerCase()
-    if (ext !== 'xml' && ext !== 'pdf') {
-      throw new AppError('VALIDATION', 'Formato nao suportado (use XML ou PDF)')
-    }
-    const hash = sha256Hex(bytes)
-    let chaveReal: string | null = null
-    let situacao: string = 'rascunho_nao_fiscal'
-    if (ext === 'xml') {
-      const text = bytes.toString('utf8')
-      const m = text.match(/chave[^0-9]*(\d{44})/i) ?? text.match(/Id[^0-9A-Z]*([0-9]{44})/)
-      if (m?.[1]) {
-        chaveReal = m[1]
-        situacao = 'coletada'
-      }
-    }
-    const competencia = new Date().toISOString().slice(0, 7)
-    const numero = `coleta-${Date.now()}`
-    const relativePath = buildNfseRelativePath({
-      clientFolder: client.name,
-      competencia,
-      numero,
-      extension: ext,
-    })
-    const root = deps.getSettings().filesRoot?.path
-    if (root) {
-      await storeCanonicalFile(root, relativePath, bytes)
-    }
-    const created = coletasRepo.upsert(db, {
+    const fileName = filePath.split(/[\\/]/).pop() ?? 'tomada.xml'
+    // Bloco organizado de tomadas: arquiva em Entradas e fecha o par PDF+XML.
+    return tomadasService.importarArquivo(db, serviceDeps(deps), {
       clientId: input.clientId,
-      chaveAcesso: chaveReal ?? `RASCUNHO-${hash.slice(0, 40)}`,
-      numero,
-      competencia,
-      emitenteNome: null,
-      valorCentavos: null,
-      situacao,
-      xmlRelativePath: ext === 'xml' ? relativePath : null,
-      pdfRelativePath: ext === 'pdf' ? relativePath : null,
-      xmlSha256: ext === 'xml' ? hash : null,
-      pdfSha256: ext === 'pdf' ? hash : null,
-      origem: 'import',
+      fileName,
+      bytes,
     })
-    audit(deps, 'nfse.coleta_imported', 'nfse_collected_note', created.id, {
-      clientId: input.clientId,
-      kind: ext,
-      situacao,
-    })
-    return created
   })
+
+  handle(IPC.nfse.coletas.get, z.object({ id: z.string().min(1) }), async (input) => {
+    assertEnabled(deps)
+    const row = coletasRepo.getById(db, input.id)
+    if (!row) throw new AppError('NOT_FOUND', 'Nota tomada nao encontrada')
+    return row
+  })
+
+  handle(IPC.nfse.coletas.remove, z.object({ id: z.string().min(1) }), async (input) => {
+    assertEnabled(deps)
+    const result = coletasRepo.remove(db, input.id)
+    audit(deps, 'nfse.coleta_removed', 'nfse_collected_note', input.id, {})
+    return result
+  })
+
+  handle(
+    IPC.nfse.notes.documents,
+    z.object({ noteId: z.string().min(1) }),
+    async (input) => {
+      assertEnabled(deps)
+      return notesRepo.listDocuments(db, input.noteId)
+    },
+  )
 
   handle(IPC.nfse.catalogos, null, async () => {
     assertEnabled(deps)

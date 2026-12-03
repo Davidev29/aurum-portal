@@ -50,3 +50,15 @@ export const nfseWindowOpen = (clientId: string, view?: 'painel' | 'emitir') =>
   nfseApi().windowOpen(clientId, view)
 export const nfseColetasList = (clientId: string) => nfseApi().coletas.list(clientId)
 export const nfseColetasImport = (clientId: string) => nfseApi().coletas.import(clientId)
+export const nfseColetasBuscar = (input: {
+  clientId: string
+  competencia?: string
+  periodoInicio?: string
+  periodoFim?: string
+  limite?: number
+  certificateId?: string
+  ambiente?: 'homologacao' | 'producao'
+}) => nfseApi().coletas.buscar(input)
+export const nfseColetasGet = (id: string) => nfseApi().coletas.get(id)
+export const nfseColetasRemove = (id: string) => nfseApi().coletas.remove(id)
+export const nfseNotesDocuments = (noteId: string) => nfseApi().notes.documents(noteId)

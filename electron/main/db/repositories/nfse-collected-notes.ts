@@ -85,6 +85,12 @@ export function getByChave(
   return row ? map(row) : null
 }
 
+export function getById(db: AppDatabase, id: string): NfseCollectedNote | null {
+  if (!id) throw new AppError('VALIDATION', 'id obrigatorio')
+  const row = db.select().from(nfseCollectedNotes).where(eq(nfseCollectedNotes.id, id)).get()
+  return row ? map(row) : null
+}
+
 export function upsert(db: AppDatabase, input: NfseCollectedNoteInput): NfseCollectedNote {
   if (!input.clientId) throw new AppError('VALIDATION', 'clientId obrigatorio')
   if (!input.chaveAcesso) throw new AppError('VALIDATION', 'chave de acesso obrigatoria')

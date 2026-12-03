@@ -296,10 +296,14 @@ const api: AurumBitPortalApi = {
     verificarStatus: (input) => call('nfse:verificarStatus', input),
     notes: {
       listByClient: (clientId) => call('nfse:notes:listByClient', { clientId }),
+      documents: (noteId) => call('nfse:notes:documents', { noteId }),
     },
     coletas: {
       list: (clientId) => call('nfse:coletas:list', { clientId }),
       import: (clientId) => call('nfse:coletas:import', { clientId }),
+      buscar: (input) => call('nfse:coletas:buscar', input),
+      get: (id) => call('nfse:coletas:get', { id }),
+      remove: (id) => call('nfse:coletas:remove', { id }),
     },
     dashboard: (clientId) => call('nfse:dashboard', { clientId }),
     taxSettings: {

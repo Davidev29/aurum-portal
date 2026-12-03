@@ -322,10 +322,15 @@ export const IPC = {
     },
     notes: {
       listByClient: 'nfse:notes:listByClient',
+      documents: 'nfse:notes:documents',
     },
     coletas: {
       list: 'nfse:coletas:list',
       import: 'nfse:coletas:import',
+      /** Busca automatizada de tomadas na SEFIN (Entradas, com PDF+XML). */
+      buscar: 'nfse:coletas:buscar',
+      get: 'nfse:coletas:get',
+      remove: 'nfse:coletas:remove',
     },
     dashboard: 'nfse:dashboard',
     taxSettings: {
@@ -2246,10 +2251,29 @@ export interface AurumBitPortalApi {
     verificarStatus(input: unknown): Promise<unknown>
     notes: {
       listByClient(clientId: string): Promise<unknown[]>
+      documents(noteId: string): Promise<unknown[]>
     }
     coletas: {
       list(clientId: string): Promise<unknown[]>
       import(clientId: string): Promise<unknown>
+      /** Busca automatizada de NFS-e tomadas (Entradas) na SEFIN. */
+      buscar(input: {
+        clientId: string
+        competencia?: string
+        periodoInicio?: string
+        periodoFim?: string
+        limite?: number
+        certificateId?: string
+        ambiente?: 'homologacao' | 'producao'
+      }): Promise<{
+        encontradas: number
+        novas: number
+        atualizadas: number
+        simulado: boolean
+        tomadas: unknown[]
+      }>
+      get(id: string): Promise<unknown>
+      remove(id: string): Promise<{ deleted: true }>
     }
     dashboard(clientId: string): Promise<unknown>
     taxSettings: {

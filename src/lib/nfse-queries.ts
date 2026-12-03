@@ -279,6 +279,40 @@ export function useNfseColetasImport() {
   })
 }
 
+export function useNfseColetasBuscar() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (input: {
+      clientId: string
+      competencia?: string
+      periodoInicio?: string
+      periodoFim?: string
+      limite?: number
+      certificateId?: string
+      ambiente?: 'homologacao' | 'producao'
+    }) => nfseApi().coletas.buscar(input),
+    onSuccess: () => invalidateNfse(queryClient),
+  })
+}
+
+export function useNfseColetasRemove() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => nfseApi().coletas.remove(id),
+    onSuccess: () => invalidateNfse(queryClient),
+  })
+}
+
+export function useNfseNoteDocuments(noteId: string | null) {
+  return useQuery({
+    queryKey: ['nfse', 'note-documents', noteId ?? ''],
+    queryFn: () => nfseApi().notes.documents(noteId as string),
+    enabled: Boolean(noteId),
+    staleTime: PANEL_STALE,
+    gcTime: GC_LONG,
+  })
+}
+
 export function useNfseInvalidate() {
   const queryClient = useQueryClient()
   return () => invalidateNfse(queryClient)

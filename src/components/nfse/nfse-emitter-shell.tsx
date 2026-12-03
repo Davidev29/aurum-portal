@@ -46,8 +46,8 @@ const NAV_GROUPS: Array<{ section: string; items: EmitterNavItem[] }> = [
     items: [
       { view: 'overview', label: 'Visão geral', icon: LayoutDashboard },
       { view: 'emitir', label: 'Emitir NFS-e', icon: FilePlus2 },
-      { view: 'notas', label: 'Notas emitidas', icon: Receipt },
-      { view: 'coletas', label: 'Coletas (tomador)', icon: Inbox },
+      { view: 'notas', label: 'Saídas (emitidas)', icon: Receipt },
+      { view: 'coletas', label: 'Entradas (tomadas)', icon: Inbox },
     ],
   },
   {

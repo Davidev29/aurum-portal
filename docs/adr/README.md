@@ -21,6 +21,7 @@ Registro das decisões estruturantes do AurumBit Portal.
 | [0015](0015-nfse-numeracao-reemissao.md) | Numeração transacional sem reutilização; reemissão | Aceita |
 | [0016](0016-nfse-armazenamento-canonico.md) | Caminho canônico e PDF local NT 008 | Aceita |
 | [0017](0017-nfse-fail-closed-auditoria.md) | Fail-closed e auditoria bloqueante | Aceita |
+| [0018](0018-nfse-tomadas-entradas-saidas.md) | Entradas × Saídas; tomadas com PDF+XML via API | Aceita |
 
 ## Quando criar um novo ADR
 

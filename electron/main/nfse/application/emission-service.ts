@@ -323,6 +323,7 @@ export async function emitir(db: AppDatabase, deps: EmissionDeps, rawInput: unkn
           competencia: input.competencia,
           numero: nDps,
           extension: 'xml',
+          direcao: 'saidas',
         })
         await storeCanonicalFile(root, xmlPath, Buffer.from(signed.signedXml, 'utf8'))
         notesRepo.addDocument(db, noteId, 'xml', xmlPath, sha256Hex(signed.signedXml), true)
@@ -332,6 +333,7 @@ export async function emitir(db: AppDatabase, deps: EmissionDeps, rawInput: unkn
           competencia: input.competencia,
           numero: nDps,
           extension: 'pdf',
+          direcao: 'saidas',
         })
         await storeCanonicalFile(root, pdfPath, pdfBuf)
         notesRepo.addDocument(db, noteId, 'pdf', pdfPath, sha256Hex(pdfBuf), false)

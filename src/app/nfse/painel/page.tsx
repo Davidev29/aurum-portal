@@ -17,12 +17,16 @@ import {
 import { useClient } from '@/lib/queries'
 import {
   useNfseColetas,
+  useNfseColetasBuscar,
   useNfseColetasImport,
+  useNfseColetasRemove,
   useNfseDashboard,
   useNfseNotes,
   useNfseProfiles,
   useNfseTomadores,
 } from '@/lib/nfse-queries'
+import { nfseApi } from '@/lib/nfse-api'
+import { filesApi } from '@/lib/files-api'
 import { errorMessage } from '@/lib/api'
 import { useSearchParam } from '@/lib/hooks'
 import { formatDocumentMasked, initials } from '@/lib/utils'
@@ -58,6 +62,9 @@ interface ColetaRow {
   emitenteDocumento: string | null
   valorCentavos: number | null
   situacao: string
+  origem: string
+  xmlRelativePath: string | null
+  pdfRelativePath: string | null
   createdAt: string
 }
 
@@ -89,8 +96,8 @@ interface DashboardData {
 
 const TABS = [
   { id: 'overview', label: 'Visão geral' },
-  { id: 'notas', label: 'Últimas notas' },
-  { id: 'coletas', label: 'Coletas (tomador)' },
+  { id: 'notas', label: 'Saídas (emitidas)' },
+  { id: 'coletas', label: 'Entradas (tomadas)' },
   { id: 'perfis', label: 'Perfis de serviço' },
   { id: 'tomadores', label: 'Tomadores' },
   { id: 'relatorios', label: 'Relatórios' },
@@ -108,6 +115,9 @@ export default function NfseEmpresaDashboardPage() {
   const { data: profiles } = useNfseProfiles(clientId || null)
   const { data: tomadores } = useNfseTomadores(clientId || null)
   const importar = useNfseColetasImport()
+  const buscarTomadas = useNfseColetasBuscar()
+  const removerColeta = useNfseColetasRemove()
+  const [buscando, setBuscando] = React.useState(false)
   const emitter = useSearchParam('emitter') === '1'
   const emitterQuery = emitter ? '&emitter=1' : ''
   const viewParam = useSearchParam('view')
@@ -134,7 +144,86 @@ export default function NfseEmpresaDashboardPage() {
     try {
       const result = await importar.mutateAsync(clientId)
       if ((result as { canceled?: boolean })?.canceled) return
-      toast.success('Documento fiscal importado e arquivado.')
+      toast.success('Documento fiscal importado e arquivado em Entradas (com PDF+XML quando possível).')
+    } catch (caught) {
+      toast.error(errorMessage(caught))
+    }
+  }
+
+  /** Busca automatizada de tomadas na SEFIN (Entradas, via API). */
+  const buscarNaSefin = async () => {
+    if (!clientId || buscando) return
+    setBuscando(true)
+    try {
+      const competencia = new Date().toISOString().slice(0, 7)
+      const result = (await buscarTomadas.mutateAsync({ clientId, competencia })) as {
+        encontradas: number
+        novas: number
+        atualizadas: number
+        simulado: boolean
+      }
+      if (result.simulado) {
+        toast.info(
+          `Busca concluída em modo simulado: ${result.encontradas} encontrada(s). Conecte o transporte real para dados fiscais.`,
+        )
+      } else {
+        toast.success(
+          `SEFIN: ${result.encontradas} tomada(s) — ${result.novas} nova(s), ${result.atualizadas} atualizada(s). PDF+XML arquivados em Entradas.`,
+        )
+      }
+    } catch (caught) {
+      toast.error(errorMessage(caught))
+    } finally {
+      setBuscando(false)
+    }
+  }
+
+  const baixarRelativo = async (relativePath: string | null, rotulo: string) => {
+    if (!relativePath) {
+      toast.info(`${rotulo} ainda não disponível para esta nota.`)
+      return
+    }
+    try {
+      const explorer = filesApi().explorer
+      if (!explorer) throw new Error('Módulo de arquivos indisponível nesta janela.')
+      const result = await explorer.download({ relativePath })
+      const bytes = Uint8Array.from(atob(result.bytesBase64), (ch) => ch.charCodeAt(0))
+      const blob = new Blob([bytes.buffer as ArrayBuffer], { type: result.mime })
+      const url = URL.createObjectURL(blob)
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = result.name
+      document.body.appendChild(anchor)
+      anchor.click()
+      anchor.remove()
+      window.setTimeout(() => URL.revokeObjectURL(url), 5000)
+    } catch (caught) {
+      toast.error(errorMessage(caught))
+    }
+  }
+
+  /** Baixa PDF/XML de uma nota EMITIDA (Saídas) via `nfse:notes:documents`. */
+  const baixarNotaEmitida = async (noteId: string, formato: 'xml' | 'pdf') => {
+    try {
+      const docs = (await nfseApi().notes.documents(noteId)) as Array<{
+        kind: string
+        relativePath: string
+      }>
+      const doc = docs.find((d) => d.kind === formato)
+      if (!doc) {
+        toast.info(`${formato.toUpperCase()} ainda não arquivado para esta nota.`)
+        return
+      }
+      await baixarRelativo(doc.relativePath, formato.toUpperCase())
+    } catch (caught) {
+      toast.error(errorMessage(caught))
+    }
+  }
+
+  const removerTomada = async (id: string) => {
+    try {
+      await removerColeta.mutateAsync(id)
+      toast.success('Nota tomada removida do índice (arquivos canônicos preservados).')
     } catch (caught) {
       toast.error(errorMessage(caught))
     }
@@ -216,9 +305,18 @@ export default function NfseEmpresaDashboardPage() {
       ) : null}
 
       <div className="mb-5 flex flex-wrap items-center gap-2 rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-3">
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => void buscarNaSefin()}
+          disabled={buscando || buscarTomadas.isPending}
+        >
+          <RefreshCw className="h-4 w-4" />
+          {buscando || buscarTomadas.isPending ? 'Buscando na SEFIN…' : 'Buscar tomadas na SEFIN'}
+        </Button>
         <Button variant="secondary" size="sm" onClick={() => void importarColeta()}>
           <Import className="h-4 w-4" />
-          Importar nota recebida
+          Importar nota tomada (Entradas)
         </Button>
         <Link href={`/nfse/exportar?clientId=${encodeURIComponent(clientId)}${emitterQuery}`}>
           <Button variant="secondary" size="sm">
@@ -236,10 +334,10 @@ export default function NfseEmpresaDashboardPage() {
       </div>
 
       <div className="pv-stagger mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <StatCard label="Notas emitidas no mês" value={resumo?.emitidasMes ?? 0} />
+        <StatCard label="Saídas emitidas no mês" value={resumo?.emitidasMes ?? 0} />
         <StatCard label="Pendentes" value={resumo?.pendentes ?? 0} />
         <StatCard label="Falhas" value={resumo?.falhas ?? 0} />
-        <StatCard label="Coletas recebidas" value={resumo?.coletas ?? coletaRows.length} />
+        <StatCard label="Entradas (tomadas)" value={resumo?.coletas ?? coletaRows.length} />
       </div>
 
       <div
@@ -299,8 +397,8 @@ export default function NfseEmpresaDashboardPage() {
         notaRows.length === 0 ? (
           <EmptyState
             icon={<Receipt className="h-6 w-6" />}
-            title="Nenhuma nota emitida"
-            description="As notas autorizadas aparecem aqui com PDF e XML arquivados."
+            title="Nenhuma saída emitida"
+            description="As notas autorizadas (Saídas) aparecem aqui com PDF e XML arquivados em DEPARTAMENTOS/FISCAL/NFS-e/Saidas."
             action={
               <Link href={`/nfse/emitir?clientId=${encodeURIComponent(clientId)}${emitterQuery}`}>
                 <Button>Nova emissão</Button>
@@ -309,6 +407,9 @@ export default function NfseEmpresaDashboardPage() {
           />
         ) : (
           <div className="overflow-hidden rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)]">
+            <p className="border-b border-[var(--pv-border)] bg-[var(--pv-panel-2)] px-4 py-2 text-[11px] font-semibold uppercase tracking-wide text-[var(--pv-muted)]">
+              Saídas · prestadas pelo emissor · PDF + XML no acervo
+            </p>
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-[var(--pv-border)] text-left text-xs text-[var(--pv-muted)]">
@@ -334,14 +435,32 @@ export default function NfseEmpresaDashboardPage() {
                       <NfseStateBadge state={note.situacao ?? 'rascunho'} />
                     </td>
                     <td className="px-4 py-3 text-right">
-                      <Link
-                        href={`/nfse/reemitir?id=${encodeURIComponent(note.id)}&clientId=${encodeURIComponent(clientId)}${emitterQuery}`}
-                      >
-                        <Button variant="ghost" size="sm">
-                          <RefreshCw className="h-4 w-4" />
-                          Reemitir
+                      <div className="inline-flex items-center justify-end gap-1">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => void baixarNotaEmitida(note.id, 'xml')}
+                          title="Baixar XML fiscal (Saídas)"
+                        >
+                          XML
                         </Button>
-                      </Link>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => void baixarNotaEmitida(note.id, 'pdf')}
+                          title="Baixar DANFSe (Saídas)"
+                        >
+                          PDF
+                        </Button>
+                        <Link
+                          href={`/nfse/reemitir?id=${encodeURIComponent(note.id)}&clientId=${encodeURIComponent(clientId)}${emitterQuery}`}
+                        >
+                          <Button variant="ghost" size="sm">
+                            <RefreshCw className="h-4 w-4" />
+                            Reemitir
+                          </Button>
+                        </Link>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -355,17 +474,38 @@ export default function NfseEmpresaDashboardPage() {
         coletaRows.length === 0 ? (
           <EmptyState
             icon={<FileText className="h-6 w-6" />}
-            title="Nenhuma nota recebida"
-            description="Importe XML/PDF de notas em que esta empresa é tomadora. O documento é arquivado no acervo fiscal."
+            title="Nenhuma entrada encontrada"
+            description="Busque as tomadas na SEFIN (automático, via API) ou importe o XML/PDF. O par PDF+XML é arquivado em DEPARTAMENTOS/FISCAL/NFS-e/Entradas."
             action={
-              <Button onClick={() => void importarColeta()}>
-                <Import className="h-4 w-4" />
-                Importar nota
-              </Button>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <Button onClick={() => void buscarNaSefin()}>
+                  <RefreshCw className="h-4 w-4" />
+                  Buscar na SEFIN
+                </Button>
+                <Button variant="secondary" onClick={() => void importarColeta()}>
+                  <Import className="h-4 w-4" />
+                  Importar arquivo
+                </Button>
+              </div>
             }
           />
         ) : (
           <div className="overflow-hidden rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)]">
+            <div className="flex flex-wrap items-center gap-2 border-b border-[var(--pv-border)] bg-[var(--pv-panel-2)] px-4 py-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--pv-muted)]">
+                Entradas · tomadas pelo cliente · PDF + XML no acervo
+              </p>
+              <div className="ml-auto flex gap-2">
+                <Button variant="secondary" size="sm" onClick={() => void buscarNaSefin()}>
+                  <RefreshCw className="h-4 w-4" />
+                  Buscar na SEFIN
+                </Button>
+                <Button variant="secondary" size="sm" onClick={() => void importarColeta()}>
+                  <Import className="h-4 w-4" />
+                  Importar
+                </Button>
+              </div>
+            </div>
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-[var(--pv-border)] text-left text-xs text-[var(--pv-muted)]">
@@ -373,7 +513,9 @@ export default function NfseEmpresaDashboardPage() {
                   <th className="px-4 py-3 font-medium">Emitente</th>
                   <th className="px-4 py-3 font-medium">Competência</th>
                   <th className="px-4 py-3 font-medium">Situação</th>
+                  <th className="px-4 py-3 font-medium">Origem</th>
                   <th className="px-4 py-3 font-medium">Chave</th>
+                  <th className="px-4 py-3 text-right font-medium">PDF / XML</th>
                 </tr>
               </thead>
               <tbody>
@@ -385,8 +527,51 @@ export default function NfseEmpresaDashboardPage() {
                     <td className="px-4 py-3">
                       <NfseStateBadge state={coleta.situacao} />
                     </td>
+                    <td className="px-4 py-3">
+                      <Badge variant="outline">
+                        {coleta.origem === 'api' ? 'SEFIN (API)' : 'Importado'}
+                      </Badge>
+                    </td>
                     <td className="px-4 py-3 font-mono text-xs">
                       {coleta.chaveAcesso.slice(0, 10)}…
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      <div className="inline-flex items-center justify-end gap-1">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={!coleta.xmlRelativePath}
+                          onClick={() => void baixarRelativo(coleta.xmlRelativePath, 'XML')}
+                          title={
+                            coleta.xmlRelativePath
+                              ? `Baixar XML (Entradas): ${coleta.xmlRelativePath}`
+                              : 'XML ainda não arquivado'
+                          }
+                        >
+                          XML
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={!coleta.pdfRelativePath}
+                          onClick={() => void baixarRelativo(coleta.pdfRelativePath, 'PDF')}
+                          title={
+                            coleta.pdfRelativePath
+                              ? `Baixar PDF (Entradas): ${coleta.pdfRelativePath}`
+                              : 'PDF ainda não arquivado'
+                          }
+                        >
+                          PDF
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => void removerTomada(coleta.id)}
+                          title="Remover do índice (arquivos canônicos preservados)"
+                        >
+                          Remover
+                        </Button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -522,8 +707,9 @@ export default function NfseEmpresaDashboardPage() {
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-semibold">{client?.name}</div>
           <div className="truncate text-xs text-[var(--pv-muted)]">
-            {client ? formatDocumentMasked(client.document) : ''} · documentos arquivados em
-            DEPARTAMENTOS/FISCAL/NFS-e
+            {client ? formatDocumentMasked(client.document) : ''} · Saídas em
+            DEPARTAMENTOS/FISCAL/NFS-e/Saidas · Entradas (tomadas) em
+            DEPARTAMENTOS/FISCAL/NFS-e/Entradas
           </div>
         </div>
         <NfseStateBadge state="emitida" label="Acervo canônico" />
