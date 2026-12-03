@@ -1,0 +1,2962 @@
+[
+  {
+    "item": "01",
+    "subitem": "01",
+    "code": "0101",
+    "description": "Análise e desenvolvimento de sistemas.",
+    "ctribnac": [
+      {
+        "codigo": "010101",
+        "descricao": "Análise e desenvolvimento de sistemas."
+      }
+    ]
+  },
+  {
+    "item": "01",
+    "subitem": "02",
+    "code": "0102",
+    "description": "Programação.",
+    "ctribnac": [
+      {
+        "codigo": "010201",
+        "descricao": "Programação."
+      }
+    ]
+  },
+  {
+    "item": "01",
+    "subitem": "03",
+    "code": "0103",
+    "description": "Processamento de dados, textos, imagens, vídeos, páginas eletrônicas, aplicativos e sistemas de informação, entre outros formatos, e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "010301",
+        "descricao": "Processamento de dados, textos, imagens, vídeos, páginas eletrônicas, aplicativos e sistemas de informação, entre outros formatos, e congêneres."
+      },
+      {
+        "codigo": "010302",
+        "descricao": "Armazenamento ou hospedagem de dados, textos, imagens, vídeos, páginas eletrônicas, aplicativos e sistemas de informação, entre outros formatos, e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "01",
+    "subitem": "04",
+    "code": "0104",
+    "description": "Elaboração de programas de computadores, inclusive de jogos eletrônicos, independentemente da arquitetura construtiva da máquina em que o programa será executado, incluindo tablets, smartphones e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "010401",
+        "descricao": "Elaboração de programas de computadores, inclusive de jogos eletrônicos, independentemente da arquitetura construtiva da máquina em que o programa será executado, incluindo tablets, smartphones e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "01",
+    "subitem": "05",
+    "code": "0105",
+    "description": "Licenciamento ou cessão de direito de uso de programas de computação.",
+    "ctribnac": [
+      {
+        "codigo": "010501",
+        "descricao": "Licenciamento ou cessão de direito de uso de programas de computação."
+      }
+    ]
+  },
+  {
+    "item": "01",
+    "subitem": "06",
+    "code": "0106",
+    "description": "Assessoria e consultoria em informática.",
+    "ctribnac": [
+      {
+        "codigo": "010601",
+        "descricao": "Assessoria e consultoria em informática."
+      }
+    ]
+  },
+  {
+    "item": "01",
+    "subitem": "07",
+    "code": "0107",
+    "description": "Suporte técnico em informática, inclusive instalação, configuração e manutenção de programas de computação e bancos de dados.",
+    "ctribnac": [
+      {
+        "codigo": "010701",
+        "descricao": "Suporte técnico em informática, inclusive instalação, configuração e manutenção de programas de computação e bancos de dados."
+      }
+    ]
+  },
+  {
+    "item": "01",
+    "subitem": "08",
+    "code": "0108",
+    "description": "Planejamento, confecção, manutenção e atualização de páginas eletrônicas.",
+    "ctribnac": [
+      {
+        "codigo": "010801",
+        "descricao": "Planejamento, confecção, manutenção e atualização de páginas eletrônicas."
+      }
+    ]
+  },
+  {
+    "item": "01",
+    "subitem": "09",
+    "code": "0109",
+    "description": "Disponibilização, sem cessão definitiva, de conteúdos de áudio por meio da internet (exceto a distribuição de conteúdos pelas prestadoras de Serviço de Acesso Condicionado, de que trata a Lei nº 12.485, de 12 de setembro de 2011, sujeita ao ICMS).",
+    "ctribnac": [
+      {
+        "codigo": "010901",
+        "descricao": "Disponibilização, sem cessão definitiva, de conteúdos de áudio por meio da internet (exceto a distribuição de conteúdos pelas prestadoras de Serviço de Acesso Condicionado, de que trata a Lei nº 12.485, de 12 de setembro de 2011, sujeita ao ICMS)."
+      },
+      {
+        "codigo": "010902",
+        "descricao": "Disponibilização, sem cessão definitiva, de conteúdos de vídeo, imagem e texto por meio da internet, respeitada a imunidade de livros, jornais e periódicos (exceto a distribuição de conteúdos pelas prestadoras de Serviço de Acesso Condicionado, de que trata a Lei nº 12.485, de 12 de setembro de 2011, sujeita ao ICMS)."
+      }
+    ]
+  },
+  {
+    "item": "02",
+    "subitem": "01",
+    "code": "0201",
+    "description": "Serviços de pesquisas e desenvolvimento de qualquer natureza.",
+    "ctribnac": [
+      {
+        "codigo": "020101",
+        "descricao": "Serviços de pesquisas e desenvolvimento de qualquer natureza."
+      }
+    ]
+  },
+  {
+    "item": "03",
+    "subitem": "02",
+    "code": "0302",
+    "description": "Cessão de direito de uso de marcas e de sinais de propaganda.",
+    "ctribnac": [
+      {
+        "codigo": "030201",
+        "descricao": "Cessão de direito de uso de marcas e de sinais de propaganda."
+      }
+    ]
+  },
+  {
+    "item": "03",
+    "subitem": "03",
+    "code": "0303",
+    "description": "Exploração de salões de festas, centro de convenções, stands e congêneres, para realização de eventos ou negócios de qualquer natureza.",
+    "ctribnac": [
+      {
+        "codigo": "030301",
+        "descricao": "Exploração de salões de festas, centro de convenções, stands e congêneres, para realização de eventos ou negócios de qualquer natureza."
+      },
+      {
+        "codigo": "030302",
+        "descricao": "Exploração de escritórios virtuais e congêneres, para realização de eventos ou negócios de qualquer natureza."
+      },
+      {
+        "codigo": "030303",
+        "descricao": "Exploração de quadras esportivas, estádios, ginásios, canchas e congêneres, para realização de eventos ou negócios de qualquer natureza."
+      },
+      {
+        "codigo": "030304",
+        "descricao": "Exploração de auditórios, casas de espetáculos e congêneres, para realização de eventos ou negócios de qualquer natureza."
+      },
+      {
+        "codigo": "030305",
+        "descricao": "Exploração de parques de diversões e congêneres, para realização de eventos ou negócios de qualquer natureza."
+      }
+    ]
+  },
+  {
+    "item": "03",
+    "subitem": "04",
+    "code": "0304",
+    "description": "Locação, sublocação, arrendamento, direito de passagem ou permissão de uso, compartilhado ou não, de ferrovia.",
+    "ctribnac": [
+      {
+        "codigo": "030401",
+        "descricao": "Locação, sublocação, arrendamento, direito de passagem ou permissão de uso, compartilhado ou não, de ferrovia."
+      },
+      {
+        "codigo": "030402",
+        "descricao": "Locação, sublocação, arrendamento, direito de passagem ou permissão de uso, compartilhado ou não, de rodovia."
+      },
+      {
+        "codigo": "030403",
+        "descricao": "Locação, sublocação, arrendamento, direito de passagem ou permissão de uso, compartilhado ou não, de postes, cabos, dutos e condutos de qualquer natureza."
+      }
+    ]
+  },
+  {
+    "item": "03",
+    "subitem": "05",
+    "code": "0305",
+    "description": "Cessão de andaimes, palcos, coberturas e outras estruturas de uso temporário.",
+    "ctribnac": [
+      {
+        "codigo": "030501",
+        "descricao": "Cessão de andaimes, palcos, coberturas e outras estruturas de uso temporário."
+      }
+    ]
+  },
+  {
+    "item": "04",
+    "subitem": "01",
+    "code": "0401",
+    "description": "Medicina.",
+    "ctribnac": [
+      {
+        "codigo": "040101",
+        "descricao": "Medicina."
+      },
+      {
+        "codigo": "040102",
+        "descricao": "Biomedicina."
+      }
+    ]
+  },
+  {
+    "item": "04",
+    "subitem": "02",
+    "code": "0402",
+    "description": "Análises clínicas e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "040201",
+        "descricao": "Análises clínicas e congêneres."
+      },
+      {
+        "codigo": "040202",
+        "descricao": "Patologia e congêneres."
+      },
+      {
+        "codigo": "040203",
+        "descricao": "Eletricidade médica (eletroestimulação de nervos e musculos, cardioversão, etc) e congêneres."
+      },
+      {
+        "codigo": "040204",
+        "descricao": "Radioterapia, quimioterapia e congêneres."
+      },
+      {
+        "codigo": "040205",
+        "descricao": "Ultra-sonografia, ressonância magnética, radiologia, tomografia e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "04",
+    "subitem": "03",
+    "code": "0403",
+    "description": "Hospitais e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "040301",
+        "descricao": "Hospitais e congêneres."
+      },
+      {
+        "codigo": "040302",
+        "descricao": "Laboratórios e congêneres."
+      },
+      {
+        "codigo": "040303",
+        "descricao": "Clínicas, sanatórios, manicômios, casas de saúde, prontos-socorros, ambulatórios e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "04",
+    "subitem": "04",
+    "code": "0404",
+    "description": "Instrumentação cirúrgica.",
+    "ctribnac": [
+      {
+        "codigo": "040401",
+        "descricao": "Instrumentação cirúrgica."
+      }
+    ]
+  },
+  {
+    "item": "04",
+    "subitem": "05",
+    "code": "0405",
+    "description": "Acupuntura.",
+    "ctribnac": [
+      {
+        "codigo": "040501",
+        "descricao": "Acupuntura."
+      }
+    ]
+  },
+  {
+    "item": "04",
+    "subitem": "06",
+    "code": "0406",
+    "description": "Enfermagem, inclusive serviços auxiliares.",
+    "ctribnac": [
+      {
+        "codigo": "040601",
+        "descricao": "Enfermagem, inclusive serviços auxiliares."
+      }
+    ]
+  },
+  {
+    "item": "04",
+    "subitem": "07",
+    "code": "0407",
+    "description": "Serviços farmacêuticos.",
+    "ctribnac": [
+      {
+        "codigo": "040701",
+        "descricao": "Serviços farmacêuticos."
+      }
+    ]
+  },
+  {
+    "item": "04",
+    "subitem": "08",
+    "code": "0408",
+    "description": "Terapia ocupacional.",
+    "ctribnac": [
+      {
+        "codigo": "040801",
+        "descricao": "Terapia ocupacional."
+      },
+      {
+        "codigo": "040802",
+        "descricao": "Fisioterapia."
+      },
+      {
+        "codigo": "040803",
+        "descricao": "Fonoaudiologia."
+      }
+    ]
+  },
+  {
+    "item": "04",
+    "subitem": "09",
+    "code": "0409",
+    "description": "Terapias de qualquer espécie destinadas ao tratamento físico, orgânico e mental.",
+    "ctribnac": [
+      {
+        "codigo": "040901",
+        "descricao": "Terapias de qualquer espécie destinadas ao tratamento físico, orgânico e mental."
+      }
+    ]
+  },
+  {
+    "item": "04",
+    "subitem": "10",
+    "code": "0410",
+    "description": "Nutrição.",
+    "ctribnac": [
+      {
+        "codigo": "041001",
+        "descricao": "Nutrição."
+      }
+    ]
+  },
+  {
+    "item": "04",
+    "subitem": "11",
+    "code": "0411",
+    "description": "Obstetrícia.",
+    "ctribnac": [
+      {
+        "codigo": "041101",
+        "descricao": "Obstetrícia."
+      }
+    ]
+  },
+  {
+    "item": "04",
+    "subitem": "12",
+    "code": "0412",
+    "description": "Odontologia.",
+    "ctribnac": [
+      {
+        "codigo": "041201",
+        "descricao": "Odontologia."
+      }
+    ]
+  },
+  {
+    "item": "04",
+    "subitem": "13",
+    "code": "0413",
+    "description": "Ortóptica.",
+    "ctribnac": [
+      {
+        "codigo": "041301",
+        "descricao": "Ortóptica."
+      }
+    ]
+  },
+  {
+    "item": "04",
+    "subitem": "14",
+    "code": "0414",
+    "description": "Próteses sob encomenda.",
+    "ctribnac": [
+      {
+        "codigo": "041401",
+        "descricao": "Próteses sob encomenda."
+      }
+    ]
+  },
+  {
+    "item": "04",
+    "subitem": "15",
+    "code": "0415",
+    "description": "Psicanálise.",
+    "ctribnac": [
+      {
+        "codigo": "041501",
+        "descricao": "Psicanálise."
+      }
+    ]
+  },
+  {
+    "item": "04",
+    "subitem": "16",
+    "code": "0416",
+    "description": "Psicologia.",
+    "ctribnac": [
+      {
+        "codigo": "041601",
+        "descricao": "Psicologia."
+      }
+    ]
+  },
+  {
+    "item": "04",
+    "subitem": "17",
+    "code": "0417",
+    "description": "Casas de repouso e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "041701",
+        "descricao": "Casas de repouso e congêneres."
+      },
+      {
+        "codigo": "041702",
+        "descricao": "Casas de recuperação e congêneres."
+      },
+      {
+        "codigo": "041703",
+        "descricao": "Creches e congêneres."
+      },
+      {
+        "codigo": "041704",
+        "descricao": "Asilos e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "04",
+    "subitem": "18",
+    "code": "0418",
+    "description": "Inseminação artificial, fertilização in vitro e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "041801",
+        "descricao": "Inseminação artificial, fertilização in vitro e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "04",
+    "subitem": "19",
+    "code": "0419",
+    "description": "Bancos de sangue, leite, pele, olhos, óvulos, sêmen e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "041901",
+        "descricao": "Bancos de sangue, leite, pele, olhos, óvulos, sêmen e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "04",
+    "subitem": "20",
+    "code": "0420",
+    "description": "Coleta de sangue, leite, tecidos, sêmen, órgãos e materiais biológicos de qualquer espécie.",
+    "ctribnac": [
+      {
+        "codigo": "042001",
+        "descricao": "Coleta de sangue, leite, tecidos, sêmen, órgãos e materiais biológicos de qualquer espécie."
+      }
+    ]
+  },
+  {
+    "item": "04",
+    "subitem": "21",
+    "code": "0421",
+    "description": "Unidade de atendimento, assistência ou tratamento móvel e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "042101",
+        "descricao": "Unidade de atendimento, assistência ou tratamento móvel e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "04",
+    "subitem": "22",
+    "code": "0422",
+    "description": "Planos de medicina de grupo ou individual e convênios para prestação de assistência médica, hospitalar, odontológica e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "042201",
+        "descricao": "Planos de medicina de grupo ou individual e convênios para prestação de assistência médica, hospitalar, odontológica e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "04",
+    "subitem": "23",
+    "code": "0423",
+    "description": "Outros planos de saúde que se cumpram através de serviços de terceiros contratados, credenciados, cooperados ou apenas pagos pelo operador do plano mediante indicação do beneficiário.",
+    "ctribnac": [
+      {
+        "codigo": "042301",
+        "descricao": "Outros planos de saúde que se cumpram através de serviços de terceiros contratados, credenciados, cooperados ou apenas pagos pelo operador do plano mediante indicação do beneficiário."
+      }
+    ]
+  },
+  {
+    "item": "05",
+    "subitem": "01",
+    "code": "0501",
+    "description": "Medicina veterinária",
+    "ctribnac": [
+      {
+        "codigo": "050101",
+        "descricao": "Medicina veterinária"
+      },
+      {
+        "codigo": "050102",
+        "descricao": "Zootecnia."
+      }
+    ]
+  },
+  {
+    "item": "05",
+    "subitem": "02",
+    "code": "0502",
+    "description": "Hospitais e congêneres, na área veterinária.",
+    "ctribnac": [
+      {
+        "codigo": "050201",
+        "descricao": "Hospitais e congêneres, na área veterinária."
+      },
+      {
+        "codigo": "050202",
+        "descricao": "Clínicas, ambulatórios, prontos-socorros e congêneres, na área veterinária."
+      }
+    ]
+  },
+  {
+    "item": "05",
+    "subitem": "03",
+    "code": "0503",
+    "description": "Laboratórios de análise na área veterinária.",
+    "ctribnac": [
+      {
+        "codigo": "050301",
+        "descricao": "Laboratórios de análise na área veterinária."
+      }
+    ]
+  },
+  {
+    "item": "05",
+    "subitem": "04",
+    "code": "0504",
+    "description": "Inseminação artificial, fertilização in vitro e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "050401",
+        "descricao": "Inseminação artificial, fertilização in vitro e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "05",
+    "subitem": "05",
+    "code": "0505",
+    "description": "Bancos de sangue e de órgãos e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "050501",
+        "descricao": "Bancos de sangue e de órgãos e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "05",
+    "subitem": "06",
+    "code": "0506",
+    "description": "Coleta de sangue, leite, tecidos, sêmen, órgãos e materiais biológicos de qualquer espécie.",
+    "ctribnac": [
+      {
+        "codigo": "050601",
+        "descricao": "Coleta de sangue, leite, tecidos, sêmen, órgãos e materiais biológicos de qualquer espécie."
+      }
+    ]
+  },
+  {
+    "item": "05",
+    "subitem": "07",
+    "code": "0507",
+    "description": "Unidade de atendimento, assistência ou tratamento móvel e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "050701",
+        "descricao": "Unidade de atendimento, assistência ou tratamento móvel e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "05",
+    "subitem": "08",
+    "code": "0508",
+    "description": "Guarda, tratamento, amestramento, embelezamento, alojamento e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "050801",
+        "descricao": "Guarda, tratamento, amestramento, embelezamento, alojamento e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "05",
+    "subitem": "09",
+    "code": "0509",
+    "description": "Planos de atendimento e assistência médico-veterinária.",
+    "ctribnac": [
+      {
+        "codigo": "050901",
+        "descricao": "Planos de atendimento e assistência médico-veterinária."
+      }
+    ]
+  },
+  {
+    "item": "06",
+    "subitem": "01",
+    "code": "0601",
+    "description": "Barbearia, cabeleireiros, manicuros, pedicuros e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "060101",
+        "descricao": "Barbearia, cabeleireiros, manicuros, pedicuros e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "06",
+    "subitem": "02",
+    "code": "0602",
+    "description": "Esteticistas, tratamento de pele, depilação e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "060201",
+        "descricao": "Esteticistas, tratamento de pele, depilação e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "06",
+    "subitem": "03",
+    "code": "0603",
+    "description": "Banhos, duchas, sauna, massagens e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "060301",
+        "descricao": "Banhos, duchas, sauna, massagens e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "06",
+    "subitem": "04",
+    "code": "0604",
+    "description": "Ginástica, dança, esportes, natação, artes marciais e demais atividades físicas.",
+    "ctribnac": [
+      {
+        "codigo": "060401",
+        "descricao": "Ginástica, dança, esportes, natação, artes marciais e demais atividades físicas."
+      }
+    ]
+  },
+  {
+    "item": "06",
+    "subitem": "05",
+    "code": "0605",
+    "description": "Centros de emagrecimento, spa e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "060501",
+        "descricao": "Centros de emagrecimento, spa e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "06",
+    "subitem": "06",
+    "code": "0606",
+    "description": "Aplicação de tatuagens, piercings e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "060601",
+        "descricao": "Aplicação de tatuagens, piercings e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "07",
+    "subitem": "01",
+    "code": "0701",
+    "description": "Engenharia e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "070101",
+        "descricao": "Engenharia e congêneres."
+      },
+      {
+        "codigo": "070102",
+        "descricao": "Agronomia e congêneres."
+      },
+      {
+        "codigo": "070103",
+        "descricao": "Agrimensura e congêneres."
+      },
+      {
+        "codigo": "070104",
+        "descricao": "Arquitetura, urbanismo e congêneres."
+      },
+      {
+        "codigo": "070105",
+        "descricao": "Geologia e congêneres."
+      },
+      {
+        "codigo": "070106",
+        "descricao": "Paisagismo e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "07",
+    "subitem": "02",
+    "code": "0702",
+    "description": "Execução, por administração, de obras de construção civil, hidráulica ou elétrica e de outras obras semelhantes, inclusive sondagem, perfuração de poços, escavação, drenagem e irrigação, terraplanagem, pavimentação, concretagem e a instalação e montagem de produtos, peças e equipamentos (exceto o fornecimento de mercadorias produzidas pelo prestador de serviços fora do local da prestação dos serviços, que fica sujeito ao ICMS).",
+    "ctribnac": [
+      {
+        "codigo": "070201",
+        "descricao": "Execução, por administração, de obras de construção civil, hidráulica ou elétrica e de outras obras semelhantes, inclusive sondagem, perfuração de poços, escavação, drenagem e irrigação, terraplanagem, pavimentação, concretagem e a instalação e montagem de produtos, peças e equipamentos (exceto o fornecimento de mercadorias produzidas pelo prestador de serviços fora do local da prestação dos serviços, que fica sujeito ao ICMS)."
+      },
+      {
+        "codigo": "070202",
+        "descricao": "Execução, por empreitada ou subempreitada, de obras de construção civil, hidráulica ou elétrica e de outras obras semelhantes, inclusive sondagem, perfuração de poços, escavação, drenagem e irrigação, terraplanagem, pavimentação, concretagem e a instalação e montagem de produtos, peças e equipamentos (exceto o fornecimento de mercadorias produzidas pelo prestador de serviços fora do local da prestação dos serviços, que fica sujeito ao ICMS)."
+      }
+    ]
+  },
+  {
+    "item": "07",
+    "subitem": "03",
+    "code": "0703",
+    "description": "Elaboração de planos diretores, estudos de viabilidade, estudos organizacionais e outros, relacionados com obras e serviços de engenharia.",
+    "ctribnac": [
+      {
+        "codigo": "070301",
+        "descricao": "Elaboração de planos diretores, estudos de viabilidade, estudos organizacionais e outros, relacionados com obras e serviços de engenharia."
+      },
+      {
+        "codigo": "070302",
+        "descricao": "Elaboração de anteprojetos, projetos básicos e projetos executivos para trabalhos de engenharia."
+      }
+    ]
+  },
+  {
+    "item": "07",
+    "subitem": "04",
+    "code": "0704",
+    "description": "Demolição.",
+    "ctribnac": [
+      {
+        "codigo": "070401",
+        "descricao": "Demolição."
+      }
+    ]
+  },
+  {
+    "item": "07",
+    "subitem": "05",
+    "code": "0705",
+    "description": "Reparação, conservação e reforma de edifícios e congêneres (exceto o fornecimento de mercadorias produzidas pelo prestador dos serviços, fora do local da prestação dos serviços, que fica sujeito ao ICMS).",
+    "ctribnac": [
+      {
+        "codigo": "070501",
+        "descricao": "Reparação, conservação e reforma de edifícios e congêneres (exceto o fornecimento de mercadorias produzidas pelo prestador dos serviços, fora do local da prestação dos serviços, que fica sujeito ao ICMS)."
+      },
+      {
+        "codigo": "070502",
+        "descricao": "Reparação, conservação e reforma de estradas, pontes, portos e congêneres (exceto o fornecimento de mercadorias produzidas pelo prestador dos serviços, fora do local da prestação dos serviços, que fica sujeito ao ICMS)."
+      }
+    ]
+  },
+  {
+    "item": "07",
+    "subitem": "06",
+    "code": "0706",
+    "description": "Colocação e instalação de tapetes, carpetes, cortinas e congêneres, com material fornecido pelo tomador do serviço.",
+    "ctribnac": [
+      {
+        "codigo": "070601",
+        "descricao": "Colocação e instalação de tapetes, carpetes, cortinas e congêneres, com material fornecido pelo tomador do serviço."
+      },
+      {
+        "codigo": "070602",
+        "descricao": "Colocação e instalação de assoalhos, revestimentos de parede, vidros, divisórias, placas de gesso e congêneres, com material fornecido pelo tomador do serviço."
+      }
+    ]
+  },
+  {
+    "item": "07",
+    "subitem": "07",
+    "code": "0707",
+    "description": "Recuperação, raspagem, polimento e lustração de pisos e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "070701",
+        "descricao": "Recuperação, raspagem, polimento e lustração de pisos e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "07",
+    "subitem": "08",
+    "code": "0708",
+    "description": "Calafetação.",
+    "ctribnac": [
+      {
+        "codigo": "070801",
+        "descricao": "Calafetação."
+      }
+    ]
+  },
+  {
+    "item": "07",
+    "subitem": "09",
+    "code": "0709",
+    "description": "Varrição, coleta e remoção de lixo, rejeitos e outros resíduos quaisquer.",
+    "ctribnac": [
+      {
+        "codigo": "070901",
+        "descricao": "Varrição, coleta e remoção de lixo, rejeitos e outros resíduos quaisquer."
+      },
+      {
+        "codigo": "070902",
+        "descricao": "Incineração, tratamento, reciclagem, separação e destinação final de lixo, rejeitos e outros resíduos quaisquer."
+      }
+    ]
+  },
+  {
+    "item": "07",
+    "subitem": "10",
+    "code": "0710",
+    "description": "Limpeza, manutenção e conservação de vias e logradouros públicos, parques, jardins e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "071001",
+        "descricao": "Limpeza, manutenção e conservação de vias e logradouros públicos, parques, jardins e congêneres."
+      },
+      {
+        "codigo": "071002",
+        "descricao": "Limpeza, manutenção e conservação de imóveis, chaminés, piscinas e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "07",
+    "subitem": "11",
+    "code": "0711",
+    "description": "Decoração.",
+    "ctribnac": [
+      {
+        "codigo": "071101",
+        "descricao": "Decoração."
+      },
+      {
+        "codigo": "071102",
+        "descricao": "Jardinagem, inclusive corte e poda de árvores."
+      }
+    ]
+  },
+  {
+    "item": "07",
+    "subitem": "12",
+    "code": "0712",
+    "description": "Controle e tratamento de efluentes de qualquer natureza e de agentes físicos, químicos e biológicos.",
+    "ctribnac": [
+      {
+        "codigo": "071201",
+        "descricao": "Controle e tratamento de efluentes de qualquer natureza e de agentes físicos, químicos e biológicos."
+      }
+    ]
+  },
+  {
+    "item": "07",
+    "subitem": "13",
+    "code": "0713",
+    "description": "Dedetização, desinfecção, desinsetização, imunização, higienização, desratização, pulverização e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "071301",
+        "descricao": "Dedetização, desinfecção, desinsetização, imunização, higienização, desratização, pulverização e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "07",
+    "subitem": "16",
+    "code": "0716",
+    "description": "Florestamento, reflorestamento, semeadura, adubação, reparação de solo, plantio, silagem, colheita, corte e descascamento de árvores, silvicultura, exploração florestal e dos serviços congêneres indissociáveis da formação, manutenção e colheita de florestas, para quaisquer fins e por quaisquer meios.",
+    "ctribnac": [
+      {
+        "codigo": "071601",
+        "descricao": "Florestamento, reflorestamento, semeadura, adubação, reparação de solo, plantio, silagem, colheita, corte e descascamento de árvores, silvicultura, exploração florestal e dos serviços congêneres indissociáveis da formação, manutenção e colheita de florestas, para quaisquer fins e por quaisquer meios."
+      }
+    ]
+  },
+  {
+    "item": "07",
+    "subitem": "17",
+    "code": "0717",
+    "description": "Escoramento, contenção de encostas e serviços congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "071701",
+        "descricao": "Escoramento, contenção de encostas e serviços congêneres."
+      }
+    ]
+  },
+  {
+    "item": "07",
+    "subitem": "18",
+    "code": "0718",
+    "description": "Limpeza e dragagem de rios, portos, canais, baías, lagos, lagoas, represas, açudes e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "071801",
+        "descricao": "Limpeza e dragagem de rios, portos, canais, baías, lagos, lagoas, represas, açudes e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "07",
+    "subitem": "19",
+    "code": "0719",
+    "description": "Acompanhamento e fiscalização da execução de obras de engenharia, arquitetura e urbanismo.",
+    "ctribnac": [
+      {
+        "codigo": "071901",
+        "descricao": "Acompanhamento e fiscalização da execução de obras de engenharia, arquitetura e urbanismo."
+      }
+    ]
+  },
+  {
+    "item": "07",
+    "subitem": "20",
+    "code": "0720",
+    "description": "Aerofotogrametria (inclusive interpretação), cartografia, mapeamento e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "072001",
+        "descricao": "Aerofotogrametria (inclusive interpretação), cartografia, mapeamento e congêneres."
+      },
+      {
+        "codigo": "072002",
+        "descricao": "Levantamentos batimétricos, geográficos, geodésicos, geológicos, geofísicos e congêneres."
+      },
+      {
+        "codigo": "072003",
+        "descricao": "Levantamentos topográficos e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "07",
+    "subitem": "21",
+    "code": "0721",
+    "description": "Pesquisa, perfuração, cimentação, mergulho, perfilagem, concretação, testemunhagem, pescaria, estimulação e outros serviços relacionados com a exploração e explotação de petróleo, gás natural e de outros recursos minerais.",
+    "ctribnac": [
+      {
+        "codigo": "072101",
+        "descricao": "Pesquisa, perfuração, cimentação, mergulho, perfilagem, concretação, testemunhagem, pescaria, estimulação e outros serviços relacionados com a exploração e explotação de petróleo, gás natural e de outros recursos minerais."
+      }
+    ]
+  },
+  {
+    "item": "07",
+    "subitem": "22",
+    "code": "0722",
+    "description": "Nucleação e bombardeamento de nuvens e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "072201",
+        "descricao": "Nucleação e bombardeamento de nuvens e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "08",
+    "subitem": "01",
+    "code": "0801",
+    "description": "Ensino regular pré-escolar, fundamental e médio.",
+    "ctribnac": [
+      {
+        "codigo": "080101",
+        "descricao": "Ensino regular pré-escolar, fundamental e médio."
+      },
+      {
+        "codigo": "080102",
+        "descricao": "Ensino regular superior."
+      }
+    ]
+  },
+  {
+    "item": "08",
+    "subitem": "02",
+    "code": "0802",
+    "description": "Instrução, treinamento, orientação pedagógica e educacional, avaliação de conhecimentos de qualquer natureza.",
+    "ctribnac": [
+      {
+        "codigo": "080201",
+        "descricao": "Instrução, treinamento, orientação pedagógica e educacional, avaliação de conhecimentos de qualquer natureza."
+      }
+    ]
+  },
+  {
+    "item": "09",
+    "subitem": "01",
+    "code": "0901",
+    "description": "Hospedagem em hotéis, hotelaria marítima e congêneres (o valor da alimentação e gorjeta, quando incluído no preço da diária, fica sujeito ao Imposto Sobre Serviços).",
+    "ctribnac": [
+      {
+        "codigo": "090101",
+        "descricao": "Hospedagem em hotéis, hotelaria marítima e congêneres (o valor da alimentação e gorjeta, quando incluído no preço da diária, fica sujeito ao Imposto Sobre Serviços)."
+      },
+      {
+        "codigo": "090102",
+        "descricao": "Hospedagem em pensões, albergues, pousadas, hospedarias, ocupação por temporada com fornecimento de serviços e congêneres (o valor da alimentação e gorjeta, quando incluído no preço da diária, fica sujeito ao Imposto Sobre Serviços)."
+      },
+      {
+        "codigo": "090103",
+        "descricao": "Hospedagem em motéis e congêneres (o valor da alimentação e gorjeta, quando incluído no preço da diária, fica sujeito ao Imposto Sobre Serviços)."
+      },
+      {
+        "codigo": "090104",
+        "descricao": "Hospedagem em apart-service condominiais, flat, apart-hotéis, hotéis residência, residence-service, suite service e congêneres (o valor da alimentação e gorjeta, quando incluído no preço da diária, fica sujeito ao Imposto Sobre Serviços)."
+      }
+    ]
+  },
+  {
+    "item": "09",
+    "subitem": "02",
+    "code": "0902",
+    "description": "Agenciamento e intermediação de programas de turismo, passeios, viagens, excursões, hospedagens e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "090201",
+        "descricao": "Agenciamento e intermediação de programas de turismo, passeios, viagens, excursões, hospedagens e congêneres."
+      },
+      {
+        "codigo": "090202",
+        "descricao": "Organização, promoção e execução de programas de turismo, passeios, viagens, excursões, hospedagens e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "09",
+    "subitem": "03",
+    "code": "0903",
+    "description": "Guias de turismo.",
+    "ctribnac": [
+      {
+        "codigo": "090301",
+        "descricao": "Guias de turismo."
+      }
+    ]
+  },
+  {
+    "item": "10",
+    "subitem": "01",
+    "code": "1001",
+    "description": "Agenciamento, corretagem ou intermediação de câmbio.",
+    "ctribnac": [
+      {
+        "codigo": "100101",
+        "descricao": "Agenciamento, corretagem ou intermediação de câmbio."
+      },
+      {
+        "codigo": "100102",
+        "descricao": "Agenciamento, corretagem ou intermediação de seguros."
+      },
+      {
+        "codigo": "100103",
+        "descricao": "Agenciamento, corretagem ou intermediação de cartões de crédito."
+      },
+      {
+        "codigo": "100104",
+        "descricao": "Agenciamento, corretagem ou intermediação de planos de saúde."
+      },
+      {
+        "codigo": "100105",
+        "descricao": "Agenciamento, corretagem ou intermediação de planos de previdência privada."
+      }
+    ]
+  },
+  {
+    "item": "10",
+    "subitem": "02",
+    "code": "1002",
+    "description": "Agenciamento, corretagem ou intermediação de títulos em geral e valores mobiliários.",
+    "ctribnac": [
+      {
+        "codigo": "100201",
+        "descricao": "Agenciamento, corretagem ou intermediação de títulos em geral e valores mobiliários."
+      },
+      {
+        "codigo": "100202",
+        "descricao": "Agenciamento, corretagem ou intermediação de contratos quaisquer."
+      }
+    ]
+  },
+  {
+    "item": "10",
+    "subitem": "03",
+    "code": "1003",
+    "description": "Agenciamento, corretagem ou intermediação de direitos de propriedade industrial, artística ou literária.",
+    "ctribnac": [
+      {
+        "codigo": "100301",
+        "descricao": "Agenciamento, corretagem ou intermediação de direitos de propriedade industrial, artística ou literária."
+      }
+    ]
+  },
+  {
+    "item": "10",
+    "subitem": "04",
+    "code": "1004",
+    "description": "Agenciamento, corretagem ou intermediação de contratos de arrendamento mercantil (leasing).",
+    "ctribnac": [
+      {
+        "codigo": "100401",
+        "descricao": "Agenciamento, corretagem ou intermediação de contratos de arrendamento mercantil (leasing)."
+      },
+      {
+        "codigo": "100402",
+        "descricao": "Agenciamento, corretagem ou intermediação de contratos de franquia (franchising)."
+      },
+      {
+        "codigo": "100403",
+        "descricao": "Agenciamento, corretagem ou intermediação de faturização (factoring)."
+      }
+    ]
+  },
+  {
+    "item": "10",
+    "subitem": "05",
+    "code": "1005",
+    "description": "Agenciamento, corretagem ou intermediação de bens móveis ou imóveis, não abrangidos em outros itens ou subitens, por quaisquer meios.",
+    "ctribnac": [
+      {
+        "codigo": "100501",
+        "descricao": "Agenciamento, corretagem ou intermediação de bens móveis ou imóveis, não abrangidos em outros itens ou subitens, por quaisquer meios."
+      },
+      {
+        "codigo": "100502",
+        "descricao": "Agenciamento, corretagem ou intermediação de bens móveis ou imóveis realizados no âmbito de Bolsas de Mercadorias e Futuros, por quaisquer meios."
+      }
+    ]
+  },
+  {
+    "item": "10",
+    "subitem": "06",
+    "code": "1006",
+    "description": "Agenciamento marítimo.",
+    "ctribnac": [
+      {
+        "codigo": "100601",
+        "descricao": "Agenciamento marítimo."
+      }
+    ]
+  },
+  {
+    "item": "10",
+    "subitem": "07",
+    "code": "1007",
+    "description": "Agenciamento de notícias.",
+    "ctribnac": [
+      {
+        "codigo": "100701",
+        "descricao": "Agenciamento de notícias."
+      }
+    ]
+  },
+  {
+    "item": "10",
+    "subitem": "08",
+    "code": "1008",
+    "description": "Agenciamento de publicidade e propaganda, inclusive o agenciamento de veiculação por quaisquer meios.",
+    "ctribnac": [
+      {
+        "codigo": "100801",
+        "descricao": "Agenciamento de publicidade e propaganda, inclusive o agenciamento de veiculação por quaisquer meios."
+      }
+    ]
+  },
+  {
+    "item": "10",
+    "subitem": "09",
+    "code": "1009",
+    "description": "Representação de qualquer natureza, inclusive comercial.",
+    "ctribnac": [
+      {
+        "codigo": "100901",
+        "descricao": "Representação de qualquer natureza, inclusive comercial."
+      }
+    ]
+  },
+  {
+    "item": "10",
+    "subitem": "10",
+    "code": "1010",
+    "description": "Distribuição de bens de terceiros.",
+    "ctribnac": [
+      {
+        "codigo": "101001",
+        "descricao": "Distribuição de bens de terceiros."
+      }
+    ]
+  },
+  {
+    "item": "11",
+    "subitem": "01",
+    "code": "1101",
+    "description": "Guarda e estacionamento de veículos terrestres automotores.",
+    "ctribnac": [
+      {
+        "codigo": "110101",
+        "descricao": "Guarda e estacionamento de veículos terrestres automotores."
+      },
+      {
+        "codigo": "110102",
+        "descricao": "Guarda e estacionamento de aeronaves e de embarcações."
+      }
+    ]
+  },
+  {
+    "item": "11",
+    "subitem": "02",
+    "code": "1102",
+    "description": "Vigilância, segurança ou monitoramento de bens, pessoas e semoventes.",
+    "ctribnac": [
+      {
+        "codigo": "110201",
+        "descricao": "Vigilância, segurança ou monitoramento de bens, pessoas e semoventes."
+      }
+    ]
+  },
+  {
+    "item": "11",
+    "subitem": "03",
+    "code": "1103",
+    "description": "Escolta, inclusive de veículos e cargas.",
+    "ctribnac": [
+      {
+        "codigo": "110301",
+        "descricao": "Escolta, inclusive de veículos e cargas."
+      }
+    ]
+  },
+  {
+    "item": "11",
+    "subitem": "04",
+    "code": "1104",
+    "description": "Armazenamento, depósito, guarda de bens de qualquer espécie.",
+    "ctribnac": [
+      {
+        "codigo": "110401",
+        "descricao": "Armazenamento, depósito, guarda de bens de qualquer espécie."
+      },
+      {
+        "codigo": "110402",
+        "descricao": "Carga, descarga, arrumação de bens de qualquer espécie."
+      }
+    ]
+  },
+  {
+    "item": "11",
+    "subitem": "05",
+    "code": "1105",
+    "description": "Serviços relacionados ao monitoramento e rastreamento a distância, em qualquer via ou local, de veículos, cargas, pessoas e semoventes em circulação ou movimento, realizados por meio de telefonia móvel, transmissão de satélites, rádio ou qualquer outro meio, inclusive pelas empresas de Tecnologia da Informação Veicular, independentemente de o prestador de serviços ser proprietário ou não da infraestrutura de telecomunicações que utiliza.",
+    "ctribnac": [
+      {
+        "codigo": "110501",
+        "descricao": "Serviços relacionados ao monitoramento e rastreamento a distância, em qualquer via ou local, de veículos, cargas, pessoas e semoventes em circulação ou movimento, realizados por meio de telefonia móvel, transmissão de satélites, rádio ou qualquer outro meio, inclusive pelas empresas de Tecnologia da Informação Veicular, independentemente de o prestador de serviços ser proprietário ou não da infraestrutura de telecomunicações que utiliza."
+      }
+    ]
+  },
+  {
+    "item": "12",
+    "subitem": "01",
+    "code": "1201",
+    "description": "Espetáculos teatrais.",
+    "ctribnac": [
+      {
+        "codigo": "120101",
+        "descricao": "Espetáculos teatrais."
+      }
+    ]
+  },
+  {
+    "item": "12",
+    "subitem": "02",
+    "code": "1202",
+    "description": "Exibições cinematográficas.",
+    "ctribnac": [
+      {
+        "codigo": "120201",
+        "descricao": "Exibições cinematográficas."
+      }
+    ]
+  },
+  {
+    "item": "12",
+    "subitem": "03",
+    "code": "1203",
+    "description": "Espetáculos circenses.",
+    "ctribnac": [
+      {
+        "codigo": "120301",
+        "descricao": "Espetáculos circenses."
+      }
+    ]
+  },
+  {
+    "item": "12",
+    "subitem": "04",
+    "code": "1204",
+    "description": "Programas de auditório.",
+    "ctribnac": [
+      {
+        "codigo": "120401",
+        "descricao": "Programas de auditório."
+      }
+    ]
+  },
+  {
+    "item": "12",
+    "subitem": "05",
+    "code": "1205",
+    "description": "Parques de diversões, centros de lazer e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "120501",
+        "descricao": "Parques de diversões, centros de lazer e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "12",
+    "subitem": "06",
+    "code": "1206",
+    "description": "Boates, taxi-dancing e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "120601",
+        "descricao": "Boates, taxi-dancing e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "12",
+    "subitem": "07",
+    "code": "1207",
+    "description": "Shows, ballet, danças, desfiles, bailes, óperas, concertos, recitais, festivais e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "120701",
+        "descricao": "Shows, ballet, danças, desfiles, bailes, óperas, concertos, recitais, festivais e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "12",
+    "subitem": "08",
+    "code": "1208",
+    "description": "Feiras, exposições, congressos e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "120801",
+        "descricao": "Feiras, exposições, congressos e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "12",
+    "subitem": "09",
+    "code": "1209",
+    "description": "Bilhares.",
+    "ctribnac": [
+      {
+        "codigo": "120901",
+        "descricao": "Bilhares."
+      },
+      {
+        "codigo": "120902",
+        "descricao": "Boliches."
+      },
+      {
+        "codigo": "120903",
+        "descricao": "Diversões eletrônicas ou não."
+      }
+    ]
+  },
+  {
+    "item": "12",
+    "subitem": "10",
+    "code": "1210",
+    "description": "Corridas e competições de animais.",
+    "ctribnac": [
+      {
+        "codigo": "121001",
+        "descricao": "Corridas e competições de animais."
+      }
+    ]
+  },
+  {
+    "item": "12",
+    "subitem": "11",
+    "code": "1211",
+    "description": "Competições esportivas ou de destreza física ou intelectual, com ou sem a participação do espectador.",
+    "ctribnac": [
+      {
+        "codigo": "121101",
+        "descricao": "Competições esportivas ou de destreza física ou intelectual, com ou sem a participação do espectador."
+      }
+    ]
+  },
+  {
+    "item": "12",
+    "subitem": "12",
+    "code": "1212",
+    "description": "Execução de música.",
+    "ctribnac": [
+      {
+        "codigo": "121201",
+        "descricao": "Execução de música."
+      }
+    ]
+  },
+  {
+    "item": "12",
+    "subitem": "13",
+    "code": "1213",
+    "description": "Produção, mediante ou sem encomenda prévia, de eventos, espetáculos, entrevistas, shows, ballet, danças, desfiles, bailes, teatros, óperas, concertos, recitais, festivais e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "121301",
+        "descricao": "Produção, mediante ou sem encomenda prévia, de eventos, espetáculos, entrevistas, shows, ballet, danças, desfiles, bailes, teatros, óperas, concertos, recitais, festivais e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "12",
+    "subitem": "14",
+    "code": "1214",
+    "description": "Fornecimento de música para ambientes fechados ou não, mediante transmissão por qualquer processo.",
+    "ctribnac": [
+      {
+        "codigo": "121401",
+        "descricao": "Fornecimento de música para ambientes fechados ou não, mediante transmissão por qualquer processo."
+      }
+    ]
+  },
+  {
+    "item": "12",
+    "subitem": "15",
+    "code": "1215",
+    "description": "Desfiles de blocos carnavalescos ou folclóricos, trios elétricos e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "121501",
+        "descricao": "Desfiles de blocos carnavalescos ou folclóricos, trios elétricos e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "12",
+    "subitem": "16",
+    "code": "1216",
+    "description": "Exibição de filmes, entrevistas, musicais, espetáculos, shows, concertos, desfiles, óperas, competições esportivas, de destreza intelectual ou congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "121601",
+        "descricao": "Exibição de filmes, entrevistas, musicais, espetáculos, shows, concertos, desfiles, óperas, competições esportivas, de destreza intelectual ou congêneres."
+      }
+    ]
+  },
+  {
+    "item": "12",
+    "subitem": "17",
+    "code": "1217",
+    "description": "Recreação e animação, inclusive em festas e eventos de qualquer natureza.",
+    "ctribnac": [
+      {
+        "codigo": "121701",
+        "descricao": "Recreação e animação, inclusive em festas e eventos de qualquer natureza."
+      }
+    ]
+  },
+  {
+    "item": "13",
+    "subitem": "02",
+    "code": "1302",
+    "description": "Fonografia ou gravação de sons, inclusive trucagem, dublagem, mixagem e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "130201",
+        "descricao": "Fonografia ou gravação de sons, inclusive trucagem, dublagem, mixagem e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "13",
+    "subitem": "03",
+    "code": "1303",
+    "description": "Fotografia e cinematografia, inclusive revelação, ampliação, cópia, reprodução, trucagem e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "130301",
+        "descricao": "Fotografia e cinematografia, inclusive revelação, ampliação, cópia, reprodução, trucagem e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "13",
+    "subitem": "04",
+    "code": "1304",
+    "description": "Reprografia, microfilmagem e digitalização.",
+    "ctribnac": [
+      {
+        "codigo": "130401",
+        "descricao": "Reprografia, microfilmagem e digitalização."
+      }
+    ]
+  },
+  {
+    "item": "13",
+    "subitem": "05",
+    "code": "1305",
+    "description": "Composição gráfica, inclusive confecção de impressos gráficos, fotocomposição, clicheria, zincografia, litografia e fotolitografia, exceto se destinados a posterior operação de comercialização ou industrialização, ainda que incorporados, de qualquer forma, a outra mercadoria que deva ser objeto de posterior circulação, tais como bulas, rótulos, etiquetas, caixas, cartuchos, embalagens e manuais técnicos e de instrução, quando ficarão sujeitos ao ICMS.",
+    "ctribnac": [
+      {
+        "codigo": "130501",
+        "descricao": "Composição gráfica, inclusive confecção de impressos gráficos, fotocomposição, clicheria, zincografia, litografia e fotolitografia, exceto se destinados a posterior operação de comercialização ou industrialização, ainda que incorporados, de qualquer forma, a outra mercadoria que deva ser objeto de posterior circulação, tais como bulas, rótulos, etiquetas, caixas, cartuchos, embalagens e manuais técnicos e de instrução, quando ficarão sujeitos ao ICMS."
+      }
+    ]
+  },
+  {
+    "item": "14",
+    "subitem": "01",
+    "code": "1401",
+    "description": "Lubrificação, limpeza, lustração, revisão, carga e recarga, conserto, restauração, blindagem, manutenção e conservação de máquinas, veículos, aparelhos, equipamentos, motores, elevadores ou de qualquer objeto (exceto peças e partes empregadas, que ficam sujeitas ao ICMS).",
+    "ctribnac": [
+      {
+        "codigo": "140101",
+        "descricao": "Lubrificação, limpeza, lustração, revisão, carga e recarga, conserto, restauração, blindagem, manutenção e conservação de máquinas, veículos, aparelhos, equipamentos, motores, elevadores ou de qualquer objeto (exceto peças e partes empregadas, que ficam sujeitas ao ICMS)."
+      }
+    ]
+  },
+  {
+    "item": "14",
+    "subitem": "02",
+    "code": "1402",
+    "description": "Assistência técnica.",
+    "ctribnac": [
+      {
+        "codigo": "140201",
+        "descricao": "Assistência técnica."
+      }
+    ]
+  },
+  {
+    "item": "14",
+    "subitem": "03",
+    "code": "1403",
+    "description": "Recondicionamento de motores (exceto peças e partes empregadas, que ficam sujeitas ao ICMS).",
+    "ctribnac": [
+      {
+        "codigo": "140301",
+        "descricao": "Recondicionamento de motores (exceto peças e partes empregadas, que ficam sujeitas ao ICMS)."
+      }
+    ]
+  },
+  {
+    "item": "14",
+    "subitem": "04",
+    "code": "1404",
+    "description": "Recauchutagem ou regeneração de pneus.",
+    "ctribnac": [
+      {
+        "codigo": "140401",
+        "descricao": "Recauchutagem ou regeneração de pneus."
+      }
+    ]
+  },
+  {
+    "item": "14",
+    "subitem": "05",
+    "code": "1405",
+    "description": "Restauração, recondicionamento, acondicionamento, pintura, beneficiamento, lavagem, secagem, tingimento, galvanoplastia, anodização, corte, recorte, plastificação, costura, acabamento, polimento e congêneres de objetos quaisquer.",
+    "ctribnac": [
+      {
+        "codigo": "140501",
+        "descricao": "Restauração, recondicionamento, acondicionamento, pintura, beneficiamento, lavagem, secagem, tingimento, galvanoplastia, anodização, corte, recorte, plastificação, costura, acabamento, polimento e congêneres de objetos quaisquer."
+      }
+    ]
+  },
+  {
+    "item": "14",
+    "subitem": "06",
+    "code": "1406",
+    "description": "Instalação e montagem de aparelhos, máquinas e equipamentos, inclusive montagem industrial, prestados ao usuário final, exclusivamente com material por ele fornecido.",
+    "ctribnac": [
+      {
+        "codigo": "140601",
+        "descricao": "Instalação e montagem de aparelhos, máquinas e equipamentos, inclusive montagem industrial, prestados ao usuário final, exclusivamente com material por ele fornecido."
+      }
+    ]
+  },
+  {
+    "item": "14",
+    "subitem": "07",
+    "code": "1407",
+    "description": "Colocação de molduras e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "140701",
+        "descricao": "Colocação de molduras e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "14",
+    "subitem": "08",
+    "code": "1408",
+    "description": "Encadernação, gravação e douração de livros, revistas e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "140801",
+        "descricao": "Encadernação, gravação e douração de livros, revistas e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "14",
+    "subitem": "09",
+    "code": "1409",
+    "description": "Alfaiataria e costura, quando o material for fornecido pelo usuário final, exceto aviamento.",
+    "ctribnac": [
+      {
+        "codigo": "140901",
+        "descricao": "Alfaiataria e costura, quando o material for fornecido pelo usuário final, exceto aviamento."
+      }
+    ]
+  },
+  {
+    "item": "14",
+    "subitem": "10",
+    "code": "1410",
+    "description": "Tinturaria e lavanderia.",
+    "ctribnac": [
+      {
+        "codigo": "141001",
+        "descricao": "Tinturaria e lavanderia."
+      }
+    ]
+  },
+  {
+    "item": "14",
+    "subitem": "11",
+    "code": "1411",
+    "description": "Tapeçaria e reforma de estofamentos em geral.",
+    "ctribnac": [
+      {
+        "codigo": "141101",
+        "descricao": "Tapeçaria e reforma de estofamentos em geral."
+      }
+    ]
+  },
+  {
+    "item": "14",
+    "subitem": "12",
+    "code": "1412",
+    "description": "Funilaria e lanternagem.",
+    "ctribnac": [
+      {
+        "codigo": "141201",
+        "descricao": "Funilaria e lanternagem."
+      }
+    ]
+  },
+  {
+    "item": "14",
+    "subitem": "13",
+    "code": "1413",
+    "description": "Carpintaria.",
+    "ctribnac": [
+      {
+        "codigo": "141301",
+        "descricao": "Carpintaria."
+      },
+      {
+        "codigo": "141302",
+        "descricao": "Serralheria."
+      }
+    ]
+  },
+  {
+    "item": "14",
+    "subitem": "14",
+    "code": "1414",
+    "description": "Guincho intramunicipal.",
+    "ctribnac": [
+      {
+        "codigo": "141401",
+        "descricao": "Guincho intramunicipal."
+      },
+      {
+        "codigo": "141402",
+        "descricao": "Guindaste e içamento."
+      },
+      {
+        "codigo": "141403",
+        "descricao": "Guincho intramunicipal em construção civil."
+      },
+      {
+        "codigo": "141404",
+        "descricao": "Guindaste e içamento em construção civil."
+      }
+    ]
+  },
+  {
+    "item": "15",
+    "subitem": "01",
+    "code": "1501",
+    "description": "Administração de fundos quaisquer e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "150101",
+        "descricao": "Administração de fundos quaisquer e congêneres."
+      },
+      {
+        "codigo": "150102",
+        "descricao": "Administração de consórcio e congêneres."
+      },
+      {
+        "codigo": "150103",
+        "descricao": "Administração de cartão de crédito ou débito e congêneres."
+      },
+      {
+        "codigo": "150104",
+        "descricao": "Administração de carteira de clientes e congêneres."
+      },
+      {
+        "codigo": "150105",
+        "descricao": "Administração de cheques pré-datados e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "15",
+    "subitem": "02",
+    "code": "1502",
+    "description": "Abertura de conta-corrente no País, bem como a manutenção da referida conta ativa e inativa.",
+    "ctribnac": [
+      {
+        "codigo": "150201",
+        "descricao": "Abertura de conta-corrente no País, bem como a manutenção da referida conta ativa e inativa."
+      },
+      {
+        "codigo": "150202",
+        "descricao": "Abertura de conta-corrente no exterior, bem como a manutenção da referida conta ativa e inativa."
+      },
+      {
+        "codigo": "150203",
+        "descricao": "Abertura de conta de investimentos e aplicação no País, bem como a manutenção da referida conta ativa e inativa."
+      },
+      {
+        "codigo": "150204",
+        "descricao": "Abertura de conta de investimentos e aplicação no exterior, bem como a manutenção da referida conta ativa e inativa."
+      },
+      {
+        "codigo": "150205",
+        "descricao": "Abertura de caderneta de poupança no País, bem como a manutenção da referida conta ativa e inativa."
+      },
+      {
+        "codigo": "150206",
+        "descricao": "Abertura de caderneta de poupança no exterior, bem como a manutenção da referida conta ativa e inativa."
+      },
+      {
+        "codigo": "150207",
+        "descricao": "Abertura de contas em geral no País, não abrangida em outro subitem, bem como a manutenção das referidas contas ativas e inativas."
+      },
+      {
+        "codigo": "150208",
+        "descricao": "Abertura de contas em geral no exterior, não abrangida em outro subitem, bem como a manutenção das referidas contas ativas e inativas."
+      }
+    ]
+  },
+  {
+    "item": "15",
+    "subitem": "03",
+    "code": "1503",
+    "description": "Locação de cofres particulares.",
+    "ctribnac": [
+      {
+        "codigo": "150301",
+        "descricao": "Locação de cofres particulares."
+      },
+      {
+        "codigo": "150302",
+        "descricao": "Manutenção de cofres particulares."
+      },
+      {
+        "codigo": "150303",
+        "descricao": "Locação de terminais eletrônicos."
+      },
+      {
+        "codigo": "150304",
+        "descricao": "Manutenção de terminais eletrônicos."
+      },
+      {
+        "codigo": "150305",
+        "descricao": "Locação de terminais de atendimento."
+      },
+      {
+        "codigo": "150306",
+        "descricao": "Manutenção de terminais de atendimento."
+      },
+      {
+        "codigo": "150307",
+        "descricao": "Locação de bens e equipamentos em geral."
+      },
+      {
+        "codigo": "150308",
+        "descricao": "Manutenção de bens e equipamentos em geral."
+      }
+    ]
+  },
+  {
+    "item": "15",
+    "subitem": "04",
+    "code": "1504",
+    "description": "Fornecimento ou emissão de atestados em geral, inclusive atestado de idoneidade, atestado de capacidade financeira e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "150401",
+        "descricao": "Fornecimento ou emissão de atestados em geral, inclusive atestado de idoneidade, atestado de capacidade financeira e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "15",
+    "subitem": "05",
+    "code": "1505",
+    "description": "Cadastro, elaboração de ficha cadastral, renovação cadastral e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "150501",
+        "descricao": "Cadastro, elaboração de ficha cadastral, renovação cadastral e congêneres."
+      },
+      {
+        "codigo": "150502",
+        "descricao": "Inclusão no Cadastro de Emitentes de Cheques sem Fundos - CCF."
+      },
+      {
+        "codigo": "150503",
+        "descricao": "Exclusão no Cadastro de Emitentes de Cheques sem Fundos - CCF."
+      },
+      {
+        "codigo": "150504",
+        "descricao": "Inclusão em quaisquer outros bancos cadastrais."
+      },
+      {
+        "codigo": "150505",
+        "descricao": "Exclusão em quaisquer outros bancos cadastrais."
+      }
+    ]
+  },
+  {
+    "item": "15",
+    "subitem": "06",
+    "code": "1506",
+    "description": "Emissão, reemissão e fornecimento de avisos, comprovantes e documentos em geral",
+    "ctribnac": [
+      {
+        "codigo": "150601",
+        "descricao": "Emissão, reemissão e fornecimento de avisos, comprovantes e documentos em geral"
+      },
+      {
+        "codigo": "150602",
+        "descricao": "Abono de firmas."
+      },
+      {
+        "codigo": "150603",
+        "descricao": "Coleta e entrega de documentos, bens e valores."
+      },
+      {
+        "codigo": "150604",
+        "descricao": "Comunicação com outra agência ou com a administração central."
+      },
+      {
+        "codigo": "150605",
+        "descricao": "Licenciamento eletrônico de veículos."
+      },
+      {
+        "codigo": "150606",
+        "descricao": "Transferência de veículos."
+      },
+      {
+        "codigo": "150607",
+        "descricao": "Agenciamento fiduciário ou depositário."
+      },
+      {
+        "codigo": "150608",
+        "descricao": "Devolução de bens em custódia."
+      }
+    ]
+  },
+  {
+    "item": "15",
+    "subitem": "07",
+    "code": "1507",
+    "description": "Acesso, movimentação, atendimento e consulta a contas em geral, por qualquer meio ou processo, inclusive por telefone, fac-símile, internet e telex.",
+    "ctribnac": [
+      {
+        "codigo": "150701",
+        "descricao": "Acesso, movimentação, atendimento e consulta a contas em geral, por qualquer meio ou processo, inclusive por telefone, fac-símile, internet e telex."
+      },
+      {
+        "codigo": "150702",
+        "descricao": "Acesso a terminais de atendimento, inclusive vinte e quatro horas."
+      },
+      {
+        "codigo": "150703",
+        "descricao": "Acesso a outro banco e à rede compartilhada."
+      },
+      {
+        "codigo": "150704",
+        "descricao": "Fornecimento de saldo, extrato e demais informações relativas a contas em geral, por qualquer meio ou processo."
+      }
+    ]
+  },
+  {
+    "item": "15",
+    "subitem": "08",
+    "code": "1508",
+    "description": "Emissão, reemissão, alteração, cessão, substituição, cancelamento e registro de contrato de crédito.",
+    "ctribnac": [
+      {
+        "codigo": "150801",
+        "descricao": "Emissão, reemissão, alteração, cessão, substituição, cancelamento e registro de contrato de crédito."
+      },
+      {
+        "codigo": "150802",
+        "descricao": "Estudo, análise e avaliação de operações de crédito."
+      },
+      {
+        "codigo": "150803",
+        "descricao": "Emissão, concessão, alteração ou contratação de aval, fiança, anuência e congêneres."
+      },
+      {
+        "codigo": "150804",
+        "descricao": "Serviços relativos à abertura de crédito, para quaisquer fins."
+      }
+    ]
+  },
+  {
+    "item": "15",
+    "subitem": "09",
+    "code": "1509",
+    "description": "Arrendamento mercantil (leasing) de quaisquer bens, inclusive cessão de direitos e obrigações, substituição de garantia, alteração, cancelamento e registro de contrato, e demais serviços relacionados ao arrendamento mercantil (leasing).",
+    "ctribnac": [
+      {
+        "codigo": "150901",
+        "descricao": "Arrendamento mercantil (leasing) de quaisquer bens, inclusive cessão de direitos e obrigações, substituição de garantia, alteração, cancelamento e registro de contrato, e demais serviços relacionados ao arrendamento mercantil (leasing)."
+      }
+    ]
+  },
+  {
+    "item": "15",
+    "subitem": "10",
+    "code": "1510",
+    "description": "Serviços relacionados a cobranças em geral, de títulos quaisquer, de contas ou carnês, de câmbio, de tributos e por conta de terceiros, inclusive os efetuados por meio eletrônico, automático ou por máquinas de atendimento.",
+    "ctribnac": [
+      {
+        "codigo": "151001",
+        "descricao": "Serviços relacionados a cobranças em geral, de títulos quaisquer, de contas ou carnês, de câmbio, de tributos e por conta de terceiros, inclusive os efetuados por meio eletrônico, automático ou por máquinas de atendimento."
+      },
+      {
+        "codigo": "151002",
+        "descricao": "Serviços relacionados a recebimentos em geral, de títulos quaisquer, de contas ou carnês, de câmbio, de tributos e por conta de terceiros, inclusive os efetuados por meio eletrônico, automático ou por máquinas de atendimento."
+      },
+      {
+        "codigo": "151003",
+        "descricao": "Serviços relacionados a pagamentos em geral, de títulos quaisquer, de contas ou carnês, de câmbio, de tributos e por conta de terceiros, inclusive os efetuados por meio eletrônico, automático ou por máquinas de atendimento."
+      },
+      {
+        "codigo": "151004",
+        "descricao": "Serviços relacionados a fornecimento de posição de cobrança, recebimento ou pagamento."
+      },
+      {
+        "codigo": "151005",
+        "descricao": "Serviços relacionados a emissão de carnês, fichas de compensação, impressos e documentos em geral."
+      }
+    ]
+  },
+  {
+    "item": "15",
+    "subitem": "11",
+    "code": "1511",
+    "description": "Devolução de títulos, protesto de títulos, sustação de protesto, manutenção de títulos, reapresentação de títulos, e demais serviços a eles relacionados.",
+    "ctribnac": [
+      {
+        "codigo": "151101",
+        "descricao": "Devolução de títulos, protesto de títulos, sustação de protesto, manutenção de títulos, reapresentação de títulos, e demais serviços a eles relacionados."
+      }
+    ]
+  },
+  {
+    "item": "15",
+    "subitem": "12",
+    "code": "1512",
+    "description": "Custódia em geral, inclusive de títulos e valores mobiliários.",
+    "ctribnac": [
+      {
+        "codigo": "151201",
+        "descricao": "Custódia em geral, inclusive de títulos e valores mobiliários."
+      }
+    ]
+  },
+  {
+    "item": "15",
+    "subitem": "13",
+    "code": "1513",
+    "description": "Serviços relacionados a operações de câmbio em geral, edição, alteração, prorrogação, cancelamento e baixa de contrato de câmbio.",
+    "ctribnac": [
+      {
+        "codigo": "151301",
+        "descricao": "Serviços relacionados a operações de câmbio em geral, edição, alteração, prorrogação, cancelamento e baixa de contrato de câmbio."
+      },
+      {
+        "codigo": "151302",
+        "descricao": "Serviços relacionados a emissão de registro de exportação ou de crédito."
+      },
+      {
+        "codigo": "151303",
+        "descricao": "Serviços relacionados a cobrança ou depósito no exterior."
+      },
+      {
+        "codigo": "151304",
+        "descricao": "Serviços relacionados a emissão, fornecimento e cancelamento de cheques de viagem."
+      },
+      {
+        "codigo": "151305",
+        "descricao": "Serviços relacionados a fornecimento, transferência, cancelamento e demais serviços relativos a carta de crédito de importação, exportação e garantias recebidas."
+      },
+      {
+        "codigo": "151306",
+        "descricao": "Serviços relacionados a envio e recebimento de mensagens em geral relacionadas a operações de câmbio."
+      }
+    ]
+  },
+  {
+    "item": "15",
+    "subitem": "14",
+    "code": "1514",
+    "description": "Fornecimento, emissão, reemissão de cartão magnético, cartão de crédito, cartão de débito, cartão salário e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "151401",
+        "descricao": "Fornecimento, emissão, reemissão de cartão magnético, cartão de crédito, cartão de débito, cartão salário e congêneres."
+      },
+      {
+        "codigo": "151402",
+        "descricao": "Renovação de cartão magnético, cartão de crédito, cartão de débito, cartão salário e congêneres."
+      },
+      {
+        "codigo": "151403",
+        "descricao": "Manutenção de cartão magnético, cartão de crédito, cartão de débito, cartão salário e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "15",
+    "subitem": "15",
+    "code": "1515",
+    "description": "Compensação de cheques e títulos quaisquer.",
+    "ctribnac": [
+      {
+        "codigo": "151501",
+        "descricao": "Compensação de cheques e títulos quaisquer."
+      },
+      {
+        "codigo": "151502",
+        "descricao": "Serviços relacionados a depósito, inclusive depósito identificado, a saque de contas quaisquer, por qualquer meio ou processo, inclusive em terminais eletrônicos e de atendimento."
+      }
+    ]
+  },
+  {
+    "item": "15",
+    "subitem": "16",
+    "code": "1516",
+    "description": "Emissão, reemissão, liquidação, alteração, cancelamento e baixa de ordens de pagamento, ordens de crédito e similares, por qualquer meio ou processo.",
+    "ctribnac": [
+      {
+        "codigo": "151601",
+        "descricao": "Emissão, reemissão, liquidação, alteração, cancelamento e baixa de ordens de pagamento, ordens de crédito e similares, por qualquer meio ou processo."
+      },
+      {
+        "codigo": "151602",
+        "descricao": "Serviços relacionados à transferência de valores, dados, fundos, pagamentos e similares, inclusive entre contas em geral."
+      }
+    ]
+  },
+  {
+    "item": "15",
+    "subitem": "17",
+    "code": "1517",
+    "description": "Emissão e fornecimento de cheques quaisquer, avulso ou por talão.",
+    "ctribnac": [
+      {
+        "codigo": "151701",
+        "descricao": "Emissão e fornecimento de cheques quaisquer, avulso ou por talão."
+      },
+      {
+        "codigo": "151702",
+        "descricao": "Devolução de cheques quaisquer, avulso ou por talão."
+      },
+      {
+        "codigo": "151703",
+        "descricao": "Sustação, cancelamento e oposição de cheques quaisquer, avulso ou por talão."
+      }
+    ]
+  },
+  {
+    "item": "15",
+    "subitem": "18",
+    "code": "1518",
+    "description": "Serviços relacionados a crédito imobiliário, de avaliação e vistoria de imóvel ou obra.",
+    "ctribnac": [
+      {
+        "codigo": "151801",
+        "descricao": "Serviços relacionados a crédito imobiliário, de avaliação e vistoria de imóvel ou obra."
+      },
+      {
+        "codigo": "151802",
+        "descricao": "Serviços relacionados a crédito imobiliário, de análise técnica e jurídica."
+      },
+      {
+        "codigo": "151803",
+        "descricao": "Serviços relacionados a crédito imobiliário, de emissão, reemissão, alteração, transferência e renegociação de contrato."
+      },
+      {
+        "codigo": "151804",
+        "descricao": "Serviços relacionados a crédito imobiliário, de emissão e reemissão do termo de quitação."
+      },
+      {
+        "codigo": "151805",
+        "descricao": "Demais serviços relacionados a crédito imobiliário."
+      }
+    ]
+  },
+  {
+    "item": "16",
+    "subitem": "01",
+    "code": "1601",
+    "description": "Serviços de transporte coletivo municipal rodoviário de passageiros.",
+    "ctribnac": [
+      {
+        "codigo": "160101",
+        "descricao": "Serviços de transporte coletivo municipal rodoviário de passageiros."
+      },
+      {
+        "codigo": "160102",
+        "descricao": "Serviços de transporte coletivo municipal metroviário de passageiros."
+      },
+      {
+        "codigo": "160103",
+        "descricao": "Serviços de transporte coletivo municipal ferroviário de passageiros."
+      },
+      {
+        "codigo": "160104",
+        "descricao": "Serviços de transporte coletivo municipal aquaviário de passageiros."
+      }
+    ]
+  },
+  {
+    "item": "16",
+    "subitem": "02",
+    "code": "1602",
+    "description": "Outros serviços de transporte de natureza municipal.",
+    "ctribnac": [
+      {
+        "codigo": "160201",
+        "descricao": "Outros serviços de transporte de natureza municipal."
+      }
+    ]
+  },
+  {
+    "item": "17",
+    "subitem": "01",
+    "code": "1701",
+    "description": "Assessoria ou consultoria de qualquer natureza, não contida em outros itens desta lista.",
+    "ctribnac": [
+      {
+        "codigo": "170101",
+        "descricao": "Assessoria ou consultoria de qualquer natureza, não contida em outros itens desta lista."
+      },
+      {
+        "codigo": "170102",
+        "descricao": "Análise, exame, pesquisa, coleta, compilação e fornecimento de dados e informações de qualquer natureza, inclusive cadastro e similares."
+      }
+    ]
+  },
+  {
+    "item": "17",
+    "subitem": "02",
+    "code": "1702",
+    "description": "Datilografia, digitação, estenografia e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "170201",
+        "descricao": "Datilografia, digitação, estenografia e congêneres."
+      },
+      {
+        "codigo": "170202",
+        "descricao": "Expediente, secretaria em geral, apoio e infra-estrutura administrativa e congêneres."
+      },
+      {
+        "codigo": "170203",
+        "descricao": "Resposta audível e congêneres."
+      },
+      {
+        "codigo": "170204",
+        "descricao": "Redação, edição, revisão e congêneres."
+      },
+      {
+        "codigo": "170205",
+        "descricao": "Interpretação, tradução e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "17",
+    "subitem": "03",
+    "code": "1703",
+    "description": "Planejamento, coordenação, programação ou organização técnica.",
+    "ctribnac": [
+      {
+        "codigo": "170301",
+        "descricao": "Planejamento, coordenação, programação ou organização técnica."
+      },
+      {
+        "codigo": "170302",
+        "descricao": "Planejamento, coordenação, programação ou organização financeira."
+      },
+      {
+        "codigo": "170303",
+        "descricao": "Planejamento, coordenação, programação ou organização administrativa."
+      }
+    ]
+  },
+  {
+    "item": "17",
+    "subitem": "04",
+    "code": "1704",
+    "description": "Recrutamento, agenciamento, seleção e colocação de mão-de-obra.",
+    "ctribnac": [
+      {
+        "codigo": "170401",
+        "descricao": "Recrutamento, agenciamento, seleção e colocação de mão-de-obra."
+      }
+    ]
+  },
+  {
+    "item": "17",
+    "subitem": "05",
+    "code": "1705",
+    "description": "Fornecimento de mão-de-obra, mesmo em caráter temporário, inclusive de empregados ou trabalhadores, avulsos ou temporários, contratados pelo prestador de serviço.",
+    "ctribnac": [
+      {
+        "codigo": "170501",
+        "descricao": "Fornecimento de mão-de-obra, mesmo em caráter temporário, inclusive de empregados ou trabalhadores, avulsos ou temporários, contratados pelo prestador de serviço."
+      }
+    ]
+  },
+  {
+    "item": "17",
+    "subitem": "06",
+    "code": "1706",
+    "description": "Propaganda e publicidade, inclusive promoção de vendas, planejamento de campanhas ou sistemas de publicidade, elaboração de desenhos, textos e demais materiais publicitários.",
+    "ctribnac": [
+      {
+        "codigo": "170601",
+        "descricao": "Propaganda e publicidade, inclusive promoção de vendas, planejamento de campanhas ou sistemas de publicidade, elaboração de desenhos, textos e demais materiais publicitários."
+      }
+    ]
+  },
+  {
+    "item": "17",
+    "subitem": "08",
+    "code": "1708",
+    "description": "Franquia (franchising).",
+    "ctribnac": [
+      {
+        "codigo": "170801",
+        "descricao": "Franquia (franchising)."
+      }
+    ]
+  },
+  {
+    "item": "17",
+    "subitem": "09",
+    "code": "1709",
+    "description": "Perícias, laudos, exames técnicos e análises técnicas.",
+    "ctribnac": [
+      {
+        "codigo": "170901",
+        "descricao": "Perícias, laudos, exames técnicos e análises técnicas."
+      }
+    ]
+  },
+  {
+    "item": "17",
+    "subitem": "10",
+    "code": "1710",
+    "description": "Planejamento, organização e administração de feiras, exposições, e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "171001",
+        "descricao": "Planejamento, organização e administração de feiras, exposições, e congêneres."
+      },
+      {
+        "codigo": "171002",
+        "descricao": "Planejamento, organização e administração de congressos e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "17",
+    "subitem": "11",
+    "code": "1711",
+    "description": "Organização de festas e recepções.",
+    "ctribnac": [
+      {
+        "codigo": "171101",
+        "descricao": "Organização de festas e recepções."
+      },
+      {
+        "codigo": "171102",
+        "descricao": "Bufê (exceto o fornecimento de alimentação e bebidas, que fica sujeito ao ICMS)."
+      }
+    ]
+  },
+  {
+    "item": "17",
+    "subitem": "12",
+    "code": "1712",
+    "description": "Administração em geral, inclusive de bens e negócios de terceiros.",
+    "ctribnac": [
+      {
+        "codigo": "171201",
+        "descricao": "Administração em geral, inclusive de bens e negócios de terceiros."
+      }
+    ]
+  },
+  {
+    "item": "17",
+    "subitem": "13",
+    "code": "1713",
+    "description": "Leilão e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "171301",
+        "descricao": "Leilão e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "17",
+    "subitem": "14",
+    "code": "1714",
+    "description": "Advocacia",
+    "ctribnac": [
+      {
+        "codigo": "171401",
+        "descricao": "Advocacia"
+      }
+    ]
+  },
+  {
+    "item": "17",
+    "subitem": "15",
+    "code": "1715",
+    "description": "Arbitragem de qualquer espécie, inclusive jurídica.",
+    "ctribnac": [
+      {
+        "codigo": "171501",
+        "descricao": "Arbitragem de qualquer espécie, inclusive jurídica."
+      }
+    ]
+  },
+  {
+    "item": "17",
+    "subitem": "16",
+    "code": "1716",
+    "description": "Auditoria.",
+    "ctribnac": [
+      {
+        "codigo": "171601",
+        "descricao": "Auditoria."
+      }
+    ]
+  },
+  {
+    "item": "17",
+    "subitem": "17",
+    "code": "1717",
+    "description": "Análise de Organização e Métodos.",
+    "ctribnac": [
+      {
+        "codigo": "171701",
+        "descricao": "Análise de Organização e Métodos."
+      }
+    ]
+  },
+  {
+    "item": "17",
+    "subitem": "18",
+    "code": "1718",
+    "description": "Atuária e cálculos técnicos de qualquer natureza.",
+    "ctribnac": [
+      {
+        "codigo": "171801",
+        "descricao": "Atuária e cálculos técnicos de qualquer natureza."
+      }
+    ]
+  },
+  {
+    "item": "17",
+    "subitem": "19",
+    "code": "1719",
+    "description": "Contabilidade, inclusive serviços técnicos e auxiliares.",
+    "ctribnac": [
+      {
+        "codigo": "171901",
+        "descricao": "Contabilidade, inclusive serviços técnicos e auxiliares."
+      }
+    ]
+  },
+  {
+    "item": "17",
+    "subitem": "20",
+    "code": "1720",
+    "description": "Consultoria e assessoria econômica ou financeira.",
+    "ctribnac": [
+      {
+        "codigo": "172001",
+        "descricao": "Consultoria e assessoria econômica ou financeira."
+      }
+    ]
+  },
+  {
+    "item": "17",
+    "subitem": "21",
+    "code": "1721",
+    "description": "Estatística.",
+    "ctribnac": [
+      {
+        "codigo": "172101",
+        "descricao": "Estatística."
+      }
+    ]
+  },
+  {
+    "item": "17",
+    "subitem": "22",
+    "code": "1722",
+    "description": "Cobrança em geral.",
+    "ctribnac": [
+      {
+        "codigo": "172201",
+        "descricao": "Cobrança em geral."
+      }
+    ]
+  },
+  {
+    "item": "17",
+    "subitem": "23",
+    "code": "1723",
+    "description": "Assessoria, análise, avaliação, atendimento, consulta, cadastro, seleção, gerenciamento de informações, administração de contas a receber ou a pagar e em geral, relacionados a operações de faturização (factoring).",
+    "ctribnac": [
+      {
+        "codigo": "172301",
+        "descricao": "Assessoria, análise, avaliação, atendimento, consulta, cadastro, seleção, gerenciamento de informações, administração de contas a receber ou a pagar e em geral, relacionados a operações de faturização (factoring)."
+      }
+    ]
+  },
+  {
+    "item": "17",
+    "subitem": "24",
+    "code": "1724",
+    "description": "Apresentação de palestras, conferências, seminários e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "172401",
+        "descricao": "Apresentação de palestras, conferências, seminários e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "17",
+    "subitem": "25",
+    "code": "1725",
+    "description": "Inserção de textos, desenhos e outros materiais de propaganda e publicidade, em qualquer meio (exceto em livros, jornais, periódicos e nas modalidades de serviços de radiodifusão sonora e de sons e imagens de recepção livre e gratuita).",
+    "ctribnac": [
+      {
+        "codigo": "172501",
+        "descricao": "Inserção de textos, desenhos e outros materiais de propaganda e publicidade, em qualquer meio (exceto em livros, jornais, periódicos e nas modalidades de serviços de radiodifusão sonora e de sons e imagens de recepção livre e gratuita)."
+      }
+    ]
+  },
+  {
+    "item": "18",
+    "subitem": "01",
+    "code": "1801",
+    "description": "Serviços de regulação de sinistros vinculados a contratos de seguros e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "180101",
+        "descricao": "Serviços de regulação de sinistros vinculados a contratos de seguros e congêneres."
+      },
+      {
+        "codigo": "180102",
+        "descricao": "Serviços de inspeção e avaliação de riscos para cobertura de contratos de seguros e congêneres."
+      },
+      {
+        "codigo": "180103",
+        "descricao": "Serviços de prevenção e gerência de riscos seguráveis e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "19",
+    "subitem": "01",
+    "code": "1901",
+    "description": "Serviços de distribuição e venda de bilhetes e demais produtos de loteria, cartões, pules ou cupons de apostas, sorteios, prêmios, inclusive os decorrentes de títulos de capitalização e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "190101",
+        "descricao": "Serviços de distribuição e venda de bilhetes e demais produtos de loteria, cartões, pules ou cupons de apostas, sorteios, prêmios, inclusive os decorrentes de títulos de capitalização e congêneres."
+      },
+      {
+        "codigo": "190102",
+        "descricao": "Serviços de distribuição e venda de bingos e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "20",
+    "subitem": "01",
+    "code": "2001",
+    "description": "Serviços portuários, ferroportuários, utilização de porto, movimentação de passageiros, reboque de embarcações, rebocador escoteiro, atracação, desatracação, serviços de praticagem, capatazia, armazenagem de qualquer natureza, serviços acessórios, movimentação de mercadorias, serviços de apoio marítimo, de movimentação ao largo, serviços de armadores, estiva, conferência, logística e congêneres. (prestado em terra)",
+    "ctribnac": [
+      {
+        "codigo": "200101",
+        "descricao": "Serviços portuários, ferroportuários, utilização de porto, movimentação de passageiros, reboque de embarcações, rebocador escoteiro, atracação, desatracação, serviços de praticagem, capatazia, armazenagem de qualquer natureza, serviços acessórios, movimentação de mercadorias, serviços de apoio marítimo, de movimentação ao largo, serviços de armadores, estiva, conferência, logística e congêneres. (prestado em terra)"
+      },
+      {
+        "codigo": "200102",
+        "descricao": "Serviços portuários, ferroportuários, utilização de porto, movimentação de passageiros, reboque de embarcações, rebocador escoteiro, atracação, desatracação, serviços de praticagem, capatazia, armazenagem de qualquer natureza, serviços acessórios, movimentação de mercadorias, serviços de apoio marítimo, de movimentação ao largo, serviços de armadores, estiva, conferência, logística e congêneres. (prestado em águas marinhas)"
+      }
+    ]
+  },
+  {
+    "item": "20",
+    "subitem": "02",
+    "code": "2002",
+    "description": "Serviços aeroportuários, utilização de aeroporto, movimentação de passageiros, armazenagem de qualquer natureza, capatazia, movimentação de aeronaves, serviços de apoio aeroportuários, serviços acessórios, movimentação de mercadorias, logística e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "200201",
+        "descricao": "Serviços aeroportuários, utilização de aeroporto, movimentação de passageiros, armazenagem de qualquer natureza, capatazia, movimentação de aeronaves, serviços de apoio aeroportuários, serviços acessórios, movimentação de mercadorias, logística e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "20",
+    "subitem": "03",
+    "code": "2003",
+    "description": "Serviços de terminais rodoviários, ferroviários, metroviários, movimentação de passageiros, mercadorias, inclusive suas operações, logística e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "200301",
+        "descricao": "Serviços de terminais rodoviários, ferroviários, metroviários, movimentação de passageiros, mercadorias, inclusive suas operações, logística e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "21",
+    "subitem": "01",
+    "code": "2101",
+    "description": "Serviços de registros públicos, cartorários e notariais.",
+    "ctribnac": [
+      {
+        "codigo": "210101",
+        "descricao": "Serviços de registros públicos, cartorários e notariais."
+      }
+    ]
+  },
+  {
+    "item": "22",
+    "subitem": "01",
+    "code": "2201",
+    "description": "Serviços de exploração de rodovia mediante cobrança de preço ou pedágio dos usuários, envolvendo execução de serviços de conservação, manutenção, melhoramentos para adequação de capacidade e segurança de trânsito, operação, monitoração, assistência aos usuários e outros serviços definidos em contratos, atos de concessão ou de permissão ou em normas oficiais.",
+    "ctribnac": [
+      {
+        "codigo": "220101",
+        "descricao": "Serviços de exploração de rodovia mediante cobrança de preço ou pedágio dos usuários, envolvendo execução de serviços de conservação, manutenção, melhoramentos para adequação de capacidade e segurança de trânsito, operação, monitoração, assistência aos usuários e outros serviços definidos em contratos, atos de concessão ou de permissão ou em normas oficiais."
+      }
+    ]
+  },
+  {
+    "item": "23",
+    "subitem": "01",
+    "code": "2301",
+    "description": "Serviços de programação e comunicação visual e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "230101",
+        "descricao": "Serviços de programação e comunicação visual e congêneres."
+      },
+      {
+        "codigo": "230102",
+        "descricao": "Serviços de desenho industrial e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "24",
+    "subitem": "01",
+    "code": "2401",
+    "description": "Serviços de chaveiros, confecção de carimbos e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "240101",
+        "descricao": "Serviços de chaveiros, confecção de carimbos e congêneres."
+      },
+      {
+        "codigo": "240102",
+        "descricao": "Serviços de placas, sinalização visual, banners, adesivos e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "25",
+    "subitem": "01",
+    "code": "2501",
+    "description": "Funerais, inclusive fornecimento de caixão, urna ou esquifes; aluguel de capela; transporte do corpo cadavérico; fornecimento de flores, coroas e outros paramentos; desembaraço de certidão de óbito; fornecimento de véu, essa e outros adornos; embalsamento, embelezamento, conservação ou restauração de cadáveres.",
+    "ctribnac": [
+      {
+        "codigo": "250101",
+        "descricao": "Funerais, inclusive fornecimento de caixão, urna ou esquifes; aluguel de capela; transporte do corpo cadavérico; fornecimento de flores, coroas e outros paramentos; desembaraço de certidão de óbito; fornecimento de véu, essa e outros adornos; embalsamento, embelezamento, conservação ou restauração de cadáveres."
+      }
+    ]
+  },
+  {
+    "item": "25",
+    "subitem": "02",
+    "code": "2502",
+    "description": "Translado intramunicipal de corpos e partes de corpos cadavéricos.",
+    "ctribnac": [
+      {
+        "codigo": "250201",
+        "descricao": "Translado intramunicipal de corpos e partes de corpos cadavéricos."
+      },
+      {
+        "codigo": "250202",
+        "descricao": "Cremação de corpos e partes de corpos cadavéricos."
+      }
+    ]
+  },
+  {
+    "item": "25",
+    "subitem": "03",
+    "code": "2503",
+    "description": "Planos ou convênio funerários.",
+    "ctribnac": [
+      {
+        "codigo": "250301",
+        "descricao": "Planos ou convênio funerários."
+      }
+    ]
+  },
+  {
+    "item": "25",
+    "subitem": "04",
+    "code": "2504",
+    "description": "Manutenção e conservação de jazigos e cemitérios.",
+    "ctribnac": [
+      {
+        "codigo": "250401",
+        "descricao": "Manutenção e conservação de jazigos e cemitérios."
+      }
+    ]
+  },
+  {
+    "item": "25",
+    "subitem": "05",
+    "code": "2505",
+    "description": "Cessão de uso de espaços em cemitérios para sepultamento.",
+    "ctribnac": [
+      {
+        "codigo": "250501",
+        "descricao": "Cessão de uso de espaços em cemitérios para sepultamento."
+      }
+    ]
+  },
+  {
+    "item": "26",
+    "subitem": "01",
+    "code": "2601",
+    "description": "Serviços de coleta, remessa ou entrega de correspondências, documentos, objetos, bens ou valores, inclusive pelos correios e suas agências franqueadas.",
+    "ctribnac": [
+      {
+        "codigo": "260101",
+        "descricao": "Serviços de coleta, remessa ou entrega de correspondências, documentos, objetos, bens ou valores, inclusive pelos correios e suas agências franqueadas."
+      },
+      {
+        "codigo": "260102",
+        "descricao": "Serviços de courrier e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "27",
+    "subitem": "01",
+    "code": "2701",
+    "description": "Serviços de assistência social.",
+    "ctribnac": [
+      {
+        "codigo": "270101",
+        "descricao": "Serviços de assistência social."
+      }
+    ]
+  },
+  {
+    "item": "28",
+    "subitem": "01",
+    "code": "2801",
+    "description": "Serviços de avaliação de bens e serviços de qualquer natureza.",
+    "ctribnac": [
+      {
+        "codigo": "280101",
+        "descricao": "Serviços de avaliação de bens e serviços de qualquer natureza."
+      }
+    ]
+  },
+  {
+    "item": "29",
+    "subitem": "01",
+    "code": "2901",
+    "description": "Serviços de biblioteconomia.",
+    "ctribnac": [
+      {
+        "codigo": "290101",
+        "descricao": "Serviços de biblioteconomia."
+      }
+    ]
+  },
+  {
+    "item": "30",
+    "subitem": "01",
+    "code": "3001",
+    "description": "Serviços de biologia e biotecnologia.",
+    "ctribnac": [
+      {
+        "codigo": "300101",
+        "descricao": "Serviços de biologia e biotecnologia."
+      },
+      {
+        "codigo": "300102",
+        "descricao": "Serviços de química."
+      }
+    ]
+  },
+  {
+    "item": "31",
+    "subitem": "01",
+    "code": "3101",
+    "description": "Serviços técnicos em edificações e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "310101",
+        "descricao": "Serviços técnicos em edificações e congêneres."
+      },
+      {
+        "codigo": "310102",
+        "descricao": "Serviços técnicos em eletrônica, eletrotécnica e congêneres."
+      },
+      {
+        "codigo": "310103",
+        "descricao": "Serviços técnicos em mecânica e congêneres."
+      },
+      {
+        "codigo": "310104",
+        "descricao": "Serviços técnicos em telecomunicações e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "32",
+    "subitem": "01",
+    "code": "3201",
+    "description": "Serviços de desenhos técnicos.",
+    "ctribnac": [
+      {
+        "codigo": "320101",
+        "descricao": "Serviços de desenhos técnicos."
+      }
+    ]
+  },
+  {
+    "item": "33",
+    "subitem": "01",
+    "code": "3301",
+    "description": "Serviços de desembaraço aduaneiro, comissários, despachantes e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "330101",
+        "descricao": "Serviços de desembaraço aduaneiro, comissários, despachantes e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "34",
+    "subitem": "01",
+    "code": "3401",
+    "description": "Serviços de investigações particulares, detetives e congêneres.",
+    "ctribnac": [
+      {
+        "codigo": "340101",
+        "descricao": "Serviços de investigações particulares, detetives e congêneres."
+      }
+    ]
+  },
+  {
+    "item": "35",
+    "subitem": "01",
+    "code": "3501",
+    "description": "Serviços de reportagem e jornalismo.",
+    "ctribnac": [
+      {
+        "codigo": "350101",
+        "descricao": "Serviços de reportagem e jornalismo."
+      },
+      {
+        "codigo": "350102",
+        "descricao": "Serviços de assessoria de imprensa."
+      },
+      {
+        "codigo": "350103",
+        "descricao": "Serviços de relações públicas."
+      }
+    ]
+  },
+  {
+    "item": "36",
+    "subitem": "01",
+    "code": "3601",
+    "description": "Serviços de meteorologia.",
+    "ctribnac": [
+      {
+        "codigo": "360101",
+        "descricao": "Serviços de meteorologia."
+      }
+    ]
+  },
+  {
+    "item": "37",
+    "subitem": "01",
+    "code": "3701",
+    "description": "Serviços de artistas, atletas, modelos e manequins.",
+    "ctribnac": [
+      {
+        "codigo": "370101",
+        "descricao": "Serviços de artistas, atletas, modelos e manequins."
+      }
+    ]
+  },
+  {
+    "item": "38",
+    "subitem": "01",
+    "code": "3801",
+    "description": "Serviços de museologia.",
+    "ctribnac": [
+      {
+        "codigo": "380101",
+        "descricao": "Serviços de museologia."
+      }
+    ]
+  },
+  {
+    "item": "39",
+    "subitem": "01",
+    "code": "3901",
+    "description": "Serviços de ourivesaria e lapidação (quando o material for fornecido pelo tomador do serviço).",
+    "ctribnac": [
+      {
+        "codigo": "390101",
+        "descricao": "Serviços de ourivesaria e lapidação (quando o material for fornecido pelo tomador do serviço)."
+      }
+    ]
+  },
+  {
+    "item": "40",
+    "subitem": "01",
+    "code": "4001",
+    "description": "Obras de arte sob encomenda.",
+    "ctribnac": [
+      {
+        "codigo": "400101",
+        "descricao": "Obras de arte sob encomenda."
+      }
+    ]
+  },
+  {
+    "item": "99",
+    "subitem": "01",
+    "code": "9901",
+    "description": "Serviços sem a incidência de ISSQN e ICMS",
+    "ctribnac": [
+      {
+        "codigo": "990101",
+        "descricao": "Serviços sem a incidência de ISSQN e ICMS"
+      }
+    ]
+  }
+]

@@ -43,6 +43,12 @@ export interface Client {
   tags: string[]
   status: ClientStatus
   consentAt: string | null
+  /** NFS-e: habilitacao de emissao (necessaria, nunca suficiente). */
+  nfseEmissionEnabled: boolean
+  nfseEnabledAt: string | null
+  nfseEnabledBy: string | null
+  nfseEnabledReason: string | null
+  nfseEnabledApprovedBy: string | null
   createdAt: string
   updatedAt: string
 }
@@ -648,6 +654,14 @@ export interface AppSettings {
   filesRoot: FilesRootConfig | null
   /** Módulo habilitado por padrão (decisão do dono, 28/nov/2026). */
   filesModuleEnabled: boolean
+  nfseModuleEnabled: boolean
+  /** Transporte mTLS real da NFS-e com o PFX do cofre (spike F0+2, default false). */
+  nfseRealTransportEnabled: boolean
+  /**
+   * Segunda trava de produção da NFS-e (Fase 5, default false). `producao`
+   * exige AMBAS as flags ligadas; rollback de 1 linha = desligar qualquer uma.
+   */
+  nfseProductionEnabled: boolean
   /** Teto de bytes por arquivo (padrão 50 MB). */
   filesMaxBytes: number
   /** Concorrência do robô/dropzone (padrão 5, teto 8). */

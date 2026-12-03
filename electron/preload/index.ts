@@ -44,6 +44,8 @@ const events: AurumBitPortalEvents = {
   onFilesWatcherDetected: (callback) => subscribe('files:watcherDetected', callback),
   onObligationsDocumentsChanged: (callback) => subscribe('obligations:documentsChanged', callback),
   onMandatesChanged: (callback) => subscribe('mandates:changed', callback),
+  onNfseProgress: (callback) => subscribe('nfse:progress', callback),
+  onNfseChanged: (callback) => subscribe('nfse:changed', callback),
 }
 
 const api: AurumBitPortalApi = {
@@ -258,6 +260,57 @@ const api: AurumBitPortalApi = {
     deactivate: (input) => call('mandates:deactivate', input),
     getAutoProtocol: (input) => call('mandates:getAutoProtocol', input),
     setAutoProtocol: (input) => call('mandates:setAutoProtocol', input),
+  },
+  nfse: {
+    clientsEnabled: (clientId, enabled, reason) =>
+      call('nfse:clientsEnabled', { clientId, enabled, reason }),
+    tomadores: {
+      list: (clientId) => call('nfse:tomadores:list', { clientId }),
+      create: (input) => call('nfse:tomadores:create', input),
+      update: (input) => call('nfse:tomadores:update', input),
+      delete: (id) => call('nfse:tomadores:delete', { id }),
+    },
+    profiles: {
+      list: (clientId) => call('nfse:profiles:list', { clientId }),
+      create: (input) => call('nfse:profiles:create', input),
+      update: (input) => call('nfse:profiles:update', input),
+      delete: (id) => call('nfse:profiles:delete', { id }),
+      versions: (profileId) => call('nfse:profiles:versions', { profileId }),
+      createVersion: (input) => call('nfse:profiles:createVersion', input),
+    },
+    emitir: (input: unknown) => call('nfse:emitir', input),
+    preview: (input: unknown) => call('nfse:preview', input),
+    reemitir: (input: unknown) => call('nfse:reemitir', input),
+    cancelar: (input: unknown) => call('nfse:cancelar', input),
+    registrarEvento: (input: unknown) => call('nfse:registrarEvento', input),
+    consultarDps: (input: unknown) => call('nfse:consultarDps', input),
+    exportarLote: (input: unknown) => call('nfse:exportarLote', input),
+    fila: {
+      list: () => call('nfse:fila:list'),
+      retry: (id) => call('nfse:fila:retry', { id }),
+      cancel: (id) => call('nfse:fila:cancel', { id }),
+      status: (id) => call('nfse:fila:status', { id }),
+    },
+    catalogos: () => call('nfse:catalogos'),
+    status: () => call('nfse:status'),
+    verificarStatus: (input) => call('nfse:verificarStatus', input),
+    notes: {
+      listByClient: (clientId) => call('nfse:notes:listByClient', { clientId }),
+      documents: (noteId) => call('nfse:notes:documents', { noteId }),
+    },
+    coletas: {
+      list: (clientId) => call('nfse:coletas:list', { clientId }),
+      import: (clientId) => call('nfse:coletas:import', { clientId }),
+      buscar: (input) => call('nfse:coletas:buscar', input),
+      get: (id) => call('nfse:coletas:get', { id }),
+      remove: (id) => call('nfse:coletas:remove', { id }),
+    },
+    dashboard: (clientId) => call('nfse:dashboard', { clientId }),
+    taxSettings: {
+      get: (clientId) => call('nfse:taxSettings:get', { clientId }),
+      save: (input) => call('nfse:taxSettings:save', input),
+    },
+    windowOpen: (clientId, view) => call('nfse:window:open', { clientId, view }),
   },
   app: {
     info: () => call('app:info'),

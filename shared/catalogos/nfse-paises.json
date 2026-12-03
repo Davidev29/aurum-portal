@@ -1,0 +1,12 @@
+[
+  { "iso2": "BR", "nome": "Brasil" },
+  { "iso2": "US", "nome": "Estados Unidos" },
+  { "iso2": "DE", "nome": "Alemanha" },
+  { "iso2": "FR", "nome": "França" },
+  { "iso2": "PT", "nome": "Portugal" },
+  { "iso2": "ES", "nome": "Espanha" },
+  { "iso2": "AR", "nome": "Argentina" },
+  { "iso2": "UY", "nome": "Uruguai" },
+  { "iso2": "PY", "nome": "Paraguai" },
+  { "iso2": "CL", "nome": "Chile" }
+]

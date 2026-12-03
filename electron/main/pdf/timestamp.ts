@@ -31,9 +31,11 @@ export interface TimeStampResult {
 const REQUEST_TIMEOUT_MS = 12_000
 const MAX_RESPONSE_BYTES = 1024 * 1024
 
-function toUint8Array(value: ArrayBuffer | Uint8Array | Buffer): Uint8Array {
-  if (value instanceof Uint8Array) return value
-  return new Uint8Array(value)
+function toUint8Array(value: ArrayBuffer | Uint8Array | Buffer): Uint8Array<ArrayBuffer> {
+  const view = value instanceof Uint8Array ? value : new Uint8Array(value)
+  const copy = new Uint8Array(view.byteLength)
+  copy.set(view)
+  return copy
 }
 
 async function readCapped(response: Response, maxBytes: number): Promise<Buffer> {
@@ -61,12 +63,9 @@ async function readCapped(response: Response, maxBytes: number): Promise<Buffer>
 async function buildTimeStampRequestWithNonce(
   message: ArrayBuffer | Uint8Array | Buffer,
 ): Promise<{ body: ArrayBuffer; nonceHex: string }> {
-  const imprint = await pkijs.MessageImprint.create(
-    'SHA-256',
-    toUint8Array(message) as unknown as Uint8Array,
-  )
+  const imprint = await pkijs.MessageImprint.create('SHA-256', toUint8Array(message))
   const nonceBytes = randomBytes(16)
-  const nonce = new asn1js.Integer({ valueHex: nonceBytes as unknown as Uint8Array })
+  const nonce = new asn1js.Integer({ valueHex: toUint8Array(nonceBytes) })
   const request = new pkijs.TimeStampReq({
     version: 1,
     messageImprint: imprint,

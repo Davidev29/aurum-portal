@@ -11,6 +11,7 @@ import {
   FileBadge,
   FilePenLine,
   FolderOpen,
+  Receipt,
   ScrollText,
   SlidersHorizontal,
   Vault,
@@ -51,6 +52,9 @@ const navigation = [
 
 /** Item "Arquivos" existe apenas com a feature flag ligada (D18). */
 const filesNavItem = { href: '/arquivos', label: 'Arquivos', icon: FolderOpen }
+
+/** Item "NFS-e" existe apenas com a feature flag ligada. */
+const nfseNavItem = { href: '/nfse', label: 'NFS-e', icon: Receipt }
 
 function isActive(pathname: string | null, href: string) {
   if (!pathname) return false
@@ -105,14 +109,17 @@ export function AppShell({
   const { data: sessions } = useSessions()
   const { data: settings } = useSettings()
   const filesEnabled = settings?.filesModuleEnabled === true
+  const nfseEnabled = settings?.nfseModuleEnabled === true
   const sections = React.useMemo(
     () =>
-      navigation.map((group) =>
-        group.section === 'Trabalho' && filesEnabled
-          ? { ...group, items: [...group.items, filesNavItem] }
-          : group,
-      ),
-    [filesEnabled],
+      navigation.map((group) => {
+        if (group.section !== 'Trabalho') return group
+        const items = [...group.items]
+        if (filesEnabled) items.push(filesNavItem)
+        if (nfseEnabled) items.push(nfseNavItem)
+        return { ...group, items }
+      }),
+    [filesEnabled, nfseEnabled],
   )
   const allItems = React.useMemo(() => sections.flatMap((group) => group.items), [sections])
   const openSessions = sessions?.length ?? 0

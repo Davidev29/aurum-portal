@@ -1,4 +1,11 @@
-import { app, BrowserWindow, dialog, protocol, session as electronSession } from 'electron'
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  nativeTheme as electronNativeTheme,
+  protocol,
+  session as electronSession,
+} from 'electron'
 import { readFile, rename as fsRename, cp as fsCp } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
@@ -26,6 +33,7 @@ import { verifyChain } from './files/audit'
 import { createFilesContainer, type FilesContainer } from './files/container'
 import { startPurgeScheduler } from './files/purge'
 import { startObligationReminderScheduler } from './notifications/obligations-scheduler'
+import { startNfseStatusWorker } from './nfse/application/status-worker'
 import { logger, initLogger } from './logger'
 import { redactUrl } from './security/redaction'
 
@@ -121,6 +129,7 @@ if (!singleInstance) {
   let quitting = false
   let askingToClose = false
   let stopObligationReminders: (() => void) | null = null
+  let stopNfseStatusWorkerFn: (() => void) | null = null
   let stopDocumentWatcherFn: (() => void) | null = null
   let stopPurgeSchedulerFn: (() => void) | null = null
   let filesContainer: FilesContainer | null = null
@@ -130,6 +139,28 @@ if (!singleInstance) {
     const normalized = route.startsWith('/') ? route : `/${route}`
     if (isDev) return `${devUrl}${normalized}`
     return `${APP_ORIGIN}${normalized}`
+  }
+
+  // Cor do frame nativo = --pv-bg dos dois temas (globals.css).
+  // Elimina o frame bege ('#eceae5') que destoava e causava o "pulo" claro/escuro.
+  const BG_LIGHT = '#f6f6f8'
+  const BG_DARK = '#17171f'
+  const resolveBackgroundColor = (theme?: string | null): string => {
+    if (theme === 'dark') return BG_DARK
+    if (theme === 'light') return BG_LIGHT
+    try {
+      return electronNativeTheme.shouldUseDarkColors ? BG_DARK : BG_LIGHT
+    } catch {
+      return BG_LIGHT
+    }
+  }
+  const currentTheme = (): string | null => {
+    try {
+      if (!database) return null
+      return (getSettings(database.db).theme as string | undefined) ?? null
+    } catch {
+      return null
+    }
   }
 
   const isTrustedUiUrl = (url: string): boolean => {
@@ -194,6 +225,8 @@ if (!singleInstance) {
     quitting = true
     stopObligationReminders?.()
     stopObligationReminders = null
+    stopNfseStatusWorkerFn?.()
+    stopNfseStatusWorkerFn = null
     // Watcher, retenção e workers param ANTES do banco — nenhum evento pós-close.
     stopDocumentWatcherFn?.()
     stopDocumentWatcherFn = null
@@ -388,6 +421,7 @@ if (!singleInstance) {
         databasePath,
         isShuttingDown: () => quitting,
         filesContainer: filesContainer ?? undefined,
+        openNfseWindow,
       })
 
       // C4 — avisa sobre gravação interrompida por crash/kill (nada foi salvo).
@@ -411,6 +445,16 @@ if (!singleInstance) {
         }
       }
       stopObligationReminders = startObligationReminderScheduler({ db, broadcast })
+      if (getSettings(db).nfseModuleEnabled === true) {
+        stopNfseStatusWorkerFn = startNfseStatusWorker({
+          db,
+          getSettings: () => getSettings(db),
+          // O cofre é desbloqueado no boot (masterKey carregada). O bloqueio
+          // de UI é app-level; a varredura só roda com o módulo habilitado.
+          isVaultUnlocked: () => true,
+          broadcast,
+        })
+      }
 
       electronSession.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) =>
         callback(false),
@@ -476,7 +520,7 @@ if (!singleInstance) {
       minHeight: 680,
       show: false,
       title: APP_NAME,
-      backgroundColor: '#eceae5',
+      backgroundColor: resolveBackgroundColor(currentTheme()),
       autoHideMenuBar: true,
       webPreferences: {
         preload: path.join(__dirname, 'preload.cjs'),
@@ -503,6 +547,57 @@ if (!singleInstance) {
       if (mainWindow === window) mainWindow = null
     })
     await window.loadURL(buildAppUrl('/'))
+  }
+
+  const nfseWindows = new Map<string, BrowserWindow>()
+
+  /** Painel NFS-e em janela separada, com o mesmo preload e isolamento da UI. */
+  function openNfseWindow(clientId: string, view: 'painel' | 'emitir' = 'painel'): void {
+    const key = `nfse-${view}-${clientId}`
+    const existing = nfseWindows.get(key)
+    if (existing && !existing.isDestroyed()) {
+      existing.show()
+      existing.focus()
+      return
+    }
+    const window = new BrowserWindow({
+      width: 1280,
+      height: 900,
+      minWidth: 1024,
+      minHeight: 720,
+      show: false,
+      title: view === 'emitir' ? `${APP_NAME} · NFS-e · Emissão` : `${APP_NAME} · NFS-e · Painel`,
+      backgroundColor: resolveBackgroundColor(currentTheme()),
+      autoHideMenuBar: true,
+      webPreferences: {
+        preload: path.join(__dirname, 'preload.cjs'),
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        nodeIntegrationInSubFrames: false,
+        webSecurity: true,
+        spellcheck: false,
+        devTools: isDev,
+      },
+    })
+    nfseWindows.set(key, window)
+    trusted.add(window.webContents)
+    window.setMenu(null)
+    window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    window.webContents.on('will-navigate', (event, url) => {
+      if (!isTrustedUiUrl(url)) event.preventDefault()
+    })
+    window.once('ready-to-show', () => {
+      if (!window.isDestroyed()) window.show()
+    })
+    window.on('closed', () => {
+      nfseWindows.delete(key)
+    })
+    const route =
+      view === 'emitir'
+        ? `/nfse/emitir?clientId=${encodeURIComponent(clientId)}&emitter=1`
+        : `/nfse/painel?clientId=${encodeURIComponent(clientId)}&emitter=1`
+    void window.loadURL(buildAppUrl(route))
   }
 
   function installMainWindowLifecycle(): void {

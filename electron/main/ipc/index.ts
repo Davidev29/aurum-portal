@@ -210,6 +210,7 @@ import {
   type RegisterGeneratedInput,
 } from '../generated-artifacts/service'
 import { assertFilesPathRevealed, registerFilesHandlers } from '../files/handlers'
+import { registerNfseHandlers } from '../nfse/handlers'
 import { createClientFoldersService } from '../files/client-folders'
 import { assertExplorerPathRevealed, createExplorerService } from '../files/explorer'
 import type { FilesHandle } from '../files/handlers'
@@ -240,6 +241,8 @@ export interface IpcHandlerDeps {
   filesContainer?: FilesContainer
   /** Seam de teste para o estado do cofre (padrão: controlado por app:lock/unlock). */
   isVaultUnlocked?: () => boolean
+  /** Abre o painel NFS-e em uma janela separada com o mesmo preload. */
+  openNfseWindow?: (clientId: string) => void
 }
 
 function assertTrustedSender(event: IpcMainInvokeEvent, trusted: TrustedContentsRegistry): void {
@@ -341,6 +344,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     isShuttingDown,
     filesContainer,
     isVaultUnlocked,
+    openNfseWindow,
   } = deps
   let brasilApiRefreshing = false
   // Estado do cofre para os canais do módulo de arquivos; app:lock/unlock
@@ -1953,6 +1957,25 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         process.env.NODE_ENV === 'production'
           ? undefined
           : () => process.env.AURUMBIT_FILES_MANDATE_ID?.trim() || null,
+    })
+  }
+
+  // Módulo NFS-e (fundação): handlers registrados sempre; guard por flag/cofre
+  // interno. Sem container dedicado.
+  {
+    const nfseHandle = <TInput, TResult>(
+      channel: string,
+      schema: any,
+      fn: (input: TInput, event: IpcMainInvokeEvent) => TResult | Promise<TResult>,
+    ) => handle(channel, schema, (input: any, event: IpcMainInvokeEvent) => fn(input, event))
+    registerNfseHandlers({
+      handle: nfseHandle as any,
+      db,
+      getSettings: () => getSettings(db),
+      isVaultUnlocked: vaultUnlockedNow,
+      audit: (type, entity, entityId, metadata) => audit(type, entity, entityId, metadata),
+      vault,
+      openNfseWindow,
     })
   }
 }

@@ -2,7 +2,7 @@
 
 import * as React from 'react'
 import { toast } from 'sonner'
-import { Loader2, ScanSearch, Banknote } from 'lucide-react'
+import { Loader2, ScanSearch, Banknote, Receipt } from 'lucide-react'
 import type { Client, ClientInput } from '@shared/types'
 import { aurumBitPortal, errorMessage } from '@/lib/api'
 import { useInvalidate } from '@/lib/queries'
@@ -10,7 +10,7 @@ import { formatDocumentPartial, onlyDigits } from '@shared/validation'
 import { validateClientDraft } from '@shared/client-registration-gate'
 import { centsToDigits, digitsToCents, digitsToCurrencyText } from '@shared/currency'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/switch'
+import { Checkbox, Switch } from '@/components/ui/switch'
 import { Field, Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 
@@ -46,6 +46,8 @@ export function ClientForm({
   )
   const [tags, setTags] = React.useState(client?.tags.join(', ') ?? '')
   const [consent, setConsent] = React.useState(Boolean(client?.consentAt))
+  const [nfseEnabled, setNfseEnabled] = React.useState(Boolean(client?.nfseEmissionEnabled))
+  const [nfseTogglePulse, setNfseTogglePulse] = React.useState(false)
   const [tradeName, setTradeName] = React.useState<string | null>(null)
   const [error, setError] = React.useState<string | null>(null)
 
@@ -66,6 +68,34 @@ export function ClientForm({
 
   const handleDocumentChange = (value: string) => {
     setDocument(formatDocumentPartial(value))
+  }
+
+  /**
+   * A habilitação NFS-e é independente do salvamento do cadastro: ao abrir o
+   * modal, o operador já pode ligar/desligar. Para cliente existente a chamada
+   * é imediata e auditada; para cliente novo, aplica-se ao salvar.
+   */
+  const handleNfseToggle = async (checked: boolean) => {
+    setNfseEnabled(checked)
+    setNfseTogglePulse(true)
+    window.setTimeout(() => setNfseTogglePulse(false), 460)
+    if (!client) return
+    try {
+      await aurumBitPortal().nfse?.clientsEnabled(
+        client.id,
+        checked,
+        checked ? 'Habilitado no cadastro do cliente' : 'Desabilitado no cadastro do cliente',
+      )
+      toast.success(
+        checked
+          ? 'Emissor nacional habilitado para esta empresa.'
+          : 'Emissão NFS-e desabilitada para esta empresa.',
+      )
+      await Promise.all([invalidate.clients(), invalidate.client(client.id), invalidate.audit()])
+    } catch (caught) {
+      setNfseEnabled(!checked)
+      toast.error(errorMessage(caught))
+    }
   }
 
   const lookupCnpj = async () => {
@@ -125,7 +155,25 @@ export function ClientForm({
       const saved = client
         ? await aurumBitPortal().clients.update(client.id, input)
         : await aurumBitPortal().clients.create(input)
-      toast.success(client ? 'Cliente atualizado.' : 'Cliente cadastrado.')
+      // Cliente existente já teve o toggle aplicado na hora; aqui só tratamos
+      // a habilitação escolhida durante a criação de um novo cliente.
+      const nfseChanged = !client && nfseEnabled
+      if (nfseChanged) {
+        await aurumBitPortal().nfse?.clientsEnabled(
+          saved.id,
+          nfseEnabled,
+          nfseEnabled ? 'Habilitado no cadastro do cliente' : 'Desabilitado no cadastro do cliente',
+        )
+      }
+      toast.success(
+        nfseChanged
+          ? nfseEnabled
+            ? 'Cliente salvo e habilitado como emissor nacional.'
+            : 'Cliente salvo e emissão NFS-e desabilitada.'
+          : client
+            ? 'Cliente atualizado.'
+            : 'Cliente cadastrado.',
+      )
       await Promise.all([invalidate.clients(), invalidate.client(saved.id), invalidate.audit()])
       onSaved?.(saved)
     } catch (caught) {
@@ -272,6 +320,44 @@ export function ClientForm({
       <Field label="Tags" hint="Separe por vírgula. Ex.: fiscal, folha, ativo">
         <Input value={tags} onChange={(event) => setTags(event.target.value)} />
       </Field>
+
+      <div
+        className={
+          nfseEnabled
+            ? 'flex items-start gap-3 rounded-xl border border-[var(--pv-success-border)] bg-[var(--pv-success-soft)] p-3.5 text-sm leading-relaxed transition-all duration-300'
+            : 'flex items-start gap-3 rounded-xl border border-[var(--pv-border)] p-3.5 text-sm leading-relaxed transition-all duration-300'
+        }
+      >
+        <span
+          className={
+            nfseEnabled
+              ? 'mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--pv-success)] text-white transition-transform duration-300'
+              : 'mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--pv-panel-2)] text-[var(--pv-muted)] transition-transform duration-300'
+          }
+        >
+          <Receipt className="h-4 w-4" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center justify-between gap-3">
+            <label htmlFor="nfse-emissor-nacional" className="font-medium">
+              Emissor nacional habilitado
+            </label>
+            <div className={nfseTogglePulse ? 'pv-star-pop' : undefined}>
+              <Switch
+                id="nfse-emissor-nacional"
+                checked={nfseEnabled}
+                onCheckedChange={(checked) => void handleNfseToggle(checked === true)}
+                aria-label="Habilitar emissão de NFS-e pelo emissor nacional"
+              />
+            </div>
+          </div>
+          <p className="mt-1 text-xs text-[var(--pv-muted)]">
+            Permite emitir NFS-e para esta empresa. A alteração é registrada na auditoria e exige
+            certificado A1 vinculado.
+          </p>
+        </div>
+      </div>
+
       <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-[var(--pv-border)] p-3.5 text-sm leading-relaxed transition-colors hover:border-brand-300 hover:bg-[var(--pv-accent-soft)] dark:hover:bg-[var(--pv-accent-soft)]">
         <Checkbox
           checked={consent}

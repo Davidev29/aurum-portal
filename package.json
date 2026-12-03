@@ -42,6 +42,7 @@
     "@signpdf/placeholder-pdf-lib": "^4.0.0",
     "@signpdf/signpdf": "^4.0.0",
     "@signpdf/utils": "^4.0.0",
+    "@xmldom/xmldom": "0.8.15",
     "asn1js": "^4.0.0",
     "better-sqlite3": "^13.0.3",
     "chokidar": "5.0.0",
@@ -53,6 +54,8 @@
     "pdf-lib": "^1.17.1",
     "pkijs": "^4.0.1",
     "qrcode": "^1.5.4",
+    "xml-crypto": "6.4.0",
+    "xpath": "0.0.33",
     "zod": "^4.6.7"
   },
   "devDependencies": {

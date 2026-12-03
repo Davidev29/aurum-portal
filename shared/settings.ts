@@ -62,6 +62,13 @@ export const DEFAULT_SETTINGS: AppSettings = {
   // continua nula até validação; sem raiz os handlers fail-closed (UNAVAILABLE).
   filesRoot: null,
   filesModuleEnabled: true,
+  nfseModuleEnabled: true,
+  // Transporte mTLS real da NFS-e (Fase 0+2): desligado por padrão; ligado, o
+  // adapter usa o PFX do cofre em vez de responder simulado.
+  nfseRealTransportEnabled: false,
+  // Segunda trava de produção (Fase 5, sem go-live): default false. Rollback
+  // de 1 linha = voltar para false (ou desligar nfseRealTransportEnabled).
+  nfseProductionEnabled: false,
   filesMaxBytes: FILES_MAX_BYTES,
   filesRobotConcurrency: 5,
   filesDuplicateMode: 'strict',
@@ -189,6 +196,9 @@ export const appSettingsSchema = z.object({
   signStampReason: z.string().trim().min(3).max(120),
   filesRoot: filesRootSchema,
   filesModuleEnabled: z.boolean(),
+  nfseModuleEnabled: z.boolean(),
+  nfseRealTransportEnabled: z.boolean(),
+  nfseProductionEnabled: z.boolean(),
   filesMaxBytes: z.number().int().min(1024).max(FILES_MAX_BYTES),
   filesRobotConcurrency: z.number().int().min(1).max(FILES_ROBOT_CONCURRENCY_MAX),
   filesDuplicateMode: z.enum(['strict', 'hash-obligation-competence']),
