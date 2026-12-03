@@ -104,6 +104,7 @@ Fonte principal: `electron/main/nfse/application/emission-service.ts`
 | 3 | Gates: módulo ativo, cofre desbloqueado | `handlers.ts:assertEnabled`, `emission-service.ts:50-51` | Fail-closed antes de qualquer I/O |
 | 4 | Validação do contrato (`emitirSchema`), competência × `dhEmi`, cliente habilitado, perfil pertence ao cliente, versão vigente | `emission-service.ts:44-70`, `domain/emitir-schema.ts`, `domain/competencia-policy.ts` | `dhEmi` futura > 5 min é rejeitada |
 | 5 | Enquadramento fiscal (cTribNac/NBS/CST/cClassTrib/cIndOp × regime), valores (vBC/vISS, base IBS/CBS **sem ISS**), obra 07.x | `domain/fiscal-values-policy.ts` | Retenções (% sobre o bruto) calculadas aqui e gravadas no snapshot |
+| 5b | Série da DPS validada na faixa do canal (API: 00001–49999) | `domain/numbering-policy.ts` + `shared/nfse-series.ts` | Fora da faixa → rejeição E0010 antes da rede. Faixas: API 00001–49999, móvel 50000–69999, web 70000–79999, transcrição 80000–89999 (Anexo I v1.01; FAQ v1.3 tema 18) |
 | 6 | Mandato vigente **antes** de consumir número de DPS | `domain/mandate-policy.ts`, `emission-service.ts:103-109` | Sem mandato: `FORBIDDEN`, sequência intacta |
 | 7 | Idempotência: mesma chave com job `done` retorna o resultado anterior sem alocar novo número | `db/repositories/nfse-jobs.ts`, `emission-service.ts:111-123` | Job `running` concorrente → `CONFLICT` |
 | 8 | Lease do certificado + alocação do `nDPS` por (cliente, série, ambiente, leiaute) | `db/repositories/nfse-leases.ts`, `nfs

@@ -34,6 +34,7 @@ import { CindOpCombobox } from '@/components/nfse/cindop-combobox'
 import { CstCombobox } from '@/components/nfse/cst-combobox'
 import { CclassTribCombobox } from '@/components/nfse/cclasstrib-combobox'
 import { isCclassTribOfCst } from '@shared/nfse-catalogo'
+import { erroSerieForaDaFaixa, formatarSerie, isSerieApi } from '@shared/nfse-series'
 import { formatDocumentMasked } from '@/lib/utils'
 import { PageHeader } from '@/components/page-header'
 import { Button } from '@/components/ui/button'
@@ -213,8 +214,14 @@ export default function NfseEmitirPage() {
   }, [tomadores, tomadorId])
 
   const step = !clientId || !municipio ? 1 : !tomadorId ? 2 : !descricao || !cTribNac ? 3 : 4
+  // Série da DPS — faixa oficial por canal (Anexo I v1.01; E0010). Este sistema
+  // emite via API: só 00001–49999. Normaliza para 5 dígitos antes de validar.
+  const serieNormalizada = formatarSerie(serie)
+  const serieOk = isSerieApi(serieNormalizada)
+  const erroSerie =
+    serie.trim() && !serieOk ? erroSerieForaDaFaixa(serieNormalizada || serie) : null
   const isValid = Boolean(
-    clientId && tomadorId && descricao && cTribNac && nVServ > 0 && certificadoId,
+    clientId && tomadorId && descricao && cTribNac && nVServ > 0 && certificadoId && serieOk,
   )
 
   const buildPayload = () => {
@@ -250,7 +257,7 @@ export default function NfseEmitirPage() {
       tomador,
       competencia,
       dhEmi: new Date().toISOString(),
-      serie,
+      serie: serieNormalizada,
       ambiente,
       servico: {
         cTribNac: cTribNac.replace(/\D/g, ''),
@@ -325,6 +332,10 @@ export default function NfseEmitirPage() {
 
   const emitir = async () => {
     if (!isValid) {
+      if (!serieOk) {
+        toast.error(erroSerie ?? 'Série fora da faixa da API (E0010): use 00001–49999.')
+        return
+      }
       toast.error('Preencha cliente, tomador, serviço, valor e certificado.')
       return
     }
@@ -579,8 +590,32 @@ export default function NfseEmitirPage() {
                 </Field>
               </div>
               <div>
-                <Field label="Série" hint="5 dígitos.">
-                  <Input value={serie} onChange={(e) => setSerie(e.target.value)} maxLength={5} />
+                <Field
+                  label="Série"
+                  hint="API: 00001–49999. Outros canais (móvel/web/transcrição) são recusados com E0010."
+                  error={!serieOk && serie.trim() ? erroSerie : null}
+                >
+                  <div className="flex items-stretch gap-2">
+                    <Input
+                      value={serie}
+                      onChange={(e) => setSerie(e.target.value.replace(/\D/g, '').slice(0, 5))}
+                      maxLength={5}
+                      inputMode="numeric"
+                      placeholder="00001"
+                      className="min-w-0 flex-1 font-mono"
+                      aria-label="Série da DPS"
+                    />
+                    <span
+                      className={`inline-flex h-10 shrink-0 items-center rounded-[var(--pv-radius-control)] border px-2.5 text-xs font-bold ${
+                        serieOk
+                          ? 'border-[var(--pv-success-border)] bg-[var(--pv-success-soft)] text-[var(--pv-success)]'
+                          : 'border-[var(--pv-danger-border)] bg-[var(--pv-danger-soft)] text-[var(--pv-danger)]'
+                      }`}
+                      title={serieOk ? 'Faixa API (00001–49999)' : (erroSerie ?? 'Série inválida')}
+                    >
+                      {serieOk ? 'API ✓' : 'E0010'}
+                    </span>
+                  </div>
                 </Field>
               </div>
             </div>
