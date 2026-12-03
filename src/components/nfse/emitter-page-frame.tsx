@@ -1,16 +1,16 @@
 'use client'
 
 import * as React from 'react'
-import { NfseEmitterShell, type NfseEmitterView } from './nfse-emitter-shell'
+import { EmitterShellContext, NfseEmitterShell, type NfseEmitterView } from './nfse-emitter-shell'
 import { ScreenSkeleton } from '@/components/ui/primitives'
 
 /**
  * Frame dedicado da janela do emissor NFS-e.
  *
  * Convenção (fail-closed): nenhuma rota com `?emitter=1` renderiza `AppShell`.
- * Loading, empty e erro acontecem DENTRO do `NfseEmitterShell`, então a
- * janela separada nunca "herda" a navegação principal por 1 frame —
- * causa do flash relatado ao transicionar entre menus.
+ * Quando montado dentro de `src/app/nfse/layout.tsx`, o `NfseEmitterShell` já
+ * persiste no nível do layout — evitando qualquer remount da barra lateral ao
+ * navegar entre seções.
  */
 export function EmitterPageFrame({
   clientId,
@@ -25,6 +25,10 @@ export function EmitterPageFrame({
   skeleton?: React.ReactNode
   children: React.ReactNode
 }) {
+  const insideLayoutShell = React.useContext(EmitterShellContext)
+  if (insideLayoutShell) {
+    return <>{isLoading ? skeleton : children}</>
+  }
   return (
     <NfseEmitterShell clientId={clientId} active={active}>
       {isLoading ? skeleton : children}

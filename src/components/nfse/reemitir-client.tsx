@@ -7,6 +7,7 @@ import { RotateCcw, ArrowRight } from 'lucide-react'
 import { aurumBitPortal, errorMessage } from '@/lib/api'
 import { AppShell } from '@/components/app-shell'
 import { EmitterPageFrame } from '@/components/nfse/emitter-page-frame'
+import { selectEmitterView } from '@/components/nfse/nfse-emitter-shell'
 import { PageHeader } from '@/components/page-header'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -33,11 +34,11 @@ export function NfseReemitirClient({
     try {
       await aurumBitPortal().nfse?.reemitir?.({ sourceNoteId: id, modo, justificativa })
       toast.success('Reemissão solicitada.')
-      router.push(
-        emitter && clientId
-          ? `/nfse/painel?clientId=${encodeURIComponent(clientId)}&emitter=1&view=notas`
-          : '/nfse',
-      )
+      if (emitter) {
+        selectEmitterView('notas', clientId)
+      } else {
+        router.push('/nfse')
+      }
     } catch (err) {
       toast.error(errorMessage(err))
     } finally {
@@ -105,9 +106,9 @@ export function NfseReemitirClient({
     </>
   )
 
-  if (emitter && clientId) {
+  if (emitter) {
     return (
-      <EmitterPageFrame clientId={clientId} active="notas" isLoading={false}>
+      <EmitterPageFrame clientId={clientId ?? ''} active="notas" isLoading={false}>
         <PageHeader
           eyebrow="Módulo NFS-e"
           title={`Reemitir nota ${id}`}

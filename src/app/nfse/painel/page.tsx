@@ -28,7 +28,7 @@ import {
 import { nfseApi } from '@/lib/nfse-api'
 import { filesApi } from '@/lib/files-api'
 import { errorMessage } from '@/lib/api'
-import { useSearchParam } from '@/lib/hooks'
+import { setSearchParams, useIsEmitter, useSearchParam } from '@/lib/hooks'
 import { formatDocumentMasked, initials } from '@/lib/utils'
 import { AppShell } from '@/components/app-shell'
 import { PageHeader } from '@/components/page-header'
@@ -118,18 +118,18 @@ export default function NfseEmpresaDashboardPage() {
   const buscarTomadas = useNfseColetasBuscar()
   const removerColeta = useNfseColetasRemove()
   const [buscando, setBuscando] = React.useState(false)
-  const emitter = useSearchParam('emitter') === '1'
+  const emitter = useIsEmitter()
   const emitterQuery = emitter ? '&emitter=1' : ''
   const viewParam = useSearchParam('view')
-  const [tab, setTab] = React.useState<TabId>('overview')
-  React.useEffect(() => {
-    if (viewParam === 'emitir' || viewParam === 'fila') return
+  const tab: TabId = React.useMemo(() => {
     if (viewParam && TABS.some((item) => item.id === viewParam)) {
-      setTab(viewParam as TabId)
-    } else if (!viewParam) {
-      setTab('overview')
+      return viewParam as TabId
     }
+    return 'overview'
   }, [viewParam])
+  const selectTab = React.useCallback((nextTab: TabId) => {
+    setSearchParams({ view: nextTab, subview: null }, 'replace')
+  }, [])
   const [tomadorDialogOpen, setTomadorDialogOpen] = React.useState(false)
   const [profileDialogOpen, setProfileDialogOpen] = React.useState(false)
 
@@ -263,7 +263,7 @@ export default function NfseEmpresaDashboardPage() {
     )
     if (emitter) {
       return (
-        <EmitterPageFrame clientId={clientId} active="overview" isLoading>
+        <EmitterPageFrame clientId={clientId} active={tab} isLoading>
           {skeleton}
         </EmitterPageFrame>
       )
@@ -306,64 +306,72 @@ export default function NfseEmpresaDashboardPage() {
         <Alert variant="danger">Não foi possível carregar o painel: {errorMessage(error)}</Alert>
       ) : null}
 
-      <div className="mb-5 flex flex-wrap items-center gap-2 rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-3">
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={() => void buscarNaSefin()}
-          disabled={buscando || buscarTomadas.isPending}
+      {!emitter || tab === 'overview' ? (
+        <>
+          <div className="mb-5 flex flex-wrap items-center gap-2 rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-3">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => void buscarNaSefin()}
+              disabled={buscando || buscarTomadas.isPending}
+            >
+              <RefreshCw className="h-4 w-4" />
+              {buscando || buscarTomadas.isPending
+                ? 'Buscando na SEFIN…'
+                : 'Buscar tomadas na SEFIN'}
+            </Button>
+            <Button variant="secondary" size="sm" onClick={() => void importarColeta()}>
+              <Import className="h-4 w-4" />
+              Importar nota tomada (Entradas)
+            </Button>
+            <Link href={`/nfse/exportar?clientId=${encodeURIComponent(clientId)}${emitterQuery}`}>
+              <Button variant="secondary" size="sm">
+                <Download className="h-4 w-4" />
+                Exportar lote
+              </Button>
+            </Link>
+            <Button variant="ghost" size="sm" onClick={() => selectTab('tomadores')}>
+              <Users className="h-4 w-4" />
+              Tomadores
+            </Button>
+            <Badge variant="success" className="ml-auto">
+              {client?.nfseEmissionEnabled ? 'Emissor nacional ativo' : 'Habilitação pendente'}
+            </Badge>
+          </div>
+
+          <div className="pv-stagger mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <StatCard label="Saídas emitidas no mês" value={resumo?.emitidasMes ?? 0} />
+            <StatCard label="Pendentes" value={resumo?.pendentes ?? 0} />
+            <StatCard label="Falhas" value={resumo?.falhas ?? 0} />
+            <StatCard label="Entradas (tomadas)" value={resumo?.coletas ?? coletaRows.length} />
+          </div>
+        </>
+      ) : null}
+
+      {!emitter ? (
+        <div
+          role="tablist"
+          aria-label="Seções do painel"
+          className="mb-4 flex flex-wrap gap-1.5 border-b border-[var(--pv-border)] pb-2"
         >
-          <RefreshCw className="h-4 w-4" />
-          {buscando || buscarTomadas.isPending ? 'Buscando na SEFIN…' : 'Buscar tomadas na SEFIN'}
-        </Button>
-        <Button variant="secondary" size="sm" onClick={() => void importarColeta()}>
-          <Import className="h-4 w-4" />
-          Importar nota tomada (Entradas)
-        </Button>
-        <Link href={`/nfse/exportar?clientId=${encodeURIComponent(clientId)}${emitterQuery}`}>
-          <Button variant="secondary" size="sm">
-            <Download className="h-4 w-4" />
-            Exportar lote
-          </Button>
-        </Link>
-        <Button variant="ghost" size="sm" onClick={() => setTab('tomadores')}>
-          <Users className="h-4 w-4" />
-          Tomadores
-        </Button>
-        <Badge variant="success" className="ml-auto">
-          {client?.nfseEmissionEnabled ? 'Emissor nacional ativo' : 'Habilitação pendente'}
-        </Badge>
-      </div>
-
-      <div className="pv-stagger mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <StatCard label="Saídas emitidas no mês" value={resumo?.emitidasMes ?? 0} />
-        <StatCard label="Pendentes" value={resumo?.pendentes ?? 0} />
-        <StatCard label="Falhas" value={resumo?.falhas ?? 0} />
-        <StatCard label="Entradas (tomadas)" value={resumo?.coletas ?? coletaRows.length} />
-      </div>
-
-      <div
-        role="tablist"
-        aria-label="Seções do painel"
-        className="mb-4 flex flex-wrap gap-1.5 border-b border-[var(--pv-border)] pb-2"
-      >
-        {TABS.map((item) => (
-          <button
-            key={item.id}
-            role="tab"
-            type="button"
-            aria-selected={tab === item.id}
-            onClick={() => setTab(item.id)}
-            className={
-              tab === item.id
-                ? 'pv-pressable rounded-full bg-[var(--pv-accent-solid)] px-4 py-2 text-xs font-semibold text-[var(--pv-on-accent)]'
-                : 'pv-pressable rounded-full px-4 py-2 text-xs font-semibold text-[var(--pv-muted)] hover:bg-[var(--pv-panel-2)]'
-            }
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
+          {TABS.map((item) => (
+            <button
+              key={item.id}
+              role="tab"
+              type="button"
+              aria-selected={tab === item.id}
+              onClick={() => selectTab(item.id)}
+              className={
+                tab === item.id
+                  ? 'pv-pressable rounded-full bg-[var(--pv-accent-solid)] px-4 py-2 text-xs font-semibold text-[var(--pv-on-accent)]'
+                  : 'pv-pressable rounded-full px-4 py-2 text-xs font-semibold text-[var(--pv-muted)] hover:bg-[var(--pv-panel-2)]'
+              }
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
 
       {tab === 'overview' ? (
         <div key={`overview-${clientId}`} className="pv-anim-slide-up grid gap-4 lg:grid-cols-2">

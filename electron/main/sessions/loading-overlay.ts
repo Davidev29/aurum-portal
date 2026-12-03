@@ -6,7 +6,7 @@
  * loading full-screen na página `/session` (opaco) e revelação atômica em
  * `SessionManager.markAuthenticated()`. Nenhum código deve importar este
  * módulo. Mantido dormente para eventual análise de rollback; remover após
- * um release sem regressões. Ver ESTUDO_STORE_ECAC_ZERO_TELA.md.
+ * um release sem regressões. Ver docs/estudos/ESTUDO_STORE_ECAC_ZERO_TELA.md.
  */
 
 const LOADING_STYLES = `

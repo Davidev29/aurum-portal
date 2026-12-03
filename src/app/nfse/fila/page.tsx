@@ -7,7 +7,7 @@ import { aurumBitPortal, errorMessage } from '@/lib/api'
 import { useNfseFila } from '@/lib/nfse-queries'
 import { AppShell } from '@/components/app-shell'
 import { PageHeader } from '@/components/page-header'
-import { useSearchParam } from '@/lib/hooks'
+import { useIsEmitter, useSearchParam } from '@/lib/hooks'
 import { EmitterPageFrame } from '@/components/nfse/emitter-page-frame'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -17,7 +17,7 @@ import { Alert } from '@/components/ui/alert'
 
 export default function NfseFilaPage() {
   const clientId = useSearchParam('clientId') ?? ''
-  const emitter = useSearchParam('emitter') === '1'
+  const emitter = useIsEmitter()
   const { data, isLoading, isError, error, refetch } = useNfseFila()
   const [busyId, setBusyId] = React.useState<string | null>(null)
 
@@ -63,7 +63,19 @@ export default function NfseFilaPage() {
             </Button>
           }
         />
-      ) : null}
+      ) : (
+        <div className="mb-4 flex items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold">Fila e status de emissão</h3>
+            <p className="text-xs text-[var(--pv-muted)]">
+              Acompanhe jobs, tentativas e consultas de status em tempo real.
+            </p>
+          </div>
+          <Button variant="secondary" size="sm" onClick={() => void refetch()}>
+            <RotateCcw className="h-4 w-4" /> Atualizar
+          </Button>
+        </div>
+      )}
 
       {isLoading ? (
         <ScreenSkeleton variant="table" />
@@ -147,7 +159,7 @@ export default function NfseFilaPage() {
     </>
   )
 
-  if (emitter && clientId) {
+  if (emitter) {
     return (
       <EmitterPageFrame clientId={clientId} active="fila" isLoading={false}>
         {content}

@@ -34,6 +34,8 @@ export interface NfseXmlServico {
   inssAliq?: string
   issRetidoAliq?: string
   issRetido?: boolean
+  /** Código IBGE do município de prestação do serviço (locPrest/cLocPrestacao). */
+  locPrestacao?: string
 }
 
 export interface NfseXmlTomador {
@@ -132,7 +134,8 @@ function detectOrigem(xml: string): NfseXmlOrigem {
 const TAGS = {
   cTribNac: ['cTribNac', 'codTribNac', 'codigoTributacaoNac', 'cTrib', 'itemListaServico'],
   cTribMun: ['cTribMun', 'codTribMun', 'codigoTributacaoMun', 'codigoTributacaoMunicipio'],
-  nbs: ['NBS', 'codNBS', 'nbsCodigo'],
+  nbs: ['NBS', 'cNBS', 'codNBS', 'nbsCodigo'],
+  locPrestacao: ['cLocPrestacao', 'cLocPrest'],
   cIndOp: ['cIndOp', 'codIndOp'],
   cst: ['CST', 'cstIss', 'codCst'],
   cClassTrib: ['cClassTrib', 'codClassTrib'],
@@ -204,9 +207,16 @@ export function parseNfseXml(input: string): NfseXmlImport {
   }
 
   // ---- Serviço (prioriza a seção serv/serviço; IBS/CBS mora em IBSCBS) ----
-  const secServ = sectionXml(xml, ['serv', 'Servico', 'service', 'Serv']) ?? xml
-  const secIbsCbs = sectionXml(xml, ['IBSCBS', 'ibscbs', 'IbsCbs'])
-  const secValores = sectionXml(xml, ['valores', 'Valores'])
+  const secDps = sectionXml(xml, ['DPS', 'dps']) ?? xml
+  const secServ =
+    sectionXml(secDps, ['serv', 'Servico', 'service', 'Serv']) ??
+    sectionXml(xml, ['serv', 'Servico', 'service', 'Serv']) ??
+    xml
+  const secIbsCbs =
+    sectionXml(secDps, ['IBSCBS', 'ibscbs', 'IbsCbs']) ??
+    sectionXml(xml, ['IBSCBS', 'ibscbs', 'IbsCbs'])
+  const secValores =
+    sectionXml(secDps, ['valores', 'Valores']) ?? sectionXml(xml, ['valores', 'Valores'])
   const cTribNac = onlyDigits(firstValue(secServ, [...TAGS.cTribNac]))
   if (cTribNac) servico.cTribNac = cTribNac
   push('cTribNac', servico.cTribNac, 'Código de tributação nacional')
@@ -218,6 +228,11 @@ export function parseNfseXml(input: string): NfseXmlImport {
   const nbs = onlyDigits(firstValue(secServ, [...TAGS.nbs]))
   if (nbs) servico.nbs = nbs
   push('NBS', servico.nbs, 'NBS (9 dígitos)')
+
+  const locPrestSec = sectionXml(secServ, ['locPrest', 'LocPrest', 'locPrestacao']) ?? secServ
+  const locPrestacao = onlyDigits(firstValue(locPrestSec, [...TAGS.locPrestacao]))
+  if (locPrestacao) servico.locPrestacao = locPrestacao
+  push('Local da prestação', servico.locPrestacao, 'Município de prestação (IBGE)')
 
   const cIndOp = onlyDigits(
     firstValue(secIbsCbs ?? secServ, [...TAGS.cIndOp]) ?? firstValue(xml, [...TAGS.cIndOp]),
@@ -304,7 +319,10 @@ export function parseNfseXml(input: string): NfseXmlImport {
   }
 
   // ---- Tomador (prioriza a seção toma/tomador) ----
-  const secToma = sectionXml(xml, ['toma', 'Tomador', 'tomadorServico', 'TomadorServico']) ?? xml
+  const secToma =
+    sectionXml(secDps, ['toma', 'Tomador', 'tomadorServico', 'TomadorServico']) ??
+    sectionXml(xml, ['toma', 'Tomador', 'tomadorServico', 'TomadorServico']) ??
+    xml
   const doc = onlyDigits(firstValue(secToma, [...TAGS.documento]))
   if (doc) tomador.documento = doc
   push('Documento', tomador.documento, 'CPF/CNPJ do tomador')

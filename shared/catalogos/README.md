@@ -31,8 +31,8 @@ versionados no repositório**, não baixados em runtime.
   normalizados em `chave`, `codigo`, `descricao` e `nivelDigitos`.
   O portal espera o código NBS com **9 dígitos sem pontos** (`101011100`);
   a interface exibe `1.0101.11.00` e envia os 9 dígitos.
-- **IBS/CBS (LC 214/2025):** `docs uteis/classTrib.json` (18 CSTs, 173
-  cClassTrib) e `docs uteis/indOper.json` (39 cIndOp, vigentes desde
+- **IBS/CBS (LC 214/2025):** `docs/utils/classTrib.json` (18 CSTs, 173
+  cClassTrib) e `docs/utils/indOper.json` (39 cIndOp, vigentes desde
   2025-11-17). Curadoria via `scripts/curar-ibs-cbs.py`:
   - `nfse-cst.json`: 18 CSTs com `temNfse`, `totalClasses` e `classesNfse`.
   - `nfse-cclasstrib.json`: só `IndNFSE=true` (73 códigos de serviço),

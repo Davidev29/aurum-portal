@@ -4,7 +4,7 @@ import * as React from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { FileText, Loader2, Plus, Receipt, Save } from 'lucide-react'
-import type { Client, Certificate } from '@shared/types'
+import type { Client } from '@shared/types'
 import {
   SIMPLES_SISTEMATICAS,
   baseIbsCbs,
@@ -16,24 +16,25 @@ import {
   round2,
 } from '@shared/nfse-tributos'
 import { aurumBitPortal, errorMessage } from '@/lib/api'
-import { useClients, useCertificates } from '@/lib/queries'
+import { useClients } from '@/lib/queries'
 import {
   useNfseProfiles,
   useNfseTomadores,
   useNfseStatus,
   useNfseTaxSettings,
 } from '@/lib/nfse-queries'
-import { useSearchParam } from '@/lib/hooks'
+import { useIsEmitter, useSearchParam } from '@/lib/hooks'
 import { AppShell } from '@/components/app-shell'
 import { TomadorFormDialog } from '@/components/nfse/tomador-form-dialog'
 import { ProfileFormDialog } from '@/components/nfse/profile-form-dialog'
 import { EmitterPageFrame } from '@/components/nfse/emitter-page-frame'
+import { selectEmitterView } from '@/components/nfse/nfse-emitter-shell'
 import { CtribNacCombobox } from '@/components/nfse/ctribnac-combobox'
 import { NbsCombobox } from '@/components/nfse/nbs-combobox'
 import { CindOpCombobox } from '@/components/nfse/cindop-combobox'
 import { CstCombobox } from '@/components/nfse/cst-combobox'
 import { CclassTribCombobox } from '@/components/nfse/cclasstrib-combobox'
-import { isCclassTribOfCst } from '@shared/nfse-catalogo'
+import { isCclassTribOfCst, isConstrucaoCivilCode } from '@shared/nfse-catalogo'
 import { erroSerieForaDaFaixa, formatarSerie, isSerieApi } from '@shared/nfse-series'
 import { formatDocumentMasked } from '@/lib/utils'
 import { PageHeader } from '@/components/page-header'
@@ -59,19 +60,29 @@ type OpType = 'padrao' | 'obra' | 'evento' | 'exportacao'
 export default function NfseEmitirPage() {
   const router = useRouter()
   const { data: clients } = useClients({ status: 'active' })
-  const { data: certificates } = useCertificates({ includeHistory: false })
   const queryClientId = useSearchParam('clientId') ?? ''
-  const emitter = useSearchParam('emitter') === '1'
-  const [clientId, setClientId] = React.useState('')
+  const emitter = useIsEmitter()
+  const [selectedClientId, setClientId] = React.useState(queryClientId)
+  const clientId = queryClientId || selectedClientId
   const [tomadorDialogOpen, setTomadorDialogOpen] = React.useState(false)
   const [profileDialogOpen, setProfileDialogOpen] = React.useState(false)
-  const [municipio, setMunicipio] = React.useState('')
   const [competencia, setCompetencia] = React.useState(() => {
     const now = new Date()
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
   })
-  const [certificadoId, setCertificadoId] = React.useState('')
-  const [ambiente, setAmbiente] = React.useState('homologacao')
+  const [dhEmiFixo] = React.useState(() => new Date().toISOString())
+  const [locPrestacao, setLocPrestacao] = React.useState('')
+  // Obra (exibida dinamicamente quando cTribNac for de construção civil)
+  const [obraCno, setObraCno] = React.useState('')
+  const [obraInscricaoImobiliaria, setObraInscricaoImobiliaria] = React.useState('')
+  const [obraCep, setObraCep] = React.useState('')
+  const [obraLogradouro, setObraLogradouro] = React.useState('')
+  const [obraNumero, setObraNumero] = React.useState('')
+  const [obraComplemento, setObraComplemento] = React.useState('')
+  const [obraBairro, setObraBairro] = React.useState('')
+  const [obraCidade, setObraCidade] = React.useState('')
+  const [obraCmun, setObraCmun] = React.useState('')
+  const [obraUf, setObraUf] = React.useState('')
 
   const { data: profiles } = useNfseProfiles(clientId || null)
   const { data: tomadores } = useNfseTomadores(clientId || null)
@@ -107,7 +118,6 @@ export default function NfseEmitirPage() {
   const [pCbs, setPCbs] = React.useState('')
 
   const [opType, setOpType] = React.useState<OpType>('padrao')
-  const [obraCno, setObraCno] = React.useState('')
   const [eventoNome, setEventoNome] = React.useState('')
   const [comExtMoeda, setComExtMoeda] = React.useState('')
 
@@ -117,6 +127,12 @@ export default function NfseEmitirPage() {
   React.useEffect(() => {
     if (queryClientId) setClientId(queryClientId)
   }, [queryClientId])
+
+  React.useEffect(() => {
+    if (isConstrucaoCivilCode(cTribNac)) {
+      setOpType('obra')
+    }
+  }, [cTribNac])
 
   // Defaults vindos das configurações fiscais da empresa
   React.useEffect(() => {
@@ -151,6 +167,23 @@ export default function NfseEmitirPage() {
       if (latest.cst) setCst(String(latest.cst))
       if (latest.cClassTrib) setCClassTrib(String(latest.cClassTrib))
       if (latest.aliquotaIss) setAliquotaIss(str(latest.aliquotaIss))
+      const cc = latest.construcaoCivil as Record<string, unknown> | null | undefined
+      if (cc) {
+        setOpType('obra')
+        if (cc.cno) setObraCno(String(cc.cno))
+        if (cc.inscricaoImobiliaria) setObraInscricaoImobiliaria(String(cc.inscricaoImobiliaria))
+        const end = cc.endereco as Record<string, unknown> | undefined
+        if (end) {
+          if (end.cep) setObraCep(String(end.cep))
+          if (end.logradouro) setObraLogradouro(String(end.logradouro))
+          if (end.numero) setObraNumero(String(end.numero))
+          if (end.complemento) setObraComplemento(String(end.complemento))
+          if (end.bairro) setObraBairro(String(end.bairro))
+          if (end.cidade) setObraCidade(String(end.cidade))
+          if (end.cMun ?? end.cmun) setObraCmun(String(end.cMun ?? end.cmun))
+          if (end.uf) setObraUf(String(end.uf))
+        }
+      }
       if (latest.descricaoPadrao && !descricao) setDescricao(String(latest.descricaoPadrao))
       const ret = latest.retencoes as Record<string, unknown> | undefined
       if (ret) {
@@ -171,11 +204,6 @@ export default function NfseEmitirPage() {
   const clienteSelecionado = React.useMemo(
     () => (clients ?? []).find((c: Client) => c.id === clientId) ?? null,
     [clients, clientId],
-  )
-
-  const clientCerts = React.useMemo(
-    () => (certificates ?? []).filter((c: Certificate) => !clientId || c.clientId === clientId),
-    [certificates, clientId],
   )
 
   // ---- Cálculos (tempo real) ----
@@ -213,7 +241,7 @@ export default function NfseEmitirPage() {
     return t?.nome ?? t?.name ?? ''
   }, [tomadores, tomadorId])
 
-  const step = !clientId || !municipio ? 1 : !tomadorId ? 2 : !descricao || !cTribNac ? 3 : 4
+  const step = !clientId ? 1 : !tomadorId ? 2 : !descricao || !cTribNac ? 3 : 4
   // Série da DPS — faixa oficial por canal (Anexo I v1.01; E0010). Este sistema
   // emite via API: só 00001–49999. Normaliza para 5 dígitos antes de validar.
   const serieNormalizada = formatarSerie(serie)
@@ -221,7 +249,13 @@ export default function NfseEmitirPage() {
   const erroSerie =
     serie.trim() && !serieOk ? erroSerieForaDaFaixa(serieNormalizada || serie) : null
   const isValid = Boolean(
-    clientId && tomadorId && descricao && cTribNac && nVServ > 0 && certificadoId && serieOk,
+    clientId &&
+    tomadorId &&
+    descricao &&
+    cTribNac &&
+    nVServ > 0 &&
+    serieOk &&
+    locPrestacao.replace(/\D/g, '').length === 7,
   )
 
   const buildPayload = () => {
@@ -258,12 +292,12 @@ export default function NfseEmitirPage() {
       competencia,
       dhEmi: new Date().toISOString(),
       serie: serieNormalizada,
-      ambiente,
       servico: {
         cTribNac: cTribNac.replace(/\D/g, ''),
         cTribMun: cTribMun.trim() || null,
         nbs: nbs.replace(/\D/g, ''),
         xDesc: descricao.trim(),
+        cLocPrestacao: locPrestacao.replace(/\D/g, '') || null,
       },
       valores: {
         vServ: nVServ,
@@ -289,21 +323,21 @@ export default function NfseEmitirPage() {
         cIndOp: cIndOp.replace(/\D/g, ''),
       },
       obra:
-        opType === 'obra'
+        opType === 'obra' || isConstrucaoCivilCode(cTribNac)
           ? {
-              cno: obraCno,
-              inscricaoImobiliaria: null,
-              cep: '00000000',
-              logradouro: 'Obra',
-              numero: 'S/N',
-              bairro: null,
-              cidade: 'Obra',
-              cMun: '0000000',
-              uf: 'SP',
+              cno: obraCno.trim() || null,
+              inscricaoImobiliaria: obraInscricaoImobiliaria.trim() || null,
+              cep: obraCep.replace(/\D/g, '') || null,
+              logradouro: obraLogradouro.trim() || null,
+              numero: obraNumero.trim() || null,
+              complemento: obraComplemento.trim() || null,
+              bairro: obraBairro.trim() || null,
+              cidade: obraCidade.trim() || null,
+              cMun: obraCmun.replace(/\D/g, '') || null,
+              uf: obraUf.trim().toUpperCase() || null,
             }
           : null,
       observacao: tomadorNome ? `Tomador: ${tomadorNome}` : null,
-      certificateId: certificadoId,
     }
   }
 
@@ -343,11 +377,11 @@ export default function NfseEmitirPage() {
     try {
       await aurumBitPortal().nfse?.emitir?.(buildPayload())
       toast.success('Emissão solicitada.')
-      router.push(
-        emitter
-          ? `/nfse/painel?clientId=${encodeURIComponent(clientId)}&emitter=1&view=notas`
-          : '/nfse',
-      )
+      if (emitter) {
+        selectEmitterView('notas', clientId)
+      } else {
+        router.push('/nfse')
+      }
     } catch (err) {
       toast.error(errorMessage(err))
     } finally {
@@ -550,12 +584,12 @@ export default function NfseEmitirPage() {
                 )}
               </Field>
               <div>
-                <Field label="Município emissor">
+                <Field label="Data de emissão" hint="Fixa — sempre a data atual.">
                   <Input
-                    value={municipio}
-                    onChange={(e) => setMunicipio(e.target.value)}
-                    placeholder="3550308"
-                    aria-label="Município"
+                    value={new Date(dhEmiFixo).toLocaleDateString('pt-BR')}
+                    readOnly
+                    disabled
+                    aria-label="Data de emissão"
                   />
                 </Field>
               </div>
@@ -570,23 +604,18 @@ export default function NfseEmitirPage() {
                 </Field>
               </div>
               <div>
-                <Field label="Certificado">
-                  <Select value={certificadoId} onChange={(e) => setCertificadoId(e.target.value)}>
-                    <option value="">Selecione</option>
-                    {clientCerts.map((c: Certificate) => (
-                      <option key={c.id} value={c.id}>
-                        {c.holderName ?? c.id}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-              </div>
-              <div>
-                <Field label="Ambiente">
-                  <Select value={ambiente} onChange={(e) => setAmbiente(e.target.value)}>
-                    <option value="homologacao">Homologação</option>
-                    <option value="producao">Produção</option>
-                  </Select>
+                <Field
+                  label="Local da prestação (cMun IBGE)"
+                  hint="Município onde o serviço é prestado."
+                >
+                  <Input
+                    value={locPrestacao}
+                    onChange={(e) => setLocPrestacao(e.target.value.replace(/\D/g, '').slice(0, 7))}
+                    placeholder="2304400"
+                    inputMode="numeric"
+                    maxLength={7}
+                    aria-label="Local da prestação"
+                  />
                 </Field>
               </div>
               <div>
@@ -780,15 +809,68 @@ export default function NfseEmitirPage() {
             </div>
 
             <div key={opType} className="pv-anim-slide-up">
-              {opType === 'obra' ? (
+              {opType === 'obra' || isConstrucaoCivilCode(cTribNac) ? (
                 <div className="mt-3 rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)] p-3">
-                  <p className="mb-2 text-xs font-semibold">Obra</p>
-                  <Input
-                    value={obraCno}
-                    onChange={(e) => setObraCno(e.target.value)}
-                    placeholder="CNO/CEI"
-                    aria-label="CNO/CEI"
-                  />
+                  <p className="mb-2 text-xs font-semibold">Obra (construção civil)</p>
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    <Field label="Código da obra (CNO/CEI)">
+                      <Input
+                        value={obraCno}
+                        onChange={(e) => setObraCno(e.target.value)}
+                        placeholder="CNO/CEI"
+                      />
+                    </Field>
+                    <Field label="Inscrição imobiliária">
+                      <Input
+                        value={obraInscricaoImobiliaria}
+                        onChange={(e) => setObraInscricaoImobiliaria(e.target.value)}
+                      />
+                    </Field>
+                    <Field label="CEP da obra">
+                      <Input
+                        value={obraCep}
+                        onChange={(e) => setObraCep(e.target.value.replace(/\D/g, '').slice(0, 8))}
+                        inputMode="numeric"
+                        maxLength={8}
+                      />
+                    </Field>
+                    <Field label="Logradouro">
+                      <Input
+                        value={obraLogradouro}
+                        onChange={(e) => setObraLogradouro(e.target.value)}
+                      />
+                    </Field>
+                    <Field label="Número">
+                      <Input value={obraNumero} onChange={(e) => setObraNumero(e.target.value)} />
+                    </Field>
+                    <Field label="Complemento">
+                      <Input
+                        value={obraComplemento}
+                        onChange={(e) => setObraComplemento(e.target.value)}
+                      />
+                    </Field>
+                    <Field label="Bairro">
+                      <Input value={obraBairro} onChange={(e) => setObraBairro(e.target.value)} />
+                    </Field>
+                    <Field label="Cidade">
+                      <Input value={obraCidade} onChange={(e) => setObraCidade(e.target.value)} />
+                    </Field>
+                    <Field label="cMun (IBGE)">
+                      <Input
+                        value={obraCmun}
+                        onChange={(e) => setObraCmun(e.target.value.replace(/\D/g, '').slice(0, 7))}
+                        inputMode="numeric"
+                        maxLength={7}
+                      />
+                    </Field>
+                    <Field label="UF">
+                      <Input
+                        value={obraUf}
+                        onChange={(e) => setObraUf(e.target.value.toUpperCase().slice(0, 2))}
+                        maxLength={2}
+                      />
+                    </Field>
+                  </div>
                 </div>
               ) : null}
               {opType === 'evento' ? (
@@ -1092,9 +1174,7 @@ export default function NfseEmitirPage() {
                 {clienteSelecionado ? formatDocumentMasked(clienteSelecionado.document) : ''}
               </p>
               <p className="mt-1">→ {tomadorNome || '—'}</p>
-              <p className="text-xs text-[var(--pv-muted)]">
-                {municipio || '—'} · {competencia || '—'} · {ambiente}
-              </p>
+              <p className="text-xs text-[var(--pv-muted)]">{competencia || '-'} · Emissão atual</p>
             </div>
             <div className="rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)] p-3">
               <div className="pv-eyebrow mb-1">Serviço</div>

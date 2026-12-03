@@ -47,6 +47,10 @@ export const servicoSchema = z.object({
   cTribMun: z.string().max(20).nullish(),
   nbs: z.string().regex(/^\d{9}$/, 'NBS com 9 digitos'),
   xDesc: z.string().min(1).max(2000),
+  cLocPrestacao: z
+    .string()
+    .regex(/^\d{7}$/, 'cLocPrestacao com 7 digitos')
+    .optional(),
 })
 
 export const valoresSchema = z.object({
@@ -93,19 +97,19 @@ export const obraSchema = z.object({
 export const emitirSchema = z.object({
   idempotencyKey: z.string().uuid('idempotencyKey deve ser UUID por intencao'),
   clientId: z.string().min(1),
-  profileId: z.string().min(1),
+  profileId: z.string().min(1).optional(),
   tomador: tomadorSchema,
   competencia: competenciaSchema,
   dhEmi: z.string().min(20, 'dhEmi ISO-8601 com timezone'),
   serie: serieSchema,
-  ambiente: ambienteSchema,
+  ambiente: ambienteSchema.optional().default('homologacao'),
   leiaute: leiauteSchema.default('1.01'),
   servico: servicoSchema,
   valores: valoresSchema,
   ibsCbs: ibsCbsSchema,
   obra: obraSchema.nullish(),
   observacao: z.string().max(2000).nullish(),
-  certificateId: z.string().min(1, 'Certificado obrigatorio'),
+  certificateId: z.string().min(1).optional(),
 })
 
 export type EmitirInput = z.infer<typeof emitirSchema>

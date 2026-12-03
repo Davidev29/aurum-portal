@@ -33,7 +33,7 @@ import {
   modeloTomadoresCsv,
   type TomadorLoteResultado,
 } from '@/lib/tomadores-batch'
-import { useSearchParam } from '@/lib/hooks'
+import { useIsEmitter, useSearchParam } from '@/lib/hooks'
 import {
   Dialog,
   DialogContent,
@@ -56,8 +56,9 @@ interface Tomador {
 export default function NfseTomadoresPage() {
   const { data: clients } = useClients({ status: 'active' })
   const queryClientId = useSearchParam('clientId') ?? ''
-  const emitter = useSearchParam('emitter') === '1'
-  const [clientId, setClientId] = React.useState('')
+  const emitter = useIsEmitter()
+  const [selectedClientId, setClientId] = React.useState(queryClientId)
+  const clientId = queryClientId || selectedClientId
   const [search, setSearch] = React.useState('')
   const deferredSearch = React.useDeferredValue(search)
   const [open, setOpen] = React.useState(false)

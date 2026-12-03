@@ -1,7 +1,7 @@
 import { normalizeHostname } from '../../../shared/network'
 
 /**
- * Atalho de autenticação por URL definitiva (ver ESTUDO_STORE_ECAC_ZERO_TELA.md §19/§20).
+ * Atalho de autenticação por URL definitiva (ver docs/estudos/ESTUDO_STORE_ECAC_ZERO_TELA.md §19/§20).
  *
  * Só é seguro para portais cuja área logada tem um caminho estável e conhecido:
  * e-CAC (`/ecac/`) e JUcec-CE (`/Portal/pages/`). Para os demais — em especial

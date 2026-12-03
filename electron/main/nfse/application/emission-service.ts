@@ -3,6 +3,8 @@ import type { AppSettings } from '@shared/types'
 import { AppError } from '../../errors'
 import { getClient } from '../../db/repositories/clients'
 import * as profilesRepo from '../../db/repositories/nfse-service-profiles'
+import * as taxSettingsRepo from '../../db/repositories/nfse-tax-settings'
+import * as certificatesRepo from '../../db/repositories/certificates'
 import * as notesRepo from '../../db/repositories/nfse-notes'
 import * as sequencesRepo from '../../db/repositories/nfse-sequences'
 import * as jobsRepo from '../../db/repositories/nfse-jobs'
@@ -72,11 +74,20 @@ export async function emitir(db: AppDatabase, deps: EmissionDeps, rawInput: unkn
 
   const client = getClient(db, input.clientId)
   if (!client) throw new AppError('NOT_FOUND', 'Cliente nao encontrado')
+
+  let certificateId = input.certificateId
+  if (!certificateId) {
+    const certs = certificatesRepo.listCertificatesForClient(db, input.clientId)
+    const valid = certs.find((c) => c.status !== 'expired') ?? certs[0]
+    if (!valid)
+      throw new AppError('FORBIDDEN', 'Certificado obrigatorio (nenhum vinculado ao cliente)')
+    certificateId = valid.id
+  }
   if (!client.nfseEmissionEnabled)
     throw new AppError('FORBIDDEN', 'Emissao NFS-e nao habilitada para o cliente')
 
   // Fail-closed: gateway mock em produção é bloqueado; homologação exibe SIMULADO.
-  const ambiente = input.ambiente as SefinAmbiente
+  const ambiente = (input.ambiente ?? 'homologacao') as SefinAmbiente
 
   // Trava dupla de produção (Fase 5, sem go-live): `producao` exige AMBAS as
   // flags + certificado/mandato (validados abaixo). Rollback de 1 linha =
@@ -93,13 +104,16 @@ export async function emitir(db: AppDatabase, deps: EmissionDeps, rawInput: unkn
   if (!Number.isFinite(dhDate)) throw new AppError('VALIDATION', 'dhEmi invalida')
   if (dhDate > Date.now() + 5 * 60 * 1000) throw new AppError('VALIDATION', 'dhEmi no futuro')
 
-  const profile = profilesRepo.getProfile(db, input.profileId)
-  if (!profile) throw new AppError('NOT_FOUND', 'Perfil nao encontrado')
-  if (profile.clientId !== input.clientId)
-    throw new AppError('FORBIDDEN', 'Perfil nao pertence ao cliente')
-  const version = profilesRepo.resolveVersionByCompetence(db, input.profileId, input.competencia)
-  if (!version)
-    throw new AppError('NOT_FOUND', 'Versao de perfil nao encontrada para a competencia')
+  let version: ReturnType<typeof profilesRepo.resolveVersionByCompetence> = null
+  if (input.profileId) {
+    const profile = profilesRepo.getProfile(db, input.profileId)
+    if (!profile) throw new AppError('NOT_FOUND', 'Perfil nao encontrado')
+    if (profile.clientId !== input.clientId)
+      throw new AppError('FORBIDDEN', 'Perfil nao pertence ao cliente')
+    version = profilesRepo.resolveVersionByCompetence(db, input.profileId, input.competencia)
+    if (!version)
+      throw new AppError('NOT_FOUND', 'Versao de perfil nao encontrada para a competencia')
+  }
 
   validateSerie(input.serie)
 
@@ -110,9 +124,14 @@ export async function emitir(db: AppDatabase, deps: EmissionDeps, rawInput: unkn
   }
 
   // Fiscal: valores + enquadramento + obra
-  const regime = (version.payloadJson as Record<string, unknown> | null)?.regimeTributario as
-    string | undefined
-  const regimeEfetivo = typeof regime === 'string' ? regime : 'simples_nacional'
+  const regime = version
+    ? ((version.payloadJson as Record<string, unknown> | null)?.regimeTributario as
+        string | undefined)
+    : undefined
+  const regimeEfetivo =
+    typeof regime === 'string'
+      ? regime
+      : (taxSettingsRepo.getByClient(db, input.clientId)?.regimeTributario ?? 'simples_nacional')
   validateFiscalEnquadramento({
     cTribNac: input.servico.cTribNac,
     cTribMun: input.servico.cTribMun,
@@ -144,7 +163,7 @@ export async function emitir(db: AppDatabase, deps: EmissionDeps, rawInput: unkn
   // Mandato vigente (fail-closed) — antes de consumir número
   const mandato = resolveMandate(db, {
     clientId: input.clientId,
-    certificateId: input.certificateId,
+    certificateId: certificateId,
     dhEmi: input.dhEmi,
     clientDocument: client.document,
   })
@@ -157,11 +176,15 @@ export async function emitir(db: AppDatabase, deps: EmissionDeps, rawInput: unkn
     clientId: input.clientId,
     kind: 'nfse_emit',
     leiauteVersion: NFSE_VERSIONS.leiauteVersion,
-    payloadJson: { competencia: input.competencia, serie: input.serie, profileVersion: version.id },
+    payloadJson: {
+      competencia: input.competencia,
+      serie: input.serie,
+      profileVersion: version?.id ?? null,
+    },
   })
   const acquired = jobsRepo.acquire(db, job.id, { leaseMs: 10 * 60 * 1000 })
   if (!acquired) throw new AppError('CONFLICT', 'Job em processamento (idempotencia)')
-  acquireCertificateLease(db, { certificateId: input.certificateId, clientId: input.clientId })
+  acquireCertificateLease(db, { certificateId: certificateId, clientId: input.clientId })
 
   try {
     const allocated = sequencesRepo.allocateNext(db, {
@@ -214,6 +237,7 @@ export async function emitir(db: AppDatabase, deps: EmissionDeps, rawInput: unkn
             : { tipo: 'nao_identificado' },
       cTribNac: input.servico.cTribNac,
       cTribMun: input.servico.cTribMun,
+      cLocPrestacao: input.servico.cLocPrestacao,
       nbs: input.servico.nbs,
       xDesc: input.servico.xDesc,
       vServ: input.valores.vServ,
@@ -232,7 +256,7 @@ export async function emitir(db: AppDatabase, deps: EmissionDeps, rawInput: unkn
     })
     validateDpsXmlStructure(xml)
 
-    const signed = await signDpsXml(deps.vault as never, input.certificateId, xml, { ambiente })
+    const signed = await signDpsXml(deps.vault as never, certificateId, xml, { ambiente })
     if (!signed.thumbprint)
       throw new AppError('UNAVAILABLE', 'Assinatura sem thumbprint (fail-closed)')
 
@@ -244,7 +268,7 @@ export async function emitir(db: AppDatabase, deps: EmissionDeps, rawInput: unkn
       resolveRealTransportFetch({
         db,
         vault: deps.vault,
-        certificateId: input.certificateId,
+        certificateId: certificateId,
         realTransportEnabled: settings.nfseRealTransportEnabled === true,
       }),
     )
@@ -358,7 +382,7 @@ export async function emitir(db: AppDatabase, deps: EmissionDeps, rawInput: unkn
       idempotencyKey: input.idempotencyKey,
       ambiente,
     })
-    releaseCertificateLease(db, input.certificateId, input.clientId)
+    releaseCertificateLease(db, certificateId, input.clientId)
     return {
       note,
       dpsId,
@@ -367,7 +391,7 @@ export async function emitir(db: AppDatabase, deps: EmissionDeps, rawInput: unkn
     }
   } catch (error) {
     try {
-      releaseCertificateLease(db, input.certificateId, input.clientId)
+      releaseCertificateLease(db, certificateId, input.clientId)
     } catch {
       // best effort no release
     }
@@ -383,13 +407,19 @@ export async function preview(db: AppDatabase, deps: EmissionDeps, rawInput: unk
   const input = parsed.data
   const client = getClient(db, input.clientId)
   if (!client) throw new AppError('NOT_FOUND', 'Cliente nao encontrado')
-  const version = profilesRepo.resolveVersionByCompetence(db, input.profileId, input.competencia)
-  if (!version) throw new AppError('NOT_FOUND', 'Versao de perfil nao encontrada')
+  const version = input.profileId
+    ? profilesRepo.resolveVersionByCompetence(db, input.profileId, input.competencia)
+    : null
+  if (input.profileId && !version)
+    throw new AppError('NOT_FOUND', 'Versao de perfil nao encontrada')
+  const regimeFromVersion = (version?.payloadJson as Record<string, unknown> | null)
+    ?.regimeTributario
   const regimePreview =
-    (version.payloadJson as Record<string, unknown> | null)?.regimeTributario === 'imune_isento'
+    regimeFromVersion === 'imune_isento'
       ? 'imune_isento'
-      : ((version.payloadJson as Record<string, unknown> | null)?.regimeTributario as string) ||
-        'simples_nacional'
+      : typeof regimeFromVersion === 'string'
+        ? regimeFromVersion
+        : (taxSettingsRepo.getByClient(db, input.clientId)?.regimeTributario ?? 'simples_nacional')
   validateFiscalEnquadramento({
     cTribNac: input.servico.cTribNac,
     cTribMun: input.servico.cTribMun,
@@ -421,7 +451,7 @@ export async function preview(db: AppDatabase, deps: EmissionDeps, rawInput: unk
   void vBC_IbsCbs
   return {
     ok: true,
-    version: version.id,
+    version: version?.id ?? null,
     dCompet: `${input.competencia}-01`,
     vBC,
     vISS,

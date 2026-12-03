@@ -2,8 +2,8 @@ import json
 from pathlib import Path
 
 base = Path(r"C:\Users\david\OneDrive\Documentos\MULTI-GOV")
-class_path = base / "docs uteis" / "classTrib.json"
-ind_path = base / "docs uteis" / "indOper.json"
+class_path = base / "docs/utils" / "classTrib.json"
+ind_path = base / "docs/utils" / "indOper.json"
 out_dir = base / "shared" / "catalogos"
 out_dir.mkdir(parents=True, exist_ok=True)
 

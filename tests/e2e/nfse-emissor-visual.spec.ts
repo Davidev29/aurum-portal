@@ -199,4 +199,59 @@ test.describe('NFS-e emissor — fluxo visual', () => {
 
     expect(pageErrors).toEqual([])
   })
+
+  test('janela isolada do emissor (?emitter=1) navega entre todos os 9 menus sem conflito com AppShell nem remount', async ({
+    page,
+  }) => {
+    const pageErrors: Error[] = []
+    page.on('pageerror', (error) => pageErrors.push(error))
+    await stubPortal(page)
+
+    await page.goto('/nfse/painel?clientId=cli-demo&emitter=1')
+    const emitterShell = page.locator('[data-emitter-shell="1"]')
+    await expect(emitterShell).toBeVisible()
+    await expect(page.locator('[data-app-shell="1"]')).toHaveCount(0)
+
+    // Marca a instância do DOM do shell para provar que nenhum clique de menu o desmonta.
+    await page.evaluate(() => {
+      const el = document.querySelector('[data-emitter-shell="1"]') as HTMLElement | null
+      if (el) el.dataset.instanceStamp = 'persistent-emitter-shell'
+    })
+
+    const nav = page.getByRole('navigation', { name: 'Navegação do emissor' })
+    const sequence: Array<{ label: string; expectedText: string }> = [
+      { label: 'Visão geral', expectedText: 'Emitir agora' },
+      { label: 'Emitir NFS-e', expectedText: 'Passo 1 de 4' },
+      { label: 'Saídas (emitidas)', expectedText: 'Nenhuma saída emitida' },
+      { label: 'Entradas (tomadas)', expectedText: 'Nenhuma entrada encontrada' },
+      { label: 'Tomadores', expectedText: 'Tomadores desta empresa' },
+      { label: 'Perfis de serviço', expectedText: 'Perfis de serviço desta empresa' },
+      { label: 'Relatórios', expectedText: 'Exportação em lote' },
+      { label: 'Fila e status', expectedText: 'Fila vazia' },
+      { label: 'Alíquotas e regime', expectedText: 'Alíquotas e regime tributário' },
+      // Volta rápida entre menus para validar ausência de pulo/conflito
+      { label: 'Saídas (emitidas)', expectedText: 'Nenhuma saída emitida' },
+      { label: 'Alíquotas e regime', expectedText: 'Alíquotas e regime tributário' },
+      { label: 'Emitir NFS-e', expectedText: 'Passo 1 de 4' },
+      { label: 'Visão geral', expectedText: 'Emitir agora' },
+    ]
+
+    for (const step of sequence) {
+      const link = nav.getByRole('link', { name: step.label, exact: true })
+      await link.click()
+      await expect(link).toHaveAttribute('aria-current', 'page')
+      await expect(page.getByText(step.expectedText).first()).toBeVisible()
+      await expect(page.locator('[data-app-shell="1"]')).toHaveCount(0)
+
+      const stamp = await page.evaluate(
+        () =>
+          (document.querySelector('[data-emitter-shell="1"]') as HTMLElement | null)?.dataset
+            .instanceStamp,
+      )
+      expect(stamp).toBe('persistent-emitter-shell')
+      await expectNoBreakage(page, pageErrors)
+    }
+
+    expect(pageErrors).toEqual([])
+  })
 })

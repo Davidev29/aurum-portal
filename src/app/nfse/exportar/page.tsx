@@ -6,7 +6,7 @@ import { Download, Loader2 } from 'lucide-react'
 import { aurumBitPortal, errorMessage } from '@/lib/api'
 import { AppShell } from '@/components/app-shell'
 import { PageHeader } from '@/components/page-header'
-import { useSearchParam } from '@/lib/hooks'
+import { useIsEmitter, useSearchParam } from '@/lib/hooks'
 import { EmitterPageFrame } from '@/components/nfse/emitter-page-frame'
 import { Button } from '@/components/ui/button'
 
@@ -18,7 +18,7 @@ import { Progress } from '@/components/ui/select'
 
 export default function NfseExportarPage() {
   const clientId = useSearchParam('clientId') ?? ''
-  const emitter = useSearchParam('emitter') === '1'
+  const emitter = useIsEmitter()
   const [ids, setIds] = React.useState('')
   const [formato, setFormato] = React.useState('AMBOS')
   const [busy, setBusy] = React.useState(false)
@@ -66,7 +66,20 @@ export default function NfseExportarPage() {
             </Button>
           }
         />
-      ) : null}
+      ) : (
+        <div className="mb-4 flex items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold">Exportar em lote</h3>
+            <p className="text-xs text-[var(--pv-muted)]">
+              Selecione notas e formato (PDF/XML/AMBOS).
+            </p>
+          </div>
+          <Button onClick={() => void submit()} disabled={busy}>
+            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+            Exportar
+          </Button>
+        </div>
+      )}
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
         <div className="rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-4 shadow-[var(--pv-shadow)]">
@@ -108,7 +121,7 @@ export default function NfseExportarPage() {
     </>
   )
 
-  if (emitter && clientId) {
+  if (emitter) {
     return (
       <EmitterPageFrame clientId={clientId} active="relatorios" isLoading={false}>
         {content}

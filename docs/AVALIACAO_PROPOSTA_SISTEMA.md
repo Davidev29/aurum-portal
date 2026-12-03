@@ -76,7 +76,7 @@ recusa quando o thumbprint não confere (`selection.ts:39,93-135`); parsing
 tolerante de `host:porta`, HTTPS obrigatório e `isGovernmentHost` rejeitando
 `gov.br.evil.com` (ADR 0006, `shared/network.ts`); A3/PIN rejeitados sem registro
 do PIN (`selection.ts:140-147`); 11 incidentes reais com causa-raiz documentada
-e correção testada (`ESTUDO_STORE_ECAC_ZERO_TELA.md:302-446`).
+e correção testada (`docs/estudos/ESTUDO_STORE_ECAC_ZERO_TELA.md:302-446`).
 
 **Problemas reais [O]:**
 1. O botão real do e-CAC é `input[type=image][alt="Acesso Gov BR"]` protegido
@@ -92,7 +92,7 @@ e correção testada (`ESTUDO_STORE_ECAC_ZERO_TELA.md:302-446`).
    simultâneas por contribuinte** [I: risco operacional de bloqueio].
 5. A cadeia ICP-Brasil **não é validada ativamente** (`README.md:76,347`);
    `core.ts:333` apenas consome um flag. A alegação em
-   `ESTUDO_LOGIN_CERTIFICADO_DIGITAL_PORTAIS_GOV.md:40-45` de que o manager
+   `docs/estudos/ESTUDO_LOGIN_CERTIFICADO_DIGITAL_PORTAIS_GOV.md:40-45` de que o manager
    valida a cadeia é excessiva.
 6. Consulta ≠ assinatura: não há campo de mandato/procuração/finalidade no
    modelo de sessão; o log do cofre complementa, mas **não substitui mandato**
@@ -121,7 +121,7 @@ clientes em ~143 ms, 400 credenciais em ~451 ms, 1.500 eventos de auditoria em
 **Fraquezas [O/I]:**
 - Janela mostrada no `ready-to-show` da página `/session`, antes da autenticação;
   overlay DOM injetado de forma assíncrona e destruído a cada navegação — 21
-  gaps catalogados no §4 do `ESTUDO_STORE_ECAC_ZERO_TELA.md`.
+  gaps catalogados no §4 do `docs/estudos/ESTUDO_STORE_ECAC_ZERO_TELA.md`.
 - Partições persistem cookies no disco sem limpeza automática por sessão;
   `idleLockMinutes` e `retainAuditDays` existem como preferências, mas não são
   aplicados (`README.md:344`).

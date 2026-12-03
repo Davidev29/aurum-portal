@@ -265,7 +265,7 @@ Regra de ouro: **`fail closed`** — na dúvida, manter escondido e mostrar erro
 
 **Web (acesso 11/nov/2026):** HTML vivo de `cav.receita.fazenda.gov.br/autenticacao/login`; `acesso-govbr` na RFB (passos e bloqueios); Governo Digital (certificado no gov.br; certificado digital não encontrado); `certificado.sso.acesso.gov.br` (erro vivo); shells `contas.acesso.gov.br` / `sso.acesso.gov.br`; issues públicas de instabilidade (03/nov/2026); FAQ gov.br (cadeias ICP-Brasil); ERR_TIMED_OUT documentado pela Microsoft.
 
-**Documentos anteriores do repo:** `ESTUDO_LOGIN_CERTIFICADO_DIGITAL_PORTAIS_GOV.md` (base) · `ESTUDO_APROFUNDADO_LOGIN_CERTIFICADO_ZERO_TELA.md` (overlay DOM — superseded pela §6 deste estudo).
+**Documentos anteriores do repo:** `docs/estudos/ESTUDO_LOGIN_CERTIFICADO_DIGITAL_PORTAIS_GOV.md` (base) · `docs/estudos/ESTUDO_APROFUNDADO_LOGIN_CERTIFICADO_ZERO_TELA.md` (overlay DOM — superseded pela §6 deste estudo).
 
 ---
 

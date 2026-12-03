@@ -185,7 +185,10 @@ export function ProfileFormDialog({
     // Parametrização automática restrita ao enquadramento fiscal (códigos).
     // Alíquotas, retenções e descrição são escolha manual — o XML serve de referência.
     const s = xml.servico
-    if (s.cTribNac) set('cTribNac', s.cTribNac)
+    if (s.cTribNac) {
+      set('cTribNac', s.cTribNac)
+      if (/^07/.test(s.cTribNac.replace(/\D/g, ''))) set('construcaoCivil', true)
+    }
     if (s.cTribMun) set('cTribMun', s.cTribMun)
     if (s.nbs) set('nbs', s.nbs)
     if (s.cIndOp) set('cIndOp', s.cIndOp)
@@ -389,7 +392,7 @@ export function ProfileFormDialog({
                       </p>
                       <dl className="mt-1 grid gap-x-4 gap-y-1 text-xs sm:grid-cols-2">
                         {xmlPreview.mapeados
-                          .filter((m) => !m.auto)
+                          .filter((m) => !m.auto && m.rotulo !== 'Descrição')
                           .slice(0, 8)
                           .map((m, i) => (
                             <div key={i} className="flex min-w-0 justify-between gap-2">

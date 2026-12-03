@@ -85,7 +85,7 @@ const BOOT_AUTH_TIMEOUT_MS = 60_000
 
 /** Teto absoluto desde a abertura da sessão. O timer de 60s se rearma enquanto
  * a receita corre; sem teto, um fluxo que nunca termina deixa o operador preso
- * na tela de loading sem veredito (ESTUDO_STORE_ECAC_ZERO_TELA.md §14). */
+ * na tela de loading sem veredito (docs/estudos/ESTUDO_STORE_ECAC_ZERO_TELA.md §14). */
 const BOOT_HARD_TIMEOUT_MS = 180_000
 
 const BLOCKED_DOWNLOAD_EXTENSIONS = new Set([

@@ -1,7 +1,7 @@
 'use client'
 
-import Link from 'next/link'
 import * as React from 'react'
+import { useRouter } from 'next/navigation'
 import {
   ArrowLeft,
   FileDown,
@@ -17,11 +17,11 @@ import {
 } from 'lucide-react'
 import { APP_DISPLAY_NAME, APP_LOGO_URL } from '@shared/constants'
 import { useClient } from '@/lib/queries'
-import { formatDocumentMasked, initials } from '@/lib/utils'
+import { setSearchParams } from '@/lib/hooks'
+import { formatDocumentMasked, initials, cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ThemeToggle } from '@/components/theme-toggle'
-import { cn } from '@/lib/utils'
 
 export type NfseEmitterView =
   | 'overview'
@@ -33,6 +33,62 @@ export type NfseEmitterView =
   | 'relatorios'
   | 'fila'
   | 'configuracoes'
+
+export type NfseEmitterSubview = 'exportar' | 'reemitir' | null
+
+export const ALL_EMITTER_VIEWS: ReadonlyArray<NfseEmitterView> = [
+  'overview',
+  'emitir',
+  'notas',
+  'coletas',
+  'tomadores',
+  'perfis',
+  'relatorios',
+  'fila',
+  'configuracoes',
+]
+
+export function isEmitterView(value: string | null | undefined): value is NfseEmitterView {
+  return Boolean(value && (ALL_EMITTER_VIEWS as ReadonlyArray<string>).includes(value))
+}
+
+/**
+ * Alterna a seção ativa do emissor de forma síncrona (sem reload de rota nem
+ * remount do shell lateral).
+ */
+export function selectEmitterView(view: NfseEmitterView, clientId?: string): void {
+  setSearchParams(
+    {
+      ...(clientId ? { clientId } : {}),
+      emitter: '1',
+      view,
+      subview: null,
+      id: null,
+    },
+    'replace',
+  )
+}
+
+/**
+ * Abre uma sub-tela interna do emissor (ex.: exportar lote ou reemitir nota)
+ * preservando o shell isolado e o item ativo na barra lateral.
+ */
+export function selectEmitterSubview(
+  subview: NfseEmitterSubview,
+  extra?: Record<string, string | null | undefined>,
+): void {
+  setSearchParams(
+    {
+      emitter: '1',
+      view: subview === 'exportar' ? 'relatorios' : subview === 'reemitir' ? 'notas' : undefined,
+      subview,
+      ...extra,
+    },
+    'replace',
+  )
+}
+
+export const EmitterShellContext = React.createContext<boolean>(false)
 
 interface EmitterNavItem {
   view: NfseEmitterView
@@ -69,10 +125,13 @@ const NAV_GROUPS: Array<{ section: string; items: EmitterNavItem[] }> = [
 
 function hrefFor(view: NfseEmitterView, clientId: string): string {
   const query = `clientId=${encodeURIComponent(clientId)}&emitter=1`
-  if (view === 'emitir') return `/nfse/emitir?${query}`
-  if (view === 'fila') return `/nfse/fila?${query}`
+  if (view === 'emitir') return `/nfse/emitir?${query}&view=emitir`
+  if (view === 'fila') return `/nfse/fila?${query}&view=fila`
   return `/nfse/painel?${query}&view=${view}`
 }
+
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect
 
 /**
  * Shell exclusivo da janela do emissor: apenas menus e contexto da empresa
@@ -87,30 +146,134 @@ export function NfseEmitterShell({
   active: NfseEmitterView
   children: React.ReactNode
 }) {
+  const router = useRouter()
   const { data: client } = useClient(clientId || null)
   const current = NAV_GROUPS.flatMap((group) => group.items).find((item) => item.view === active)
+  const scrollContainerRef = React.useRef<HTMLDivElement>(null)
 
-  // Marca a janela como emissor: desliga View Transition global e encurta
-  // a transição de conteúdo (ver globals.css). Remove ao desmontar.
-  React.useEffect(() => {
+  // Marca a janela como emissor antes da pintura: desliga View Transition global
+  // e bloqueia o AppShell principal via CSS (ver globals.css).
+  useIsomorphicLayoutEffect(() => {
     const root = document.documentElement
-    const prev = root.getAttribute('data-emitter')
     root.setAttribute('data-emitter', '1')
     return () => {
-      if (prev) root.setAttribute('data-emitter', prev)
-      else root.removeAttribute('data-emitter')
+      const stillEmitter =
+        typeof window !== 'undefined' &&
+        new URLSearchParams(window.location.search).get('emitter') === '1'
+      if (!stillEmitter) {
+        root.removeAttribute('data-emitter')
+      }
     }
   }, [])
 
+  // Ao trocar de seção no menu lateral, reposiciona o scroll do conteúdo no topo
+  // sem desmontar o DOM.
+  React.useLayoutEffect(() => {
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0
+    }
+  }, [active])
+
+  const handleNavClick = (event: React.MouseEvent<HTMLAnchorElement>, view: NfseEmitterView) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+      return
+    }
+    event.preventDefault()
+    selectEmitterView(view, clientId)
+  }
+
+  /**
+   * Intercepta links internos `/nfse/*` dentro do conteúdo do emissor para que
+   * botões como "Nova emissão", "Exportar lote", "Abrir fila" e "Reemitir"
+   * troquem de tela instantaneamente sem recarregar a rota nem desmontar o shell.
+   */
+  const handleContentClickCapture = (event: React.MouseEvent<HTMLElement>) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+      return
+    }
+    const target = event.target as HTMLElement | null
+    const anchor = target?.closest?.('a[href]') as HTMLAnchorElement | null
+    if (!anchor) return
+    const rawHref = anchor.getAttribute('href')
+    if (!rawHref || !rawHref.startsWith('/nfse')) return
+
+    try {
+      const parsed = new URL(rawHref, window.location.origin)
+      const path = parsed.pathname.replace(/\/+$/, '')
+      const targetClientId = parsed.searchParams.get('clientId') || clientId
+      const targetView = parsed.searchParams.get('view')
+
+      if (path === '/nfse/emitir') {
+        event.preventDefault()
+        event.stopPropagation()
+        selectEmitterView('emitir', targetClientId)
+        return
+      }
+      if (path === '/nfse/fila') {
+        event.preventDefault()
+        event.stopPropagation()
+        selectEmitterView('fila', targetClientId)
+        return
+      }
+      if (path === '/nfse/exportar') {
+        event.preventDefault()
+        event.stopPropagation()
+        selectEmitterSubview('exportar', { clientId: targetClientId, id: null })
+        return
+      }
+      if (path === '/nfse/reemitir') {
+        event.preventDefault()
+        event.stopPropagation()
+        selectEmitterSubview('reemitir', {
+          clientId: targetClientId,
+          id: parsed.searchParams.get('id'),
+        })
+        return
+      }
+      if (path === '/nfse/tomadores') {
+        event.preventDefault()
+        event.stopPropagation()
+        selectEmitterView('tomadores', targetClientId)
+        return
+      }
+      if (path === '/nfse/perfis') {
+        event.preventDefault()
+        event.stopPropagation()
+        selectEmitterView('perfis', targetClientId)
+        return
+      }
+      if (path === '/nfse/painel') {
+        event.preventDefault()
+        event.stopPropagation()
+        selectEmitterView(isEmitterView(targetView) ? targetView : 'overview', targetClientId)
+      }
+    } catch {
+      /* URL externa ou inválida: segue comportamento padrão */
+    }
+  }
+
+  const handleCloseWindow = () => {
+    window.close()
+    window.setTimeout(() => {
+      if (!window.closed) {
+        document.documentElement.removeAttribute('data-emitter')
+        router.push('/nfse')
+      }
+    }, 80)
+  }
+
   return (
-    <div className="nfse-emitter flex h-screen overflow-hidden bg-transparent">
+    <div
+      data-emitter-shell="1"
+      className="nfse-emitter flex h-screen overflow-hidden bg-transparent"
+    >
       <a
         href="#emitter-content"
         className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-[60] focus:rounded-[var(--pv-radius-control)] focus:border focus:border-[var(--pv-border)] focus:bg-[var(--pv-panel)] focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-[var(--pv-text)] focus:shadow-lg"
       >
         Pular para o conteúdo
       </a>
-      <aside className="pv-glass flex w-[76px] shrink-0 flex-col border-r border-[var(--pv-border)] transition-[width] duration-200 lg:w-[268px]">
+      <aside className="pv-glass flex w-[76px] shrink-0 flex-col border-r border-[var(--pv-border)] lg:w-[268px]">
         <div className="flex h-[76px] shrink-0 items-center justify-center gap-3 border-b border-[var(--pv-border)] px-2 lg:justify-start lg:px-5">
           <img
             src={APP_LOGO_URL}
@@ -143,13 +306,13 @@ export function NfseEmitterShell({
                 </div>
               </div>
             </div>
-            <div className="mt-2 flex items-center gap-1.5">
-              <Badge variant="success" className="text-[9px]">
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              <Badge variant="success" className="whitespace-nowrap text-[9px]">
                 Emissor Nacional
               </Badge>
               <Badge
                 variant="outline"
-                className="text-[9px]"
+                className="whitespace-nowrap text-[9px]"
                 title="Homologação (produção restrita) — sem valor fiscal até piloto SEFIN"
               >
                 Homologação · SIMULADO
@@ -171,16 +334,15 @@ export function NfseEmitterShell({
                 const Icon = item.icon
                 const isActive = item.view === active
                 return (
-                  <Link
+                  <a
                     key={item.view}
                     href={hrefFor(item.view, clientId)}
-                    prefetch
-                    scroll={false}
+                    onClick={(event) => handleNavClick(event, item.view)}
                     aria-current={isActive ? 'page' : undefined}
                     aria-label={item.label}
                     title={item.label}
                     className={cn(
-                      'pv-nav-link group flex items-center justify-center gap-0 overflow-hidden rounded-[var(--pv-radius-control)] px-2 py-2.5 text-[13px] font-medium focus-visible:ring-2 focus-visible:ring-[var(--pv-accent-solid)] lg:justify-start lg:gap-3 lg:px-3',
+                      'pv-nav-link group flex select-none items-center justify-center gap-0 overflow-hidden rounded-[var(--pv-radius-control)] px-2 py-2.5 text-[13px] font-medium focus-visible:ring-2 focus-visible:ring-[var(--pv-accent-solid)] lg:justify-start lg:gap-3 lg:px-3',
                       isActive ? 'is-active' : 'hover:bg-[var(--pv-panel-2)]',
                     )}
                   >
@@ -194,10 +356,10 @@ export function NfseEmitterShell({
                     >
                       <Icon className="h-4 w-4" aria-hidden="true" />
                     </span>
-                    <span className="hidden min-w-0 flex-1 leading-snug lg:block">
+                    <span className="hidden min-w-0 flex-1 truncate leading-snug lg:block">
                       {item.label}
                     </span>
-                  </Link>
+                  </a>
                 )
               })}
             </div>
@@ -205,11 +367,7 @@ export function NfseEmitterShell({
         </nav>
 
         <div className="hidden border-t border-[var(--pv-border)] p-3 lg:block">
-          <Button
-            variant="secondary"
-            className="w-full justify-start"
-            onClick={() => window.close()}
-          >
+          <Button variant="secondary" className="w-full justify-start" onClick={handleCloseWindow}>
             <X className="h-4 w-4" />
             Fechar janela do emissor
           </Button>
@@ -223,19 +381,19 @@ export function NfseEmitterShell({
       <main
         id="emitter-content"
         tabIndex={-1}
+        onClickCapture={handleContentClickCapture}
         className="flex min-w-0 flex-1 flex-col overflow-hidden"
       >
         <header className="pv-glass flex h-16 shrink-0 items-center justify-between gap-3 border-b border-[var(--pv-border)] px-3 sm:px-6">
           <div className="flex min-w-0 items-center gap-2 text-xs text-[var(--pv-muted)]">
-            <Link
-              href={`/nfse/painel?clientId=${encodeURIComponent(clientId)}&emitter=1&view=overview`}
-              prefetch
-              scroll={false}
-              className="inline-flex items-center gap-1.5 rounded-full border border-[var(--pv-border-subtle)] bg-[var(--pv-panel-2)]/60 px-2.5 py-1 font-semibold text-[var(--pv-text)]"
+            <a
+              href={hrefFor('overview', clientId)}
+              onClick={(event) => handleNavClick(event, 'overview')}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[var(--pv-border-subtle)] bg-[var(--pv-panel-2)]/60 px-2.5 py-1 font-semibold text-[var(--pv-text)] hover:bg-[var(--pv-panel-2)]"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               Emissor
-            </Link>
+            </a>
             <span className="truncate font-semibold text-[var(--pv-text)]">
               {current?.label ?? 'Painel'}
             </span>
@@ -247,13 +405,8 @@ export function NfseEmitterShell({
             <ThemeToggle />
           </div>
         </header>
-        <div className="min-h-0 flex-1 overflow-y-auto pv-scroll">
-          <div
-            key={`${active}-${clientId}`}
-            className="nfse-emitter-fade mx-auto w-full max-w-[1440px] p-4 sm:p-6"
-          >
-            {children}
-          </div>
+        <div ref={scrollContainerRef} className="min-h-0 flex-1 overflow-y-auto pv-scroll">
+          <div className="mx-auto w-full max-w-[1440px] p-4 sm:p-6">{children}</div>
         </div>
       </main>
     </div>

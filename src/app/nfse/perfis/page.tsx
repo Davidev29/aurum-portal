@@ -7,7 +7,9 @@ import type { Client } from '@shared/types'
 import { aurumBitPortal, errorMessage } from '@/lib/api'
 import { useClients } from '@/lib/queries'
 import { useNfseProfiles } from '@/lib/nfse-queries'
+import { useIsEmitter, useSearchParam } from '@/lib/hooks'
 import { AppShell } from '@/components/app-shell'
+import { EmitterPageFrame } from '@/components/nfse/emitter-page-frame'
 import { PageHeader } from '@/components/page-header'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -27,7 +29,10 @@ interface Profile {
 
 export default function NfsePerfisPage() {
   const { data: clients } = useClients({ status: 'active' })
-  const [clientId, setClientId] = React.useState('')
+  const queryClientId = useSearchParam('clientId') ?? ''
+  const emitter = useIsEmitter()
+  const [selectedClientId, setClientId] = React.useState(queryClientId)
+  const clientId = queryClientId || selectedClientId
   const { data, isLoading, isError, error, refetch } = useNfseProfiles(clientId || null)
   const [selectedId, setSelectedId] = React.useState<string | null>(null)
   const [form, setForm] = React.useState({ name: '', slug: '' })
@@ -107,29 +112,33 @@ export default function NfsePerfisPage() {
     }
   }
 
-  return (
-    <AppShell>
-      <PageHeader
-        eyebrow="Módulo NFS-e"
-        title="Perfis de serviço"
-        description="Lista, editor e versões de perfis por cliente."
-        icon={<Receipt className="h-5 w-5" />}
-      />
+  const body = (
+    <>
+      {!emitter ? (
+        <PageHeader
+          eyebrow="Módulo NFS-e"
+          title="Perfis de serviço"
+          description="Lista, editor e versões de perfis por cliente."
+          icon={<Receipt className="h-5 w-5" />}
+        />
+      ) : null}
 
-      <div className="mb-5 flex flex-wrap gap-2 rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-3 shadow-[var(--pv-shadow)]">
-        <Select
-          value={clientId}
-          onChange={(e) => setClientId(e.target.value)}
-          className="w-full sm:w-[260px]"
-        >
-          <option value="">Selecione o cliente</option>
-          {(clients ?? []).map((c: Client) => (
-            <option key={c.id} value={c.id}>
-              {c.name}
-            </option>
-          ))}
-        </Select>
-      </div>
+      {!queryClientId || !emitter ? (
+        <div className="mb-5 flex flex-wrap gap-2 rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-3 shadow-[var(--pv-shadow)]">
+          <Select
+            value={clientId}
+            onChange={(e) => setClientId(e.target.value)}
+            className="w-full sm:w-[260px]"
+          >
+            <option value="">Selecione o cliente</option>
+            {(clients ?? []).map((c: Client) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </Select>
+        </div>
+      ) : null}
 
       {!clientId ? (
         <EmptyState
@@ -262,6 +271,16 @@ export default function NfsePerfisPage() {
       <Alert variant="info" className="mt-4">
         Perfis e versões delegam ao módulo NFS-e quando disponível.
       </Alert>
-    </AppShell>
+    </>
   )
+
+  if (emitter) {
+    return (
+      <EmitterPageFrame clientId={clientId} active="perfis" isLoading={false}>
+        {body}
+      </EmitterPageFrame>
+    )
+  }
+
+  return <AppShell>{body}</AppShell>
 }

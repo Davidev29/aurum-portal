@@ -97,10 +97,7 @@ describe('Fase 1 — contrato emitir (AAAA-MM fim-a-fim)', () => {
     const bad = baseInput({ competencia: '11/2026' })
     expect(emitirSchema.safeParse(bad).success).toBe(false)
   })
-  it('exige certificateId e idempotencyKey UUID', () => {
-    const { certificateId: _c, ...rest } = baseInput() as Record<string, unknown>
-    void _c
-    expect(emitirSchema.safeParse(rest).success).toBe(false)
+  it('exige idempotencyKey UUID (certificateId opcional, resolvido na sessão)', () => {
     expect(emitirSchema.safeParse(baseInput({ idempotencyKey: 'emit:DPS1' })).success).toBe(false)
   })
 })

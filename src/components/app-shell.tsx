@@ -18,6 +18,7 @@ import {
 } from 'lucide-react'
 import { APP_DISPLAY_NAME, APP_LOGO_URL } from '@shared/constants'
 import { cn } from '@/lib/utils'
+import { useIsEmitter } from '@/lib/hooks'
 import { useSessions, useSettings } from '@/lib/queries'
 import { Badge } from './ui/badge'
 import { LiveClock } from './live-clock'
@@ -124,9 +125,14 @@ export function AppShell({
   const allItems = React.useMemo(() => sections.flatMap((group) => group.items), [sections])
   const openSessions = sessions?.length ?? 0
   const current = allItems.find((item) => isActive(pathname, item.href))
+  const isEmitter = useIsEmitter()
+
+  if (isEmitter) {
+    return <>{children}</>
+  }
 
   return (
-    <div className="flex h-screen overflow-hidden bg-transparent">
+    <div data-app-shell="1" className="flex h-screen overflow-hidden bg-transparent">
       <a
         href="#app-content"
         className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-[60] focus:rounded-[var(--pv-radius-control)] focus:border focus:border-[var(--pv-border)] focus:bg-[var(--pv-panel)] focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-[var(--pv-text)] focus:shadow-lg"
