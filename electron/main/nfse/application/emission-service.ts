@@ -11,7 +11,7 @@ import * as jobsRepo from '../../db/repositories/nfse-jobs'
 import { validateCompetencia } from '../domain/competencia-policy'
 import { validateSerie, validateNDps } from '../domain/numbering-policy'
 import { validateCpfCnpj, validateDpsId, validateEmail } from '../domain/validation-policy'
-import { emitirSchema, type EmitirInput } from '../domain/emitir-schema'
+import { emitirSchema, previewSchema, type EmitirInput } from '../domain/emitir-schema'
 import {
   validateFiscalEnquadramento,
   validateValores,
@@ -401,10 +401,10 @@ export async function emitir(db: AppDatabase, deps: EmissionDeps, rawInput: unkn
 }
 
 export async function preview(db: AppDatabase, deps: EmissionDeps, rawInput: unknown) {
-  const parsed = emitirSchema.safeParse(rawInput)
+  const parsed = previewSchema.safeParse(rawInput)
   if (!parsed.success)
     throw new AppError('VALIDATION', parsed.error.issues[0]?.message ?? 'Entrada invalida')
-  const input = parsed.data
+  const input = parsed.data as EmitirInput
   const client = getClient(db, input.clientId)
   if (!client) throw new AppError('NOT_FOUND', 'Cliente nao encontrado')
   const version = input.profileId
