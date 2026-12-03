@@ -2,10 +2,11 @@
 
 import * as React from 'react'
 import { toast } from 'sonner'
-import { Loader2, SlidersHorizontal } from 'lucide-react'
+import { FileUp, Loader2, SlidersHorizontal } from 'lucide-react'
 import { aurumBitPortal, errorMessage } from '@/lib/api'
 import { useNfseInvalidate, useNfseTaxSettings } from '@/lib/nfse-queries'
 import { SIMPLES_SISTEMATICAS } from '@shared/nfse-tributos'
+import { origemRotulo, parseNfseXml, type NfseXmlImport } from '@/lib/nfse-xml-import'
 import {
   findCclassTrib,
   findCindOp,
@@ -126,6 +127,9 @@ export function ProfileFormDialog({
   const [form, setForm] = React.useState<ProfileFormValues>(EMPTY)
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
+  const [xmlPreview, setXmlPreview] = React.useState<NfseXmlImport | null>(null)
+  const [xmlBusy, setXmlBusy] = React.useState(false)
+  const xmlInputRef = React.useRef<HTMLInputElement>(null)
 
   // Sistemática IBS/CBS herdada do cadastro da empresa (aba "Alíquotas e
   // regime"). O perfil NÃO pergunta: só exibe e grava o valor herdado.
@@ -139,6 +143,7 @@ export function ProfileFormDialog({
     if (!open) {
       setForm(EMPTY)
       setError(null)
+      setXmlPreview(null)
     }
   }, [open])
 
@@ -152,6 +157,50 @@ export function ProfileFormDialog({
     form.cst.length === 3 &&
     form.cClassTrib.length === 6 &&
     !isCclassTribOfCst(form.cClassTrib, form.cst)
+
+  const importarXml = async (file: File) => {
+    if (file.size > 2 * 1024 * 1024) {
+      setError('XML acima de 2 MB — recusado por segurança.')
+      return
+    }
+    setXmlBusy(true)
+    try {
+      const text = await file.text()
+      const parsed = parseNfseXml(text)
+      setXmlPreview(parsed)
+      if (!parsed.mapeados.length) {
+        setError('Nenhum campo aproveitável encontrado neste XML.')
+      }
+    } catch {
+      setError('Não foi possível ler o XML.')
+    } finally {
+      setXmlBusy(false)
+      if (xmlInputRef.current) xmlInputRef.current.value = ''
+    }
+  }
+
+  const aplicarXml = () => {
+    const xml = xmlPreview
+    if (!xml) return
+    const s = xml.servico
+    if (s.cTribNac) set('cTribNac', s.cTribNac)
+    if (s.cTribMun) set('cTribMun', s.cTribMun)
+    if (s.nbs) set('nbs', s.nbs)
+    if (s.cIndOp) set('cIndOp', s.cIndOp)
+    if (s.cst) set('cst', s.cst)
+    if (s.cClassTrib) set('cClassTrib', s.cClassTrib)
+    if (s.aliquotaIss) set('aliquotaIss', s.aliquotaIss)
+    if (s.descricao) set('descricaoPadrao', s.descricao)
+    if (s.pisAliq) set('pisAliq', s.pisAliq)
+    if (s.cofinsAliq) set('cofinsAliq', s.cofinsAliq)
+    if (s.csllAliq) set('csllAliq', s.csllAliq)
+    if (s.irrfAliq) set('irrfAliq', s.irrfAliq)
+    if (s.inssAliq) set('inssAliq', s.inssAliq)
+    if (s.issRetidoAliq) set('issRetidoAliq', s.issRetidoAliq)
+    if (s.issRetido) set('issRetidoPadrao', true)
+    setXmlPreview(null)
+    toast.success('Campos preenchidos a partir do XML — confira antes de salvar.')
+  }
 
   const submit = async () => {
     if (!form.name.trim()) {
@@ -272,6 +321,93 @@ export function ProfileFormDialog({
                 {error}
               </p>
             ) : null}
+
+            <div className="rounded-[var(--pv-radius-panel)] border border-dashed border-[var(--pv-border-strong)] bg-[var(--pv-panel-2)]/50 p-4 sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-bold">Preencher a partir de XML</p>
+                  <p className="mt-0.5 text-xs leading-relaxed text-[var(--pv-muted)]">
+                    Anexe o XML de uma nota já emitida (nacional ou municipal) e o perfil herda
+                    serviço, tributos e descrição. Nada sai da máquina até você salvar.
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => xmlInputRef.current?.click()}
+                  disabled={xmlBusy}
+                  className="h-10 shrink-0 px-4"
+                >
+                  {xmlBusy ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <FileUp className="h-4 w-4" />
+                  )}
+                  Escolher XML
+                </Button>
+                <input
+                  ref={xmlInputRef}
+                  type="file"
+                  accept=".xml,text/xml"
+                  className="sr-only"
+                  aria-label="Escolher XML de NFS-e"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0]
+                    if (f) void importarXml(f)
+                  }}
+                />
+              </div>
+              {xmlPreview ? (
+                <div className="pv-anim-fade-up mt-4 rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-bold uppercase tracking-wide text-[var(--pv-muted)]">
+                      Origem
+                    </span>
+                    <Badge variant="outline">{origemRotulo(xmlPreview.origem)}</Badge>
+                    <span className="pv-num text-xs text-[var(--pv-muted)]">
+                      {xmlPreview.mapeados.length} campo(s) reconhecido(s)
+                    </span>
+                  </div>
+                  {xmlPreview.mapeados.length ? (
+                    <dl className="mt-2 grid gap-x-4 gap-y-1 text-xs sm:grid-cols-2">
+                      {xmlPreview.mapeados.slice(0, 14).map((m, i) => (
+                        <div key={i} className="flex min-w-0 justify-between gap-2">
+                          <dt className="shrink-0 text-[var(--pv-muted)]">{m.rotulo}</dt>
+                          <dd className="truncate font-semibold" title={m.valor}>
+                            {m.valor}
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
+                  ) : null}
+                  {xmlPreview.avisos.map((a, i) => (
+                    <p key={i} className="mt-1.5 text-xs leading-relaxed text-[var(--pv-warning)]">
+                      {a}
+                    </p>
+                  ))}
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="h-9"
+                      onClick={aplicarXml}
+                      disabled={!xmlPreview.mapeados.length}
+                    >
+                      Aplicar no perfil
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      className="h-9"
+                      onClick={() => setXmlPreview(null)}
+                    >
+                      Descartar
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
+            </div>
 
             <section
               aria-labelledby="nfse-perfil-ident"

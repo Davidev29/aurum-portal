@@ -2,11 +2,13 @@
 
 import * as React from 'react'
 import { toast } from 'sonner'
-import { Loader2, Search, UserPlus } from 'lucide-react'
+import { FileUp, Loader2, Search, UserPlus } from 'lucide-react'
 import { aurumBitPortal, errorMessage } from '@/lib/api'
 import { isValidDocument } from '@shared/validation'
 import { useNfseInvalidate } from '@/lib/nfse-queries'
 import { consultarCnpjBrasilApi } from '@/lib/brasil-api'
+import { origemRotulo, parseNfseXml, type NfseXmlImport } from '@/lib/nfse-xml-import'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Field, Input, Textarea } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
@@ -34,6 +36,8 @@ export interface TomadorCompleto {
   municipio: string
   cMun: string
   uf: string
+  inscricaoMunicipal: string
+  inscricaoEstadual: string
   observacao: string
   descricaoExtra: string
 }
@@ -52,6 +56,8 @@ const EMPTY: TomadorCompleto = {
   municipio: '',
   cMun: '',
   uf: '',
+  inscricaoMunicipal: '',
+  inscricaoEstadual: '',
   observacao: '',
   descricaoExtra: '',
 }
@@ -72,11 +78,15 @@ export function TomadorFormDialog({
   const [busy, setBusy] = React.useState(false)
   const [lookingUp, setLookingUp] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
+  const [xmlPreview, setXmlPreview] = React.useState<NfseXmlImport | null>(null)
+  const [xmlBusy, setXmlBusy] = React.useState(false)
+  const xmlInputRef = React.useRef<HTMLInputElement>(null)
 
   React.useEffect(() => {
     if (!open) {
       setForm(EMPTY)
       setError(null)
+      setXmlPreview(null)
     }
   }, [open])
 
@@ -117,6 +127,53 @@ export function TomadorFormDialog({
     }
   }
 
+  const importarXml = async (file: File) => {
+    if (file.size > 2 * 1024 * 1024) {
+      setError('XML acima de 2 MB — recusado por segurança.')
+      return
+    }
+    setXmlBusy(true)
+    try {
+      const text = await file.text()
+      const parsed = parseNfseXml(text)
+      setXmlPreview(parsed)
+      if (!parsed.tomador.documento && !parsed.tomador.nome) {
+        setError('Nenhum tomador reconhecido neste XML.')
+      }
+    } catch {
+      setError('Não foi possível ler o XML.')
+    } finally {
+      setXmlBusy(false)
+      if (xmlInputRef.current) xmlInputRef.current.value = ''
+    }
+  }
+
+  const aplicarXml = () => {
+    const xml = xmlPreview
+    if (!xml) return
+    const t = xml.tomador
+    setForm((current) => ({
+      ...current,
+      name: t.nome || current.name,
+      document: t.documento || current.document,
+      email: t.email || current.email,
+      phone: t.telefone || current.phone,
+      tipo: t.documento ? (t.documento.length === 11 ? 'PF' : 'PJ') : current.tipo,
+      cep: t.cep || current.cep,
+      logradouro: t.logradouro || current.logradouro,
+      numero: t.numero || current.numero,
+      complemento: t.complemento || current.complemento,
+      bairro: t.bairro || current.bairro,
+      municipio: t.municipio || current.municipio,
+      cMun: t.cMun || current.cMun,
+      uf: t.uf || current.uf,
+      inscricaoMunicipal: t.inscricaoMunicipal || current.inscricaoMunicipal,
+      inscricaoEstadual: t.inscricaoEstadual || current.inscricaoEstadual,
+    }))
+    setXmlPreview(null)
+    toast.success('Tomador preenchido a partir do XML — confira antes de salvar.')
+  }
+
   const submit = async () => {
     if (!form.name.trim()) {
       setError('Informe o nome do tomador.')
@@ -148,6 +205,8 @@ export function TomadorFormDialog({
         municipio: form.municipio.trim() || null,
         cMun: form.cMun.replace(/\D/g, '') || null,
         uf: form.uf.trim().toUpperCase() || null,
+        inscricaoMunicipal: form.inscricaoMunicipal.trim() || null,
+        inscricaoEstadual: form.inscricaoEstadual.trim() || null,
         observacao: form.observacao.trim() || null,
         descricaoExtra: form.descricaoExtra.trim() || null,
       })) as { id?: string; name?: string } | undefined
@@ -171,8 +230,8 @@ export function TomadorFormDialog({
             Novo tomador
           </DialogTitle>
           <DialogDescription>
-            Cliente do prestador (quem recebe a NFS-e). CNPJ preenche endereço via BrasilAPI; CPF
-            preenche manualmente.
+            Cliente do prestador (quem recebe a NFS-e). CNPJ preenche endereço via BrasilAPI; XML de
+            nota emitida preenche tudo de uma vez; CPF preenche manualmente.
           </DialogDescription>
         </DialogHeader>
         <div className="pv-scroll flex-1 overflow-y-auto overscroll-contain px-5 py-5 sm:px-6 sm:py-6">
@@ -193,6 +252,80 @@ export function TomadorFormDialog({
               </p>
             ) : null}
             <div className="grid gap-4 sm:grid-cols-2 sm:gap-5">
+              <div className="sm:col-span-2">
+                <div className="rounded-[var(--pv-radius-control)] border border-dashed border-[var(--pv-border-strong)] bg-[var(--pv-panel-2)]/50 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs leading-relaxed text-[var(--pv-muted)]">
+                      Tem o XML de uma nota para este tomador? Preenche nome, documento e endereço
+                      de uma vez.
+                    </p>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      className="h-9 shrink-0"
+                      onClick={() => xmlInputRef.current?.click()}
+                      disabled={xmlBusy}
+                    >
+                      {xmlBusy ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <FileUp className="h-4 w-4" />
+                      )}
+                      Importar XML
+                    </Button>
+                    <input
+                      ref={xmlInputRef}
+                      type="file"
+                      accept=".xml,text/xml"
+                      className="sr-only"
+                      aria-label="Escolher XML de NFS-e"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0]
+                        if (f) void importarXml(f)
+                      }}
+                    />
+                  </div>
+                  {xmlPreview ? (
+                    <div className="pv-anim-fade-up mt-3 rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge variant="outline">{origemRotulo(xmlPreview.origem)}</Badge>
+                        <span className="text-xs font-semibold">
+                          {xmlPreview.tomador.nome || '—'} · {xmlPreview.tomador.documento || '—'}
+                        </span>
+                      </div>
+                      {xmlPreview.avisos.map((a, i) => (
+                        <p
+                          key={i}
+                          className="mt-1.5 text-xs leading-relaxed text-[var(--pv-warning)]"
+                        >
+                          {a}
+                        </p>
+                      ))}
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          className="h-9"
+                          onClick={aplicarXml}
+                          disabled={!xmlPreview.tomador.documento && !xmlPreview.tomador.nome}
+                        >
+                          Aplicar tomador
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          className="h-9"
+                          onClick={() => setXmlPreview(null)}
+                        >
+                          Descartar
+                        </Button>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              </div>
               <div className="sm:col-span-2">
                 <Field label="Nome / razão social" required>
                   <Input
@@ -311,6 +444,22 @@ export function TomadorFormDialog({
                   onChange={(event) => set('uf', event.target.value.toUpperCase())}
                   maxLength={2}
                   placeholder="SP"
+                />
+              </Field>
+              <Field label="Inscrição municipal" hint="IM do tomador, quando houver.">
+                <Input
+                  value={form.inscricaoMunicipal}
+                  onChange={(event) => set('inscricaoMunicipal', event.target.value)}
+                  maxLength={30}
+                  placeholder="123456"
+                />
+              </Field>
+              <Field label="Inscrição estadual" hint="IE do tomador, quando houver.">
+                <Input
+                  value={form.inscricaoEstadual}
+                  onChange={(event) => set('inscricaoEstadual', event.target.value)}
+                  maxLength={30}
+                  placeholder="123456789"
                 />
               </Field>
               <div className="sm:col-span-2">
