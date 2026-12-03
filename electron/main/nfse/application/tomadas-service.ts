@@ -16,6 +16,7 @@ import {
   resolveRealTransportFetch,
   type SefinAmbiente,
   type TomadaConsultada,
+  type TomadasFiltro,
 } from '../infrastructure/sefin-adapter'
 
 export const TOMADAS_DIRECAO: NfseDirecao = 'entradas'
