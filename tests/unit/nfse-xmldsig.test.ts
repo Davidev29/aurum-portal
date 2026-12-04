@@ -33,7 +33,7 @@ function makeTestPfx(): { pfx: Buffer; certPem: string } {
   return { pfx, certPem: forge.pki.certificateToPem(cert) }
 }
 
-function makeDpsXml(id = 'DPS1TESTE000000001'): string {
+function makeDpsXml(id = 'DPS230440021234567800019500001000000000000001'): string {
   return buildDpsXml({
     dpsId: id,
     serie: '1',
@@ -102,7 +102,7 @@ describe('nfse xmldsig — caminho real (Fase 1)', () => {
     expect(signedXml).toContain('http://www.w3.org/2001/04/xmldsig-more#rsa-sha256')
     expect(signedXml).toContain('http://www.w3.org/2001/10/xml-exc-c14n#')
     expect(signedXml).toContain('http://www.w3.org/2001/04/xmlenc#sha256')
-    expect(signedXml).toContain('URI="#DPS1TESTE000000001"')
+    expect(signedXml).toContain('URI="#DPS230440021234567800019500001000000000000001"')
     expect(signedXml).toContain('<X509Certificate>')
 
     const result = verifyDpsSignature(signedXml, certPem)

@@ -27,3 +27,6 @@ scripts/spike/.certs/
 tests/e2e/.certs/
 # Entregáveis de mídia ficam fora do repositório (ver .gitignore).
 media/
+# Artefatos oficiais (swagger/xsd) preservam formatação original.
+docs/estudos/nfse/artefatos-oficiais/**/*.json
+resources/nfse-xsd/

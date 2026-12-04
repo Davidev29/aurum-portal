@@ -70,6 +70,15 @@ export interface BuildDpsInput {
   cIndOp: string
   obra?: Record<string, string | null | undefined> | null
   observacao?: string | null
+  indDest?: '0' | '1' | 0 | 1
+  dest?: Record<string, string | null | undefined> | null
+  interm?: Record<string, string | null | undefined> | null
+  subst?: { chSubstda: string; cMotivo: string } | null
+  cMotivoEmisTI?: string | null
+  chNFSeRej?: string | null
+  comExt?: Record<string, string | null | undefined> | null
+  vAjusteBCIBSCBSComExt?: number | null
+  atvEvento?: Record<string, string | null | undefined> | null
 }
 
 function esc(value: string): string {
@@ -101,8 +110,43 @@ function mapRegimeSimples(regime: string | null | undefined): '1' | '2' | '3' {
   return '2'
 }
 
+function renderDest(dest: Record<string, string | null | undefined> | null | undefined): string {
+  if (!dest || Object.keys(dest).length === 0) return ''
+  const cnpj = dest.cnpj ? '<CNPJ>' + esc(String(dest.cnpj)) + '</CNPJ>' : ''
+  const cpf = !dest.cnpj && dest.cpf ? '<CPF>' + esc(String(dest.cpf)) + '</CPF>' : ''
+  const nome = dest.xNome ? '<xNome>' + esc(String(dest.xNome)) + '</xNome>' : ''
+  return '<dest>' + cnpj + cpf + nome + '</dest>'
+}
+
+function renderInterm(
+  interm: Record<string, string | null | undefined> | null | undefined,
+): string {
+  if (!interm || Object.keys(interm).length === 0) return ''
+  const cnpj = interm.cnpj ? '<CNPJ>' + esc(String(interm.cnpj)) + '</CNPJ>' : ''
+  const cpf = !interm.cnpj && interm.cpf ? '<CPF>' + esc(String(interm.cpf)) + '</CPF>' : ''
+  const nome = interm.xNome ? '<xNome>' + esc(String(interm.xNome)) + '</xNome>' : ''
+  return '<interm>' + cnpj + cpf + nome + '</interm>'
+}
+
+function renderComExt(
+  comExt: Record<string, string | null | undefined> | null | undefined,
+): string {
+  if (!comExt || Object.keys(comExt).length === 0) return ''
+  const parts: string[] = []
+  if (comExt.modoPrestacao)
+    parts.push('<mdPrestacao>' + esc(String(comExt.modoPrestacao)) + '</mdPrestacao>')
+  if (comExt.vServMoeda)
+    parts.push('<vServMoeda>' + Number(comExt.vServMoeda).toFixed(2) + '</vServMoeda>')
+  if (comExt.vServ) parts.push('<vServ>' + Number(comExt.vServ).toFixed(2) + '</vServ>')
+  if (comExt.nFatura) parts.push('<nFatura>' + esc(String(comExt.nFatura)) + '</nFatura>')
+  if (comExt.vFatura) parts.push('<vFatura>' + Number(comExt.vFatura).toFixed(2) + '</vFatura>')
+  if (comExt.nContCambio)
+    parts.push('<nContCambio>' + esc(String(comExt.nContCambio)) + '</nContCambio>')
+  return '<comExt>' + parts.join('') + '</comExt>'
+}
+
 export function buildDpsXml(input: BuildDpsInput): string {
-  if (!/^DPS[A-Za-z0-9]{1,42}$/.test(input.dpsId))
+  if (!/^DPS[0-9]{7}(1[0-9]{14}|2[0-9A-Z]{14})[0-9]{20}$/.test(input.dpsId))
     throw new AppError('VALIDATION', 'idDPS fora do padrao')
 
   const serie5 = digits(input.serie).padStart(5, '0').slice(-5)
@@ -136,9 +180,7 @@ export function buildDpsXml(input: BuildDpsInput): string {
   const vServ = Number(input.vServ || 0)
   const vDescIncond = Number(input.vDescIncond || 0)
   const vDescCond = Number(input.vDescCond || 0)
-  const vBC = Number(input.vBC || 0)
   const pAliq = Number(input.pAliq || 0)
-  const vISS = Number(input.vISS || 0)
 
   // Estrutura alinhada ao leiaute DPS v1.01 (ref. saviski/nfse-nacional-mcp + manual SEFIN).
   // CONFIRMAR NO XSD/NT: alguns grupos/campos podem variar por regime/cenário.
@@ -153,7 +195,11 @@ export function buildDpsXml(input: BuildDpsInput): string {
     <nDPS>${esc(nDpsElem)}</nDPS>
     <dCompet>${esc(input.dCompet)}</dCompet>
     <tpEmit>1</tpEmit>
+    ${input.cMotivoEmisTI ? '<cMotivoEmisTI>' + esc(input.cMotivoEmisTI) + '</cMotivoEmisTI>' : ''}
+    <finNFSe>0</finNFSe>
+    ${input.chNFSeRej ? '<chNFSeRej>' + esc(input.chNFSeRej) + '</chNFSeRej>' : ''}
     <cLocEmi>${esc(cLocEmi)}</cLocEmi>
+    ${input.subst ? '<subst><chSubstda>' + esc(input.subst.chSubstda) + '</chSubstda><cMotivo>' + esc(input.subst.cMotivo) + '</cMotivo></subst>' : ''}
     <prest>
       <CNPJ>${esc(prestCnpj)}</CNPJ>
       ${input.prestador.im ? `<IM>${esc(digits(input.prestador.im))}</IM>` : ''}
@@ -163,6 +209,9 @@ export function buildDpsXml(input: BuildDpsInput): string {
       </regTrib>
     </prest>
     ${tomadorXml}
+    <indDest>${input.indDest === 1 || input.indDest === '1' ? '1' : '0'}</indDest>
+    ${renderDest(input.dest)}
+    ${renderInterm(input.interm)}
     <serv>
       <locPrest>
         <cLocPrestacao>${esc(cLocPrestacao)}</cLocPrestacao>
@@ -170,9 +219,13 @@ export function buildDpsXml(input: BuildDpsInput): string {
       <cServ>
         <cTribNac>${esc(digits(input.cTribNac))}</cTribNac>
         ${input.cTribMun ? `<cTribMun>${esc(digits(input.cTribMun))}</cTribMun>` : ''}
-        <xDescServ>${esc(input.xDesc)}</xDescServ>
         <cNBS>${esc(digits(input.nbs))}</cNBS>
+        <xDescServ>${esc(input.xDesc)}</xDescServ>
       </cServ>
+      ${renderComExt(input.comExt)}
+      ${obraXml}
+      ${input.atvEvento && Object.keys(input.atvEvento).length > 0 ? `<atvEvento>${input.atvEvento.descricao ? `<desc>${esc(String(input.atvEvento.descricao))}</desc>` : ''}${input.atvEvento.dataInicio ? `<dtIni>${esc(String(input.atvEvento.dataInicio))}</dtIni>` : ''}${input.atvEvento.dataFim ? `<dtFim>${esc(String(input.atvEvento.dataFim))}</dtFim>` : ''}${input.atvEvento.id ? `<id>${esc(String(input.atvEvento.id))}</id>` : ''}</atvEvento>` : ''}
+      ${input.observacao ? `<infoCompl><xInfComp>${esc(input.observacao)}</xInfComp></infoCompl>` : ''}
     </serv>
     <valores>
       <vServPrest>
@@ -185,8 +238,6 @@ export function buildDpsXml(input: BuildDpsInput): string {
           <tribISSQN>1</tribISSQN>
           <tpRetISSQN>${input.issRetido ? '1' : '2'}</tpRetISSQN>
           <pAliq>${pAliq.toFixed(2)}</pAliq>
-          <vBC>${vBC.toFixed(2)}</vBC>
-          <vISSQN>${vISS.toFixed(2)}</vISSQN>
         </tribMun>
         <totTrib>
           <indTotTrib>0</indTotTrib>
@@ -194,21 +245,15 @@ export function buildDpsXml(input: BuildDpsInput): string {
       </trib>
     </valores>
     <IBSCBS>
-      <finNFSe>0</finNFSe>
       <indFinal>0</indFinal>
       <cIndOp>${esc(input.cIndOp)}</cIndOp>
-      <indDest>0</indDest>
       <valores>
         <trib>
-          <gIBSCBS>
-            <CST>${esc(input.cst)}</CST>
-            <cClassTrib>${esc(input.cClassTrib)}</cClassTrib>
-          </gIBSCBS>
+          <CST>${esc(input.cst)}</CST>
+          <cClassTrib>${esc(input.cClassTrib)}</cClassTrib>
         </trib>
       </valores>
     </IBSCBS>
-    ${obraXml}
-    ${input.observacao ? `<obs>${esc(input.observacao)}</obs>` : ''}
   </infDPS>
 </DPS>`
 }
@@ -225,6 +270,7 @@ export function validateDpsXmlStructure(xml: string): void {
     '<tpEmit>',
     '<cLocEmi>',
     '<prest>',
+    '<indDest>',
     '<CNPJ>',
     '<regTrib>',
     '<serv>',

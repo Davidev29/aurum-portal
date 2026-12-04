@@ -251,4 +251,12 @@ export interface NfseEmissionPayload {
   } | null
   observacao?: string | null
   certificateId?: string | null
+  indDest?: 0 | 1 | '0' | '1'
+  dest?: Record<string, unknown> | null
+  interm?: Record<string, unknown> | null
+  subst?: { chSubstda: string; cMotivo: string } | null
+  cMotivoEmisTI?: string | null
+  chNFSeRej?: string | null
+  comExt?: Record<string, unknown> | null
+  vAjusteBCIBSCBSComExt?: number | null
 }

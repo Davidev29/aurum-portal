@@ -9,6 +9,7 @@ import {
   nextEventSeq,
   markRejected,
 } from '../../db/repositories/nfse-notes'
+import { listCertificatesForClient } from '../../db/repositories/certificates'
 import {
   createGateway,
   resolveRealTransportFetch,
@@ -65,18 +66,39 @@ export function startNfseStatusWorker(deps: NfseStatusWorkerDeps): () => void {
       ) {
         return
       }
-      const gateway = createGateway(
-        ambienteEfetivo,
-        resolveRealTransportFetch({
-          db: deps.db,
-          vault: deps.vault ?? null,
-          certificateId: deps.certificateId ?? null,
-          realTransportEnabled: deps.getSettings().nfseRealTransportEnabled === true,
-        }),
-      )
+      const gatewayCache = new Map<string, ReturnType<typeof createGateway>>()
+      function gatewayForCert(certId: string | null): ReturnType<typeof createGateway> {
+        const key = certId ?? '__simulado__'
+        const cached = gatewayCache.get(key)
+        if (cached) return cached
+        const gw = createGateway(
+          ambienteEfetivo,
+          resolveRealTransportFetch({
+            db: deps.db,
+            vault: deps.vault ?? null,
+            certificateId: certId,
+            realTransportEnabled: deps.getSettings().nfseRealTransportEnabled === true,
+          }),
+        )
+        gatewayCache.set(key, gw)
+        return gw
+      }
       let updated = 0
       for (const note of notes) {
         if (!note.chaveAcesso) continue
+        // Resolve certificado por nota (cliente -> certificado válido), com
+        // fallback para o certificado global informado nas deps (compat).
+        let certId = deps.certificateId ?? null
+        if (!certId) {
+          try {
+            const certs = listCertificatesForClient(deps.db, note.clientId)
+            const valid = certs.find((c: any) => c.status !== 'expired') ?? certs[0]
+            certId = valid?.id ?? null
+          } catch {
+            certId = null
+          }
+        }
+        const gateway = gatewayForCert(certId)
         if (
           note.chaveAcesso.startsWith('SIM-') ||
           note.chaveAcesso.startsWith('MOCK-') ||

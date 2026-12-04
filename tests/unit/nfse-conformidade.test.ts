@@ -65,7 +65,7 @@ describe('Fase 1 — validação documental e numeração', () => {
     expect(() => validateCpfCnpj('123')).toThrow()
   })
   it('valida idDPS e rejeita sufixo -RE forjado', () => {
-    expect(() => validateDpsId('DPS000011234567890')).not.toThrow()
+    expect(() => validateDpsId('DPS230440021234567800019900001000000000000001')).not.toThrow()
     expect(() => validateDpsId('DPS123-RE')).toThrow()
   })
   it('bloqueia série reservada 50000-89999', () => {
@@ -174,7 +174,7 @@ describe('Fase 2 — enquadramento fiscal e valores', () => {
 describe('Fase 2 — builder DPS + XSD estrutural', () => {
   it('gera XML com grupos oficiais e valida estrutura; rejeita placeholder', () => {
     const xml = buildDpsXml({
-      dpsId: 'DPS000010000000001',
+      dpsId: 'DPS230440021234567800019900001000000000000001',
       serie: '00001',
       nDps: 1,
       dCompet: '2026-11-01',

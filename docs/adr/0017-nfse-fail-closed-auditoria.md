@@ -29,6 +29,18 @@ bloqueante, não apenas detectiva.
 6. Revogação vale na próxima requisição (cache invalidado em ≤ 60 s), nunca só no
    próximo login.
 
+## Esclarecimento (atualizado em 04/12/2026)
+
+A trilha hash-chain (`appendFileAuditEvent` + `audit_chain`) é implementada no
+módulo de Arquivos (ADR 0009) e validada por `verifyChain()`. O módulo NFS-e
+utiliza `appendAuditEvent` (tabela `audit_events` simples) para seus eventos
+operacionais (`nfse.*`), que não entram na cadeia hash. A promessa de
+`previous_hash`/`event_hash` no item 2 deste ADR aplica-se apenas aos eventos do
+módulo de Arquivos. Para NFS-e, a integridade é garantida por:
+- acervo canônico com `sha256` (fail-closed, ADR 0016);
+- `idempotencyKey` e `dpsId` únicos por nota;
+- mandato vigente e lease de certificado por emissão.
+
 ## Consequências
 
 - Positiva: postura fail-closed; trilha auditável.

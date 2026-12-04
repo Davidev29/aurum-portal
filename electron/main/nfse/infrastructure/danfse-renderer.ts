@@ -1,5 +1,6 @@
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
 import { AppError } from '../../errors'
+import QRCode from 'qrcode'
 
 function tag(xml: string, name: string): string {
   const re = new RegExp(`<(?:\\w+:)?${name}\\b[^>]*>([^<]*)<\\/(?:\\w+:)?${name}>`, 'i')
@@ -79,6 +80,25 @@ export async function renderDanfsePdf(input: Record<string, unknown>): Promise<B
       font,
       color: gray,
     })
+
+    // QR code da chave de acesso (NT 008 v1.02 — consulta pública)
+    const chave = String(note.chaveAcesso ?? '').trim()
+    if (chave && !chave.startsWith('SIM-') && !chave.startsWith('MOCK-')) {
+      try {
+        const png = await QRCode.toBuffer(chave, { type: 'png', width: 120, margin: 1 })
+        const img = await doc.embedPng(png)
+        page.drawImage(img, { x: width - 160, y: height - 200, width: 120, height: 120 })
+        page.drawText('QR: consulta pública', {
+          x: width - 160,
+          y: height - 212,
+          size: 7,
+          font,
+          color: gray,
+        })
+      } catch {
+        // best-effort: não falha a renderização se o QR não puder ser gerado
+      }
+    }
 
     const bytes = await doc.save()
     const buf = Buffer.from(bytes)

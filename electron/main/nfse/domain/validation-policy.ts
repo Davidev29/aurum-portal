@@ -48,8 +48,8 @@ export function validateXmlBasic(xml: string): void {
 
 export function validateDpsId(value: string): void {
   if (!value || value.length > 45) throw new AppError('VALIDATION', 'idDPS invalido')
-  // idDPS padrão: DPS + serie/número; rejeita sufixos forjados como "-RE"
-  if (!/^DPS[A-Za-z0-9]{1,42}$/.test(value)) {
+  // idDPS padrão oficial (TSIdDPS): DPS + 7 dígitos (cMun) + 1 tipo + 14 doc + 5 série + 15 nDPS = 45
+  if (!/^DPS[0-9]{7}(1[0-9]{14}|2[0-9A-Z]{14})[0-9]{20}$/.test(value)) {
     throw new AppError('VALIDATION', 'idDPS fora do padrao (DPS + identificador)')
   }
 }

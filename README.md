@@ -108,8 +108,8 @@ O app ganhou um **emissor de NFS-e integrado ao padrão nacional (SNNFS-e/SEFIN)
 **Onde ele está hoje, sem enfeite:**
 
 - ✅ Estrutura completa funcionando localmente: habilitação por empresa, tomadores, perfis com NBS/cTribNac/CST/cClassTrib/cIndOp, série da DPS nas faixas oficiais, competência canônica, fila persistente com lease e idempotência, mandato e auditoria com hash.
-- ⚠️ **Integração com o Portal Nacional em homologação simulada.** O adaptador SEFIN responde de forma determinística marcada como `simulado: true`; a assinatura XMLDSig real, o transporte mTLS com o PFX do cofre e o DANFSe no leiaute NT 008 ainda são stubs com travas *fail-closed*. Em produção, sem essas peças, a emissão aborta em vez de sair errada.
-- ⛔ **Veredito atual: não ir para produção.** Dá para desenvolver, testar e homologar o fluxo; emitir nota válida no SEFIN real ainda depende de fechar os P0 (mTLS, XMLDSig, validação XSD por competência, DANFSe conforme, parecer jurídico sobre procuração NFS-e e "acesso intermediado").
+- ?? **Integração com o Portal Nacional pronta em código (homologação pendente).** O adaptador SEFIN usa mTLS com o PFX do cofre, assinatura XMLDSig real (RSA-SHA256, exc-c14n), validação XSD v1.01, DPS com IBSCBS/Release 2, parametrização municipal via ADN e DANFSe local com QR code. Em homologação sem certificado real, o fluxo opera em modo simulado explícito (`simulado: true`).
+- ?? **Veredito atual: não ir para produção.** O código está completo; emitir nota válida no SEFIN real ainda depende de homologação com certificado ICP-Brasil de teste (Fase 4), validação de municípios aderentes e parecer jurídico sobre procuração NFS-e e "acesso intermediado".
 
 Se você vai mexer nesse módulo, comece por `docs/INTEGRACAO_PORTAL_NACIONAL.md` (como a integração funciona e onde ela para hoje), `docs/ESTUDO_MODULO_NFSE_EMISSAO.md` (regras fiscais) e `docs/relatorio-auditoria-nfse-2026-12-02.md` (o que falta, item por item). As decisões estão nos ADRs 0011 a 0018.
 

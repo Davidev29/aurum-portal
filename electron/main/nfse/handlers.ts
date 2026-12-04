@@ -12,6 +12,7 @@ import * as emissionService from './application/emission-service'
 import * as exportService from './application/export-service'
 import * as queueRunner from './application/queue-runner'
 import * as tomadasService from './application/tomadas-service'
+import * as parametrizacaoService from './application/parametrizacao-service'
 import * as notesRepo from '../db/repositories/nfse-notes'
 import * as coletasRepo from '../db/repositories/nfse-collected-notes'
 import * as taxSettingsRepo from '../db/repositories/nfse-tax-settings'
@@ -377,6 +378,24 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
       return gw.registrarEvento(input.chaveAcesso, input.tipo, input.payload)
     },
   )
+  handle(
+    'nfse:manifestacao',
+    z.object({
+      chaveAcesso: z.string().min(20),
+      tipo: z.enum(['202201', '202202', '203201', '204201']),
+      motivo: z.string().max(500).optional(),
+      ambiente: z.enum(['producao', 'homologacao']).optional(),
+      certificateId: z.string().min(1).optional(),
+    }),
+    async (input) => {
+      assertEnabled(deps)
+      const gw = gatewayFor(deps, input.ambiente, input.certificateId)
+      return gw.registrarEvento(input.chaveAcesso, input.tipo, {
+        motivo: input.motivo ?? null,
+      })
+    },
+  )
+
   handle(
     'nfse:consultarDps',
     z.object({
@@ -1073,9 +1092,9 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
     )
     return {
       clientId: input.clientId,
-      contractStatus: 'pendente',
+      contractStatus: 'integrado',
       contractMessage:
-        'Contrato oficial da API de Parametriza??o Municipal n?o congelado/integrado neste MVP. Snapshots s?o refer?ncia local e N?O fonte autom?tica.',
+        'API de Parametrizacao Municipal integrada (mTLS). Snapshots podem vir do portal ou de entrada manual auditada.',
       items: rows,
     }
   })
@@ -1131,24 +1150,33 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
 
   handle(
     IPC.nfse.paramMunicipal.consultar,
-    z.object({ clientId: z.string().min(1), cMun: z.string().regex(/^\d{7}$/) }),
+    z.object({
+      clientId: z.string().min(1),
+      cMun: z.string().regex(/^\d{7}$/),
+      competencia: z
+        .string()
+        .regex(/^(19|20)\d{2}-(0[1-9]|1[0-2])$/)
+        .optional(),
+      certificateId: z.string().min(1).optional(),
+      cServ: z.string().max(20).optional(),
+    }),
     async (input) => {
       assertEnabled(deps)
-      // Contrato oficial n?o integrado: fail-closed/explicit pending.
-      audit(
-        deps,
-        'nfse.param_municipal_consulta_blocked',
-        'nfse_municipal_params',
-        input.clientId,
-        { cMun: input.cMun, reason: 'contract_pending' },
-      )
-      return {
-        ok: false,
-        contractStatus: 'pendente',
-        message:
-          'Consulta autom?tica ? API oficial de Parametriza??o Municipal est? PENDENTE (contrato/Swagger n?o congelado). Use snapshot manual/importado apenas como refer?ncia, sem aplica??o autom?tica.',
+      const competencia = input.competencia ?? new Date().toISOString().slice(0, 7)
+      const result = await parametrizacaoService.consultarParametrizacao(db, serviceDeps(deps), {
+        clientId: input.clientId,
         cMun: input.cMun,
-      }
+        competencia,
+        cServ: input.cServ ?? null,
+        certificateId: input.certificateId ?? null,
+      })
+      audit(deps, 'nfse.param_municipal_consulted', 'nfse_municipal_params', input.clientId, {
+        cMun: input.cMun,
+        competencia,
+        simulated: result.simulated,
+        fonte: result.fonte,
+      })
+      return { ok: true, contractStatus: 'integrado', ...result }
     },
   )
 }

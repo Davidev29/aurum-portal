@@ -109,7 +109,21 @@ export const emitirSchema = z.object({
   ibsCbs: ibsCbsSchema,
   obra: obraSchema.nullish(),
   observacao: z.string().max(2000).nullish(),
+  indDest: z
+    .union([z.literal('0'), z.literal('1'), z.literal(0), z.literal(1)])
+    .optional()
+    .default(0),
+  dest: z.record(z.string(), z.unknown()).nullish(),
+  interm: z.record(z.string(), z.unknown()).nullish(),
+  subst: z
+    .object({ chSubstda: z.string().min(44).max(44), cMotivo: z.string().min(2).max(2) })
+    .nullish(),
+  cMotivoEmisTI: z.string().max(1).nullish(),
+  chNFSeRej: z.string().max(44).nullish(),
+  comExt: z.record(z.string(), z.unknown()).nullish(),
+  vAjusteBCIBSCBSComExt: z.number().nullish(),
   certificateId: z.string().min(1).optional(),
+  replacesNoteId: z.string().min(1).optional(),
 })
 
 export type EmitirInput = z.infer<typeof emitirSchema>

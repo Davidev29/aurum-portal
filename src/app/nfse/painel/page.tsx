@@ -341,6 +341,12 @@ export default function NfseEmpresaDashboardPage() {
 
           <div className="pv-stagger mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <StatCard label="Saídas emitidas no mês" value={resumo?.emitidasMes ?? 0} />
+            <StatCard
+              label="Total emitido no mês"
+              value={new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(
+                resumo?.totalMes ?? 0,
+              )}
+            />
             <StatCard label="Pendentes" value={resumo?.pendentes ?? 0} />
             <StatCard label="Falhas" value={resumo?.falhas ?? 0} />
             <StatCard label="Entradas (tomadas)" value={resumo?.coletas ?? coletaRows.length} />

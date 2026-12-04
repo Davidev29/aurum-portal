@@ -105,7 +105,9 @@ export default function NfseEmitirPage() {
   const { data: profiles } = useNfseProfiles(clientId || null)
   const { data: tomadores } = useNfseTomadores(clientId || null)
   const { data: taxSettings } = useNfseTaxSettings(clientId || null)
-  const { isLoading: statusLoading } = useNfseStatus()
+  const { data: nfseStatusRaw, isLoading: statusLoading } = useNfseStatus()
+  const nfseStatus = nfseStatusRaw as
+    { simulado?: boolean; ambienteDefault?: string; realTransportEnabled?: boolean } | undefined
 
   const [tomadorId, setTomadorId] = React.useState('')
   const [perfilId, setPerfilId] = React.useState('')
@@ -340,11 +342,22 @@ export default function NfseEmitirPage() {
   const serieOk = isSerieApi(serieNormalizada)
   const erroSerie =
     serie.trim() && !serieOk ? erroSerieForaDaFaixa(serieNormalizada || serie) : null
+  const nbsDigits = nbs.replace(/\D/g, '')
+  const cstDigits = cst.replace(/\D/g, '')
+  const cClassDigits = cClassTrib.replace(/\D/g, '')
+  const cIndOpDigits = cIndOp.replace(/\D/g, '')
+  const tomadorRecord = (tomadores ?? []).find((x: any) => (x.id ?? x.id) === tomadorId) as any
+  const tomadorCmunOk = String(tomadorRecord?.cMun ?? '').replace(/\D/g, '').length === 7
   const isValid = Boolean(
     clientId &&
     tomadorId &&
+    tomadorCmunOk &&
     descricao &&
     cTribNac &&
+    nbsDigits.length === 9 &&
+    cstDigits.length === 3 &&
+    cClassDigits.length === 6 &&
+    cIndOpDigits.length === 6 &&
     nVServ > 0 &&
     serieOk &&
     locPrestacao.replace(/\D/g, '').length === 7,
@@ -395,7 +408,7 @@ export default function NfseEmitirPage() {
     return {
       idempotencyKey: crypto.randomUUID(),
       clientId,
-      profileId: perfilId,
+      profileId: perfilId || undefined,
       tomador,
       competencia,
       dhEmi: new Date().toISOString(),
@@ -445,6 +458,14 @@ export default function NfseEmitirPage() {
               uf: obraUf.trim().toUpperCase() || null,
             }
           : null,
+      indDest: 0,
+      dest: null,
+      interm: null,
+      subst: null,
+      cMotivoEmisTI: null,
+      chNFSeRej: null,
+      comExt: null,
+      vAjusteBCIBSCBSComExt: null,
       observacao: tomadorNome ? `Tomador: ${tomadorNome}` : null,
     }
   }
@@ -765,6 +786,20 @@ export default function NfseEmitirPage() {
           icon={<FileText className="h-5 w-5" />}
           actions={
             <>
+              {nfseStatus ? (
+                <span
+                  className={`rounded-full px-2 py-1 text-xs font-medium ${
+                    nfseStatus.simulado
+                      ? 'bg-amber-100 text-amber-800'
+                      : nfseStatus.ambienteDefault === 'producao'
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : 'bg-sky-100 text-sky-800'
+                  }`}
+                >
+                  {nfseStatus.ambienteDefault === 'producao' ? 'Produção' : 'Homologação'}
+                  {nfseStatus.simulado ? ' (simulado)' : ''}
+                </span>
+              ) : null}
               <Button variant="secondary" onClick={() => void preview()} disabled={busy}>
                 {busy ? (
                   <Loader2 className="h-4 w-4 animate-spin" />

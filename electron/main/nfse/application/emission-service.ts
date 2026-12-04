@@ -25,11 +25,12 @@ import {
   resolveRealTransportFetch,
   type SefinAmbiente,
 } from '../infrastructure/sefin-adapter'
-import { signDpsXml } from '../infrastructure/vault-signer'
+import { signDpsXml, buildVaultSigner } from '../infrastructure/vault-signer'
+import { getCertificateRow } from '../../db/repositories/certificates'
 import { buildDpsXml, validateDpsXmlStructure, NFSE_VERSIONS } from '../infrastructure/dps-builder'
 import { buildNfseRelativePath, storeCanonicalFile } from '../infrastructure/canonical-file-store'
 import { renderDanfsePdf } from '../infrastructure/danfse-renderer'
-import { validateXmlAgainstXsd } from '../infrastructure/xsd-validator'
+import { validateXmlAgainstXsd, createPythonXsdValidator } from '../infrastructure/xsd-validator'
 import { sha256Hex } from '../../files/storage'
 
 export interface EmissionDeps {
@@ -297,7 +298,10 @@ export async function emitir(db: AppDatabase, deps: EmissionDeps, rawInput: unkn
         : null
     if (tomadorDoc) validateCpfCnpj(tomadorDoc, { allowAlfanumericCnpj: true })
 
-    const dpsId = `DPS${input.serie}${String(nDps).padStart(10, '0')}`.slice(0, 45)
+    const prestDocDigits = String(client.document ?? '').replace(/\\D/g, '')
+    const tipoInsc = prestDocDigits.length === 11 ? '1' : '2'
+    const doc14 = prestDocDigits.padStart(14, '0').slice(-14)
+    const dpsId = `DPS${prest.cMun}${tipoInsc}${doc14}${input.serie}${String(nDps).padStart(15, '0')}`
     validateDpsId(dpsId)
 
     const xml = buildDpsXml({
@@ -353,16 +357,35 @@ export async function emitir(db: AppDatabase, deps: EmissionDeps, rawInput: unkn
       cIndOp: input.ibsCbs.cIndOp,
       obra: input.obra as Record<string, string | null | undefined> | null,
       observacao: input.observacao,
+      indDest: input.indDest,
+      dest: input.dest as Record<string, string | null | undefined> | null,
+      interm: input.interm as Record<string, string | null | undefined> | null,
+      subst: input.subst ?? null,
+      cMotivoEmisTI: input.cMotivoEmisTI ?? null,
+      chNFSeRej: input.chNFSeRej ?? null,
+      comExt: input.comExt as Record<string, string | null | undefined> | null,
+      vAjusteBCIBSCBSComExt: input.vAjusteBCIBSCBSComExt ?? null,
     })
     validateDpsXmlStructure(xml)
 
     // Validação XSD: fail-closed em produção/transporte real/strict; warn em simulado sem engine real.
-    const xsdResult = await validateXmlAgainstXsd(xml, {
-      ambiente,
-      schemaName: 'dps',
-      schemaVersion: NFSE_VERSIONS.xsdVersion ?? NFSE_VERSIONS.leiauteVersion,
-      schemaHash: NFSE_VERSIONS.xsdPackageHash ?? null,
-    })
+    const xsdResult = await validateXmlAgainstXsd(
+      xml,
+      {
+        ambiente,
+        schemaName: 'dps',
+        schemaVersion: NFSE_VERSIONS.xsdVersion ?? NFSE_VERSIONS.leiauteVersion,
+        schemaHash: NFSE_VERSIONS.xsdPackageHash ?? null,
+      },
+      {
+        realValidator:
+          process.env.NFSE_XSD_DISABLE === '1' ||
+          process.env.VITEST === 'true' ||
+          process.env.NODE_ENV === 'test'
+            ? undefined
+            : (createPythonXsdValidator() ?? undefined),
+      },
+    )
     if (!xsdResult.ok) {
       const strict =
         ambiente === 'producao' ||
@@ -383,7 +406,25 @@ export async function emitir(db: AppDatabase, deps: EmissionDeps, rawInput: unkn
       })
     }
 
-    const signed = await signDpsXml(deps.vault as never, certificateId, xml, { ambiente })
+    // Assinatura real via cofre quando houver material PFX; caso contrário
+    // (homologação sem HSM) cai para assinatura simulada explícita.
+    let signer: ((xml: string) => Promise<{ signedXml: string; thumbprint: string }>) | undefined
+    try {
+      const row = getCertificateRow(db, certificateId)
+      if (row.pfxEnc && row.pfxPasswordEnc && deps.vault) {
+        signer = buildVaultSigner(deps.vault as never, {
+          certificateId,
+          pfxEnc: row.pfxEnc,
+          passwordEnc: row.pfxPasswordEnc,
+        })
+      }
+    } catch {
+      signer = undefined
+    }
+    const signed = await signDpsXml(deps.vault as never, certificateId, xml, {
+      ambiente,
+      signer,
+    })
     if (!signed.thumbprint)
       throw new AppError('UNAVAILABLE', 'Assinatura sem thumbprint (fail-closed)')
 
@@ -437,6 +478,7 @@ export async function emitir(db: AppDatabase, deps: EmissionDeps, rawInput: unkn
         situacaoEvento: 'rejeitada',
         erroNormalizado: erro as unknown as Record<string, unknown>,
         draftPayload: rawInput as Record<string, unknown>,
+        replacesNoteId: input.replacesNoteId ?? null,
         snapshotJson: { dpsId, ambiente, idempotencyKey: input.idempotencyKey },
       })
       notesRepo.addEvent(
@@ -474,6 +516,7 @@ export async function emitir(db: AppDatabase, deps: EmissionDeps, rawInput: unkn
       situacao: ambiente === 'producao' ? 'autorizada' : 'homologada',
       draftPayload: rawInput as Record<string, unknown>,
       erroNormalizado: null,
+      replacesNoteId: input.replacesNoteId ?? null,
       snapshotJson: {
         leiauteVersion: NFSE_VERSIONS.leiauteVersion,
         ntVersion: NFSE_VERSIONS.ntVersion,

@@ -1,4 +1,7 @@
 import { AppError } from '../../errors'
+import { execFileSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import path from 'node:path'
 
 export type XsdValidationAmbiente = 'producao' | 'homologacao'
 
@@ -130,6 +133,119 @@ export function createFailClosedXsdValidator(
     }
 
     return result
+  }
+}
+
+/**
+ * Resolve o diretório dos XSD vendored. Ordem: env NFSE_XSD_DIR, depois
+ * resources/nfse-xsd/<versão> relativo ao cwd, depois relativo a este módulo.
+ */
+export function resolveXsdDir(version: string = 'v1.01'): string | null {
+  const candidates = [
+    process.env.NFSE_XSD_DIR,
+    path.resolve(process.cwd(), 'resources', 'nfse-xsd', version),
+    path.resolve(process.cwd(), 'resources', 'nfse-xsd', 'v1.01'),
+    path.resolve(__dirname, '..', '..', '..', '..', 'resources', 'nfse-xsd', version),
+  ].filter(Boolean) as string[]
+  for (const c of candidates) {
+    if (existsSync(path.join(c, 'DPS_v1.01.xsd'))) return c
+  }
+  return null
+}
+
+/**
+ * Validador XSD real baseado em Python + xmlschema (dev/homologação).
+ * Retorna null se python/xmlschema indisponíveis. Em produção, substituir por
+ * validador nativo (libxml2-wasm ou binário vendored) — esta função é ponte.
+ */
+export function createPythonXsdValidator(xsdDir?: string | null): XsdValidatorFn | null {
+  const dir = xsdDir ?? resolveXsdDir('v1.01')
+  if (!dir) return null
+  let pythonBin = process.env.NFSE_PYTHON_BIN || 'python'
+  try {
+    execFileSync(pythonBin, ['-c', 'import xmlschema; print("ok")'], {
+      stdio: 'pipe',
+      timeout: 5000,
+    })
+  } catch {
+    // tenta python3
+    try {
+      execFileSync('python3', ['-c', 'import xmlschema; print("ok")'], {
+        stdio: 'pipe',
+        timeout: 5000,
+      })
+      pythonBin = 'python3'
+    } catch {
+      return null
+    }
+  }
+  const schemaPath = path.join(dir, 'DPS_v1.01.xsd')
+  if (!existsSync(schemaPath)) return null
+
+  return (xml: string, input: XsdValidatorInput): XsdValidationResult => {
+    const tmpXml = path.join(dir, '__validate_tmp.xml')
+    try {
+      // escreve XML temporário
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const fs = require('node:fs') as typeof import('node:fs')
+      fs.writeFileSync(tmpXml, xml, 'utf8')
+      const script = `import xmlschema, json, sys
+try:
+    sch = xmlschema.XMLSchema(r"${schemaPath.replace(/\\/g, '/')}")
+    sch.validate(r"${tmpXml.replace(/\\/g, '/')}")
+    print(json.dumps({"ok": True}))
+except Exception as e:
+    print(json.dumps({"ok": False, "message": str(e)}))
+`
+      const out = execFileSync(pythonBin, ['-c', script], { stdio: 'pipe', timeout: 30000 })
+      const parsed = JSON.parse(out.toString('utf8').trim() || '{"ok":false,"message":"sem saida"}')
+      const issues: XsdValidationIssue[] = parsed.ok
+        ? []
+        : [
+            {
+              code: 'XSD_VALIDATION_ERROR',
+              message: String(parsed.message ?? 'falha XSD'),
+              severity: 'error',
+            },
+          ]
+      return {
+        ok: parsed.ok === true,
+        ambiente: input.ambiente,
+        schemaName: input.schemaName,
+        schemaVersion: input.schemaVersion ?? 'v1.01',
+        schemaHash: input.schemaHash ?? null,
+        issues,
+        validatedByRealEngine: true,
+        engine: 'python-xmlschema',
+        validatedAt: new Date().toISOString(),
+      }
+    } catch (e) {
+      return {
+        ok: false,
+        ambiente: input.ambiente,
+        schemaName: input.schemaName,
+        schemaVersion: input.schemaVersion ?? 'v1.01',
+        schemaHash: input.schemaHash ?? null,
+        issues: [
+          {
+            code: 'XSD_VALIDATOR_ERROR',
+            message: e instanceof Error ? e.message : String(e),
+            severity: 'error',
+          },
+        ],
+        validatedByRealEngine: true,
+        engine: 'python-xmlschema',
+        validatedAt: new Date().toISOString(),
+      }
+    } finally {
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const fs = require('node:fs') as typeof import('node:fs')
+        if (existsSync(tmpXml)) fs.unlinkSync(tmpXml)
+      } catch {
+        /* best-effort */
+      }
+    }
   }
 }
 
