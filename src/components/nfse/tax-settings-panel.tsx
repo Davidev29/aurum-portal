@@ -12,7 +12,14 @@ import { Alert } from '@/components/ui/alert'
 
 interface TaxSettings {
   regimeTributario?: string
+  issAliquota?: string | null
   simplesSistematica?: string | null
+  pisAliquota?: string | null
+  cofinsAliquota?: string | null
+  csllAliquota?: string | null
+  irrfAliquota?: string | null
+  inssAliquota?: string | null
+  issRetidoPadrao?: string | null
   prestadorCMun?: string | null
   prestadorUf?: string | null
   prestadorInscricaoMunicipal?: string | null
@@ -20,7 +27,14 @@ interface TaxSettings {
 
 const EMPTY: TaxSettings = {
   regimeTributario: 'simples_nacional',
+  issAliquota: '',
   simplesSistematica: 'simples_das',
+  pisAliquota: '',
+  cofinsAliquota: '',
+  csllAliquota: '',
+  irrfAliquota: '',
+  inssAliquota: '',
+  issRetidoPadrao: '',
   prestadorCMun: '',
   prestadorUf: '',
   prestadorInscricaoMunicipal: '',
@@ -42,7 +56,14 @@ export function NfseTaxSettingsPanel({
       const d = data as TaxSettings
       setForm({
         regimeTributario: d.regimeTributario ?? 'simples_nacional',
+        issAliquota: d.issAliquota ?? '',
         simplesSistematica: d.simplesSistematica ?? 'simples_das',
+        pisAliquota: d.pisAliquota ?? '',
+        cofinsAliquota: d.cofinsAliquota ?? '',
+        csllAliquota: d.csllAliquota ?? '',
+        irrfAliquota: d.irrfAliquota ?? '',
+        inssAliquota: d.inssAliquota ?? '',
+        issRetidoPadrao: d.issRetidoPadrao ?? '',
         prestadorCMun: d.prestadorCMun ?? '',
         prestadorUf: d.prestadorUf ?? '',
         prestadorInscricaoMunicipal: d.prestadorInscricaoMunicipal ?? '',
@@ -118,6 +139,66 @@ export function NfseTaxSettingsPanel({
           </Field>
         ) : null}
 
+        {!simples ? (
+          <>
+            <Field label="Alíquota ISS (%)" hint="Mínima 2% e máxima 5% (LC 116/2003).">
+              <Input
+                value={form.issAliquota ?? ''}
+                onChange={(e) => set('issAliquota', e.target.value)}
+                inputMode="decimal"
+                placeholder="5,00"
+              />
+            </Field>
+            <Field label="PIS (%)" hint="Típico 0,65%.">
+              <Input
+                value={form.pisAliquota ?? ''}
+                onChange={(e) => set('pisAliquota', e.target.value)}
+                inputMode="decimal"
+                placeholder="0,65"
+              />
+            </Field>
+            <Field label="COFINS (%)" hint="Típico 3,00%.">
+              <Input
+                value={form.cofinsAliquota ?? ''}
+                onChange={(e) => set('cofinsAliquota', e.target.value)}
+                inputMode="decimal"
+                placeholder="3,00"
+              />
+            </Field>
+            <Field label="CSLL (%)" hint="Típico 1,00%.">
+              <Input
+                value={form.csllAliquota ?? ''}
+                onChange={(e) => set('csllAliquota', e.target.value)}
+                inputMode="decimal"
+                placeholder="1,00"
+              />
+            </Field>
+            <Field label="IRRF (%)" hint="1,5% regra geral.">
+              <Input
+                value={form.irrfAliquota ?? ''}
+                onChange={(e) => set('irrfAliquota', e.target.value)}
+                inputMode="decimal"
+                placeholder="1,50"
+              />
+            </Field>
+            <Field label="INSS (%)" hint="11% quando aplicável.">
+              <Input
+                value={form.inssAliquota ?? ''}
+                onChange={(e) => set('inssAliquota', e.target.value)}
+                inputMode="decimal"
+                placeholder="11,00"
+              />
+            </Field>
+            <Field label="ISS retido padrão (%)" hint="Alíquota do município (2%–5%).">
+              <Input
+                value={form.issRetidoPadrao ?? ''}
+                onChange={(e) => set('issRetidoPadrao', e.target.value)}
+                inputMode="decimal"
+                placeholder="5,00"
+              />
+            </Field>
+          </>
+        ) : null}
         <Field label="Município IBGE (cMun)" hint="7 dígitos. Ex.: Fortaleza = 2304400.">
           <Input
             value={form.prestadorCMun ?? ''}
