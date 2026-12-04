@@ -132,6 +132,7 @@ export function updateProfile(
 export function deleteProfile(db: AppDatabase, id: string): { deleted: true } {
   const current = db.select().from(nfseServiceProfiles).where(eq(nfseServiceProfiles.id, id)).get()
   if (!current) throw new AppError('NOT_FOUND', 'Perfil nao encontrado')
+  db.delete(nfseServiceProfileVersions).where(eq(nfseServiceProfileVersions.profileId, id)).run()
   db.delete(nfseServiceProfiles).where(eq(nfseServiceProfiles.id, id)).run()
   return { deleted: true }
 }
