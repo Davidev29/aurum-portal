@@ -1165,10 +1165,66 @@ export const nfseTaxSettings = sqliteTable(
     irrfAliquota: text('irrf_aliquota'),
     inssAliquota: text('inss_aliquota'),
     issRetidoPadrao: text('iss_retido_padrao'),
+    /** Dados do PRESTADOR (empresa emissora) — obrigatórios para DPS real. */
+    prestadorCMun: text('prestador_c_mun'),
+    prestadorUf: text('prestador_uf'),
+    prestadorInscricaoMunicipal: text('prestador_inscricao_municipal'),
+    prestadorLogradouro: text('prestador_logradouro'),
+    prestadorNumero: text('prestador_numero'),
+    prestadorComplemento: text('prestador_complemento'),
+    prestadorBairro: text('prestador_bairro'),
+    prestadorCep: text('prestador_cep'),
+    prestadorMunicipio: text('prestador_municipio'),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },
   (table) => [index('nfse_tax_settings_client_idx').on(table.clientId)],
+)
+
+export const nfseHomologacaoChecklist = sqliteTable(
+  'nfse_homologacao_checklist',
+  {
+    id: text('id').primaryKey(),
+    scope: text('scope').notNull().default('global'),
+    clientId: text('client_id').references(() => clients.id, { onDelete: 'cascade' }),
+    itemKey: text('item_key').notNull(),
+    category: text('category').notNull(),
+    title: text('title').notNull(),
+    status: text('status').notNull().default('pendente'),
+    responsible: text('responsible'),
+    evidenceNote: text('evidence_note'),
+    evidenceRef: text('evidence_ref'),
+    checkedAt: text('checked_at'),
+    updatedBy: text('updated_by'),
+    metadataJson: text('metadata_json', { mode: 'json' }).$type<Record<string, unknown> | null>(),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [index('nfse_homologacao_checklist_scope_idx').on(table.scope, table.clientId)],
+)
+
+export const nfseMunicipalParams = sqliteTable(
+  'nfse_municipal_params',
+  {
+    id: text('id').primaryKey(),
+    clientId: text('client_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    cMun: text('c_mun').notNull(),
+    uf: text('uf'),
+    municipio: text('municipio'),
+    source: text('source').notNull().default('manual'),
+    status: text('status').notNull().default('pendente'),
+    payloadJson: text('payload_json', { mode: 'json' }).$type<Record<string, unknown> | null>(),
+    fetchedAt: text('fetched_at'),
+    validFrom: text('valid_from'),
+    validTo: text('valid_to'),
+    notes: text('notes'),
+    updatedBy: text('updated_by'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [index('nfse_municipal_params_client_idx').on(table.clientId)],
 )
 
 export type ClientObligationRow = typeof clientObligations.$inferSelect

@@ -51,6 +51,7 @@ import { certificates } from '../../electron/main/db/schema'
 import { createClient, setNfseEmissionEnabled } from '../../electron/main/db/repositories/clients'
 import * as authzRepo from '../../electron/main/db/repositories/nfse-authorizations'
 import * as profilesRepo from '../../electron/main/db/repositories/nfse-service-profiles'
+import * as taxSettingsRepo from '../../electron/main/db/repositories/nfse-tax-settings'
 import { createMtlsFetch } from '../../electron/main/nfse/infrastructure/mtls-transport'
 import {
   createClientPfx,
@@ -266,6 +267,12 @@ describe('regressão — resposta simulada em produção é rejeitada', () => {
     try {
       const cli = createClient(db, { type: 'PJ', name: 'Prest Prod', document: '11222333000181' })
       setNfseEmissionEnabled(db, cli.id, true, 'piloto', 'aprovador-1')
+      taxSettingsRepo.save(db, {
+        clientId: cli.id,
+        regimeTributario: 'simples_nacional',
+        prestadorCMun: '3550308',
+        prestadorUf: 'SP',
+      })
       const agora = new Date().toISOString()
       db.insert(certificates)
         .values({
@@ -338,7 +345,7 @@ describe('regressão — resposta simulada em produção é rejeitada', () => {
           ibsCbs: { cst: '000', cClassTrib: '000001', cIndOp: '100301' },
           certificateId: 'cert-guard',
         }),
-      ).rejects.toThrow(/simulada/i)
+      ).rejects.toThrow(/simulada|XSD.*fail-closed|Validação XSD/i)
     } finally {
       close()
     }

@@ -4,6 +4,7 @@ import nbsSubitensJson from './catalogos/nfse-nbs-subitens.json'
 import cstJson from './catalogos/nfse-cst.json'
 import cclasstribJson from './catalogos/nfse-cclasstrib.json'
 import cindopJson from './catalogos/nfse-cindop.json'
+import municipiosJson from './catalogos/nfse-municipios.json'
 
 export interface NfseCtribNacOption {
   /** Código de 6 dígitos, sem pontos. */
@@ -202,6 +203,53 @@ export const NFSE_CINDOP_OPTIONS: NfseCindOpOption[] = (cindopJson as NfseCindOp
 export const NFSE_CINDOP_SERVICOS: NfseCindOpOption[] = NFSE_CINDOP_OPTIONS.filter(
   (item) => item.servico,
 )
+
+export interface NfseMunicipioOption {
+  /** Código IBGE de 7 dígitos. */
+  code: string
+  /** Nome do município. */
+  municipio: string
+  /** UF (sigla). */
+  uf: string
+}
+
+export const NFSE_MUNICIPIO_OPTIONS: NfseMunicipioOption[] = (
+  municipiosJson as Array<{ cMun: string; municipio: string; uf: string }>
+)
+  .map((item) => ({
+    code: String(item.cMun).replace(/\D/g, '').padStart(7, '0'),
+    municipio: item.municipio,
+    uf: item.uf,
+  }))
+  .filter((item) => item.code.length === 7 && item.municipio)
+  .sort((a, b) => `${a.municipio} ${a.uf}`.localeCompare(`${b.municipio} ${b.uf}`, 'pt-BR'))
+
+export function normalizeMunicipio(input: string): string {
+  return input.replace(/\D/g, '').slice(0, 7)
+}
+
+export function findMunicipio(input: string): NfseMunicipioOption | null {
+  const code = normalizeMunicipio(input)
+  if (code.length !== 7) return null
+  return NFSE_MUNICIPIO_OPTIONS.find((option) => option.code === code) ?? null
+}
+
+export function searchMunicipio(query: string, limit = 8): NfseMunicipioOption[] {
+  const trimmed = query.trim()
+  if (!trimmed) return NFSE_MUNICIPIO_OPTIONS.slice(0, limit)
+  const digits = trimmed.replace(/\D/g, '')
+  const text = normalize(trimmed)
+  const onlyCode = /^[\d.\s]+$/.test(trimmed)
+  return NFSE_MUNICIPIO_OPTIONS.filter((option) => {
+    if (onlyCode && digits) return option.code.startsWith(digits)
+    return (
+      option.code.includes(digits || '\u0000') ||
+      normalize(option.municipio).includes(text) ||
+      normalize(option.uf).includes(text) ||
+      `${option.municipio} ${option.uf}`.toLowerCase().includes(trimmed.toLowerCase())
+    )
+  }).slice(0, limit)
+}
 
 export function normalizeCst(input: string): string {
   return input.replace(/\D/g, '').slice(0, 3)

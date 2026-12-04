@@ -188,9 +188,12 @@ export function resolveVersionByCompetence(
 ): NfseServiceProfileVersion | null {
   const versions = listVersions(db, profileId)
   // valid_from <= competencia <= valid_to (or valid_to null)
+  const comp = competencia.slice(0, 7)
   const matches = versions.filter((v) => {
-    if (competencia < v.validFrom) return false
-    if (v.validTo && competencia > v.validTo) return false
+    const from = String(v.validFrom ?? '').slice(0, 7)
+    const to = v.validTo ? String(v.validTo).slice(0, 7) : null
+    if (from && comp < from) return false
+    if (to && comp > to) return false
     return true
   })
   if (matches.length === 0) return null

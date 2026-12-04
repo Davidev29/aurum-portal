@@ -38,7 +38,7 @@ export async function renderDanfsePdf(input: Record<string, unknown>): Promise<B
     const situacao = String(note.situacao ?? 'processando')
     page.drawText(`Situacao: ${situacao}`, { x: 40, y: height - 72, size: 10, font, color: gray })
     if (/SIM-/.test(String(note.chaveAcesso ?? '')) || situacao === 'homologada') {
-      page.drawText('SIMULADO - sem valor fiscal', {
+      page.drawText('SEM VALOR FISCAL — PRÉVIA/CONFERÊNCIA', {
         x: width - 190,
         y: height - 72,
         size: 10,

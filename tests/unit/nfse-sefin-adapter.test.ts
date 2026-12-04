@@ -66,7 +66,7 @@ describe('sefin-adapter — contrato via transporte real (mock mTLS)', () => {
   })
 
   it('201 extrai protocolo e chaveAcesso do JSON', async () => {
-    mock.setBehavior('POST', '/SefinNacional/dps', {
+    mock.setBehavior('POST', '/SefinNacional/nfse', {
       status: 201,
       body: { protocolo: 'PROT-TESTE-1', chaveAcesso: 'CHAVE-TESTE-1' },
     })
@@ -82,7 +82,7 @@ describe('sefin-adapter — contrato via transporte real (mock mTLS)', () => {
   })
 
   it('400 vira erro tratado, sem retry cego', async () => {
-    mock.setBehavior('POST', '/SefinNacional/dps', {
+    mock.setBehavior('POST', '/SefinNacional/nfse', {
       status: 400,
       body: { codigo: 'E001', mensagem: 'DPS invalido' },
     })
@@ -95,7 +95,7 @@ describe('sefin-adapter — contrato via transporte real (mock mTLS)', () => {
   })
 
   it('500 vira erro tratado, sem retry cego', async () => {
-    mock.setBehavior('POST', '/SefinNacional/dps', {
+    mock.setBehavior('POST', '/SefinNacional/nfse', {
       status: 500,
       body: { codigo: 'E500', mensagem: 'falha interna do portal' },
     })
@@ -106,7 +106,7 @@ describe('sefin-adapter — contrato via transporte real (mock mTLS)', () => {
   })
 
   it('timeout do transporte aborta limpo (propaga, 1 tentativa, servidor segue saudável)', async () => {
-    mock.setBehavior('POST', '/SefinNacional/dps', {
+    mock.setBehavior('POST', '/SefinNacional/nfse', {
       status: 201,
       body: { protocolo: 'TARDE-DEMAIS', chaveAcesso: 'CHAVE-TARDE' },
       delayMs: 800,
@@ -125,7 +125,7 @@ describe('sefin-adapter — contrato via transporte real (mock mTLS)', () => {
 
     // "Limpo": a chamada seguinte, sem pressa, funciona normalmente.
     mock.reset()
-    mock.setBehavior('POST', '/SefinNacional/dps', {
+    mock.setBehavior('POST', '/SefinNacional/nfse', {
       status: 201,
       body: { protocolo: 'PROT-DEPOIS', chaveAcesso: 'CHAVE-DEPOIS' },
     })
@@ -134,8 +134,12 @@ describe('sefin-adapter — contrato via transporte real (mock mTLS)', () => {
     expect(depois.protocolo).toBe('PROT-DEPOIS')
   })
 
-  it('envia headers de idempotência e thumbprint + corpo intacto', async () => {
+  it('envia headers de idempotência e thumbprint + corpo intacto (gzip+base64 JSON)', async () => {
     const xml = '<DPS><infDPS id="X"/></DPS>'
+    mock.setBehavior('POST', '/SefinNacional/nfse', {
+      status: 201,
+      body: { protocolo: 'PROT', chaveAcesso: 'CHAVE' },
+    })
     const res = await homologacao().emitirDps(xml, {
       ambiente: 'homologacao',
       idempotencyKey: 'IDEM-HEADER-123',
@@ -144,11 +148,16 @@ describe('sefin-adapter — contrato via transporte real (mock mTLS)', () => {
     expect(res.status).toBe(201)
     const last = mock.lastRequest()
     expect(last?.method).toBe('POST')
-    expect(last?.path).toBe('/SefinNacional/dps')
+    expect(last?.path).toBe('/SefinNacional/nfse')
     expect(last?.headers['idempotency-key']).toBe('IDEM-HEADER-123')
     expect(last?.headers['x-cert-thumbprint']).toBe('THUMB-HEADER-ABC')
-    expect(last?.headers['content-type']).toContain('application/xml')
-    expect(last?.body).toBe(xml)
+    expect(last?.headers['content-type']).toContain('application/json')
+    const parsed = JSON.parse(last?.body ?? '{}') as { dpsXmlGZipB64?: string }
+    expect(typeof parsed.dpsXmlGZipB64).toBe('string')
+    // Verifica que o XML original está no payload gzip+base64
+    const { gunzipSync } = await import('node:zlib')
+    const decoded = gunzipSync(Buffer.from(parsed.dpsXmlGZipB64!, 'base64')).toString('utf8')
+    expect(decoded).toBe(xml)
     expect(last?.mtlsAuthorized).toBe(true)
   })
 

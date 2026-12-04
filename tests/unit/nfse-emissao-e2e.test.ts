@@ -6,6 +6,7 @@ import { createClient, setNfseEmissionEnabled } from '../../electron/main/db/rep
 import * as authzRepo from '../../electron/main/db/repositories/nfse-authorizations'
 import * as profilesRepo from '../../electron/main/db/repositories/nfse-service-profiles'
 import * as jobsRepo from '../../electron/main/db/repositories/nfse-jobs'
+import * as taxSettingsRepo from '../../electron/main/db/repositories/nfse-tax-settings'
 import { emitir } from '../../electron/main/nfse/application/emission-service'
 
 const CNPJ_PREST = '11222333000181'
@@ -17,6 +18,12 @@ describe('E2E homologação — emitir ponta a ponta (fail-closed + idempotênci
     try {
       const cli = createClient(db, { type: 'PJ', name: 'Prestador E2E', document: CNPJ_PREST })
       setNfseEmissionEnabled(db, cli.id, true, 'piloto', 'aprovador-1')
+      taxSettingsRepo.save(db, {
+        clientId: cli.id,
+        regimeTributario: 'simples_nacional',
+        prestadorCMun: '3550308',
+        prestadorUf: 'SP',
+      })
       const now = new Date().toISOString()
       db.insert(certificates)
         .values({
@@ -119,6 +126,12 @@ describe('E2E homologação — emitir ponta a ponta (fail-closed + idempotênci
     try {
       const cli = createClient(db, { type: 'PJ', name: 'Prest Prod', document: CNPJ_PREST })
       setNfseEmissionEnabled(db, cli.id, true, 'x', 'aprovador-1')
+      taxSettingsRepo.save(db, {
+        clientId: cli.id,
+        regimeTributario: 'simples_nacional',
+        prestadorCMun: '3550308',
+        prestadorUf: 'SP',
+      })
       {
         const now2 = new Date().toISOString()
         db.insert(certificates)

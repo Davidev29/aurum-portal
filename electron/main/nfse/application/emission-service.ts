@@ -29,6 +29,7 @@ import { signDpsXml } from '../infrastructure/vault-signer'
 import { buildDpsXml, validateDpsXmlStructure, NFSE_VERSIONS } from '../infrastructure/dps-builder'
 import { buildNfseRelativePath, storeCanonicalFile } from '../infrastructure/canonical-file-store'
 import { renderDanfsePdf } from '../infrastructure/danfse-renderer'
+import { validateXmlAgainstXsd } from '../infrastructure/xsd-validator'
 import { sha256Hex } from '../../files/storage'
 
 export interface EmissionDeps {
@@ -43,29 +44,77 @@ export interface EmissionDeps {
   vault: unknown
 }
 
-function clientPrestador(client: { document: string; name: string }): {
+function resolvePrestador(
+  db: AppDatabase,
+  client: { id?: string; document: string; name: string },
+  clientId: string,
+): {
   cnpj: string
   xNome: string
   cMun: string
   uf: string
+  im?: string | null
   regime: string
 } {
-  // Prestador resolvido do cadastro; cMun/UF/IM vêm do tenant (Fase 4 exige cadastro completo).
-  // Fallback conservador: documento + nome; sem cMun válido a emissão é bloqueada a montante.
   const doc = (client.document ?? '').replace(/\D/g, '')
+  const tax = taxSettingsRepo.getByClient(db, clientId)
+  const cMun = (tax?.prestadorCMun ?? '').replace(/\D/g, '')
+  const uf = (tax?.prestadorUf ?? '').trim().toUpperCase()
+  const im = tax?.prestadorInscricaoMunicipal?.trim() || null
+  const regime = tax?.regimeTributario ?? 'simples_nacional'
+
+  if (!/^\d{7}$/.test(cMun) || cMun === '0000000') {
+    throw new AppError(
+      'VALIDATION',
+      'Cadastro fiscal incompleto: informe o município (cMun IBGE) e UF do prestador em Configurações fiscais. Emissão bloqueada para evitar DPS inválida.',
+    )
+  }
+  if (!/^[A-Z]{2}$/.test(uf)) {
+    throw new AppError(
+      'VALIDATION',
+      'Cadastro fiscal incompleto: informe a UF do prestador em Configurações fiscais.',
+    )
+  }
+
   return {
     cnpj: doc,
     xNome: client.name ?? 'Prestador',
-    cMun: '0000000',
-    uf: 'SP',
-    regime: 'simples_nacional',
+    cMun,
+    uf,
+    im,
+    regime,
+  }
+}
+
+/**
+ * Guarda de competência para Fortaleza (IBGE 2304400), conforme Comunicado
+ * SEFIN nº 06/2026 (republicado em 28/10/2026): ME/EPP Simples emitem no
+ * Emissor Nacional a partir da competência 2026-11; demais contribuintes a
+ * partir de 2026-12. Competências anteriores permanecem no emissor próprio
+ * do ISS Fortaleza. A regra é aplicada apenas quando o prestador é de
+ * Fortaleza; outros municípios seguem a validação normal do SNNFS-e.
+ */
+function assertFortalezaCompetencia(competencia: string, prestadorCMun: string, regime: string): void {
+  if (prestadorCMun !== '2304400') return
+  const simples = regime === 'simples_nacional' || regime === 'mei'
+  const limite = simples ? '2026-11' : '2026-12'
+  if (competencia < limite) {
+    const destino = simples ? 'ME/EPP/MEI do Simples Nacional' : 'demais contribuintes'
+    throw new AppError(
+      'VALIDATION',
+      `Fortaleza (SEFIN 06/2026): para ${destino}, competências anteriores a ${limite} devem ser emitidas no emissor próprio do ISS Fortaleza (https://iss.fortaleza.ce.gov.br/grpfor/). Ajuste a competência ou use o portal municipal para essa nota.`,
+    )
   }
 }
 
 export async function emitir(db: AppDatabase, deps: EmissionDeps, rawInput: unknown) {
   const parsed = emitirSchema.safeParse(rawInput)
   if (!parsed.success) {
-    throw new AppError('VALIDATION', parsed.error.issues[0]?.message ?? 'Entrada invalida')
+    const issues = parsed.error.issues.slice(0, 3).map((i) => {
+      const path = i.path?.length ? i.path.join('.') : ''
+      return path ? `${path}: ${i.message}` : i.message
+    })
+    throw new AppError('VALIDATION', issues.join(' | ') || 'Entrada invalida')
   }
   const input: EmitirInput = parsed.data
   const settings = deps.getSettings()
@@ -129,10 +178,11 @@ export async function emitir(db: AppDatabase, deps: EmissionDeps, rawInput: unkn
     ? ((version.payloadJson as Record<string, unknown> | null)?.regimeTributario as
         string | undefined)
     : undefined
+  const tax = taxSettingsRepo.getByClient(db, input.clientId)
   const regimeEfetivo =
     typeof regime === 'string'
       ? regime
-      : (taxSettingsRepo.getByClient(db, input.clientId)?.regimeTributario ?? 'simples_nacional')
+      : (tax?.regimeTributario ?? 'simples_nacional')
   validateFiscalEnquadramento({
     cTribNac: input.servico.cTribNac,
     cTribMun: input.servico.cTribMun,
@@ -230,9 +280,12 @@ export async function emitir(db: AppDatabase, deps: EmissionDeps, rawInput: unkn
     validateNDps(allocated.number)
     const nDps = allocated.number
 
-    const prest = clientPrestador(client as unknown as { document: string; name: string })
+    const prest = resolvePrestador(db, client as unknown as { id?: string; document: string; name: string }, input.clientId)
+    assertFortalezaCompetencia(input.competencia, prest.cMun, prest.regime)
     const tomadorDoc =
-      input.tomador.tipo === 'identificado' ? input.tomador.documento.replace(/\D/g, '') : null
+      input.tomador.tipo === 'identificado'
+        ? String(input.tomador.documento ?? '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '')
+        : null
     if (tomadorDoc) validateCpfCnpj(tomadorDoc, { allowAlfanumericCnpj: true })
 
     const dpsId = `DPS${input.serie}${String(nDps).padStart(10, '0')}`.slice(0, 45)
@@ -244,12 +297,13 @@ export async function emitir(db: AppDatabase, deps: EmissionDeps, rawInput: unkn
       nDps,
       dCompet,
       dhEmi: input.dhEmi,
+      tpAmb: ambiente === 'producao' ? '1' : '2',
       prestador: prest,
       tomador:
         input.tomador.tipo === 'identificado'
           ? {
               tipo: 'identificado',
-              documento: input.tomador.documento.replace(/\D/g, ''),
+              documento: String(input.tomador.documento ?? '').trim().toUpperCase().replace(/[^A-Z0-9]/g, ''),
               nome: input.tomador.nome,
               cMun: input.tomador.cMun,
               uf: input.tomador.uf,
@@ -289,6 +343,33 @@ export async function emitir(db: AppDatabase, deps: EmissionDeps, rawInput: unkn
       observacao: input.observacao,
     })
     validateDpsXmlStructure(xml)
+
+    // Validação XSD: fail-closed em produção/transporte real/strict; warn em simulado sem engine real.
+    const xsdResult = await validateXmlAgainstXsd(xml, {
+      ambiente,
+      schemaName: 'dps',
+      schemaVersion: NFSE_VERSIONS.xsdVersion ?? NFSE_VERSIONS.leiauteVersion,
+      schemaHash: NFSE_VERSIONS.xsdPackageHash ?? null,
+    })
+    if (!xsdResult.ok) {
+      const strict =
+        ambiente === 'producao' ||
+        settings.nfseRealTransportEnabled === true ||
+        process.env.NFSE_XSD_STRICT === '1'
+      if (strict || xsdResult.validatedByRealEngine) {
+        const first = xsdResult.issues[0]
+        throw new AppError(
+          xsdResult.validatedByRealEngine ? 'VALIDATION' : 'UNAVAILABLE',
+          `Validação XSD falhou (${xsdResult.schemaName}/${xsdResult.ambiente}): ${first?.code ?? 'XSD_ERROR'} ${first?.message ?? ''}`.trim(),
+        )
+      }
+      deps.audit('nfse.xsd_placeholder_warn', 'nfse_emission', null, {
+        ambiente,
+        schemaName: xsdResult.schemaName,
+        engine: xsdResult.engine,
+        issue: xsdResult.issues[0]?.code ?? null,
+      })
+    }
 
     const signed = await signDpsXml(deps.vault as never, certificateId, xml, { ambiente })
     if (!signed.thumbprint)
@@ -472,24 +553,34 @@ export async function emitir(db: AppDatabase, deps: EmissionDeps, rawInput: unkn
 
 export async function preview(db: AppDatabase, deps: EmissionDeps, rawInput: unknown) {
   const parsed = previewSchema.safeParse(rawInput)
-  if (!parsed.success)
-    throw new AppError('VALIDATION', parsed.error.issues[0]?.message ?? 'Entrada invalida')
+  if (!parsed.success) {
+    const issues = parsed.error.issues.slice(0, 3).map((i) => {
+      const path = i.path?.length ? i.path.join('.') : ''
+      return path ? `${path}: ${i.message}` : i.message
+    })
+    throw new AppError('VALIDATION', issues.join(' | ') || 'Entrada invalida')
+  }
   const input = parsed.data as EmitirInput
   const client = getClient(db, input.clientId)
   if (!client) throw new AppError('NOT_FOUND', 'Cliente nao encontrado')
   const version = input.profileId
     ? profilesRepo.resolveVersionByCompetence(db, input.profileId, input.competencia)
     : null
-  if (input.profileId && !version)
-    throw new AppError('NOT_FOUND', 'Versao de perfil nao encontrada')
+  // Prévia não bloqueia se a versão vigente não existir: cai para o
+  // regime/cadastro da empresa. Apenas aviso (sem erro fatal).
   const regimeFromVersion = (version?.payloadJson as Record<string, unknown> | null)
     ?.regimeTributario
+  const taxPrev = taxSettingsRepo.getByClient(db, input.clientId)
   const regimePreview =
     regimeFromVersion === 'imune_isento'
       ? 'imune_isento'
       : typeof regimeFromVersion === 'string'
         ? regimeFromVersion
-        : (taxSettingsRepo.getByClient(db, input.clientId)?.regimeTributario ?? 'simples_nacional')
+        : (taxPrev?.regimeTributario ?? 'simples_nacional')
+  const prestCMunPrev = (taxPrev?.prestadorCMun ?? '').replace(/\D/g, '')
+  if (/^\d{7}$/.test(prestCMunPrev)) {
+    assertFortalezaCompetencia(input.competencia, prestCMunPrev, regimePreview)
+  }
   validateFiscalEnquadramento({
     cTribNac: input.servico.cTribNac,
     cTribMun: input.servico.cTribMun,
@@ -533,7 +624,13 @@ export async function preview(db: AppDatabase, deps: EmissionDeps, rawInput: unk
 export async function reemitir(
   db: AppDatabase,
   deps: EmissionDeps,
-  rawInput: { noteId: string; motivo: string; xMotivo: string },
+  rawInput: {
+    noteId: string
+    motivo: string
+    xMotivo: string
+    ambiente?: 'producao' | 'homologacao'
+    certificateId?: string
+  },
 ) {
   const { validateSubstitutionMotive } = await import('../domain/substitution-policy')
   validateSubstitutionMotive(rawInput.motivo)
@@ -545,10 +642,22 @@ export async function reemitir(
   if (!note.chaveAcesso) throw new AppError('CONFLICT', 'Nota sem chave nao pode ser substituida')
   // Substituição = evento no portal + nova DPS (nova emissão). Aqui registramos a intenção auditada;
   // a nova DPS deve ser emitida via emitir() com replacesNoteId vinculado, nunca dpsId + "-RE".
-  // GAP F0+2: reemitir recebe só noteId (sem certificateId) — sem PFX resolvido
-  // não há mTLS; mantém simulado. Resolver exige política de escolha do
-  // certificado do cliente (mandato), fora do escopo deste spike.
-  const gateway = createGateway('homologacao')
+  // GAP F0+2: fluxo completo Anexo II não implementado. Propagamos ambiente/cert quando fornecidos
+  // (compat); sem certificateId, mantém simulado em homologação e fail-closed em produção.
+  const ambiente = rawInput.ambiente ?? 'homologacao'
+  const fetchImpl = resolveRealTransportFetch({
+    db,
+    vault: deps.vault ?? null,
+    certificateId: rawInput.certificateId ?? null,
+    realTransportEnabled: deps.getSettings().nfseRealTransportEnabled === true,
+  })
+  if (ambiente === 'producao' && !fetchImpl) {
+    throw new AppError(
+      'UNAVAILABLE',
+      'Reemissao/substituicao em producao requer transporte mTLS (certificado + nfseRealTransportEnabled). Fluxo completo Anexo II nao implementado neste handler.',
+    )
+  }
+  const gateway = createGateway(ambiente, fetchImpl)
   const evt = await gateway.registrarEvento(note.chaveAcesso, '105102', {
     motivo: rawInput.motivo,
     xMotivo: rawInput.xMotivo,

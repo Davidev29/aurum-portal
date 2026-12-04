@@ -955,4 +955,74 @@ ALTER TABLE nfse_notes ADD COLUMN erro_normalizado TEXT;
 ALTER TABLE nfse_notes ADD COLUMN draft_payload TEXT;
 `,
   },
+  {
+    version: 27,
+    name: 'nfse_tax_settings_prestador_endereco',
+    sql: `
+-- Dados fiscais/endereço do PRESTADOR (empresa emissora) para montar a DPS/NFS-e.
+-- Sem cMun/UF/IM reais o emissor nacional rejeita; antes ficavam hardcoded.
+-- Aditiva: apenas ADD COLUMN; registros existentes continuam válidos.
+ALTER TABLE nfse_tax_settings ADD COLUMN prestador_c_mun TEXT;
+ALTER TABLE nfse_tax_settings ADD COLUMN prestador_uf TEXT;
+ALTER TABLE nfse_tax_settings ADD COLUMN prestador_inscricao_municipal TEXT;
+ALTER TABLE nfse_tax_settings ADD COLUMN prestador_logradouro TEXT;
+ALTER TABLE nfse_tax_settings ADD COLUMN prestador_numero TEXT;
+ALTER TABLE nfse_tax_settings ADD COLUMN prestador_complemento TEXT;
+ALTER TABLE nfse_tax_settings ADD COLUMN prestador_bairro TEXT;
+ALTER TABLE nfse_tax_settings ADD COLUMN prestador_cep TEXT;
+ALTER TABLE nfse_tax_settings ADD COLUMN prestador_municipio TEXT;
+`,
+  },
+  {
+    version: 28,
+    name: 'nfse_mvp_operacional_homologacao_param_municipal',
+    sql: `
+-- Checklist de homologa??o NFSe (MVP piloto): evid?ncias manuais + status por item.
+CREATE TABLE IF NOT EXISTS nfse_homologacao_checklist (
+  id TEXT PRIMARY KEY NOT NULL,
+  scope TEXT NOT NULL DEFAULT 'global',
+  client_id TEXT REFERENCES clients(id) ON DELETE CASCADE,
+  item_key TEXT NOT NULL,
+  category TEXT NOT NULL,
+  title TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pendente',
+  responsible TEXT,
+  evidence_note TEXT,
+  evidence_ref TEXT,
+  checked_at TEXT,
+  updated_by TEXT,
+  metadata_json TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS nfse_homologacao_checklist_scope_item_unique
+  ON nfse_homologacao_checklist(scope, item_key, IFNULL(client_id, ''));
+CREATE INDEX IF NOT EXISTS nfse_homologacao_checklist_scope_idx
+  ON nfse_homologacao_checklist(scope, client_id);
+
+-- Parametriza??o municipal (snapshot local/cache; contrato API oficial pode estar pendente).
+CREATE TABLE IF NOT EXISTS nfse_municipal_params (
+  id TEXT PRIMARY KEY NOT NULL,
+  client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  c_mun TEXT NOT NULL,
+  uf TEXT,
+  municipio TEXT,
+  source TEXT NOT NULL DEFAULT 'manual',
+  status TEXT NOT NULL DEFAULT 'pendente',
+  payload_json TEXT,
+  fetched_at TEXT,
+  valid_from TEXT,
+  valid_to TEXT,
+  notes TEXT,
+  updated_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS nfse_municipal_params_client_cmun_unique
+  ON nfse_municipal_params(client_id, c_mun);
+CREATE INDEX IF NOT EXISTS nfse_municipal_params_client_idx
+  ON nfse_municipal_params(client_id);
+`,
+  },
+
 ]

@@ -23,6 +23,16 @@ export interface NfseTaxSettings {
   irrfAliquota: string | null
   inssAliquota: string | null
   issRetidoPadrao: string | null
+  /** Dados do prestador (empresa emissora) para DPS/NFS-e. */
+  prestadorCMun: string | null
+  prestadorUf: string | null
+  prestadorInscricaoMunicipal: string | null
+  prestadorLogradouro: string | null
+  prestadorNumero: string | null
+  prestadorComplemento: string | null
+  prestadorBairro: string | null
+  prestadorCep: string | null
+  prestadorMunicipio: string | null
   createdAt: string
   updatedAt: string
 }
@@ -45,6 +55,15 @@ export interface NfseTaxSettingsInput {
   irrfAliquota?: string | null
   inssAliquota?: string | null
   issRetidoPadrao?: string | null
+  prestadorCMun?: string | null
+  prestadorUf?: string | null
+  prestadorInscricaoMunicipal?: string | null
+  prestadorLogradouro?: string | null
+  prestadorNumero?: string | null
+  prestadorComplemento?: string | null
+  prestadorBairro?: string | null
+  prestadorCep?: string | null
+  prestadorMunicipio?: string | null
 }
 
 function map(row: NfseTaxSettingsRow): NfseTaxSettings {
@@ -68,6 +87,15 @@ function map(row: NfseTaxSettingsRow): NfseTaxSettings {
     irrfAliquota: (r['irrfAliquota'] as string | null) ?? null,
     inssAliquota: (r['inssAliquota'] as string | null) ?? null,
     issRetidoPadrao: (r['issRetidoPadrao'] as string | null) ?? null,
+    prestadorCMun: (r['prestadorCMun'] as string | null) ?? null,
+    prestadorUf: (r['prestadorUf'] as string | null) ?? null,
+    prestadorInscricaoMunicipal: (r['prestadorInscricaoMunicipal'] as string | null) ?? null,
+    prestadorLogradouro: (r['prestadorLogradouro'] as string | null) ?? null,
+    prestadorNumero: (r['prestadorNumero'] as string | null) ?? null,
+    prestadorComplemento: (r['prestadorComplemento'] as string | null) ?? null,
+    prestadorBairro: (r['prestadorBairro'] as string | null) ?? null,
+    prestadorCep: (r['prestadorCep'] as string | null) ?? null,
+    prestadorMunicipio: (r['prestadorMunicipio'] as string | null) ?? null,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   }
@@ -122,6 +150,15 @@ export function save(db: AppDatabase, input: NfseTaxSettingsInput): NfseTaxSetti
       ['irrfAliquota', input.irrfAliquota, cur['irrfAliquota']],
       ['inssAliquota', input.inssAliquota, cur['inssAliquota']],
       ['issRetidoPadrao', input.issRetidoPadrao, cur['issRetidoPadrao']],
+      ['prestadorCMun', input.prestadorCMun, cur['prestadorCMun']],
+      ['prestadorUf', input.prestadorUf, cur['prestadorUf']],
+      ['prestadorInscricaoMunicipal', input.prestadorInscricaoMunicipal, cur['prestadorInscricaoMunicipal']],
+      ['prestadorLogradouro', input.prestadorLogradouro, cur['prestadorLogradouro']],
+      ['prestadorNumero', input.prestadorNumero, cur['prestadorNumero']],
+      ['prestadorComplemento', input.prestadorComplemento, cur['prestadorComplemento']],
+      ['prestadorBairro', input.prestadorBairro, cur['prestadorBairro']],
+      ['prestadorCep', input.prestadorCep, cur['prestadorCep']],
+      ['prestadorMunicipio', input.prestadorMunicipio, cur['prestadorMunicipio']],
     ]
     for (const [key, incoming, prev] of extra) {
       full[key] = incoming === undefined ? (prev ?? null) : incoming
@@ -171,6 +208,15 @@ export function save(db: AppDatabase, input: NfseTaxSettingsInput): NfseTaxSetti
     irrfAliquota: input.irrfAliquota ?? null,
     inssAliquota: input.inssAliquota ?? null,
     issRetidoPadrao: input.issRetidoPadrao ?? null,
+    prestadorCMun: input.prestadorCMun ?? null,
+    prestadorUf: input.prestadorUf ?? null,
+    prestadorInscricaoMunicipal: input.prestadorInscricaoMunicipal ?? null,
+    prestadorLogradouro: input.prestadorLogradouro ?? null,
+    prestadorNumero: input.prestadorNumero ?? null,
+    prestadorComplemento: input.prestadorComplemento ?? null,
+    prestadorBairro: input.prestadorBairro ?? null,
+    prestadorCep: input.prestadorCep ?? null,
+    prestadorMunicipio: input.prestadorMunicipio ?? null,
     createdAt: now,
     updatedAt: now,
   } as unknown as NfseTaxSettingsRow
@@ -184,6 +230,15 @@ export function save(db: AppDatabase, input: NfseTaxSettingsInput): NfseTaxSetti
   fullRow['irrfAliquota'] = input.irrfAliquota ?? null
   fullRow['inssAliquota'] = input.inssAliquota ?? null
   fullRow['issRetidoPadrao'] = input.issRetidoPadrao ?? null
+  fullRow['prestadorCMun'] = input.prestadorCMun ?? null
+  fullRow['prestadorUf'] = input.prestadorUf ?? null
+  fullRow['prestadorInscricaoMunicipal'] = input.prestadorInscricaoMunicipal ?? null
+  fullRow['prestadorLogradouro'] = input.prestadorLogradouro ?? null
+  fullRow['prestadorNumero'] = input.prestadorNumero ?? null
+  fullRow['prestadorComplemento'] = input.prestadorComplemento ?? null
+  fullRow['prestadorBairro'] = input.prestadorBairro ?? null
+  fullRow['prestadorCep'] = input.prestadorCep ?? null
+  fullRow['prestadorMunicipio'] = input.prestadorMunicipio ?? null
   try {
     db.insert(nfseTaxSettings).values(row).run()
   } catch (error) {

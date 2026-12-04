@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { gzipSync, gunzipSync } from 'node:zlib'
 import type { AppDatabase } from '../../db/database'
 import type { VaultService } from '../../vault/service'
 import { getCertificateRow } from '../../db/repositories/certificates'
@@ -22,6 +23,9 @@ export interface SefinRequest {
   method: 'POST' | 'GET'
   path: string
   body?: string
+  /** Default: application/xml. Use application/json para endpoints SEFIN que recebem gzip+base64. */
+  contentType?: string
+  accept?: string
   idempotencyKey?: string
   certificateThumbprint?: string | null
   timeoutMs?: number
@@ -112,6 +116,16 @@ export interface SefinGatewayOptions {
   baseUrlOverride?: string
 }
 
+function extractChaveFromNfseGzip(nfseXmlGZipB64: string): string | null {
+  try {
+    const xml = gunzipSync(Buffer.from(nfseXmlGZipB64, 'base64')).toString('utf8')
+    const m = xml.match(/\bId="NFS([A-Za-z0-9]{50})"/) || xml.match(/<chNFSe>([A-Za-z0-9]{50})<\/chNFSe>/)
+    return m?.[1] ?? null
+  } catch {
+    return null
+  }
+}
+
 /**
  * Adapter SEFIN Nacional com separação real de ambiente.
  * Transporte mTLS real é injetado via `fetchImpl` (cofre/PFX). Sem injeção em produção = fail-closed.
@@ -146,7 +160,9 @@ export class SefinNacionalAdapter implements NfseGateway {
   private async request(req: SefinRequest): Promise<NfseGatewayResponse> {
     this.ensureTransport(req.ambiente)
     const url = `${this.resolveBaseUrl(req.ambiente)}${req.path}`
-    const headers: Record<string, string> = { 'Content-Type': 'application/xml' }
+    const contentType = req.contentType ?? 'application/xml'
+    const headers: Record<string, string> = { 'Content-Type': contentType }
+    if (req.accept) headers['Accept'] = req.accept
     if (req.idempotencyKey) headers['Idempotency-Key'] = req.idempotencyKey
     if (req.certificateThumbprint) headers['X-Cert-Thumbprint'] = req.certificateThumbprint
     if (!this.fetchImpl) {
@@ -182,16 +198,41 @@ export class SefinNacionalAdapter implements NfseGateway {
         /* xml/plain */
       }
       const out = raw as Record<string, unknown> | null
+      const erros = Array.isArray(out?.erros) ? (out?.erros as Record<string, unknown>[]) : null
+      const firstErr = erros?.[0] as Record<string, unknown> | undefined
+      const nfseXmlGZipB64 =
+        typeof out?.nfseXmlGZipB64 === 'string'
+          ? out.nfseXmlGZipB64
+          : typeof out?.NfseXmlGZipB64 === 'string'
+            ? out.NfseXmlGZipB64
+            : typeof out?.NFSeXmlGZipB64 === 'string'
+              ? out.NFSeXmlGZipB64
+              : null
+      const chaveFromXml = nfseXmlGZipB64 ? extractChaveFromNfseGzip(nfseXmlGZipB64) : null
       return {
         status: res.status,
-        protocolo: typeof out?.protocolo === 'string' ? out.protocolo : null,
-        chaveAcesso: typeof out?.chaveAcesso === 'string' ? out.chaveAcesso : null,
+        protocolo:
+          typeof out?.protocolo === 'string'
+            ? out.protocolo
+            : typeof out?.numeroProtocolo === 'string'
+              ? out.numeroProtocolo
+              : null,
+        chaveAcesso:
+          typeof out?.chaveAcesso === 'string'
+            ? out.chaveAcesso
+            : typeof out?.chNFSe === 'string'
+              ? out.chNFSe
+              : chaveFromXml,
         codigo:
           typeof out?.codigo === 'string'
             ? out.codigo
             : typeof out?.cStat === 'string'
               ? out.cStat
-              : null,
+              : typeof firstErr?.codigo === 'string'
+                ? firstErr.codigo
+                : typeof firstErr?.Codigo === 'string'
+                  ? firstErr.Codigo
+                  : null,
         mensagem:
           typeof out?.mensagem === 'string'
             ? out.mensagem
@@ -199,7 +240,11 @@ export class SefinNacionalAdapter implements NfseGateway {
               ? out.xMotivo
               : typeof out?.message === 'string'
                 ? out.message
-                : null,
+                : typeof firstErr?.descricao === 'string'
+                  ? firstErr.descricao
+                  : typeof firstErr?.Descricao === 'string'
+                    ? firstErr.Descricao
+                    : null,
         raw,
       }
     } finally {
@@ -210,13 +255,19 @@ export class SefinNacionalAdapter implements NfseGateway {
   async emitirDps(xml: string, meta: Record<string, unknown>): Promise<NfseGatewayResponse> {
     const ambiente = (meta.ambiente as SefinAmbiente) ?? this.ambiente
     if (ambiente !== 'producao' && ambiente !== 'homologacao') throw new Error('Ambiente invalido')
+    // API SEFIN Nacional: POST /SefinNacional/nfse com DPS XML assinado em gzip+base64 (JSON).
+    // Ref: manual contribuinte/emissor API; repo referência saviski/nfse-nacional-mcp.
+    const dpsXmlGZipB64 = gzipSync(Buffer.from(xml, 'utf8')).toString('base64')
     return this.request({
       ambiente,
       method: 'POST',
-      path: '/SefinNacional/dps',
-      body: xml,
+      path: '/SefinNacional/nfse',
+      body: JSON.stringify({ dpsXmlGZipB64 }),
+      contentType: 'application/json',
+      accept: 'application/json',
       idempotencyKey: typeof meta.idempotencyKey === 'string' ? meta.idempotencyKey : undefined,
       certificateThumbprint: typeof meta.thumbprint === 'string' ? meta.thumbprint : null,
+      timeoutMs: 30000,
     })
   }
 
@@ -368,17 +419,47 @@ export class SefinNacionalAdapter implements NfseGateway {
     if (!this.fetchImpl) {
       return { status: 404, bytesBase64: null, raw: { simulado: true, ambiente: this.ambiente } }
     }
-    const url = `${this.resolveBaseUrl(this.ambiente)}/SefinNacional/nfse/${encodeURIComponent(chave)}/${formato}`
+    // DANFSe (PDF): endpoint oficial ADN GET /danfse/{chave} (ref. saviski/nfse-nacional-mcp).
+    // XML: tenta SEFIN /nfse/{chave} e extrai nfseXmlGZipB64 se JSON.
+    const adnBase = SEFIN_ENVIRONMENTS[this.ambiente].adn
+    const url =
+      formato === 'pdf'
+        ? `${adnBase}/danfse/${encodeURIComponent(chave)}`
+        : `${this.resolveBaseUrl(this.ambiente)}/SefinNacional/nfse/${encodeURIComponent(chave)}`
     const ctrl = new AbortController()
     const t = setTimeout(() => ctrl.abort(), 20000)
     try {
       const res = await this.fetchImpl(url, {
         method: 'GET',
-        headers: { Accept: formato === 'xml' ? 'application/xml' : 'application/pdf' },
+        headers: {
+          Accept: formato === 'xml' ? 'application/json, application/xml' : 'application/pdf',
+        },
         signal: ctrl.signal,
       })
-      if (!res.ok) return { status: res.status, bytesBase64: null, raw: null }
+      if (!res.ok) return { status: res.status, bytesBase64: null, raw: { httpStatus: res.status } }
       const buf = Buffer.from(await res.arrayBuffer())
+      if (formato === 'pdf') {
+        const ct = (res.headers.get('content-type') || '').toLowerCase()
+        if (ct.includes('application/pdf') || buf.slice(0, 4).toString('ascii') === '%PDF') {
+          return { status: res.status, bytesBase64: buf.toString('base64'), raw: null }
+        }
+        return { status: 502, bytesBase64: null, raw: { motivo: 'DANFSe não retornou PDF' } }
+      }
+      // XML: pode ser JSON com nfseXmlGZipB64 ou XML direto
+      const ct = (res.headers.get('content-type') || '').toLowerCase()
+      if (ct.includes('json')) {
+        try {
+          const obj = JSON.parse(buf.toString('utf8')) as Record<string, unknown>
+          const b64 =
+            (obj.nfseXmlGZipB64 ?? obj.NfseXmlGZipB64 ?? obj.NFSeXmlGZipB64) as string | undefined
+          if (typeof b64 === 'string' && b64) {
+            const xml = gunzipSync(Buffer.from(b64, 'base64'))
+            return { status: res.status, bytesBase64: xml.toString('base64'), raw: obj }
+          }
+        } catch {
+          /* cai para raw */
+        }
+      }
       return { status: res.status, bytesBase64: buf.toString('base64'), raw: null }
     } finally {
       clearTimeout(t)

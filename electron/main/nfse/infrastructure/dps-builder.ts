@@ -42,6 +42,8 @@ export interface BuildDpsInput {
   nDps: number
   dCompet: string
   dhEmi: string
+  /** 1=Produção, 2=Homologação/Produção Restrita (tpAmb). */
+  tpAmb?: '1' | '2'
   prestador: DpsPrestador
   tomador: DpsTomador
   cTribNac: string
@@ -79,52 +81,158 @@ function esc(value: string): string {
     .replace(/'/g, '&apos;')
 }
 
+function digits(value: string | null | undefined): string {
+  return String(value ?? '').replace(/\D/g, '')
+}
+
+function normalizeDoc(value: string | null | undefined): string {
+  // Preserva alfanumérico para CNPJ alfanumérico (Ato 7/2026), mantendo compatibilidade.
+  const raw = String(value ?? '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '')
+  return raw
+}
+
+function mapRegimeSimples(regime: string | null | undefined): '1' | '2' | '3' {
+  const r = String(regime ?? '').toUpperCase()
+  if (r.includes('MEI')) return '3'
+  if (r.includes('SIMPLES') || r.includes('SN')) return '1'
+  return '2'
+}
+
 export function buildDpsXml(input: BuildDpsInput): string {
   if (!/^DPS[A-Za-z0-9]{1,42}$/.test(input.dpsId))
     throw new AppError('VALIDATION', 'idDPS fora do padrao')
+
+  const serie5 = digits(input.serie).padStart(5, '0').slice(-5)
+  const nDpsElem = String(input.nDps)
+  const cLocEmi = digits(input.cLocEmi || input.prestador.cMun)
+  if (!/^\d{7}$/.test(cLocEmi)) {
+    throw new AppError('VALIDATION', 'cLocEmi/cMun inválido (7 dígitos IBGE)')
+  }
+
+  const prestCnpj = normalizeDoc(input.prestador.cnpj)
+  const opSimpNac = mapRegimeSimples(input.prestador.regime)
+  const regEspTrib = '0'
+
+  const tomaDoc =
+    input.tomador.tipo === 'identificado' ? normalizeDoc(input.tomador.documento) : ''
+  const tomaDocTag =
+    tomaDoc.length === 11 ? 'CPF' : tomaDoc.length === 14 ? 'CNPJ' : tomaDoc ? 'CNPJ' : ''
+
   const tomadorXml =
     input.tomador.tipo === 'nao_identificado'
       ? `<toma><indNaoIdentificado>1</indNaoIdentificado></toma>`
       : input.tomador.tipo === 'exterior'
-        ? `<toma><xNome>${esc(input.tomador.nome)}</xNome><nifExterior>${esc(input.tomador.nifExterior)}</nifExterior><paisISO2>${esc(input.tomador.paisISO2)}</paisISO2></toma>`
-        : `<toma><CNPJCPF>${esc(input.tomador.documento)}</CNPJCPF><xNome>${esc(input.tomador.nome)}</xNome><ender><cMun>${esc(input.tomador.cMun)}</cMun><UF>${esc(input.tomador.uf)}</UF><CEP>${esc(input.tomador.cep)}</CEP><xLgr>${esc(input.tomador.logradouro)}</xLgr><nro>${esc(input.tomador.numero)}</nro>${input.tomador.complemento ? `<xCpl>${esc(input.tomador.complemento)}</xCpl>` : ''}${input.tomador.bairro ? `<xBairro>${esc(input.tomador.bairro)}</xBairro>` : ''}<xMun>${esc(input.tomador.municipio)}</xMun></ender>${input.tomador.email ? `<email>${esc(input.tomador.email)}</email>` : ''}</toma>`
+        ? `<toma><cNaoNIF>2</cNaoNIF><xNome>${esc(input.tomador.nome)}</xNome><end><endExt><cPais>${esc(input.tomador.paisISO2)}</cPais><cEndPost>00000000</cEndPost><xCidade>-</xCidade><xEstProvReg>-</xEstProvReg></endExt><xLgr>-</xLgr><nro>0</nro><xBairro>-</xBairro></end></toma>`
+        : `<toma><${tomaDocTag}>${esc(tomaDoc)}</${tomaDocTag}><xNome>${esc(input.tomador.nome)}</xNome><end><endNac><cMun>${esc(digits(input.tomador.cMun))}</cMun><CEP>${esc(digits(input.tomador.cep))}</CEP></endNac><xLgr>${esc(input.tomador.logradouro)}</xLgr><nro>${esc(input.tomador.numero || 'S/N')}</nro>${input.tomador.complemento ? `<xCpl>${esc(input.tomador.complemento)}</xCpl>` : ''}<xBairro>${esc(input.tomador.bairro || '-')}</xBairro></end>${input.tomador.email ? `<email>${esc(input.tomador.email)}</email>` : ''}</toma>`
+
   const obraXml =
     input.obra && Object.keys(input.obra).length > 0
-      ? `<obra>${input.obra.cno ? `<cno>${esc(String(input.obra.cno))}</cno>` : ''}${input.obra.inscricaoImobiliaria ? `<inscImob>${esc(String(input.obra.inscricaoImobiliaria))}</inscImob>` : ''}<end>${input.obra.cep ? `<CEP>${esc(String(input.obra.cep).replace(/\D/g, ''))}</CEP>` : ''}${input.obra.logradouro ? `<xLgr>${esc(String(input.obra.logradouro))}</xLgr>` : ''}${input.obra.numero ? `<nro>${esc(String(input.obra.numero))}</nro>` : ''}${input.obra.complemento ? `<xCpl>${esc(String(input.obra.complemento))}</xCpl>` : ''}${input.obra.bairro ? `<xBairro>${esc(String(input.obra.bairro))}</xBairro>` : ''}${input.obra.cidade ? `<xMun>${esc(String(input.obra.cidade))}</xMun>` : ''}${input.obra.cMun ? `<cMun>${esc(String(input.obra.cMun).replace(/\D/g, ''))}</cMun>` : ''}${input.obra.uf ? `<UF>${esc(String(input.obra.uf).toUpperCase())}</UF>` : ''}</end></obra>`
+      ? `<obra>${input.obra.cno ? `<cno>${esc(String(input.obra.cno))}</cno>` : ''}${input.obra.inscricaoImobiliaria ? `<inscImob>${esc(String(input.obra.inscricaoImobiliaria))}</inscImob>` : ''}<end>${input.obra.cep ? `<CEP>${esc(digits(String(input.obra.cep)))}</CEP>` : ''}${input.obra.logradouro ? `<xLgr>${esc(String(input.obra.logradouro))}</xLgr>` : ''}${input.obra.numero ? `<nro>${esc(String(input.obra.numero))}</nro>` : ''}${input.obra.complemento ? `<xCpl>${esc(String(input.obra.complemento))}</xCpl>` : ''}${input.obra.bairro ? `<xBairro>${esc(String(input.obra.bairro))}</xBairro>` : ''}${input.obra.cidade ? `<xMun>${esc(String(input.obra.cidade))}</xMun>` : ''}${input.obra.cMun ? `<cMun>${esc(digits(String(input.obra.cMun)))}</cMun>` : ''}${input.obra.uf ? `<UF>${esc(String(input.obra.uf).toUpperCase())}</UF>` : ''}</end></obra>`
       : ''
+
+  const cLocPrestacao = digits(input.cLocPrestacao || input.prestador.cMun)
+  const vServ = Number(input.vServ || 0)
+  const vDescIncond = Number(input.vDescIncond || 0)
+  const vDescCond = Number(input.vDescCond || 0)
+  const vBC = Number(input.vBC || 0)
+  const pAliq = Number(input.pAliq || 0)
+  const vISS = Number(input.vISS || 0)
+
+  // Estrutura alinhada ao leiaute DPS v1.01 (ref. saviski/nfse-nacional-mcp + manual SEFIN).
+  // CONFIRMAR NO XSD/NT: alguns grupos/campos podem variar por regime/cenário.
+  const tpAmb = input.tpAmb ?? '1'
   return `<?xml version="1.0" encoding="UTF-8"?>
 <DPS xmlns="http://www.sped.fazenda.gov.br/nfse" versao="${NFSE_VERSIONS.leiauteVersion}">
   <infDPS Id="${esc(input.dpsId)}">
-    <serie>${esc(input.serie)}</serie>
-    <nDPS>${input.nDps}</nDPS>
-    <dCompet>${esc(input.dCompet)}</dCompet>
+    <tpAmb>${tpAmb}</tpAmb>
     <dhEmi>${esc(input.dhEmi)}</dhEmi>
-   ${input.cLocEmi ? `<cLocEmi>${esc(String(input.cLocEmi).replace(/\D/g, ''))}</cLocEmi>` : ''}
-    <prest><CNPJ>${esc(input.prestador.cnpj)}</CNPJ>${input.prestador.im ? `<IM>${esc(input.prestador.im)}</IM>` : ''}<xNome>${esc(input.prestador.xNome)}</xNome><cMun>${esc(input.prestador.cMun)}</cMun><UF>${esc(input.prestador.uf)}</UF><regime>${esc(input.prestador.regime)}</regime></prest>
+    <verAplic>AurumBitPortal-1.0</verAplic>
+    <serie>${esc(serie5)}</serie>
+    <nDPS>${esc(nDpsElem)}</nDPS>
+    <dCompet>${esc(input.dCompet)}</dCompet>
+    <tpEmit>1</tpEmit>
+    <cLocEmi>${esc(cLocEmi)}</cLocEmi>
+    <prest>
+      <CNPJ>${esc(prestCnpj)}</CNPJ>
+      ${input.prestador.im ? `<IM>${esc(digits(input.prestador.im))}</IM>` : ''}
+      <regTrib>
+        <opSimpNac>${opSimpNac}</opSimpNac>
+        <regEspTrib>${regEspTrib}</regEspTrib>
+      </regTrib>
+    </prest>
     ${tomadorXml}
-    <serv>${input.cLocPrestacao ? `<locPrest><cLocPrestacao>${esc(String(input.cLocPrestacao).replace(/\D/g, ''))}</cLocPrestacao></locPrest>` : ''}<cTribNac>${esc(input.cTribNac)}</cTribNac>${input.cTribMun ? `<cTribMun>${esc(input.cTribMun)}</cTribMun>` : ''}<NBS>${esc(input.nbs)}</NBS><xDesc>${esc(input.xDesc)}</xDesc></serv>
-    <valores><vServ>${input.vServ.toFixed(2)}</vServ><vDescIncond>${(input.vDescIncond ?? 0).toFixed(2)}</vDescIncond><vDescCond>${(input.vDescCond ?? 0).toFixed(2)}</vDescCond><vBC>${input.vBC.toFixed(2)}</vBC><pAliq>${input.pAliq.toFixed(2)}</pAliq><vISS>${input.vISS.toFixed(2)}</vISS><indRet>${input.issRetido ? 1 : 2}</indRet></valores>
-    <IBSCBS><CST>${esc(input.cst)}</CST><cClassTrib>${esc(input.cClassTrib)}</cClassTrib><cIndOp>${esc(input.cIndOp)}</cIndOp></IBSCBS>
+    <serv>
+      <locPrest>
+        <cLocPrestacao>${esc(cLocPrestacao)}</cLocPrestacao>
+      </locPrest>
+      <cServ>
+        <cTribNac>${esc(digits(input.cTribNac))}</cTribNac>
+        ${input.cTribMun ? `<cTribMun>${esc(digits(input.cTribMun))}</cTribMun>` : ''}
+        <xDescServ>${esc(input.xDesc)}</xDescServ>
+        <cNBS>${esc(digits(input.nbs))}</cNBS>
+      </cServ>
+    </serv>
+    <valores>
+      <vServPrest>
+        <vServ>${vServ.toFixed(2)}</vServ>
+        ${vDescIncond > 0 ? `<vDescIncond>${vDescIncond.toFixed(2)}</vDescIncond>` : ''}
+        ${vDescCond > 0 ? `<vDescCond>${vDescCond.toFixed(2)}</vDescCond>` : ''}
+      </vServPrest>
+      <trib>
+        <tribMun>
+          <tribISSQN>1</tribISSQN>
+          <tpRetISSQN>${input.issRetido ? '1' : '2'}</tpRetISSQN>
+          <pAliq>${pAliq.toFixed(2)}</pAliq>
+          <vBC>${vBC.toFixed(2)}</vBC>
+          <vISSQN>${vISS.toFixed(2)}</vISSQN>
+        </tribMun>
+        <totTrib>
+          <indTotTrib>0</indTotTrib>
+        </totTrib>
+      </trib>
+    </valores>
+    <IBSCBS>
+      <finNFSe>0</finNFSe>
+      <indFinal>0</indFinal>
+      <cIndOp>${esc(input.cIndOp)}</cIndOp>
+      <indDest>0</indDest>
+      <valores>
+        <trib>
+          <gIBSCBS>
+            <CST>${esc(input.cst)}</CST>
+            <cClassTrib>${esc(input.cClassTrib)}</cClassTrib>
+          </gIBSCBS>
+        </trib>
+      </valores>
+    </IBSCBS>
     ${obraXml}
     ${input.observacao ? `<obs>${esc(input.observacao)}</obs>` : ''}
   </infDPS>
 </DPS>`
 }
 
-/** Validação estrutural mínima espelhando o XSD v1.01 + Anexo I/VI (fail-closed antes de assinar). */
+/** Validação estrutural mínima (fail-fast local). Não substitui XSD oficial. */
 export function validateDpsXmlStructure(xml: string): void {
   const required = [
     '<infDPS',
+    '<tpAmb>',
+    '<dhEmi>',
     '<serie>',
     '<nDPS>',
     '<dCompet>',
-    '<dhEmi>',
+    '<tpEmit>',
+    '<cLocEmi>',
     '<prest>',
+    '<CNPJ>',
+    '<regTrib>',
     '<serv>',
+    '<cServ>',
     '<cTribNac>',
-    '<NBS>',
+    '<cNBS>',
     '<valores>',
+    '<vServPrest>',
     '<vServ>',
+    '<trib>',
     '<IBSCBS>',
     '<CST>',
     '<cClassTrib>',

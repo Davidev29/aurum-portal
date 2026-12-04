@@ -17,8 +17,9 @@
     { "arquivo": "nfse-cindop.json", "versao": "LC214-2025-art11", "registros": 39 },
     {
       "arquivo": "nfse-municipios.json",
-      "versao": "AnexoA-v1.00",
-      "nota": "cMun IBGE 7 digitos; amostra inicial, completar via Anexo A oficial"
+      "versao": "IBGE-localidades-2026",
+      "registros": 5571,
+      "nota": "cMun IBGE 7 dígitos; lista completa de municípios (IBGE)."
     },
     {
       "arquivo": "nfse-paises.json",

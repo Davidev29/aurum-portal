@@ -1,0 +1,79 @@
+﻿[
+    {
+        "file":  "guia-utilizacao-do-man-v1-00-08abr2026.pdf",
+        "sha256":  "36b091e4cff418330825ebd8eb9ee3d03bf623118b00c0b66ffb274af73c2626",
+        "bytes":  3628127,
+        "url":  "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/producao-restrita/guia-utilizacao-do-man-v1-00-08abr2026.pdf",
+        "status":  "ok"
+    },
+    {
+        "file":  "prod-res-guia-emissor-publico-nacional-web-snnfse-ern-v1-4-20261124.pdf",
+        "sha256":  "322e5c5c86163dd18fe565d9887dd4ef1a28b20ea2ac36db1b1b14ece60186ec",
+        "bytes":  6935313,
+        "url":  "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/producao-restrita/prod-res-guia-emissor-publico-nacional-web-snnfse-ern-v1-4-20261124.pdf",
+        "status":  "ok"
+    },
+    {
+        "file":  "prod-res-guia-painel-administrativo-municipal-snnfse-v1-4-20261123.pdf",
+        "sha256":  "c3a366db606ad7b2d16d47826f1e0376191561026cae1e60c66f6d8dccf30e99",
+        "bytes":  14844174,
+        "url":  "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/producao-restrita/prod-res-guia-painel-administrativo-municipal-snnfse-v1-4-20261123.pdf",
+        "status":  "ok"
+    },
+    {
+        "file":  "prod-res-manual-municipios-apis-adn-snnfse-v2-1-20261123.pdf",
+        "sha256":  "34fd821da3c3ecdbfa9603ad3925863cffc7e8b92c42d1e670dd7c4c705fa718",
+        "bytes":  342393,
+        "url":  "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/producao-restrita/prod-res-manual-municipios-apis-adn-snnfse-v2-1-20261123.pdf",
+        "status":  "ok"
+    },
+    {
+        "file":  "prod-res-manual-municipios-emissor-publico-api-snnfse-v1-2-20261123.pdf",
+        "sha256":  "79d2832343c5cffa6d178824e5029a115a04f4ba72753e310e4d36113700695e",
+        "bytes":  294900,
+        "url":  "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/producao-restrita/prod-res-manual-municipios-emissor-publico-api-snnfse-v1-2-20261123.pdf",
+        "status":  "ok"
+    },
+    {
+        "file":  "nota-tecnica-009-se-cgnfs-e-v-1-01.pdf",
+        "sha256":  "cc86c9402e317e84eb3a9f48bbd5e0b8e3dcd84f2645700190c84d45bf1ea58e",
+        "bytes":  703145,
+        "url":  "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/nota-tecnica-009-se-cgnfs-e-v-1-01.pdf",
+        "status":  "ok"
+    },
+    {
+        "file":  "anexo_i-sefin_adn-dps_nfse-snnfse_prodrest-v1-01-20261124.xlsx",
+        "sha256":  "cf4d1d36daae5600060db2b36d9a84a703aa209cb099a0abbd7d3793c3e7e928",
+        "bytes":  245045,
+        "url":  "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/producao-restrita/anexo_i-sefin_adn-dps_nfse-snnfse_prodrest-v1-01-20261124.xlsx",
+        "status":  "ok"
+    },
+    {
+        "file":  "anexo_ii-sefin_adn-pedregevt_evt-snnfse_prodrest-v1-01-20261020.xlsx",
+        "sha256":  "6e0660d18def5dc674923f0e2f3731ada5bdbfac966f1dc615c090104d28688d",
+        "bytes":  56517,
+        "url":  "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/producao-restrita/anexo_ii-sefin_adn-pedregevt_evt-snnfse_prodrest-v1-01-20261020.xlsx",
+        "status":  "ok"
+    },
+    {
+        "file":  "anexo_b-nbs2-lista_servico_nacional-snnfse-prodrest-v1-01-20260122.xlsx",
+        "sha256":  "1c07fd27ea447adca6c55efef3bb1de1efd97dfe4bac019389844dad9d86fd35",
+        "bytes":  84980,
+        "url":  "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/producao-restrita/anexo_b-nbs2-lista_servico_nacional-snnfse-prodrest-v1-01-20260122.xlsx",
+        "status":  "ok"
+    },
+    {
+        "file":  "anexo_c-indop_ibscbs-snnfse-prodrest-v1-01-20260122.xlsx",
+        "sha256":  "f13b08dc802e82c3c43d591d06575922095595a17c94e61bc4a37c41633a744b",
+        "bytes":  17966,
+        "url":  "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/producao-restrita/anexo_c-indop_ibscbs-snnfse-prodrest-v1-01-20260122.xlsx",
+        "status":  "ok"
+    },
+    {
+        "file":  "esquemas-xsd-producao-restrita-20261124.zip",
+        "sha256":  "1ca83c1a7929f6d5684c9a17700fe3d3a375e4ea12b7ccb832bfc369768902c0",
+        "bytes":  39728,
+        "url":  "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/producao-restrita/esquemas-xsd-producao-restrita-20261124.zip",
+        "status":  "ok"
+    }
+]

@@ -291,12 +291,28 @@ const api: AurumBitPortalApi = {
       cancel: (id) => call('nfse:fila:cancel', { id }),
       status: (id) => call('nfse:fila:status', { id }),
     },
+    diagnostico: {
+      get: (clientId) => call('nfse:diagnostico:get', { clientId }),
+      testConnection: (input) => call('nfse:diagnostico:testConnection', input),
+    },
+    homologacao: {
+      get: (input) => call('nfse:homologacao:get', input),
+      evaluate: (input) => call('nfse:homologacao:evaluate', input),
+      setEvidence: (input) => call('nfse:homologacao:setEvidence', input),
+    },
+    paramMunicipal: {
+      get: (clientId) => call('nfse:paramMunicipal:get', { clientId }),
+      saveSnapshot: (input) => call('nfse:paramMunicipal:saveSnapshot', input),
+      consultar: (input) => call('nfse:paramMunicipal:consultar', input),
+    },
     catalogos: () => call('nfse:catalogos'),
     status: () => call('nfse:status'),
     verificarStatus: (input) => call('nfse:verificarStatus', input),
     notes: {
       listByClient: (clientId) => call('nfse:notes:listByClient', { clientId }),
       documents: (noteId) => call('nfse:notes:documents', { noteId }),
+      get: (noteId) => call('nfse:notes:get', { noteId }),
+      events: (noteId) => call('nfse:notes:events', { noteId }),
     },
     rejeicoes: {
       list: (clientId) => call('nfse:rejeicoes:list', { clientId }),

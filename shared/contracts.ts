@@ -323,6 +323,8 @@ export const IPC = {
     notes: {
       listByClient: 'nfse:notes:listByClient',
       documents: 'nfse:notes:documents',
+      get: 'nfse:notes:get',
+      events: 'nfse:notes:events',
     },
     rejeicoes: {
       list: 'nfse:rejeicoes:list',
@@ -354,6 +356,20 @@ export const IPC = {
       retry: 'nfse:fila:retry',
       cancel: 'nfse:fila:cancel',
       status: 'nfse:fila:status',
+    },
+    diagnostico: {
+      get: 'nfse:diagnostico:get',
+      testConnection: 'nfse:diagnostico:testConnection',
+    },
+    homologacao: {
+      get: 'nfse:homologacao:get',
+      evaluate: 'nfse:homologacao:evaluate',
+      setEvidence: 'nfse:homologacao:setEvidence',
+    },
+    paramMunicipal: {
+      get: 'nfse:paramMunicipal:get',
+      saveSnapshot: 'nfse:paramMunicipal:saveSnapshot',
+      consultar: 'nfse:paramMunicipal:consultar',
     },
     catalogos: 'nfse:catalogos',
     status: 'nfse:status',
@@ -2239,10 +2255,31 @@ export interface AurumBitPortalApi {
     }
     emitir(input: unknown): Promise<unknown>
     preview(input: unknown): Promise<unknown>
-    reemitir(input: unknown): Promise<unknown>
-    cancelar(input: unknown): Promise<unknown>
-    registrarEvento(input: unknown): Promise<unknown>
-    consultarDps(input: unknown): Promise<unknown>
+    reemitir(input: {
+      noteId: string
+      motivo: string
+      xMotivo: string
+      ambiente?: 'producao' | 'homologacao'
+      certificateId?: string
+    }): Promise<unknown>
+    cancelar(input: {
+      chaveAcesso: string
+      motivo: string
+      ambiente?: 'producao' | 'homologacao'
+      certificateId?: string
+    }): Promise<unknown>
+    registrarEvento(input: {
+      chaveAcesso: string
+      tipo: string
+      payload?: Record<string, unknown>
+      ambiente?: 'producao' | 'homologacao'
+      certificateId?: string
+    }): Promise<unknown>
+    consultarDps(input: {
+      dpsId: string
+      ambiente?: 'producao' | 'homologacao'
+      certificateId?: string
+    }): Promise<unknown>
     exportarLote(input: unknown): Promise<unknown>
     fila: {
       list(): Promise<unknown[]>
@@ -2250,12 +2287,33 @@ export interface AurumBitPortalApi {
       cancel(id: string): Promise<unknown>
       status(id: string): Promise<unknown>
     }
+    diagnostico: {
+      get(clientId: string): Promise<unknown>
+      testConnection(input: { clientId: string; ambiente?: 'producao' | 'homologacao'; certificateId?: string }): Promise<unknown>
+    }
+    homologacao: {
+      get(input: { clientId?: string; scope?: 'global' | 'client' }): Promise<unknown>
+      evaluate(input: { clientId?: string; scope?: 'global' | 'client' }): Promise<unknown>
+      setEvidence(input: { clientId?: string; scope?: 'global' | 'client'; itemKey: string; status: string; responsible?: string; evidenceNote?: string; evidenceRef?: string; checkedAt?: string; observation?: string; reason?: string; confirmation: string }): Promise<unknown>
+    }
+    paramMunicipal: {
+      get(clientId: string): Promise<unknown>
+      saveSnapshot(input: { clientId: string; cMun: string; uf?: string; municipio?: string; source?: string; status?: string; payloadJson?: Record<string, unknown>; fetchedAt?: string; validFrom?: string; validTo?: string; notes?: string; reason?: string; confirmation: string }): Promise<unknown>
+      consultar(input: { clientId: string; cMun: string }): Promise<unknown>
+    }
     catalogos(): Promise<unknown>
     status(): Promise<unknown>
-    verificarStatus(input: unknown): Promise<unknown>
+    verificarStatus(input: {
+      chave?: string
+      chaveAcesso?: string
+      ambiente?: 'producao' | 'homologacao'
+      certificateId?: string
+    }): Promise<unknown>
     notes: {
       listByClient(clientId: string): Promise<unknown[]>
       documents(noteId: string): Promise<unknown[]>
+      get(noteId: string): Promise<unknown>
+      events(noteId: string): Promise<unknown[]>
     }
     rejeicoes: {
       list(clientId: string): Promise<

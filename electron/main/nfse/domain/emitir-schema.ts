@@ -128,6 +128,9 @@ export const reemitirSchema = z.object({
     'outro',
   ]),
   xMotivo: z.string().min(4).max(500),
+  /** Opcional: propaga ambiente/certificado (compat). Sem eles, mantém comportamento legado. */
+  ambiente: ambienteSchema.optional(),
+  certificateId: z.string().min(1).optional(),
 })
 
 export const cancelarSchema = z.object({
