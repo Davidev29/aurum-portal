@@ -1,3 +1,4 @@
+import { Suspense } from 'react'
 import NotaDetalheClient from './nota-detalhe-client'
 
 export function generateStaticParams() {
@@ -5,5 +6,9 @@ export function generateStaticParams() {
 }
 
 export default function NfseNotaDetalhePage() {
-  return <NotaDetalheClient />
+  return (
+    <Suspense fallback={null}>
+      <NotaDetalheClient />
+    </Suspense>
+  )
 }

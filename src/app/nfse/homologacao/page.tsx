@@ -1,6 +1,7 @@
 'use client'
 
 import * as React from 'react'
+import { Suspense } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { ClipboardCheck, RefreshCw } from 'lucide-react'
 import { toast } from 'sonner'
@@ -35,7 +36,7 @@ function statusBadge(status: string) {
   return <Badge variant="secondary">PENDENTE</Badge>
 }
 
-export default function NfseHomologacaoPage() {
+function NfseHomologacaoContent() {
   const sp = useSearchParams()
   const clientId = sp.get('clientId') ?? ''
   const scope = clientId ? 'client' : 'global'
@@ -275,5 +276,13 @@ export default function NfseHomologacaoPage() {
         </StrongConfirmDialog>
       </div>
     </EmitterPageFrame>
+  )
+}
+
+export default function NfseHomologacaoPage() {
+  return (
+    <Suspense fallback={null}>
+      <NfseHomologacaoContent />
+    </Suspense>
   )
 }

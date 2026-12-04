@@ -1,6 +1,7 @@
 'use client'
 
 import * as React from 'react'
+import { Suspense } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { Landmark, RefreshCw, Save, Search } from 'lucide-react'
 import { toast } from 'sonner'
@@ -21,7 +22,7 @@ import {
 import { useNfseTaxSettings } from '@/lib/nfse-queries'
 import { errorMessage } from '@/lib/api'
 
-export default function NfseParamMunicipalPage() {
+function NfseParamMunicipalContent() {
   const sp = useSearchParams()
   const clientId = sp.get('clientId') ?? ''
   const q = useNfseParamMunicipal(clientId || null)
@@ -319,5 +320,13 @@ export default function NfseParamMunicipalPage() {
         />
       </div>
     </EmitterPageFrame>
+  )
+}
+
+export default function NfseParamMunicipalPage() {
+  return (
+    <Suspense fallback={null}>
+      <NfseParamMunicipalContent />
+    </Suspense>
   )
 }

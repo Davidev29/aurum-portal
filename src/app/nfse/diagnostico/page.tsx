@@ -1,6 +1,7 @@
 'use client'
 
 import * as React from 'react'
+import { Suspense } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { Activity, Copy, RefreshCw, ShieldAlert } from 'lucide-react'
 import { toast } from 'sonner'
@@ -21,7 +22,7 @@ function sevBadge(sev: string) {
   return <Badge variant="secondary">PENDENTE</Badge>
 }
 
-export default function NfseDiagnosticoPage() {
+function NfseDiagnosticoContent() {
   const sp = useSearchParams()
   const clientId = sp.get('clientId') ?? ''
   const diag = useNfseDiagnostico(clientId || null)
@@ -227,5 +228,13 @@ export default function NfseDiagnosticoPage() {
         ) : null}
       </div>
     </EmitterPageFrame>
+  )
+}
+
+export default function NfseDiagnosticoPage() {
+  return (
+    <Suspense fallback={null}>
+      <NfseDiagnosticoContent />
+    </Suspense>
   )
 }

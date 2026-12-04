@@ -1,6 +1,7 @@
 'use client'
 
 import * as React from 'react'
+import { Suspense } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { RefreshCw, ShieldCheck } from 'lucide-react'
 import { toast } from 'sonner'
@@ -26,7 +27,7 @@ const PROFILES = [
   { value: 'admin', label: 'Admin' },
 ]
 
-export default function NfseIntegracaoPage() {
+function NfseIntegracaoContent() {
   const sp = useSearchParams()
   const clientId = sp.get('clientId') ?? ''
   const settingsQ = useSettings()
@@ -297,5 +298,13 @@ export default function NfseIntegracaoPage() {
         />
       </div>
     </EmitterPageFrame>
+  )
+}
+
+export default function NfseIntegracaoPage() {
+  return (
+    <Suspense fallback={null}>
+      <NfseIntegracaoContent />
+    </Suspense>
   )
 }
