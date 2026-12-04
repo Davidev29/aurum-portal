@@ -3,18 +3,14 @@
 import * as React from 'react'
 import { useRouter } from 'next/navigation'
 import {
-  Activity,
   ArrowLeft,
-  ClipboardCheck,
   FileDown,
   FilePlus2,
   Inbox,
-  Landmark,
   LayoutDashboard,
   ListChecks,
   Receipt,
   Settings2,
-  ShieldCheck,
   SlidersHorizontal,
   Users,
   X,
@@ -130,12 +126,11 @@ const NAV_GROUPS: Array<{ section: string; items: EmitterNavItem[] }> = [
     items: [
       { view: 'relatorios', label: 'Relatórios', icon: FileDown },
       { view: 'fila', label: 'Fila e status', icon: ListChecks },
-      { view: 'diagnostico', label: 'Diagnóstico', icon: Activity },
-      { view: 'homologacao', label: 'Homologação', icon: ClipboardCheck },
-      { view: 'integracao', label: 'Integração Admin', icon: ShieldCheck },
-      { view: 'param-municipal', label: 'Param. Municipal', icon: Landmark },
-      { view: 'configuracoes', label: 'Alíquotas e regime', icon: Settings2 },
     ],
+  },
+  {
+    section: 'Configurações',
+    items: [{ view: 'configuracoes', label: 'Configurações NFS-e', icon: Settings2 }],
   },
 ]
 
