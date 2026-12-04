@@ -483,3 +483,42 @@ Ao estender o sistema:
 `ThemeToggle` no header, ao lado do sininho; troca de tema com dissoluÃ§Ã£o
 via View Transitions, sem flash de tema no boot).*
 *ReferÃªncias de linguagem: Linear (awesome-design-md) + Mercury (awesome-design-md, sÃ³ a tela Acessos). Sem afiliaÃ§Ã£o a marcas.*
+
+
+## 10. Padrões de interação e sobreposição (padronização)
+
+### 10.1 Camadas (z-index) — tokens em src/app/globals.css
+| Token | Valor | Uso |
+|---|---|---|
+| --pv-z-base | 0 | conteúdo |
+| --pv-z-shell | 10 | sidebar/header .pv-glass |
+| --pv-z-skip | 20 | link Pular para o conteúdo (só com foco) |
+| --pv-z-notification | 30 | painel da central de avisos (popover, sem backdrop) |
+| --pv-z-dialog-overlay | 40 | overlay de modal |
+| --pv-z-dialog | 50 | superfície do modal |
+| --pv-z-floating | 60 | dropdown/popover/select/tooltip (acima do modal, por design) |
+| --pv-z-busy | 70 | overlay de operação crítica |
+| --pv-z-toast | 80 | toasts Sonner |
+
+Regra: nenhum componente usa z-[9999] ou z-50 literal. Todo position: fixed que precise escapar do header (.pv-glass tem backdrop-filter) deve ser portado via createPortal(..., document.body).
+
+### 10.2 Sombra de sobreposição
+- Modais e popovers usam --pv-shadow-float (3 camadas) + ring-1 ring-[var(--pv-border-strong)].
+- Cards/superfícies usam --pv-shadow / --pv-shadow-md; hover apenas troca sombra, nunca desloca.
+
+### 10.3 Motion
+- Entradas de rota: 200ms (pv-page-in). Modais: 340ms (--pv-dur-modal). Toasts: 380ms (--pv-dur-slow). Press: 120ms (--pv-dur-micro).
+- prefers-reduced-motion: reduce zera durações (CSS globals.css + MotionConfig reducedMotion=user).
+- Framer Motion só em pontos de mount/desmontagem e microinterações; CSS mantém press/ripple/hover para não duplicar animação.
+- whileHover nunca desloca (só cor/borda/sombra).
+
+### 10.4 Modais de confirmação
+- Sempre usar ConfirmDialog (src/components/confirm-dialog.tsx) com AlertDialog por baixo — nunca window.confirm/alert/prompt.
+- variant=destructive para ações irreversíveis; busy para ações assíncronas com label Processando….
+- Fechamento de janela com alterações não salvas: prevenir beforeunload (sem returnValue) e mostrar ConfirmDialog in-app; confirmar com allowCloseRef + window.close().
+
+### 10.5 Acessibilidade mínima
+- Alvos de toque >= 40px (preferir h-10 w-10 em ícones de header).
+- Textos auxiliares >= 11px; validar contraste 4.5:1.
+- :focus-visible nunca removido; anel --pv-ring.
+- Escape em cascata: modal > floating > painel de avisos.

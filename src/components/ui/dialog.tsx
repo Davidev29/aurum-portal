@@ -22,11 +22,11 @@ export function DialogContent({
 }) {
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="pv-overlay fixed inset-0 z-50 bg-[var(--pv-overlay)] backdrop-blur-sm" />
+      <DialogPrimitive.Overlay className="pv-overlay fixed inset-0 z-[var(--pv-z-dialog-overlay)] bg-[var(--pv-overlay)] backdrop-blur-sm" />
       <DialogPrimitive.Content
         className={cn(
           animate && 'pv-dialog',
-          'fixed left-1/2 top-1/2 z-50 grid max-h-[92vh] w-[calc(100vw-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 gap-5 overflow-y-auto overscroll-contain rounded-[var(--pv-radius-panel)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-6 text-[var(--pv-text)] shadow-[var(--pv-shadow-lg)] pv-scroll',
+          'fixed left-1/2 top-1/2 z-[var(--pv-z-dialog)] grid max-h-[92vh] w-[calc(100vw-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 gap-5 overflow-y-auto overscroll-contain rounded-[var(--pv-radius-panel)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-6 text-[var(--pv-text)] shadow-[var(--pv-shadow-float)] ring-1 ring-[var(--pv-border-strong)] pv-scroll',
           className,
         )}
         {...props}

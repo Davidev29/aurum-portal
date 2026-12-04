@@ -11,7 +11,10 @@ export function aurumBitPortal(): AurumBitPortalApi {
 }
 
 export function errorMessage(error: unknown): string {
-  if (error instanceof Error && error.message) return error.message
+  if (error instanceof Error && error.message) {
+    const code = (error as Error & { code?: string }).code
+    return code ? `[${code}] ${error.message}` : error.message
+  }
   if (typeof error === 'string') return error
   return 'Não foi possível concluir a operação.'
 }

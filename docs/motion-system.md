@@ -26,7 +26,7 @@ Princípios:
 --pv-dur-micro: 120ms  /* press (scale) */
 --pv-dur-fast:  160ms  /* micro-estados */
 --pv-dur-base:  220ms  /* menus, chips, tabs */
---pv-dur-slow:  380ms  /* página, toast, stagger */
+--pv-dur-slow:  380ms  /* toast, stagger, modais grandes */
 --pv-dur-modal: 340ms  /* abertura de modal */
 ```
 Tempo ideal: 120–380 ms. Acima de 400 ms o app parece lento; abaixo de 100 ms
@@ -66,7 +66,7 @@ durações de animação e transição globalmente.
 
 ### 3. Transição de páginas (`AppShell` + `.pv-page-transition`)
 - `key={pathname}` remonta o conteúdo a cada navegação.
-- `pv-page-in`: sobe 12 px entrando com `.997` de escala → 1 (380 ms
+- `pv-page-in`: sobe 12 px entrando com `.997` de escala → 1 (200 ms
   `spring-soft`). Sem overshoot no meio.
 - Grades e listas usam `.pv-stagger-spring` (cascata 45 ms, pop-in suave).
   Tabelas usam `.pv-row-hover` (tint suave, sem deslocamento).

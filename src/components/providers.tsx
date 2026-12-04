@@ -8,10 +8,12 @@ import {
   keepPreviousData,
 } from '@tanstack/react-query'
 import { Toaster, toast } from 'sonner'
+import { MotionConfig } from 'framer-motion'
 import { aurumBitPortal } from '@/lib/api'
 import { APP_DISPLAY_NAME } from '@shared/constants'
 import type { ImportProgressEvent } from '@shared/types'
 import { useSettings } from '@/lib/queries'
+import { attachNavClickTracker } from '@/lib/nav-perf'
 
 // Antes da pintura no cliente (evita o "flash" de tema errado no 1º frame);
 // useEffect no SSR (Next hidrata client components também no servidor).
@@ -264,6 +266,7 @@ function EventBridge() {
 }
 
 export function Providers({ children }: { children: React.ReactNode }) {
+  React.useEffect(() => attachNavClickTracker(), [])
   const [queryClient] = React.useState(
     () =>
       new QueryClient({
@@ -288,9 +291,11 @@ export function Providers({ children }: { children: React.ReactNode }) {
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeSync>
-        <EventBridge />
-        {children}
-        <Toaster position="bottom-right" richColors={false} closeButton theme={undefined} />
+        <MotionConfig reducedMotion="user">
+          <EventBridge />
+          {children}
+          <Toaster position="bottom-right" richColors={false} closeButton theme={undefined} />
+        </MotionConfig>
       </ThemeSync>
     </QueryClientProvider>
   )

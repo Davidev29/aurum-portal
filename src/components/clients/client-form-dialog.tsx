@@ -28,11 +28,11 @@ export function ClientFormDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-xl">
+      <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{client ? 'Editar cliente' : 'Novo cliente'}</DialogTitle>
           <DialogDescription>
-            Cadastre o titular dos certificados e credenciais. O documento e validado localmente.
+            Cadastre os dados do cliente e, quando aplicável, as informações tributárias usadas na emissão de NFS-e.
           </DialogDescription>
         </DialogHeader>
         <ClientForm

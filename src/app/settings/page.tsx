@@ -67,6 +67,8 @@ export default function SettingsPage() {
   const [purgePlan, setPurgePlan] = React.useState<PurgePlanView | null>(null)
   const [purgeBusy, setPurgeBusy] = React.useState(false)
   const [purgeConfirmOpen, setPurgeConfirmOpen] = React.useState(false)
+  const [closeConfirmOpen, setCloseConfirmOpen] = React.useState(false)
+  const allowCloseRef = React.useRef(false)
   const logoInputRef = React.useRef<HTMLInputElement>(null)
 
   // Semeia o rascunho na primeira carga e, depois, faz merge a cada mudança
@@ -248,12 +250,15 @@ export default function SettingsPage() {
   }, [draft, settings])
 
   // Aviso de alterações não salvas ao fechar a janela/atualizar o app (Electron
-  // dispara beforeunload no fechamento). Navegação interna é tratada pela UI.
+  // dispara beforeunload no fechamento). Em vez do confirm nativo do navegador,
+  // prevenimos o fechamento e mostramos um modal elegante da ferramenta.
   React.useEffect(() => {
     if (!isDirty) return
     const handler = (event: BeforeUnloadEvent) => {
+      if (allowCloseRef.current) return
       event.preventDefault()
-      event.returnValue = ''
+      // Sem returnValue: evita o confirm nativo; o modal é mostrado abaixo.
+      setCloseConfirmOpen(true)
     }
     window.addEventListener('beforeunload', handler)
     return () => window.removeEventListener('beforeunload', handler)
@@ -1100,6 +1105,21 @@ export default function SettingsPage() {
         confirmLabel="Executar purga"
         busy={purgeBusy}
         onConfirm={() => void runPurge()}
+      />
+
+      <ConfirmDialog
+        open={closeConfirmOpen}
+        onOpenChange={setCloseConfirmOpen}
+        title="Alterações não salvas"
+        description="Existem alterações de configuração não salvas. Deseja sair mesmo assim? As alterações serão perdidas."
+        confirmLabel="Sair sem salvar"
+        cancelLabel="Continuar editando"
+        variant="destructive"
+        onConfirm={() => {
+          allowCloseRef.current = true
+          setCloseConfirmOpen(false)
+          window.close()
+        }}
       />
     </AppShell>
   )

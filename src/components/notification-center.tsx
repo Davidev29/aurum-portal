@@ -1,6 +1,8 @@
 'use client'
 
 import * as React from 'react'
+import { createPortal } from 'react-dom'
+import { AnimatePresence, motion } from 'framer-motion'
 import Link from 'next/link'
 import { toast } from 'sonner'
 import { Bell, BellOff, CalendarClock, CheckCheck, Trash2 } from 'lucide-react'
@@ -19,6 +21,8 @@ export function NotificationCenter() {
   const invalidate = useObligationsInvalidate()
   const [open, setOpen] = React.useState(false)
   const [busy, setBusy] = React.useState(false)
+  const [mounted, setMounted] = React.useState(false)
+  React.useEffect(() => setMounted(true), [])
   const rootRef = React.useRef<HTMLDivElement>(null)
   const panelRef = React.useRef<HTMLDivElement>(null)
   const triggerRef = React.useRef<HTMLButtonElement>(null)
@@ -37,9 +41,10 @@ export function NotificationCenter() {
     )
     first?.focus()
     const onPointerDown = (event: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
-        setOpen(false)
-      }
+      const target = event.target as Node
+      if (rootRef.current?.contains(target)) return
+      if (panelRef.current?.contains(target)) return
+      setOpen(false)
     }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -103,23 +108,38 @@ export function NotificationCenter() {
             : 'Central de avisos'
         }
         aria-expanded={open}
-        className="pv-icon-btn relative flex h-9 w-9 items-center justify-center rounded-full border border-[var(--pv-border)] bg-[var(--pv-panel-2)] text-[var(--pv-muted)] transition-colors hover:text-[var(--pv-text)] focus-visible:ring-2 focus-visible:ring-brand-600/30"
+        aria-controls="pv-notification-panel"
+        className="pv-icon-btn relative flex h-10 w-10 items-center justify-center rounded-full border border-[var(--pv-border)] bg-[var(--pv-panel-2)] text-[var(--pv-muted)] transition-colors hover:text-[var(--pv-text)] focus-visible:ring-2 focus-visible:ring-brand-600/30"
       >
         <Bell className="h-4 w-4" aria-hidden="true" />
         {unreadCount > 0 ? (
-          <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--pv-danger-solid)] px-1 text-[9px] font-bold leading-none text-white ring-2 ring-[var(--pv-panel)]">
+          <motion.span
+            key={unreadCount}
+            initial={{ scale: 0, opacity: 0, y: -2 }}
+            animate={{ scale: 1, opacity: 1, y: 0 }}
+            transition={{ duration: 0.16, ease: [0.33, 1.24, 0.4, 1] }}
+            className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--pv-danger-solid)] px-1 text-[9px] font-bold leading-none text-white ring-2 ring-[var(--pv-panel)]"
+          >
             {unreadCount > 99 ? '99+' : unreadCount}
-          </span>
+          </motion.span>
         ) : null}
       </button>
 
-      {open ? (
-        <div
-          ref={panelRef}
-          role="dialog"
-          aria-label="Central de avisos"
-          className="fixed right-4 top-[72px] z-[9999] mt-2 flex w-[380px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-[var(--pv-radius-panel)] border border-[var(--pv-border)] bg-[var(--pv-panel)] shadow-[var(--pv-shadow-lg)]"
-        >
+      {mounted && createPortal(
+        <AnimatePresence>
+          {open ? (
+            <motion.div
+              ref={panelRef}
+              id="pv-notification-panel"
+              role="dialog"
+              aria-label="Central de avisos"
+              aria-modal="false"
+              initial={{ opacity: 0, scale: 0.96, y: -6 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: -6, transition: { duration: 0.12, ease: [0.16, 1, 0.3, 1] } }}
+              transition={{ duration: 0.22, ease: [0.33, 1.24, 0.4, 1] }}
+              className="fixed right-4 top-[72px] z-[var(--pv-z-notification)] mt-2 flex w-[380px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-[var(--pv-radius-panel)] border border-[var(--pv-border)] bg-[var(--pv-panel)] shadow-[var(--pv-shadow-float)] ring-1 ring-[var(--pv-border-strong)]"
+            >
           <div className="flex items-center justify-between gap-2 border-b border-[var(--pv-border)] px-4 py-3">
             <div className="flex items-center gap-2">
               <h2 className="text-sm font-bold tracking-tight">Central de avisos</h2>
@@ -166,9 +186,18 @@ export function NotificationCenter() {
                 </p>
               </div>
             ) : (
-              <ul className="divide-y divide-[var(--pv-border)]">
+              <motion.ul
+                initial="hidden"
+                animate="show"
+                variants={{ hidden: {}, show: { transition: { staggerChildren: 0.035 } } }}
+                className="divide-y divide-[var(--pv-border)]"
+              >
                 {notifications.map((notification) => (
-                  <li key={notification.id}>
+                  <motion.li
+                    key={notification.id}
+                    variants={{ hidden: { opacity: 0, y: 6 }, show: { opacity: 1, y: 0 } }}
+                    transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                  >
                     <button
                       type="button"
                       onClick={() => void markRead(notification.id)}
@@ -204,9 +233,9 @@ export function NotificationCenter() {
                         </span>
                       </span>
                     </button>
-                  </li>
+                  </motion.li>
                 ))}
-              </ul>
+              </motion.ul>
             )}
           </div>
 
@@ -219,8 +248,11 @@ export function NotificationCenter() {
               Ver módulo de Obrigações →
             </Link>
           </div>
-        </div>
-      ) : null}
+            </motion.div>
+          ) : null}
+        </AnimatePresence>,
+        document.body,
+      )}
     </div>
   )
 }

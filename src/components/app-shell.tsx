@@ -19,6 +19,7 @@ import {
 import { APP_DISPLAY_NAME, APP_LOGO_URL } from '@shared/constants'
 import { cn } from '@/lib/utils'
 import { useIsEmitter } from '@/lib/hooks'
+import { navMark, navMeasure } from '@/lib/nav-perf'
 import { useSessions, useSettings } from '@/lib/queries'
 import { Badge } from './ui/badge'
 import { LiveClock } from './live-clock'
@@ -79,10 +80,23 @@ function PageTransition({
   React.useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
+    navMark('ab.nav.commit')
+    navMark('ab.nav.reflow.start')
     // Reinicia a animação CSS sem trocar a key (o DOM não é destruído).
     el.classList.remove('pv-page-transition')
     void el.offsetWidth
+    navMark('ab.nav.reflow.end')
     el.classList.add('pv-page-transition')
+    if (typeof requestAnimationFrame !== 'undefined') {
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          navMark('ab.nav.paint')
+          navMeasure('ab.nav.total', 'ab.nav.click', 'ab.nav.paint')
+          navMeasure('ab.nav.render', 'ab.nav.commit', 'ab.nav.paint')
+          navMeasure('ab.nav.reflow', 'ab.nav.reflow.start', 'ab.nav.reflow.end')
+        })
+      })
+    }
   }, [pathname])
   return (
     <div
@@ -135,7 +149,7 @@ export function AppShell({
     <div data-app-shell="1" className="flex h-screen overflow-hidden bg-transparent">
       <a
         href="#app-content"
-        className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-[60] focus:rounded-[var(--pv-radius-control)] focus:border focus:border-[var(--pv-border)] focus:bg-[var(--pv-panel)] focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-[var(--pv-text)] focus:shadow-lg"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-[var(--pv-z-skip)] focus:rounded-[var(--pv-radius-control)] focus:border focus:border-[var(--pv-border)] focus:bg-[var(--pv-panel)] focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-[var(--pv-text)] focus:shadow-lg"
       >
         Pular para o conteúdo
       </a>
