@@ -2289,16 +2289,46 @@ export interface AurumBitPortalApi {
     }
     diagnostico: {
       get(clientId: string): Promise<unknown>
-      testConnection(input: { clientId: string; ambiente?: 'producao' | 'homologacao'; certificateId?: string }): Promise<unknown>
+      testConnection(input: {
+        clientId: string
+        ambiente?: 'producao' | 'homologacao'
+        certificateId?: string
+      }): Promise<unknown>
     }
     homologacao: {
       get(input: { clientId?: string; scope?: 'global' | 'client' }): Promise<unknown>
       evaluate(input: { clientId?: string; scope?: 'global' | 'client' }): Promise<unknown>
-      setEvidence(input: { clientId?: string; scope?: 'global' | 'client'; itemKey: string; status: string; responsible?: string; evidenceNote?: string; evidenceRef?: string; checkedAt?: string; observation?: string; reason?: string; confirmation: string }): Promise<unknown>
+      setEvidence(input: {
+        clientId?: string
+        scope?: 'global' | 'client'
+        itemKey: string
+        status: string
+        responsible?: string
+        evidenceNote?: string
+        evidenceRef?: string
+        checkedAt?: string
+        observation?: string
+        reason?: string
+        confirmation: string
+      }): Promise<unknown>
     }
     paramMunicipal: {
       get(clientId: string): Promise<unknown>
-      saveSnapshot(input: { clientId: string; cMun: string; uf?: string; municipio?: string; source?: string; status?: string; payloadJson?: Record<string, unknown>; fetchedAt?: string; validFrom?: string; validTo?: string; notes?: string; reason?: string; confirmation: string }): Promise<unknown>
+      saveSnapshot(input: {
+        clientId: string
+        cMun: string
+        uf?: string
+        municipio?: string
+        source?: string
+        status?: string
+        payloadJson?: Record<string, unknown>
+        fetchedAt?: string
+        validFrom?: string
+        validTo?: string
+        notes?: string
+        reason?: string
+        confirmation: string
+      }): Promise<unknown>
       consultar(input: { clientId: string; cMun: string }): Promise<unknown>
     }
     catalogos(): Promise<unknown>

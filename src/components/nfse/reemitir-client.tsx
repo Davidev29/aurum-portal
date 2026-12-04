@@ -30,10 +30,18 @@ export function NfseReemitirClient({
   const [busy, setBusy] = React.useState(false)
 
   const submit = async () => {
+    if (justificativa.trim().length < 4) {
+      toast.error('Informe uma justificativa com pelo menos 4 caracteres.')
+      return
+    }
     setBusy(true)
     try {
-      await aurumBitPortal().nfse?.reemitir?.({ sourceNoteId: id, modo, justificativa })
-      toast.success('Reemissão solicitada.')
+      await aurumBitPortal().nfse?.reemitir?.({
+        noteId: id,
+        motivo: 'outro',
+        xMotivo: justificativa.trim(),
+      })
+      toast.success('Reemiss?o solicitada.')
       if (emitter) {
         selectEmitterView('notas', clientId)
       } else {

@@ -122,7 +122,8 @@ export const NFSE_VERSION_MANIFEST: NfseVersionManifest = {
           effectiveFrom: null,
           effectiveUntil: null,
           status: 'pending',
-          notes: 'CONFIRMAR NO XSD/NT: grupos IBSCBS completos, pAliqEfet, verCalcIBSCBS, vAjusteBC.',
+          notes:
+            'CONFIRMAR NO XSD/NT: grupos IBSCBS completos, pAliqEfet, verCalcIBSCBS, vAjusteBC.',
         },
         {
           kind: 'anexo_vii',

@@ -95,8 +95,10 @@ export const nfseDiagnosticoTestConnection = (input: {
 }) => nfseApi().diagnostico.testConnection(input)
 export const nfseHomologacaoGet = (input: { clientId?: string; scope?: 'global' | 'client' }) =>
   nfseApi().homologacao.get(input)
-export const nfseHomologacaoEvaluate = (input: { clientId?: string; scope?: 'global' | 'client' }) =>
-  nfseApi().homologacao.evaluate(input)
+export const nfseHomologacaoEvaluate = (input: {
+  clientId?: string
+  scope?: 'global' | 'client'
+}) => nfseApi().homologacao.evaluate(input)
 export const nfseHomologacaoSetEvidence = (input: {
   clientId?: string
   scope?: 'global' | 'client'

@@ -380,16 +380,24 @@ export function ClientForm({
 
       <div className="rounded-xl border border-[var(--pv-border)] bg-[var(--pv-surface)] p-4 space-y-4">
         <div className="flex items-center gap-2">
-          <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--pv-accent-soft)] text-[var(--pv-accent)]"><Landmark className="h-4 w-4" /></span>
+          <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--pv-accent-soft)] text-[var(--pv-accent)]">
+            <Landmark className="h-4 w-4" />
+          </span>
           <div>
             <p className="text-sm font-semibold">Informações tributárias</p>
-            <p className="text-xs text-[var(--pv-muted)]">Preencha uma vez no cadastro. Quando a empresa estiver habilitada para emissão de NFS-e, o emissor usa esses dados automaticamente.</p>
+            <p className="text-xs text-[var(--pv-muted)]">
+              Preencha uma vez no cadastro. Quando a empresa estiver habilitada para emissão de
+              NFS-e, o emissor usa esses dados automaticamente.
+            </p>
           </div>
         </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <Field label="Regime tributário">
-            <Select value={tax.regimeTributario} onChange={(e) => setTaxField('regimeTributario', e.target.value)}>
+            <Select
+              value={tax.regimeTributario}
+              onChange={(e) => setTaxField('regimeTributario', e.target.value)}
+            >
               <option value="simples_nacional">Simples Nacional</option>
               <option value="mei">MEI</option>
               <option value="lucro_presumido">Lucro Presumido</option>
@@ -398,40 +406,84 @@ export function ClientForm({
             </Select>
           </Field>
           <Field label="ISS (%)" hint="Alíquota municipal (2% a 5%).">
-            <Input value={tax.issAliquota} onChange={(e) => setTaxField('issAliquota', e.target.value)} inputMode="decimal" placeholder="5,00" />
+            <Input
+              value={tax.issAliquota}
+              onChange={(e) => setTaxField('issAliquota', e.target.value)}
+              inputMode="decimal"
+              placeholder="5,00"
+            />
           </Field>
           <Field label="ISS retido padrão (%)" hint="Quando o tomador retém ISS.">
-            <Input value={tax.issRetidoPadrao} onChange={(e) => setTaxField('issRetidoPadrao', e.target.value)} inputMode="decimal" placeholder="5,00" />
+            <Input
+              value={tax.issRetidoPadrao}
+              onChange={(e) => setTaxField('issRetidoPadrao', e.target.value)}
+              inputMode="decimal"
+              placeholder="5,00"
+            />
           </Field>
         </div>
 
         {(tax.regimeTributario === 'simples_nacional' || tax.regimeTributario === 'mei') && (
           <div className="space-y-3">
-            <p className="text-xs font-medium text-[var(--pv-muted)] uppercase tracking-wide">Simples Nacional</p>
+            <p className="text-xs font-medium text-[var(--pv-muted)] uppercase tracking-wide">
+              Simples Nacional
+            </p>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
               <Field label="Anexo do Simples">
-                <Select value={tax.simplesAnexo} onChange={(e) => setTaxField('simplesAnexo', e.target.value)}>
+                <Select
+                  value={tax.simplesAnexo}
+                  onChange={(e) => setTaxField('simplesAnexo', e.target.value)}
+                >
                   <option value="">Selecione</option>
-                  <option value="I">Anexo I</option><option value="II">Anexo II</option><option value="III">Anexo III</option><option value="IV">Anexo IV</option><option value="V">Anexo V</option>
+                  <option value="I">Anexo I</option>
+                  <option value="II">Anexo II</option>
+                  <option value="III">Anexo III</option>
+                  <option value="IV">Anexo IV</option>
+                  <option value="V">Anexo V</option>
                 </Select>
               </Field>
               <Field label="Faixa">
-                <Select value={tax.simplesFaixa} onChange={(e) => setTaxField('simplesFaixa', e.target.value)}>
+                <Select
+                  value={tax.simplesFaixa}
+                  onChange={(e) => setTaxField('simplesFaixa', e.target.value)}
+                >
                   <option value="">Selecione</option>
-                  {[1,2,3,4,5,6].map((f) => <option key={f} value={String(f)}>{f}ª faixa</option>)}
+                  {[1, 2, 3, 4, 5, 6].map((f) => (
+                    <option key={f} value={String(f)}>
+                      {f}ª faixa
+                    </option>
+                  ))}
                 </Select>
               </Field>
               <Field label="Alíquota efetiva (%)">
-                <Input value={tax.simplesAliquota} onChange={(e) => setTaxField('simplesAliquota', e.target.value)} inputMode="decimal" placeholder="6,00" />
+                <Input
+                  value={tax.simplesAliquota}
+                  onChange={(e) => setTaxField('simplesAliquota', e.target.value)}
+                  inputMode="decimal"
+                  placeholder="6,00"
+                />
               </Field>
               <Field label="Parcela a deduzir (R$)">
-                <Input value={tax.simplesParcelaDeducao} onChange={(e) => setTaxField('simplesParcelaDeducao', e.target.value)} inputMode="decimal" placeholder="0,00" />
+                <Input
+                  value={tax.simplesParcelaDeducao}
+                  onChange={(e) => setTaxField('simplesParcelaDeducao', e.target.value)}
+                  inputMode="decimal"
+                  placeholder="0,00"
+                />
               </Field>
               <Field label="Fator R">
-                <Input value={tax.simplesFatorR} onChange={(e) => setTaxField('simplesFatorR', e.target.value)} inputMode="decimal" placeholder="0,28" />
+                <Input
+                  value={tax.simplesFatorR}
+                  onChange={(e) => setTaxField('simplesFatorR', e.target.value)}
+                  inputMode="decimal"
+                  placeholder="0,28"
+                />
               </Field>
               <Field label="Sistemática IBS/CBS">
-                <Select value={tax.simplesSistematica} onChange={(e) => setTaxField('simplesSistematica', e.target.value)}>
+                <Select
+                  value={tax.simplesSistematica}
+                  onChange={(e) => setTaxField('simplesSistematica', e.target.value)}
+                >
                   <option value="simples_das">1 — DAS, sem destaque</option>
                   <option value="hibrido">2 — Híbrido</option>
                   <option value="regime_regular">3 — Regular, com destaque</option>
@@ -443,32 +495,125 @@ export function ClientForm({
         )}
 
         <div className="space-y-3">
-          <p className="text-xs font-medium text-[var(--pv-muted)] uppercase tracking-wide">Tributos federais / retenções padrão (%)</p>
+          <p className="text-xs font-medium text-[var(--pv-muted)] uppercase tracking-wide">
+            Tributos federais / retenções padrão (%)
+          </p>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            <Field label="PIS (%)"><Input value={tax.pisAliquota} onChange={(e) => setTaxField('pisAliquota', e.target.value)} inputMode="decimal" placeholder="0,65" /></Field>
-            <Field label="COFINS (%)"><Input value={tax.cofinsAliquota} onChange={(e) => setTaxField('cofinsAliquota', e.target.value)} inputMode="decimal" placeholder="3,00" /></Field>
-            <Field label="CSLL (%)"><Input value={tax.csllAliquota} onChange={(e) => setTaxField('csllAliquota', e.target.value)} inputMode="decimal" placeholder="1,00" /></Field>
-            <Field label="IRRF (%)"><Input value={tax.irrfAliquota} onChange={(e) => setTaxField('irrfAliquota', e.target.value)} inputMode="decimal" placeholder="1,50" /></Field>
-            <Field label="INSS (%)"><Input value={tax.inssAliquota} onChange={(e) => setTaxField('inssAliquota', e.target.value)} inputMode="decimal" placeholder="11,00" /></Field>
+            <Field label="PIS (%)">
+              <Input
+                value={tax.pisAliquota}
+                onChange={(e) => setTaxField('pisAliquota', e.target.value)}
+                inputMode="decimal"
+                placeholder="0,65"
+              />
+            </Field>
+            <Field label="COFINS (%)">
+              <Input
+                value={tax.cofinsAliquota}
+                onChange={(e) => setTaxField('cofinsAliquota', e.target.value)}
+                inputMode="decimal"
+                placeholder="3,00"
+              />
+            </Field>
+            <Field label="CSLL (%)">
+              <Input
+                value={tax.csllAliquota}
+                onChange={(e) => setTaxField('csllAliquota', e.target.value)}
+                inputMode="decimal"
+                placeholder="1,00"
+              />
+            </Field>
+            <Field label="IRRF (%)">
+              <Input
+                value={tax.irrfAliquota}
+                onChange={(e) => setTaxField('irrfAliquota', e.target.value)}
+                inputMode="decimal"
+                placeholder="1,50"
+              />
+            </Field>
+            <Field label="INSS (%)">
+              <Input
+                value={tax.inssAliquota}
+                onChange={(e) => setTaxField('inssAliquota', e.target.value)}
+                inputMode="decimal"
+                placeholder="11,00"
+              />
+            </Field>
           </div>
         </div>
 
         <div className="space-y-3">
-          <p className="text-xs font-medium text-[var(--pv-muted)] uppercase tracking-wide">Reforma tributária / simulação</p>
+          <p className="text-xs font-medium text-[var(--pv-muted)] uppercase tracking-wide">
+            Reforma tributária / simulação
+          </p>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            <Field label="IBS simulado (%)"><Input value={tax.ibsAliquota} onChange={(e) => setTaxField('ibsAliquota', e.target.value)} inputMode="decimal" placeholder="0,10" /></Field>
-            <Field label="CBS simulada (%)"><Input value={tax.cbsAliquota} onChange={(e) => setTaxField('cbsAliquota', e.target.value)} inputMode="decimal" placeholder="0,90" /></Field>
+            <Field label="IBS simulado (%)">
+              <Input
+                value={tax.ibsAliquota}
+                onChange={(e) => setTaxField('ibsAliquota', e.target.value)}
+                inputMode="decimal"
+                placeholder="0,10"
+              />
+            </Field>
+            <Field label="CBS simulada (%)">
+              <Input
+                value={tax.cbsAliquota}
+                onChange={(e) => setTaxField('cbsAliquota', e.target.value)}
+                inputMode="decimal"
+                placeholder="0,90"
+              />
+            </Field>
           </div>
         </div>
 
         <div className="space-y-3">
-          <p className="text-xs font-medium text-[var(--pv-muted)] uppercase tracking-wide">Dados fiscais do prestador (emissão nacional)</p>
+          <p className="text-xs font-medium text-[var(--pv-muted)] uppercase tracking-wide">
+            Dados fiscais do prestador (emissão nacional)
+          </p>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            <Field label="Município IBGE (cMun)" hint="Ex.: Fortaleza = 2304400"><Input value={tax.prestadorCMun} onChange={(e) => setTaxField('prestadorCMun', e.target.value.replace(/\D/g,'').slice(0,7))} inputMode="numeric" placeholder="2304400" /></Field>
-            <Field label="UF"><Input value={tax.prestadorUf} onChange={(e) => setTaxField('prestadorUf', e.target.value.toUpperCase().slice(0,2))} placeholder="CE" /></Field>
-            <Field label="Inscrição Municipal"><Input value={tax.prestadorInscricaoMunicipal} onChange={(e) => setTaxField('prestadorInscricaoMunicipal', e.target.value)} placeholder="IM" /></Field>
-            <Field label="Município (nome)"><Input value={tax.prestadorMunicipio} onChange={(e) => setTaxField('prestadorMunicipio', e.target.value)} placeholder="Fortaleza" /></Field>
-            <Field label="CEP"><Input value={tax.prestadorCep} onChange={(e) => setTaxField('prestadorCep', e.target.value.replace(/\D/g,'').slice(0,8))} inputMode="numeric" placeholder="60000000" /></Field>
+            <Field label="Município IBGE (cMun)" hint="Ex.: Fortaleza = 2304400">
+              <Input
+                value={tax.prestadorCMun}
+                onChange={(e) =>
+                  setTaxField('prestadorCMun', e.target.value.replace(/\D/g, '').slice(0, 7))
+                }
+                inputMode="numeric"
+                placeholder="2304400"
+              />
+            </Field>
+            <Field label="UF">
+              <Input
+                value={tax.prestadorUf}
+                onChange={(e) =>
+                  setTaxField('prestadorUf', e.target.value.toUpperCase().slice(0, 2))
+                }
+                placeholder="CE"
+              />
+            </Field>
+            <Field label="Inscrição Municipal">
+              <Input
+                value={tax.prestadorInscricaoMunicipal}
+                onChange={(e) => setTaxField('prestadorInscricaoMunicipal', e.target.value)}
+                placeholder="IM"
+              />
+            </Field>
+            <Field label="Município (nome)">
+              <Input
+                value={tax.prestadorMunicipio}
+                onChange={(e) => setTaxField('prestadorMunicipio', e.target.value)}
+                placeholder="Fortaleza"
+              />
+            </Field>
+            <Field label="CEP">
+              <Input
+                value={tax.prestadorCep}
+                onChange={(e) =>
+                  setTaxField('prestadorCep', e.target.value.replace(/\D/g, '').slice(0, 8))
+                }
+                inputMode="numeric"
+                placeholder="60000000"
+              />
+            </Field>
           </div>
         </div>
       </div>

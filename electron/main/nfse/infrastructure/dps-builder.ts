@@ -87,7 +87,10 @@ function digits(value: string | null | undefined): string {
 
 function normalizeDoc(value: string | null | undefined): string {
   // Preserva alfanumérico para CNPJ alfanumérico (Ato 7/2026), mantendo compatibilidade.
-  const raw = String(value ?? '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '')
+  const raw = String(value ?? '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
   return raw
 }
 
@@ -113,8 +116,7 @@ export function buildDpsXml(input: BuildDpsInput): string {
   const opSimpNac = mapRegimeSimples(input.prestador.regime)
   const regEspTrib = '0'
 
-  const tomaDoc =
-    input.tomador.tipo === 'identificado' ? normalizeDoc(input.tomador.documento) : ''
+  const tomaDoc = input.tomador.tipo === 'identificado' ? normalizeDoc(input.tomador.documento) : ''
   const tomaDocTag =
     tomaDoc.length === 11 ? 'CPF' : tomaDoc.length === 14 ? 'CNPJ' : tomaDoc ? 'CNPJ' : ''
 

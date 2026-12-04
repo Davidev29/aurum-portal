@@ -233,7 +233,13 @@ export function useNfsePreview() {
 export function useNfseReemitir() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (input: { noteId: string; motivo: string; xMotivo: string; ambiente?: 'producao' | 'homologacao'; certificateId?: string }) => nfseApi().reemitir(input),
+    mutationFn: (input: {
+      noteId: string
+      motivo: string
+      xMotivo: string
+      ambiente?: 'producao' | 'homologacao'
+      certificateId?: string
+    }) => nfseApi().reemitir(input),
     onSuccess: () => invalidateNfse(queryClient),
   })
 }
@@ -249,7 +255,12 @@ export function useNfseExportarLote() {
 export function useNfseVerificarStatus() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (input: { chave?: string; chaveAcesso?: string; ambiente?: 'producao' | 'homologacao'; certificateId?: string }) => nfseApi().verificarStatus(input),
+    mutationFn: (input: {
+      chave?: string
+      chaveAcesso?: string
+      ambiente?: 'producao' | 'homologacao'
+      certificateId?: string
+    }) => nfseApi().verificarStatus(input),
     onSuccess: () => invalidateNfse(queryClient),
   })
 }
@@ -346,13 +357,18 @@ export function useNfseDiagnostico(clientId: string | null) {
 export function useNfseDiagnosticoTestConnection() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (input: { clientId: string; ambiente?: 'producao' | 'homologacao'; certificateId?: string }) =>
-      nfseApi().diagnostico.testConnection(input),
+    mutationFn: (input: {
+      clientId: string
+      ambiente?: 'producao' | 'homologacao'
+      certificateId?: string
+    }) => nfseApi().diagnostico.testConnection(input),
     onSuccess: () => invalidateNfse(queryClient),
   })
 }
 
-export function useNfseHomologacao(input: { clientId?: string; scope?: 'global' | 'client' } | null) {
+export function useNfseHomologacao(
+  input: { clientId?: string; scope?: 'global' | 'client' } | null,
+) {
   const key = input?.clientId ?? input?.scope ?? 'global'
   return useQuery({
     queryKey: ['nfse', 'homologacao', key],
@@ -376,9 +392,17 @@ export function useNfseHomologacaoSetEvidence() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (input: {
-      clientId?: string; scope?: 'global' | 'client'; itemKey: string; status: string;
-      responsible?: string; evidenceNote?: string; evidenceRef?: string; checkedAt?: string;
-      observation?: string; reason?: string; confirmation: string
+      clientId?: string
+      scope?: 'global' | 'client'
+      itemKey: string
+      status: string
+      responsible?: string
+      evidenceNote?: string
+      evidenceRef?: string
+      checkedAt?: string
+      observation?: string
+      reason?: string
+      confirmation: string
     }) => nfseApi().homologacao.setEvidence(input),
     onSuccess: () => invalidateNfse(queryClient),
   })
@@ -398,9 +422,19 @@ export function useNfseParamMunicipalSaveSnapshot() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (input: {
-      clientId: string; cMun: string; uf?: string; municipio?: string; source?: string; status?: string;
-      payloadJson?: Record<string, unknown>; fetchedAt?: string; validFrom?: string; validTo?: string;
-      notes?: string; reason?: string; confirmation: string
+      clientId: string
+      cMun: string
+      uf?: string
+      municipio?: string
+      source?: string
+      status?: string
+      payloadJson?: Record<string, unknown>
+      fetchedAt?: string
+      validFrom?: string
+      validTo?: string
+      notes?: string
+      reason?: string
+      confirmation: string
     }) => nfseApi().paramMunicipal.saveSnapshot(input),
     onSuccess: () => invalidateNfse(queryClient),
   })
@@ -409,7 +443,8 @@ export function useNfseParamMunicipalSaveSnapshot() {
 export function useNfseParamMunicipalConsultar() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (input: { clientId: string; cMun: string }) => nfseApi().paramMunicipal.consultar(input),
+    mutationFn: (input: { clientId: string; cMun: string }) =>
+      nfseApi().paramMunicipal.consultar(input),
     onSuccess: () => invalidateNfse(queryClient),
   })
 }
@@ -417,8 +452,12 @@ export function useNfseParamMunicipalConsultar() {
 export function useNfseCancelar() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (input: { chaveAcesso: string; motivo: string; ambiente?: 'producao' | 'homologacao'; certificateId?: string }) =>
-      nfseApi().cancelar(input),
+    mutationFn: (input: {
+      chaveAcesso: string
+      motivo: string
+      ambiente?: 'producao' | 'homologacao'
+      certificateId?: string
+    }) => nfseApi().cancelar(input),
     onSuccess: () => invalidateNfse(queryClient),
   })
 }
@@ -426,8 +465,13 @@ export function useNfseCancelar() {
 export function useNfseRegistrarEvento() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (input: { chaveAcesso: string; tipo: string; payload?: Record<string, unknown>; ambiente?: 'producao' | 'homologacao'; certificateId?: string }) =>
-      nfseApi().registrarEvento(input),
+    mutationFn: (input: {
+      chaveAcesso: string
+      tipo: string
+      payload?: Record<string, unknown>
+      ambiente?: 'producao' | 'homologacao'
+      certificateId?: string
+    }) => nfseApi().registrarEvento(input),
     onSuccess: () => invalidateNfse(queryClient),
   })
 }

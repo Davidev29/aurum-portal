@@ -1510,7 +1510,6 @@ export default function NfseEmitirPage() {
               <div className="flex flex-col items-center justify-center">
                 {previewQr ? (
                   <div className="rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-white p-2">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={previewQr}
                       alt="QR Code da prévia da NFS-e"

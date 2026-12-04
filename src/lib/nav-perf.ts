@@ -59,11 +59,7 @@ export function buildNavTimeline(marks: Record<string, number>): NavTimeline | n
   const reflowStart = marks['ab.nav.reflow.start']
   const reflowEnd = marks['ab.nav.reflow.end']
   const paint = marks['ab.nav.paint']
-  if (
-    typeof click !== 'number' ||
-    typeof commit !== 'number' ||
-    typeof paint !== 'number'
-  ) {
+  if (typeof click !== 'number' || typeof commit !== 'number' || typeof paint !== 'number') {
     return null
   }
   const reflowMs =

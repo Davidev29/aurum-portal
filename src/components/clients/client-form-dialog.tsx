@@ -32,7 +32,8 @@ export function ClientFormDialog({
         <DialogHeader>
           <DialogTitle>{client ? 'Editar cliente' : 'Novo cliente'}</DialogTitle>
           <DialogDescription>
-            Cadastre os dados do cliente e, quando aplicável, as informações tributárias usadas na emissão de NFS-e.
+            Cadastre os dados do cliente e, quando aplicável, as informações tributárias usadas na
+            emissão de NFS-e.
           </DialogDescription>
         </DialogHeader>
         <ClientForm

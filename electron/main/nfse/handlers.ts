@@ -174,15 +174,36 @@ const taxSettingsSchema = z.object({
   irrfAliquota: z.string().max(10).nullish(),
   inssAliquota: z.string().max(10).nullish(),
   issRetidoPadrao: z.string().max(10).nullish(),
-  prestadorCMun: z.preprocess((v) => v === '' ? null : v, z.string().regex(/^\d{7}$/, 'cMun IBGE com 7 digitos').nullish()),
-  prestadorUf: z.preprocess((v) => v === '' ? null : v, z.string().regex(/^[A-Z]{2}$/, 'UF com 2 letras').nullish()),
-  prestadorInscricaoMunicipal: z.preprocess((v) => v === '' ? null : v, z.string().max(30).nullish()),
-  prestadorLogradouro: z.preprocess((v) => v === '' ? null : v, z.string().max(120).nullish()),
-  prestadorNumero: z.preprocess((v) => v === '' ? null : v, z.string().max(20).nullish()),
-  prestadorComplemento: z.preprocess((v) => v === '' ? null : v, z.string().max(60).nullish()),
-  prestadorBairro: z.preprocess((v) => v === '' ? null : v, z.string().max(80).nullish()),
-  prestadorCep: z.preprocess((v) => v === '' ? null : v, z.string().regex(/^\d{8}$/, 'CEP com 8 digitos').nullish()),
-  prestadorMunicipio: z.preprocess((v) => v === '' ? null : v, z.string().max(120).nullish()),
+  prestadorCMun: z.preprocess(
+    (v) => (v === '' ? null : v),
+    z
+      .string()
+      .regex(/^\d{7}$/, 'cMun IBGE com 7 digitos')
+      .nullish(),
+  ),
+  prestadorUf: z.preprocess(
+    (v) => (v === '' ? null : v),
+    z
+      .string()
+      .regex(/^[A-Z]{2}$/, 'UF com 2 letras')
+      .nullish(),
+  ),
+  prestadorInscricaoMunicipal: z.preprocess(
+    (v) => (v === '' ? null : v),
+    z.string().max(30).nullish(),
+  ),
+  prestadorLogradouro: z.preprocess((v) => (v === '' ? null : v), z.string().max(120).nullish()),
+  prestadorNumero: z.preprocess((v) => (v === '' ? null : v), z.string().max(20).nullish()),
+  prestadorComplemento: z.preprocess((v) => (v === '' ? null : v), z.string().max(60).nullish()),
+  prestadorBairro: z.preprocess((v) => (v === '' ? null : v), z.string().max(80).nullish()),
+  prestadorCep: z.preprocess(
+    (v) => (v === '' ? null : v),
+    z
+      .string()
+      .regex(/^\d{8}$/, 'CEP com 8 digitos')
+      .nullish(),
+  ),
+  prestadorMunicipio: z.preprocess((v) => (v === '' ? null : v), z.string().max(120).nullish()),
 })
 
 const exportSchema = z.object({
@@ -628,7 +649,12 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
     const events = db
       .select()
       .from((await import('../db/schema')).nfseNoteEvents)
-      .where((await import('drizzle-orm')).eq((await import('../db/schema')).nfseNoteEvents.noteId, input.noteId))
+      .where(
+        (await import('drizzle-orm')).eq(
+          (await import('../db/schema')).nfseNoteEvents.noteId,
+          input.noteId,
+        ),
+      )
       .all()
       .sort((a: any, b: any) => String(a.createdAt).localeCompare(String(b.createdAt)))
     return { ...note, documents, events }
@@ -658,7 +684,12 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
     const certs = db
       .select()
       .from((await import('../db/schema')).certificates)
-      .where((await import('drizzle-orm')).eq((await import('../db/schema')).certificates.clientId, input.clientId))
+      .where(
+        (await import('drizzle-orm')).eq(
+          (await import('../db/schema')).certificates.clientId,
+          input.clientId,
+        ),
+      )
       .all()
     const now = new Date()
     const validCerts = certs.filter((c: any) => {
@@ -668,22 +699,69 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
     const enabled = s.nfseModuleEnabled === true
     const realTransportEnabled = s.nfseRealTransportEnabled === true
     const productionEnabled = s.nfseProductionEnabled === true
-    const ambienteDefault: 'homologacao' | 'producao' = productionEnabled ? 'producao' : 'homologacao'
+    const ambienteDefault: 'homologacao' | 'producao' = productionEnabled
+      ? 'producao'
+      : 'homologacao'
     const simulatedTransport = !realTransportEnabled && ambienteDefault !== 'producao'
     const prestadorOk = Boolean(tax?.prestadorCMun && tax?.prestadorUf)
     const blockers: Array<{ code: string; severity: string; message: string; action?: string }> = []
-    if (!enabled) blockers.push({ code: 'NFSE_MODULE_DISABLED', severity: 'FAIL', message: 'M?dulo NFS-e desativado.', action: 'Ative o m?dulo em Configura??es.' })
-    if (!deps.isVaultUnlocked()) blockers.push({ code: 'VAULT_LOCKED', severity: 'FAIL', message: 'Cofre bloqueado.', action: 'Desbloqueie o cofre.' })
-    if (validCerts.length === 0) blockers.push({ code: 'CERT_MISSING', severity: 'WARN', message: 'Nenhum certificado v?lido vinculado ao cliente.', action: 'Importe/vincule um certificado A1.' })
-    if (!prestadorOk) blockers.push({ code: 'PRESTADOR_INCOMPLETE', severity: 'FAIL', message: 'Cadastro fiscal do prestador incompleto (cMun/UF).', action: 'Preencha Configura??es fiscais.' })
-    if (ambienteDefault === 'producao' && !realTransportEnabled) blockers.push({ code: 'PROD_NO_TRANSPORT', severity: 'FAIL', message: 'Produ??o sem transporte real habilitado (fail-closed).', action: 'Habilite transporte real ou volte para homologa??o.' })
-    if (!realTransportEnabled) blockers.push({ code: 'SIMULATED_TRANSPORT', severity: 'WARN', message: 'Transporte simulado ativo; n?o apto para prova real.', action: 'Configure mTLS/certificado e habilite transporte real.' })
+    if (!enabled)
+      blockers.push({
+        code: 'NFSE_MODULE_DISABLED',
+        severity: 'FAIL',
+        message: 'M?dulo NFS-e desativado.',
+        action: 'Ative o m?dulo em Configura??es.',
+      })
+    if (!deps.isVaultUnlocked())
+      blockers.push({
+        code: 'VAULT_LOCKED',
+        severity: 'FAIL',
+        message: 'Cofre bloqueado.',
+        action: 'Desbloqueie o cofre.',
+      })
+    if (validCerts.length === 0)
+      blockers.push({
+        code: 'CERT_MISSING',
+        severity: 'WARN',
+        message: 'Nenhum certificado v?lido vinculado ao cliente.',
+        action: 'Importe/vincule um certificado A1.',
+      })
+    if (!prestadorOk)
+      blockers.push({
+        code: 'PRESTADOR_INCOMPLETE',
+        severity: 'FAIL',
+        message: 'Cadastro fiscal do prestador incompleto (cMun/UF).',
+        action: 'Preencha Configura??es fiscais.',
+      })
+    if (ambienteDefault === 'producao' && !realTransportEnabled)
+      blockers.push({
+        code: 'PROD_NO_TRANSPORT',
+        severity: 'FAIL',
+        message: 'Produ??o sem transporte real habilitado (fail-closed).',
+        action: 'Habilite transporte real ou volte para homologa??o.',
+      })
+    if (!realTransportEnabled)
+      blockers.push({
+        code: 'SIMULATED_TRANSPORT',
+        severity: 'WARN',
+        message: 'Transporte simulado ativo; n?o apto para prova real.',
+        action: 'Configure mTLS/certificado e habilite transporte real.',
+      })
     return {
       ok: blockers.every((b) => b.severity !== 'FAIL'),
       checkedAt: new Date().toISOString(),
       clientId: input.clientId,
-      module: { enabled, nfseRealTransportEnabled: realTransportEnabled, nfseProductionEnabled: productionEnabled },
-      ambiente: { default: ambienteDefault, simulatedTransport, realTransportEnabled, productionEnabled },
+      module: {
+        enabled,
+        nfseRealTransportEnabled: realTransportEnabled,
+        nfseProductionEnabled: productionEnabled,
+      },
+      ambiente: {
+        default: ambienteDefault,
+        simulatedTransport,
+        realTransportEnabled,
+        productionEnabled,
+      },
       vault: { unlocked: deps.isVaultUnlocked() },
       certificate: validCerts[0]
         ? {
@@ -701,7 +779,11 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
         inscricaoMunicipal: tax?.prestadorInscricaoMunicipal ?? null,
         ok: prestadorOk,
       },
-      xsd: { leiaute: NFSE_VERSIONS.leiauteVersion, versoes: NFSE_VERSIONS, status: 'manifesto_presente_validacao_real_pendente' },
+      xsd: {
+        leiaute: NFSE_VERSIONS.leiauteVersion,
+        versoes: NFSE_VERSIONS,
+        status: 'manifesto_presente_validacao_real_pendente',
+      },
       blockers,
       readyForPilot: blockers.every((b) => b.severity !== 'FAIL'),
     }
@@ -717,66 +799,161 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
     async (input) => {
       assertEnabled(deps)
       const started = Date.now()
-      const ambiente = input.ambiente ?? (deps.getSettings().nfseProductionEnabled === true ? 'producao' : 'homologacao')
+      const ambiente =
+        input.ambiente ??
+        (deps.getSettings().nfseProductionEnabled === true ? 'producao' : 'homologacao')
       const gw = gatewayFor(deps, ambiente, input.certificateId)
       // Sem endpoint de ping dedicado: usa consultarStatus com chave sint?tica inv?lida apenas quando real;
       // em simulado retorna sucesso controlado.
       const simulated = (gw as any).isSimulated?.() ?? !deps.getSettings().nfseRealTransportEnabled
       if (simulated) {
-        return { ok: true, simulated: true, ambiente, latencyMs: Date.now() - started, message: 'Transporte simulado ativo. Teste real requer mTLS/certificado e transporte habilitado.', checkedAt: new Date().toISOString() }
+        return {
+          ok: true,
+          simulated: true,
+          ambiente,
+          latencyMs: Date.now() - started,
+          message:
+            'Transporte simulado ativo. Teste real requer mTLS/certificado e transporte habilitado.',
+          checkedAt: new Date().toISOString(),
+        }
       }
       try {
         // Consulta leve: DPS inexistente deve retornar 404/erro tratado, provando conectividade/autentica??o de transporte.
         const res = await gw.consultarDps('DPS-DIAGNOSTICO-INEXISTENTE')
         const ok = res.status !== 0
-        audit(deps, 'nfse.diagnostic_test_connection', 'nfse', input.clientId, { ambiente, ok, status: res.status, simulated: false })
-        return { ok, simulated: false, ambiente, latencyMs: Date.now() - started, status: res.status, message: ok ? 'Conectividade verificada (resposta recebida do endpoint).' : 'Sem resposta v?lida.', checkedAt: new Date().toISOString() }
+        audit(deps, 'nfse.diagnostic_test_connection', 'nfse', input.clientId, {
+          ambiente,
+          ok,
+          status: res.status,
+          simulated: false,
+        })
+        return {
+          ok,
+          simulated: false,
+          ambiente,
+          latencyMs: Date.now() - started,
+          status: res.status,
+          message: ok
+            ? 'Conectividade verificada (resposta recebida do endpoint).'
+            : 'Sem resposta v?lida.',
+          checkedAt: new Date().toISOString(),
+        }
       } catch (e) {
-        audit(deps, 'nfse.diagnostic_test_connection', 'nfse', input.clientId, { ambiente, ok: false, error: String(e), simulated: false })
-        return { ok: false, simulated: false, ambiente, latencyMs: Date.now() - started, message: e instanceof Error ? e.message : String(e), checkedAt: new Date().toISOString() }
+        audit(deps, 'nfse.diagnostic_test_connection', 'nfse', input.clientId, {
+          ambiente,
+          ok: false,
+          error: String(e),
+          simulated: false,
+        })
+        return {
+          ok: false,
+          simulated: false,
+          ambiente,
+          latencyMs: Date.now() - started,
+          message: e instanceof Error ? e.message : String(e),
+          checkedAt: new Date().toISOString(),
+        }
       }
     },
   )
 
   // --- MVP piloto: homologa??o checklist ---
   const HOMOLOG_DEFAULTS: Array<{ itemKey: string; category: string; title: string }> = [
-    { itemKey: 'contrato_swagger_congelado', category: 'Contrato', title: 'Swagger/OpenAPI e artefatos oficiais congelados por ambiente (URL/data/SHA-256)' },
-    { itemKey: 'cert_a1_valido', category: 'Certificado', title: 'Certificado A1 v?lido, credenciado e no cofre' },
-    { itemKey: 'emissao_pr_r1', category: 'Emiss?o', title: 'Emiss?o R$ 1,00 em Produ??o Restrita com protocolo/chave' },
-    { itemKey: 'cancelamento_pr', category: 'Cancelamento', title: 'Cancelamento em Produ??o Restrita com evento aceito' },
-    { itemKey: 'substituicao_pr', category: 'Cancelamento', title: 'Substitui??o em Produ??o Restrita (quando aplic?vel)' },
-    { itemKey: 'danfse_oficial', category: 'DANFSe', title: 'DANFSe oficial obtido por API/URL oficial' },
-    { itemKey: 'tomadas_nsu', category: 'Tomadas', title: 'Tomadas/NSU consultadas e deduplicadas' },
-    { itemKey: 'auditoria_cadeia', category: 'Auditoria', title: 'Trilha de auditoria ?ntegra e export?vel' },
+    {
+      itemKey: 'contrato_swagger_congelado',
+      category: 'Contrato',
+      title: 'Swagger/OpenAPI e artefatos oficiais congelados por ambiente (URL/data/SHA-256)',
+    },
+    {
+      itemKey: 'cert_a1_valido',
+      category: 'Certificado',
+      title: 'Certificado A1 v?lido, credenciado e no cofre',
+    },
+    {
+      itemKey: 'emissao_pr_r1',
+      category: 'Emiss?o',
+      title: 'Emiss?o R$ 1,00 em Produ??o Restrita com protocolo/chave',
+    },
+    {
+      itemKey: 'cancelamento_pr',
+      category: 'Cancelamento',
+      title: 'Cancelamento em Produ??o Restrita com evento aceito',
+    },
+    {
+      itemKey: 'substituicao_pr',
+      category: 'Cancelamento',
+      title: 'Substitui??o em Produ??o Restrita (quando aplic?vel)',
+    },
+    {
+      itemKey: 'danfse_oficial',
+      category: 'DANFSe',
+      title: 'DANFSe oficial obtido por API/URL oficial',
+    },
+    {
+      itemKey: 'tomadas_nsu',
+      category: 'Tomadas',
+      title: 'Tomadas/NSU consultadas e deduplicadas',
+    },
+    {
+      itemKey: 'auditoria_cadeia',
+      category: 'Auditoria',
+      title: 'Trilha de auditoria ?ntegra e export?vel',
+    },
   ]
 
   async function ensureHomologacao(db: any, scope: string, clientId: string | null) {
     const { sql } = await import('drizzle-orm')
-    const rows = db.all(sql`SELECT * FROM nfse_homologacao_checklist WHERE scope = ${scope} AND ((${clientId} IS NULL AND client_id IS NULL) OR client_id = ${clientId})`)
+    const rows = db.all(
+      sql`SELECT * FROM nfse_homologacao_checklist WHERE scope = ${scope} AND ((${clientId} IS NULL AND client_id IS NULL) OR client_id = ${clientId})`,
+    )
     const existingKeys = new Set(rows.map((r: any) => r.item_key))
     const now = new Date().toISOString()
     for (const d of HOMOLOG_DEFAULTS) {
       if (existingKeys.has(d.itemKey)) continue
-      db.run(sql`INSERT INTO nfse_homologacao_checklist (id, scope, client_id, item_key, category, title, status, created_at, updated_at) VALUES (${randomUUID()}, ${scope}, ${clientId}, ${d.itemKey}, ${d.category}, ${d.title}, 'pendente', ${now}, ${now})`)
+      db.run(
+        sql`INSERT INTO nfse_homologacao_checklist (id, scope, client_id, item_key, category, title, status, created_at, updated_at) VALUES (${randomUUID()}, ${scope}, ${clientId}, ${d.itemKey}, ${d.category}, ${d.title}, 'pendente', ${now}, ${now})`,
+      )
     }
-    return db.all(sql`SELECT * FROM nfse_homologacao_checklist WHERE scope = ${scope} AND ((${clientId} IS NULL AND client_id IS NULL) OR client_id = ${clientId}) ORDER BY category, title`)
+    return db.all(
+      sql`SELECT * FROM nfse_homologacao_checklist WHERE scope = ${scope} AND ((${clientId} IS NULL AND client_id IS NULL) OR client_id = ${clientId}) ORDER BY category, title`,
+    )
   }
 
   handle(
     IPC.nfse.homologacao.get,
-    z.object({ clientId: z.string().min(1).optional(), scope: z.enum(['global', 'client']).optional() }),
+    z.object({
+      clientId: z.string().min(1).optional(),
+      scope: z.enum(['global', 'client']).optional(),
+    }),
     async (input) => {
       assertEnabled(deps)
       const scope = input.scope ?? (input.clientId ? 'client' : 'global')
       const rows = await ensureHomologacao(db, scope, input.clientId ?? null)
-      const blockers = rows.filter((r: any) => ['fail', 'pendente'].includes(String(r.status))).map((r: any) => ({ itemKey: r.item_key, category: r.category, title: r.title, status: r.status }))
-      return { scope, clientId: input.clientId ?? null, items: rows, blockers, ready: blockers.length === 0, updatedAt: new Date().toISOString() }
+      const blockers = rows
+        .filter((r: any) => ['fail', 'pendente'].includes(String(r.status)))
+        .map((r: any) => ({
+          itemKey: r.item_key,
+          category: r.category,
+          title: r.title,
+          status: r.status,
+        }))
+      return {
+        scope,
+        clientId: input.clientId ?? null,
+        items: rows,
+        blockers,
+        ready: blockers.length === 0,
+        updatedAt: new Date().toISOString(),
+      }
     },
   )
 
   handle(
     IPC.nfse.homologacao.evaluate,
-    z.object({ clientId: z.string().min(1).optional(), scope: z.enum(['global', 'client']).optional() }),
+    z.object({
+      clientId: z.string().min(1).optional(),
+      scope: z.enum(['global', 'client']).optional(),
+    }),
     async (input) => {
       assertEnabled(deps)
       const scope = input.scope ?? (input.clientId ? 'client' : 'global')
@@ -785,33 +962,63 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
       const { sql } = await import('drizzle-orm')
       // Auto checks simples e honestos
       const s = deps.getSettings()
-      const tax = input.clientId ? taxSettingsRepo.getByClient(db, input.clientId) : null
       for (const r of rows) {
         let auto: string | null = null
         let note: string | null = null
         if (r.item_key === 'cert_a1_valido') {
-          const certCount = input.clientId ? db.all(sql`SELECT id FROM certificates WHERE client_id = ${input.clientId}`).length : 0
+          const certCount = input.clientId
+            ? db.all(sql`SELECT id FROM certificates WHERE client_id = ${input.clientId}`).length
+            : 0
           auto = certCount > 0 ? 'pass' : 'pendente'
-          note = certCount > 0 ? `${certCount} certificado(s) vinculado(s). Validade/credenciamento PR exigem confirma??o manual.` : 'Nenhum certificado vinculado.'
+          note =
+            certCount > 0
+              ? `${certCount} certificado(s) vinculado(s). Validade/credenciamento PR exigem confirma??o manual.`
+              : 'Nenhum certificado vinculado.'
         }
         if (r.item_key === 'contrato_swagger_congelado') {
-          auto = 'pendente'; note = 'Captura manual de Swagger/OpenAPI/XSD por ambiente ainda necess?ria.'
+          auto = 'pendente'
+          note = 'Captura manual de Swagger/OpenAPI/XSD por ambiente ainda necess?ria.'
         }
         if (r.item_key === 'auditoria_cadeia') {
-          auto = 'pass'; note = 'Auditoria append-only/blocking existe no c?digo; executar verifica??o operacional e exportar evid?ncia.'
+          auto = 'pass'
+          note =
+            'Auditoria append-only/blocking existe no c?digo; executar verifica??o operacional e exportar evid?ncia.'
         }
         if (r.item_key === 'emissao_pr_r1') {
-          auto = (!s.nfseRealTransportEnabled) ? 'pendente' : 'warn'
-          note = !s.nfseRealTransportEnabled ? 'Transporte real desabilitado.' : 'Transporte real habilitado; falta evid?ncia de emiss?o R$1,00 em PR.'
+          auto = !s.nfseRealTransportEnabled ? 'pendente' : 'warn'
+          note = !s.nfseRealTransportEnabled
+            ? 'Transporte real desabilitado.'
+            : 'Transporte real habilitado; falta evid?ncia de emiss?o R$1,00 em PR.'
         }
         if (auto) {
-          db.run(sql`UPDATE nfse_homologacao_checklist SET status = ${auto}, evidence_note = COALESCE(evidence_note, ${note}), updated_at = ${now} WHERE id = ${r.id}`)
+          db.run(
+            sql`UPDATE nfse_homologacao_checklist SET status = ${auto}, evidence_note = COALESCE(evidence_note, ${note}), updated_at = ${now} WHERE id = ${r.id}`,
+          )
         }
       }
-      audit(deps, 'nfse.homologacao_evaluated', 'nfse_homologacao', input.clientId ?? null, { scope })
+      audit(deps, 'nfse.homologacao_evaluated', 'nfse_homologacao', input.clientId ?? null, {
+        scope,
+      })
       const updated = await ensureHomologacao(db, scope, input.clientId ?? null)
-      const blockers = updated.filter((r: any) => ['fail', 'pendente', 'warn'].includes(String(r.status)) && String(r.status) !== 'pass').map((r: any) => ({ itemKey: r.item_key, category: r.category, title: r.title, status: r.status }))
-      return { scope, clientId: input.clientId ?? null, items: updated, blockers, ready: updated.every((r: any) => String(r.status) === 'pass'), updatedAt: now }
+      const blockers = updated
+        .filter(
+          (r: any) =>
+            ['fail', 'pendente', 'warn'].includes(String(r.status)) && String(r.status) !== 'pass',
+        )
+        .map((r: any) => ({
+          itemKey: r.item_key,
+          category: r.category,
+          title: r.title,
+          status: r.status,
+        }))
+      return {
+        scope,
+        clientId: input.clientId ?? null,
+        items: updated,
+        blockers,
+        ready: updated.every((r: any) => String(r.status) === 'pass'),
+        updatedAt: now,
+      }
     },
   )
 
@@ -832,14 +1039,26 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
     }),
     async (input) => {
       assertEnabled(deps)
-      if (input.confirmation !== 'CIENTE') throw new AppError('VALIDATION', 'Confirma??o forte inv?lida. Digite CIENTE.')
-      if (!input.reason?.trim()) throw new AppError('VALIDATION', 'Motivo/observa??o obrigat?ria para evid?ncia de homologa??o.')
+      if (input.confirmation !== 'CIENTE')
+        throw new AppError('VALIDATION', 'Confirma??o forte inv?lida. Digite CIENTE.')
+      if (!input.reason?.trim())
+        throw new AppError(
+          'VALIDATION',
+          'Motivo/observa??o obrigat?ria para evid?ncia de homologa??o.',
+        )
       const scope = input.scope ?? (input.clientId ? 'client' : 'global')
       await ensureHomologacao(db, scope, input.clientId ?? null)
       const { sql } = await import('drizzle-orm')
       const now = new Date().toISOString()
-      db.run(sql`UPDATE nfse_homologacao_checklist SET status = ${input.status}, responsible = ${input.responsible ?? null}, evidence_note = ${input.evidenceNote ?? input.observation ?? null}, evidence_ref = ${input.evidenceRef ?? null}, checked_at = ${input.checkedAt ?? now}, updated_by = ${'local-operator'}, updated_at = ${now} WHERE scope = ${scope} AND item_key = ${input.itemKey} AND ((${input.clientId ?? null} IS NULL AND client_id IS NULL) OR client_id = ${input.clientId ?? null})`)
-      audit(deps, 'nfse.homologacao_evidence_set', 'nfse_homologacao', input.clientId ?? null, { scope, itemKey: input.itemKey, status: input.status, reason: input.reason })
+      db.run(
+        sql`UPDATE nfse_homologacao_checklist SET status = ${input.status}, responsible = ${input.responsible ?? null}, evidence_note = ${input.evidenceNote ?? input.observation ?? null}, evidence_ref = ${input.evidenceRef ?? null}, checked_at = ${input.checkedAt ?? now}, updated_by = ${'local-operator'}, updated_at = ${now} WHERE scope = ${scope} AND item_key = ${input.itemKey} AND ((${input.clientId ?? null} IS NULL AND client_id IS NULL) OR client_id = ${input.clientId ?? null})`,
+      )
+      audit(deps, 'nfse.homologacao_evidence_set', 'nfse_homologacao', input.clientId ?? null, {
+        scope,
+        itemKey: input.itemKey,
+        status: input.status,
+        reason: input.reason,
+      })
       const rows = await ensureHomologacao(db, scope, input.clientId ?? null)
       return { scope, clientId: input.clientId ?? null, items: rows, updatedAt: now }
     },
@@ -849,8 +1068,16 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
   handle(IPC.nfse.paramMunicipal.get, z.object({ clientId: z.string().min(1) }), async (input) => {
     assertEnabled(deps)
     const { sql } = await import('drizzle-orm')
-    const rows = db.all(sql`SELECT * FROM nfse_municipal_params WHERE client_id = ${input.clientId} ORDER BY updated_at DESC`)
-    return { clientId: input.clientId, contractStatus: 'pendente', contractMessage: 'Contrato oficial da API de Parametriza??o Municipal n?o congelado/integrado neste MVP. Snapshots s?o refer?ncia local e N?O fonte autom?tica.', items: rows }
+    const rows = db.all(
+      sql`SELECT * FROM nfse_municipal_params WHERE client_id = ${input.clientId} ORDER BY updated_at DESC`,
+    )
+    return {
+      clientId: input.clientId,
+      contractStatus: 'pendente',
+      contractMessage:
+        'Contrato oficial da API de Parametriza??o Municipal n?o congelado/integrado neste MVP. Snapshots s?o refer?ncia local e N?O fonte autom?tica.',
+      items: rows,
+    }
   })
 
   handle(
@@ -872,19 +1099,32 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
     }),
     async (input) => {
       assertEnabled(deps)
-      if (input.confirmation !== 'CIENTE') throw new AppError('VALIDATION', 'Confirma??o forte inv?lida. Digite CIENTE.')
-      if (!input.reason?.trim()) throw new AppError('VALIDATION', 'Motivo obrigat?rio para salvar snapshot municipal.')
+      if (input.confirmation !== 'CIENTE')
+        throw new AppError('VALIDATION', 'Confirma??o forte inv?lida. Digite CIENTE.')
+      if (!input.reason?.trim())
+        throw new AppError('VALIDATION', 'Motivo obrigat?rio para salvar snapshot municipal.')
       const { sql } = await import('drizzle-orm')
       const now = new Date().toISOString()
-      const existing = db.get(sql`SELECT id FROM nfse_municipal_params WHERE client_id = ${input.clientId} AND c_mun = ${input.cMun}`) as any
+      const existing = db.get(
+        sql`SELECT id FROM nfse_municipal_params WHERE client_id = ${input.clientId} AND c_mun = ${input.cMun}`,
+      ) as any
       const payload = input.payloadJson ? JSON.stringify(input.payloadJson) : null
       if (existing?.id) {
-        db.run(sql`UPDATE nfse_municipal_params SET uf=${input.uf ?? null}, municipio=${input.municipio ?? null}, source=${input.source ?? 'manual'}, status=${input.status ?? 'pendente'}, payload_json=${payload}, fetched_at=${input.fetchedAt ?? now}, valid_from=${input.validFrom ?? null}, valid_to=${input.validTo ?? null}, notes=${input.notes ?? null}, updated_by=${'local-operator'}, updated_at=${now} WHERE id=${existing.id}`)
+        db.run(
+          sql`UPDATE nfse_municipal_params SET uf=${input.uf ?? null}, municipio=${input.municipio ?? null}, source=${input.source ?? 'manual'}, status=${input.status ?? 'pendente'}, payload_json=${payload}, fetched_at=${input.fetchedAt ?? now}, valid_from=${input.validFrom ?? null}, valid_to=${input.validTo ?? null}, notes=${input.notes ?? null}, updated_by=${'local-operator'}, updated_at=${now} WHERE id=${existing.id}`,
+        )
       } else {
-        db.run(sql`INSERT INTO nfse_municipal_params (id,client_id,c_mun,uf,municipio,source,status,payload_json,fetched_at,valid_from,valid_to,notes,updated_by,created_at,updated_at) VALUES (${randomUUID()},${input.clientId},${input.cMun},${input.uf ?? null},${input.municipio ?? null},${input.source ?? 'manual'},${input.status ?? 'pendente'},${payload},${input.fetchedAt ?? now},${input.validFrom ?? null},${input.validTo ?? null},${input.notes ?? null},${'local-operator'},${now},${now})`)
+        db.run(
+          sql`INSERT INTO nfse_municipal_params (id,client_id,c_mun,uf,municipio,source,status,payload_json,fetched_at,valid_from,valid_to,notes,updated_by,created_at,updated_at) VALUES (${randomUUID()},${input.clientId},${input.cMun},${input.uf ?? null},${input.municipio ?? null},${input.source ?? 'manual'},${input.status ?? 'pendente'},${payload},${input.fetchedAt ?? now},${input.validFrom ?? null},${input.validTo ?? null},${input.notes ?? null},${'local-operator'},${now},${now})`,
+        )
       }
-      audit(deps, 'nfse.param_municipal_snapshot_saved', 'nfse_municipal_params', input.clientId, { cMun: input.cMun, reason: input.reason })
-      const rows = db.all(sql`SELECT * FROM nfse_municipal_params WHERE client_id = ${input.clientId} ORDER BY updated_at DESC`)
+      audit(deps, 'nfse.param_municipal_snapshot_saved', 'nfse_municipal_params', input.clientId, {
+        cMun: input.cMun,
+        reason: input.reason,
+      })
+      const rows = db.all(
+        sql`SELECT * FROM nfse_municipal_params WHERE client_id = ${input.clientId} ORDER BY updated_at DESC`,
+      )
       return { clientId: input.clientId, contractStatus: 'pendente', items: rows }
     },
   )
@@ -895,11 +1135,18 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
     async (input) => {
       assertEnabled(deps)
       // Contrato oficial n?o integrado: fail-closed/explicit pending.
-      audit(deps, 'nfse.param_municipal_consulta_blocked', 'nfse_municipal_params', input.clientId, { cMun: input.cMun, reason: 'contract_pending' })
+      audit(
+        deps,
+        'nfse.param_municipal_consulta_blocked',
+        'nfse_municipal_params',
+        input.clientId,
+        { cMun: input.cMun, reason: 'contract_pending' },
+      )
       return {
         ok: false,
         contractStatus: 'pendente',
-        message: 'Consulta autom?tica ? API oficial de Parametriza??o Municipal est? PENDENTE (contrato/Swagger n?o congelado). Use snapshot manual/importado apenas como refer?ncia, sem aplica??o autom?tica.',
+        message:
+          'Consulta autom?tica ? API oficial de Parametriza??o Municipal est? PENDENTE (contrato/Swagger n?o congelado). Use snapshot manual/importado apenas como refer?ncia, sem aplica??o autom?tica.',
         cMun: input.cMun,
       }
     },

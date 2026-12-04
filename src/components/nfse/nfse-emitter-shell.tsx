@@ -146,7 +146,8 @@ function hrefFor(view: NfseEmitterView, clientId: string): string {
   if (view === 'diagnostico') return `/nfse/diagnostico?${query}&view=diagnostico`
   if (view === 'homologacao') return `/nfse/homologacao?${query}&view=homologacao`
   if (view === 'integracao') return `/nfse/integracao?${query}&view=integracao`
-  if (view === 'param-municipal') return `/nfse/parametrizacao-municipal?${query}&view=param-municipal`
+  if (view === 'param-municipal')
+    return `/nfse/parametrizacao-municipal?${query}&view=param-municipal`
   return `/nfse/painel?${query}&view=${view}`
 }
 

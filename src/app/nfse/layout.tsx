@@ -35,7 +35,11 @@ function resolveEmitterState(
   if (subviewParam === 'reemitir' || (!viewParam && path === '/nfse/reemitir')) {
     return { screen: 'reemitir', navView: 'notas' }
   }
-  if (subviewParam === 'nota-detalhe' || path.startsWith('/nfse/notas/') || path === '/nfse/nota-detalhe') {
+  if (
+    subviewParam === 'nota-detalhe' ||
+    path.startsWith('/nfse/notas/') ||
+    path === '/nfse/nota-detalhe'
+  ) {
     return { screen: 'nota-detalhe', navView: 'notas' }
   }
   if (isEmitterView(viewParam)) {
@@ -46,7 +50,8 @@ function resolveEmitterState(
   if (path === '/nfse/diagnostico') return { screen: 'diagnostico', navView: 'diagnostico' }
   if (path === '/nfse/homologacao') return { screen: 'homologacao', navView: 'homologacao' }
   if (path === '/nfse/integracao') return { screen: 'integracao', navView: 'integracao' }
-  if (path === '/nfse/parametrizacao-municipal') return { screen: 'param-municipal', navView: 'param-municipal' }
+  if (path === '/nfse/parametrizacao-municipal')
+    return { screen: 'param-municipal', navView: 'param-municipal' }
   if (path === '/nfse/tomadores') return { screen: 'tomadores', navView: 'tomadores' }
   if (path === '/nfse/perfis') return { screen: 'perfis', navView: 'perfis' }
   return { screen: 'overview', navView: 'overview' }

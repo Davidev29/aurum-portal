@@ -1024,5 +1024,4 @@ CREATE INDEX IF NOT EXISTS nfse_municipal_params_client_idx
   ON nfse_municipal_params(client_id);
 `,
   },
-
 ]

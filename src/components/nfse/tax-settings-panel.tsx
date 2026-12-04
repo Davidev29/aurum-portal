@@ -302,37 +302,76 @@ export function NfseTaxSettingsPanel({
           Dados do prestador (emissor)
         </h3>
         <p className="text-xs text-[var(--pv-muted)]">
-          Obrigatórios para emitir no padrão nacional. O município/UF entram na DPS como local do prestador;
-          para Fortaleza (2304400-CE), o sistema aplica as regras do Comunicado SEFIN 06/2026.
+          Obrigatórios para emitir no padrão nacional. O município/UF entram na DPS como local do
+          prestador; para Fortaleza (2304400-CE), o sistema aplica as regras do Comunicado SEFIN
+          06/2026.
         </p>
       </div>
       <div className="grid gap-3 rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-4 sm:grid-cols-2 lg:grid-cols-3">
         <Field label="Município IBGE (cMun)" hint="7 dígitos. Ex.: Fortaleza = 2304400.">
-          <Input value={form.prestadorCMun ?? ''} onChange={(e) => set('prestadorCMun', e.target.value.replace(/\D/g, '').slice(0, 7))} inputMode="numeric" placeholder="2304400" />
+          <Input
+            value={form.prestadorCMun ?? ''}
+            onChange={(e) => set('prestadorCMun', e.target.value.replace(/\D/g, '').slice(0, 7))}
+            inputMode="numeric"
+            placeholder="2304400"
+          />
         </Field>
         <Field label="UF">
-          <Input value={form.prestadorUf ?? ''} onChange={(e) => set('prestadorUf', e.target.value.toUpperCase().slice(0, 2))} placeholder="CE" />
+          <Input
+            value={form.prestadorUf ?? ''}
+            onChange={(e) => set('prestadorUf', e.target.value.toUpperCase().slice(0, 2))}
+            placeholder="CE"
+          />
         </Field>
         <Field label="Inscrição Municipal (IM)">
-          <Input value={form.prestadorInscricaoMunicipal ?? ''} onChange={(e) => set('prestadorInscricaoMunicipal', e.target.value)} placeholder="Opcional" />
+          <Input
+            value={form.prestadorInscricaoMunicipal ?? ''}
+            onChange={(e) => set('prestadorInscricaoMunicipal', e.target.value)}
+            placeholder="Opcional"
+          />
         </Field>
         <Field label="Município (nome)">
-          <Input value={form.prestadorMunicipio ?? ''} onChange={(e) => set('prestadorMunicipio', e.target.value)} placeholder="Fortaleza" />
+          <Input
+            value={form.prestadorMunicipio ?? ''}
+            onChange={(e) => set('prestadorMunicipio', e.target.value)}
+            placeholder="Fortaleza"
+          />
         </Field>
         <Field label="CEP">
-          <Input value={form.prestadorCep ?? ''} onChange={(e) => set('prestadorCep', e.target.value.replace(/\D/g, '').slice(0, 8))} inputMode="numeric" placeholder="60000000" />
+          <Input
+            value={form.prestadorCep ?? ''}
+            onChange={(e) => set('prestadorCep', e.target.value.replace(/\D/g, '').slice(0, 8))}
+            inputMode="numeric"
+            placeholder="60000000"
+          />
         </Field>
         <Field label="Logradouro">
-          <Input value={form.prestadorLogradouro ?? ''} onChange={(e) => set('prestadorLogradouro', e.target.value)} placeholder="Rua..." />
+          <Input
+            value={form.prestadorLogradouro ?? ''}
+            onChange={(e) => set('prestadorLogradouro', e.target.value)}
+            placeholder="Rua..."
+          />
         </Field>
         <Field label="Número">
-          <Input value={form.prestadorNumero ?? ''} onChange={(e) => set('prestadorNumero', e.target.value)} placeholder="123" />
+          <Input
+            value={form.prestadorNumero ?? ''}
+            onChange={(e) => set('prestadorNumero', e.target.value)}
+            placeholder="123"
+          />
         </Field>
         <Field label="Complemento">
-          <Input value={form.prestadorComplemento ?? ''} onChange={(e) => set('prestadorComplemento', e.target.value)} placeholder="Sala..." />
+          <Input
+            value={form.prestadorComplemento ?? ''}
+            onChange={(e) => set('prestadorComplemento', e.target.value)}
+            placeholder="Sala..."
+          />
         </Field>
         <Field label="Bairro">
-          <Input value={form.prestadorBairro ?? ''} onChange={(e) => set('prestadorBairro', e.target.value)} placeholder="Centro" />
+          <Input
+            value={form.prestadorBairro ?? ''}
+            onChange={(e) => set('prestadorBairro', e.target.value)}
+            placeholder="Centro"
+          />
         </Field>
       </div>
 

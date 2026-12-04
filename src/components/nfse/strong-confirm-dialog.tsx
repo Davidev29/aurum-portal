@@ -2,7 +2,14 @@
 
 import * as React from 'react'
 import { AlertTriangle } from 'lucide-react'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Field, Input, Textarea } from '@/components/ui/input'
 import { Alert } from '@/components/ui/alert'
@@ -44,14 +51,19 @@ export function StrongConfirmDialog({
     }
   }, [open])
 
-  const canSubmit = (!requireReason || reason.trim().length >= 3) && token.trim().toUpperCase() === 'CIENTE' && !busy
+  const canSubmit =
+    (!requireReason || reason.trim().length >= 3) &&
+    token.trim().toUpperCase() === 'CIENTE' &&
+    !busy
 
   return (
     <Dialog open={open} onOpenChange={busy ? undefined : onOpenChange}>
       <DialogContent className="max-w-[560px]">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            {danger ? <AlertTriangle className="h-4 w-4 text-[var(--pv-danger)]" aria-hidden="true" /> : null}
+            {danger ? (
+              <AlertTriangle className="h-4 w-4 text-[var(--pv-danger)]" aria-hidden="true" />
+            ) : null}
             {title}
           </DialogTitle>
           {description ? <DialogDescription>{description}</DialogDescription> : null}
@@ -87,7 +99,9 @@ export function StrongConfirmDialog({
         </div>
 
         <DialogFooter>
-          <Button variant="secondary" onClick={() => onOpenChange(false)} disabled={busy}>Cancelar</Button>
+          <Button variant="secondary" onClick={() => onOpenChange(false)} disabled={busy}>
+            Cancelar
+          </Button>
           <Button
             variant={danger ? 'destructive' : 'default'}
             disabled={!canSubmit}

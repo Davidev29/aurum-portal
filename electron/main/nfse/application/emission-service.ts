@@ -94,7 +94,11 @@ function resolvePrestador(
  * do ISS Fortaleza. A regra é aplicada apenas quando o prestador é de
  * Fortaleza; outros municípios seguem a validação normal do SNNFS-e.
  */
-function assertFortalezaCompetencia(competencia: string, prestadorCMun: string, regime: string): void {
+function assertFortalezaCompetencia(
+  competencia: string,
+  prestadorCMun: string,
+  regime: string,
+): void {
   if (prestadorCMun !== '2304400') return
   const simples = regime === 'simples_nacional' || regime === 'mei'
   const limite = simples ? '2026-11' : '2026-12'
@@ -180,9 +184,7 @@ export async function emitir(db: AppDatabase, deps: EmissionDeps, rawInput: unkn
     : undefined
   const tax = taxSettingsRepo.getByClient(db, input.clientId)
   const regimeEfetivo =
-    typeof regime === 'string'
-      ? regime
-      : (tax?.regimeTributario ?? 'simples_nacional')
+    typeof regime === 'string' ? regime : (tax?.regimeTributario ?? 'simples_nacional')
   validateFiscalEnquadramento({
     cTribNac: input.servico.cTribNac,
     cTribMun: input.servico.cTribMun,
@@ -280,11 +282,18 @@ export async function emitir(db: AppDatabase, deps: EmissionDeps, rawInput: unkn
     validateNDps(allocated.number)
     const nDps = allocated.number
 
-    const prest = resolvePrestador(db, client as unknown as { id?: string; document: string; name: string }, input.clientId)
+    const prest = resolvePrestador(
+      db,
+      client as unknown as { id?: string; document: string; name: string },
+      input.clientId,
+    )
     assertFortalezaCompetencia(input.competencia, prest.cMun, prest.regime)
     const tomadorDoc =
       input.tomador.tipo === 'identificado'
-        ? String(input.tomador.documento ?? '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '')
+        ? String(input.tomador.documento ?? '')
+            .trim()
+            .toUpperCase()
+            .replace(/[^A-Z0-9]/g, '')
         : null
     if (tomadorDoc) validateCpfCnpj(tomadorDoc, { allowAlfanumericCnpj: true })
 
@@ -303,7 +312,10 @@ export async function emitir(db: AppDatabase, deps: EmissionDeps, rawInput: unkn
         input.tomador.tipo === 'identificado'
           ? {
               tipo: 'identificado',
-              documento: String(input.tomador.documento ?? '').trim().toUpperCase().replace(/[^A-Z0-9]/g, ''),
+              documento: String(input.tomador.documento ?? '')
+                .trim()
+                .toUpperCase()
+                .replace(/[^A-Z0-9]/g, ''),
               nome: input.tomador.nome,
               cMun: input.tomador.cMun,
               uf: input.tomador.uf,

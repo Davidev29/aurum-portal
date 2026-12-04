@@ -18,29 +18,62 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 // Code-split por aba: o chunk de cada aba é carregado sob demanda, quando a aba
 // é ativada (Radix desmonta o conteúdo inativo). Evita baixar ~7 componentes
 // pesados na navegação para /obrigacoes e reduz o tempo até o primeiro frame.
-const MatrixGrid = dynamic(() => import('@/components/obligations/matrix-grid').then((m) => m.MatrixGrid), {
-  loading: () => <div className="py-10 text-center text-xs text-[var(--pv-muted)]">Carregando…</div>,
-})
-const ObligationsTab = dynamic(() => import('@/components/obligations/obligations-tab').then((m) => m.ObligationsTab), {
-  loading: () => <div className="py-10 text-center text-xs text-[var(--pv-muted)]">Carregando…</div>,
-})
-const DepartmentsTab = dynamic(() => import('@/components/obligations/departments-tab').then((m) => m.DepartmentsTab), {
-  loading: () => <div className="py-10 text-center text-xs text-[var(--pv-muted)]">Carregando…</div>,
-})
-const GroupsTab = dynamic(() => import('@/components/obligations/groups-tab').then((m) => m.GroupsTab), {
-  loading: () => <div className="py-10 text-center text-xs text-[var(--pv-muted)]">Carregando…</div>,
-})
+const MatrixGrid = dynamic(
+  () => import('@/components/obligations/matrix-grid').then((m) => m.MatrixGrid),
+  {
+    loading: () => (
+      <div className="py-10 text-center text-xs text-[var(--pv-muted)]">Carregando…</div>
+    ),
+  },
+)
+const ObligationsTab = dynamic(
+  () => import('@/components/obligations/obligations-tab').then((m) => m.ObligationsTab),
+  {
+    loading: () => (
+      <div className="py-10 text-center text-xs text-[var(--pv-muted)]">Carregando…</div>
+    ),
+  },
+)
+const DepartmentsTab = dynamic(
+  () => import('@/components/obligations/departments-tab').then((m) => m.DepartmentsTab),
+  {
+    loading: () => (
+      <div className="py-10 text-center text-xs text-[var(--pv-muted)]">Carregando…</div>
+    ),
+  },
+)
+const GroupsTab = dynamic(
+  () => import('@/components/obligations/groups-tab').then((m) => m.GroupsTab),
+  {
+    loading: () => (
+      <div className="py-10 text-center text-xs text-[var(--pv-muted)]">Carregando…</div>
+    ),
+  },
+)
 const ObligationsMonthView = dynamic(
-  () => import('@/components/obligations/obligations-month-view').then((m) => m.ObligationsMonthView),
-  { loading: () => <div className="py-10 text-center text-xs text-[var(--pv-muted)]">Carregando…</div> },
+  () =>
+    import('@/components/obligations/obligations-month-view').then((m) => m.ObligationsMonthView),
+  {
+    loading: () => (
+      <div className="py-10 text-center text-xs text-[var(--pv-muted)]">Carregando…</div>
+    ),
+  },
 )
 const ConferenceDropzone = dynamic(
   () => import('@/components/obligations/conference-dropzone').then((m) => m.ConferenceDropzone),
-  { loading: () => <div className="py-10 text-center text-xs text-[var(--pv-muted)]">Carregando…</div> },
+  {
+    loading: () => (
+      <div className="py-10 text-center text-xs text-[var(--pv-muted)]">Carregando…</div>
+    ),
+  },
 )
 const RobotTemplatesTab = dynamic(
   () => import('@/components/obligations/robot-templates-tab').then((m) => m.RobotTemplatesTab),
-  { loading: () => <div className="py-10 text-center text-xs text-[var(--pv-muted)]">Carregando…</div> },
+  {
+    loading: () => (
+      <div className="py-10 text-center text-xs text-[var(--pv-muted)]">Carregando…</div>
+    ),
+  },
 )
 
 export default function ObrigacoesPage() {

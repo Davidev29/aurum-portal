@@ -152,7 +152,11 @@ export function save(db: AppDatabase, input: NfseTaxSettingsInput): NfseTaxSetti
       ['issRetidoPadrao', input.issRetidoPadrao, cur['issRetidoPadrao']],
       ['prestadorCMun', input.prestadorCMun, cur['prestadorCMun']],
       ['prestadorUf', input.prestadorUf, cur['prestadorUf']],
-      ['prestadorInscricaoMunicipal', input.prestadorInscricaoMunicipal, cur['prestadorInscricaoMunicipal']],
+      [
+        'prestadorInscricaoMunicipal',
+        input.prestadorInscricaoMunicipal,
+        cur['prestadorInscricaoMunicipal'],
+      ],
       ['prestadorLogradouro', input.prestadorLogradouro, cur['prestadorLogradouro']],
       ['prestadorNumero', input.prestadorNumero, cur['prestadorNumero']],
       ['prestadorComplemento', input.prestadorComplemento, cur['prestadorComplemento']],

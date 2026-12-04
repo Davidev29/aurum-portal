@@ -2,12 +2,7 @@ import { AppError } from '../../errors'
 
 export type XsdValidationAmbiente = 'producao' | 'homologacao'
 
-export type NfseXsdSchemaName =
-  | 'dps'
-  | 'nfse'
-  | 'pedRegEvento'
-  | 'evento'
-  | (string & {})
+export type NfseXsdSchemaName = 'dps' | 'nfse' | 'pedRegEvento' | 'evento' | (string & {})
 
 export interface XsdValidationIssue {
   code: string

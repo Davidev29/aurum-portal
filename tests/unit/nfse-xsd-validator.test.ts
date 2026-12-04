@@ -70,9 +70,7 @@ describe('nfse xsd-validator scaffold', () => {
 
   it('createFailClosedXsdValidator pode lançar em modo estrito', () => {
     const validator = createFailClosedXsdValidator({ throwOnPlaceholder: true })
-    expect(() => validator('<DPS/>', { ambiente: 'producao', schemaName: 'dps' })).toThrow(
-      AppError,
-    )
+    expect(() => validator('<DPS/>', { ambiente: 'producao', schemaName: 'dps' })).toThrow(AppError)
   })
 
   it('assertXsdValidationPassed lança quando resultado não ok', () => {

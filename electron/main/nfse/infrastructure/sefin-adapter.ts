@@ -119,7 +119,8 @@ export interface SefinGatewayOptions {
 function extractChaveFromNfseGzip(nfseXmlGZipB64: string): string | null {
   try {
     const xml = gunzipSync(Buffer.from(nfseXmlGZipB64, 'base64')).toString('utf8')
-    const m = xml.match(/\bId="NFS([A-Za-z0-9]{50})"/) || xml.match(/<chNFSe>([A-Za-z0-9]{50})<\/chNFSe>/)
+    const m =
+      xml.match(/\bId="NFS([A-Za-z0-9]{50})"/) || xml.match(/<chNFSe>([A-Za-z0-9]{50})<\/chNFSe>/)
     return m?.[1] ?? null
   } catch {
     return null
@@ -450,8 +451,8 @@ export class SefinNacionalAdapter implements NfseGateway {
       if (ct.includes('json')) {
         try {
           const obj = JSON.parse(buf.toString('utf8')) as Record<string, unknown>
-          const b64 =
-            (obj.nfseXmlGZipB64 ?? obj.NfseXmlGZipB64 ?? obj.NFSeXmlGZipB64) as string | undefined
+          const b64 = (obj.nfseXmlGZipB64 ?? obj.NfseXmlGZipB64 ?? obj.NFSeXmlGZipB64) as
+            string | undefined
           if (typeof b64 === 'string' && b64) {
             const xml = gunzipSync(Buffer.from(b64, 'base64'))
             return { status: res.status, bytesBase64: xml.toString('base64'), raw: obj }

@@ -30,7 +30,11 @@ function makeDeps(settings: Record<string, unknown> = {}) {
   return { handlers, deps }
 }
 
-async function invoke(handlers: Map<string, { schema: unknown; fn: Handler }>, channel: string, input: unknown) {
+async function invoke(
+  handlers: Map<string, { schema: unknown; fn: Handler }>,
+  channel: string,
+  input: unknown,
+) {
   const entry = handlers.get(channel)
   if (!entry) throw new Error(`handler not registered: ${channel}`)
   // Simula validação Zod como o main faria (mínimo para testar aceite de schema).
@@ -117,7 +121,9 @@ describe('nfse handlers - status e compat', () => {
       }),
     ).not.toThrow()
 
-    const registrar = handlers.get('nfse:registrarEvento')?.schema as { parse: (v: unknown) => unknown }
+    const registrar = handlers.get('nfse:registrarEvento')?.schema as {
+      parse: (v: unknown) => unknown
+    }
     expect(() =>
       registrar.parse({ chaveAcesso: '12345678901234567890', tipo: '101101' }),
     ).not.toThrow()
@@ -131,13 +137,17 @@ describe('nfse handlers - status e compat', () => {
       }),
     ).not.toThrow()
 
-    const consultar = handlers.get('nfse:consultarDps')?.schema as { parse: (v: unknown) => unknown }
+    const consultar = handlers.get('nfse:consultarDps')?.schema as {
+      parse: (v: unknown) => unknown
+    }
     expect(() => consultar.parse({ dpsId: 'DPS1' })).not.toThrow()
     expect(() =>
       consultar.parse({ dpsId: 'DPS1', ambiente: 'homologacao', certificateId: 'cert-1' }),
     ).not.toThrow()
 
-    const verificar = handlers.get('nfse:verificarStatus')?.schema as { parse: (v: unknown) => unknown }
+    const verificar = handlers.get('nfse:verificarStatus')?.schema as {
+      parse: (v: unknown) => unknown
+    }
     expect(() => verificar.parse({ chaveAcesso: '12345678901234567890' })).not.toThrow()
     expect(() =>
       verificar.parse({
