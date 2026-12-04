@@ -3,14 +3,18 @@
 import * as React from 'react'
 import { useRouter } from 'next/navigation'
 import {
+  Activity,
   ArrowLeft,
+  ClipboardCheck,
   FileDown,
   FilePlus2,
   Inbox,
+  Landmark,
   LayoutDashboard,
   ListChecks,
   Receipt,
   Settings2,
+  ShieldCheck,
   SlidersHorizontal,
   Users,
   X,
@@ -33,8 +37,12 @@ export type NfseEmitterView =
   | 'relatorios'
   | 'fila'
   | 'configuracoes'
+  | 'diagnostico'
+  | 'homologacao'
+  | 'integracao'
+  | 'param-municipal'
 
-export type NfseEmitterSubview = 'exportar' | 'reemitir' | null
+export type NfseEmitterSubview = 'exportar' | 'reemitir' | 'nota-detalhe' | null
 
 export const ALL_EMITTER_VIEWS: ReadonlyArray<NfseEmitterView> = [
   'overview',
@@ -46,6 +54,10 @@ export const ALL_EMITTER_VIEWS: ReadonlyArray<NfseEmitterView> = [
   'relatorios',
   'fila',
   'configuracoes',
+  'diagnostico',
+  'homologacao',
+  'integracao',
+  'param-municipal',
 ]
 
 export function isEmitterView(value: string | null | undefined): value is NfseEmitterView {
@@ -118,6 +130,10 @@ const NAV_GROUPS: Array<{ section: string; items: EmitterNavItem[] }> = [
     items: [
       { view: 'relatorios', label: 'Relatórios', icon: FileDown },
       { view: 'fila', label: 'Fila e status', icon: ListChecks },
+      { view: 'diagnostico', label: 'Diagnóstico', icon: Activity },
+      { view: 'homologacao', label: 'Homologação', icon: ClipboardCheck },
+      { view: 'integracao', label: 'Integração Admin', icon: ShieldCheck },
+      { view: 'param-municipal', label: 'Param. Municipal', icon: Landmark },
       { view: 'configuracoes', label: 'Alíquotas e regime', icon: Settings2 },
     ],
   },
@@ -127,6 +143,10 @@ function hrefFor(view: NfseEmitterView, clientId: string): string {
   const query = `clientId=${encodeURIComponent(clientId)}&emitter=1`
   if (view === 'emitir') return `/nfse/emitir?${query}&view=emitir`
   if (view === 'fila') return `/nfse/fila?${query}&view=fila`
+  if (view === 'diagnostico') return `/nfse/diagnostico?${query}&view=diagnostico`
+  if (view === 'homologacao') return `/nfse/homologacao?${query}&view=homologacao`
+  if (view === 'integracao') return `/nfse/integracao?${query}&view=integracao`
+  if (view === 'param-municipal') return `/nfse/parametrizacao-municipal?${query}&view=param-municipal`
   return `/nfse/painel?${query}&view=${view}`
 }
 

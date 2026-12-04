@@ -463,6 +463,11 @@ export default function NfseEmpresaDashboardPage() {
                           PDF
                         </Button>
                         <Link
+                          href={`/nfse/nota-detalhe?clientId=${encodeURIComponent(clientId)}&id=${encodeURIComponent(note.id)}${emitterQuery}&subview=nota-detalhe`}
+                        >
+                          <Button variant="ghost" size="sm">Detalhes</Button>
+                        </Link>
+                        <Link
                           href={`/nfse/reemitir?id=${encodeURIComponent(note.id)}&clientId=${encodeURIComponent(clientId)}${emitterQuery}`}
                         >
                           <Button variant="ghost" size="sm">

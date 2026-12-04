@@ -34,7 +34,17 @@ import { NbsCombobox } from '@/components/nfse/nbs-combobox'
 import { CindOpCombobox } from '@/components/nfse/cindop-combobox'
 import { CstCombobox } from '@/components/nfse/cst-combobox'
 import { CclassTribCombobox } from '@/components/nfse/cclasstrib-combobox'
-import { isCclassTribOfCst, isConstrucaoCivilCode } from '@shared/nfse-catalogo'
+import { MunicipioCombobox } from '@/components/nfse/municipio-combobox'
+import {
+  findCclassTrib,
+  findCindOp,
+  findCst,
+  findCtribNac,
+  findMunicipio,
+  findNbs,
+  isCclassTribOfCst,
+  isConstrucaoCivilCode,
+} from '@shared/nfse-catalogo'
 import type {
   NfseEmissionPayload,
   NfseProfileField,
@@ -43,6 +53,7 @@ import type {
 import { profileToDraftUpdates } from '@shared/nfse-emissao'
 import { erroSerieForaDaFaixa, formatarSerie, isSerieApi } from '@shared/nfse-series'
 import { formatDocumentMasked } from '@/lib/utils'
+import { toDataURL as qrcodeToDataURL } from 'qrcode'
 import { PageHeader } from '@/components/page-header'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -130,6 +141,8 @@ export default function NfseEmitirPage() {
   const [comExtMoeda, setComExtMoeda] = React.useState('')
 
   const [previewOpen, setPreviewOpen] = React.useState(false)
+  const [previewQr, setPreviewQr] = React.useState<string | null>(null)
+  const [previewChave, setPreviewChave] = React.useState('')
   const [busy, setBusy] = React.useState(false)
 
   React.useEffect(() => {
@@ -313,6 +326,13 @@ export default function NfseEmitirPage() {
     return t?.nome ?? t?.name ?? ''
   }, [tomadores, tomadorId])
 
+  const ctribNacInfo = React.useMemo(() => findCtribNac(cTribNac), [cTribNac])
+  const nbsInfo = React.useMemo(() => findNbs(nbs), [nbs])
+  const cstInfo = React.useMemo(() => findCst(cst), [cst])
+  const cClassTribInfo = React.useMemo(() => findCclassTrib(cClassTrib), [cClassTrib])
+  const cIndOpInfo = React.useMemo(() => findCindOp(cIndOp), [cIndOp])
+  const locPrestInfo = React.useMemo(() => findMunicipio(locPrestacao), [locPrestacao])
+
   const step = !clientId ? 1 : !tomadorId ? 2 : !descricao || !cTribNac ? 3 : 4
   // Série da DPS — faixa oficial por canal (Anexo I v1.01; E0010). Este sistema
   // emite via API: só 00001–49999. Normaliza para 5 dígitos antes de validar.
@@ -330,12 +350,28 @@ export default function NfseEmitirPage() {
     locPrestacao.replace(/\D/g, '').length === 7,
   )
 
+  const previewChaveGerada = React.useMemo(() => {
+    const cMun = (locPrestacao || '0000000').replace(/\D/g, '').padStart(7, '0').slice(0, 7)
+    const dh = (competencia || '').replace(/\D/g, '').slice(0, 6).padEnd(6, '0') // AAAAMM
+    const doc = (clienteSelecionado?.document ?? '')
+      .replace(/\D/g, '')
+      .padStart(14, '0')
+      .slice(0, 14)
+    const ser = (serieNormalizada || '00001').replace(/\D/g, '').padStart(5, '0').slice(0, 5)
+    const num = '0000000000' // prévia — número ainda não alocado
+    const tipo = '1'
+    const cod = '00'
+    // 50 chars preview key (formato ilustrativo, marcado como prévia na UI)
+    const base = `${cMun}${dh}${doc}${ser}${num}${tipo}${cod}`
+    return base.padEnd(50, '0').slice(0, 50)
+  }, [locPrestacao, competencia, clienteSelecionado?.document, serieNormalizada])
+
   const buildPayload = (): NfseEmissionPayload => {
     const tomadorList = (tomadores ?? []) as Array<Record<string, unknown>>
     const t = tomadorList.find((x) => (x.id as string) === tomadorId) as
       Record<string, unknown> | undefined
     const doc = String(t?.document ?? t?.documento ?? '').replace(/\D/g, '')
-    const nome = String(t?.name ?? t?.nome ?? '')
+    const nome = String(t?.name ?? t?.nome ?? '').trim() || 'Tomador'
     const email = (t?.email as string) || null
     // Tomador identificado completo (endereço do cadastro em lote)
     const tomador =
@@ -427,7 +463,57 @@ export default function NfseEmitirPage() {
   const preview = async () => {
     setBusy(true)
     try {
+      if (!clientId) {
+        toast.error('Selecione o cliente prestador.')
+        return
+      }
+      if (!descricao.trim()) {
+        toast.error('Preencha a descrição do serviço.')
+        return
+      }
+      if (cTribNac.replace(/\\D/g, '').length !== 6) {
+        toast.error('Selecione o código de tributação nacional (cTribNac).')
+        return
+      }
+      if (nbs.replace(/\\D/g, '').length !== 9) {
+        toast.error('Selecione o NBS (9 dígitos).')
+        return
+      }
+      if (!(nVServ > 0)) {
+        toast.error('Informe o valor do serviço.')
+        return
+      }
+      if (opType === 'obra' || isConstrucaoCivilCode(cTribNac)) {
+        if (!obraCno.trim()) {
+          toast.error('Informe o código da obra (CNO/CEI).')
+          return
+        }
+        if (!obraCidade.trim()) {
+          toast.error('Informe a cidade da obra.')
+          return
+        }
+        if (obraCmun.replace(/\\D/g, '').length !== 7) {
+          toast.error('Informe o município da obra (cMun IBGE, 7 dígitos).')
+          return
+        }
+        if (!obraUf.trim() || obraUf.trim().length !== 2) {
+          toast.error('Informe a UF da obra.')
+          return
+        }
+      }
       await aurumBitPortal().nfse?.preview?.(buildPayload())
+      const chave = previewChaveGerada
+      setPreviewChave(chave)
+      try {
+        const qr = await qrcodeToDataURL(`https://www.nfse.gov.br/ConsultaPublica?chave=${chave}`, {
+          width: 180,
+          margin: 1,
+          errorCorrectionLevel: 'M',
+        })
+        setPreviewQr(qr)
+      } catch {
+        setPreviewQr(null)
+      }
       setPreviewOpen(true)
     } catch (err) {
       toast.error(errorMessage(err))
@@ -437,6 +523,24 @@ export default function NfseEmitirPage() {
   }
 
   const emitir = async () => {
+    if (opType === 'obra' || isConstrucaoCivilCode(cTribNac)) {
+      if (!obraCno.trim()) {
+        toast.error('Informe o código da obra (CNO/CEI).')
+        return
+      }
+      if (!obraCidade.trim()) {
+        toast.error('Informe a cidade da obra.')
+        return
+      }
+      if (obraCmun.replace(/\\D/g, '').length !== 7) {
+        toast.error('Informe o município da obra (cMun IBGE, 7 dígitos).')
+        return
+      }
+      if (!obraUf.trim() || obraUf.trim().length !== 2) {
+        toast.error('Informe a UF da obra.')
+        return
+      }
+    }
     if (!isValid) {
       if (!serieOk) {
         toast.error(erroSerie ?? 'Série fora da faixa da API (E0010): use 00001–49999.')
@@ -532,6 +636,43 @@ export default function NfseEmitirPage() {
             <dt className="text-[var(--pv-muted)]">Competência</dt>
             <dd className="pv-num font-semibold">{competencia || '—'}</dd>
           </div>
+          <div className="flex justify-between gap-2">
+            <dt className="text-[var(--pv-muted)]">Local prestação</dt>
+            <dd className="truncate font-semibold">
+              {locPrestInfo ? `${locPrestInfo.municipio}/${locPrestInfo.uf}` : locPrestacao || '—'}
+            </dd>
+          </div>
+          <div className="border-t border-[var(--pv-border-subtle)] pt-2">
+            <dt className="text-[var(--pv-muted)]">Serviço</dt>
+            <dd className="font-semibold leading-snug">
+              {ctribNacInfo?.description ?? (descricao ? descricao.slice(0, 80) : '—')}
+            </dd>
+            <dd className="mt-0.5 font-mono text-[11px] text-[var(--pv-muted)]">
+              cTribNac {ctribNacInfo?.formatted ?? cTribNac ?? '—'}
+            </dd>
+          </div>
+          <div className="flex justify-between gap-2">
+            <dt className="text-[var(--pv-muted)]">NBS</dt>
+            <dd className="text-right font-mono text-[11px]">
+              {nbsInfo ? nbsInfo.codigoFormatado : nbs || '—'}
+            </dd>
+          </div>
+          {nbsInfo ? (
+            <div className="text-[11px] text-[var(--pv-muted)] leading-snug">
+              {nbsInfo.descricao}
+            </div>
+          ) : null}
+          <div className="flex justify-between gap-2">
+            <dt className="text-[var(--pv-muted)]">CST / cClassTrib</dt>
+            <dd className="text-right font-mono text-[11px]">
+              {cst || '—'} / {cClassTrib || '—'}
+            </dd>
+          </div>
+          {cClassTribInfo ? (
+            <div className="text-[11px] text-[var(--pv-muted)] leading-snug">
+              {cClassTribInfo.descricao}
+            </div>
+          ) : null}
           <div className="flex justify-between gap-2 border-t border-[var(--pv-border-subtle)] pt-2">
             <dt className="text-[var(--pv-muted)]">Total</dt>
             <dd className="pv-num text-[18px] font-semibold tracking-tight">
@@ -543,24 +684,25 @@ export default function NfseEmitirPage() {
             <dd className="pv-num font-semibold">R$ {formatBr(ret.liquido)}</dd>
           </div>
         </dl>
+
         <div className="mt-3 grid grid-cols-2 gap-2">
           <div className="rounded-[var(--pv-radius-control)] bg-[var(--pv-accent-soft)] px-3 py-2 ring-1 ring-inset ring-[var(--pv-accent-soft-border)]">
             <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-[var(--pv-accent)]">
-              IBS{Number.isFinite(nPIbs) && nPIbs > 0 ? ` ${formatBr(nPIbs)}%` : ' estimado'}
+              IBS{nPIbs ? ` ${formatBr(nPIbs)}%` : ''}
             </div>
             <div className="pv-num text-sm font-semibold">R$ {formatBr(vIbsEst)}</div>
           </div>
           <div className="rounded-[var(--pv-radius-control)] bg-[var(--pv-accent-soft)] px-3 py-2 ring-1 ring-inset ring-[var(--pv-accent-soft-border)]">
             <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-[var(--pv-accent)]">
-              CBS{Number.isFinite(nPCbs) && nPCbs > 0 ? ` ${formatBr(nPCbs)}%` : ' estimada'}
+              CBS{nPCbs ? ` ${formatBr(nPCbs)}%` : ''}
             </div>
             <div className="pv-num text-sm font-semibold">R$ {formatBr(vCbsEst)}</div>
           </div>
         </div>
         <p className="mt-2 text-[11px] leading-relaxed text-[var(--pv-faint)]">
-          Base IBS/CBS R$ {formatBr(vBaseIbsCbs)} — o ISS (R$ {formatBr(vISS)}) não compõe a base
-          (LC 214/2025). Valores de IBS/CBS informativos para conferência.
+          ISS R$ {formatBr(vISS)} não compõe base IBS/CBS (LC 214/2025).
         </p>
+
         <div className="mt-3 flex gap-2">
           <Button
             variant="secondary"
@@ -578,27 +720,36 @@ export default function NfseEmitirPage() {
         </div>
         <p className="mt-1 text-[11px] text-[var(--pv-faint)]">Ctrl+Enter emite.</p>
       </div>
+
       <div className="rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-4">
-        <div className="pv-eyebrow mb-2">Retenções (sobre o bruto)</div>
-        <dl className="space-y-1 text-[12px]">
-          {ret.linhas
-            .filter((l) => l.aliquota > 0)
-            .map((l) => (
-              <div key={l.key} className="flex justify-between gap-2">
-                <dt className="text-[var(--pv-muted)]">
-                  {l.rotulo} {formatBr(l.aliquota)}%
-                </dt>
-                <dd className="pv-num pv-ret-val font-semibold">R$ {formatBr(l.valor)}</dd>
-              </div>
-            ))}
-          {ret.linhas.every((l) => l.aliquota === 0) ? (
-            <p className="text-[var(--pv-faint)]">Nenhuma retenção informada.</p>
-          ) : (
-            <div className="flex justify-between gap-2 border-t border-[var(--pv-border-subtle)] pt-1.5 font-semibold">
-              <dt>Total retido</dt>
-              <dd className="pv-num">R$ {formatBr(ret.totalRetido)}</dd>
+        <div className="pv-eyebrow mb-1">Retenções na fonte</div>
+        <p className="mb-2 text-[11px] text-[var(--pv-muted)]">
+          Calculadas sobre o valor bruto do serviço.
+        </p>
+        <dl className="space-y-1.5 text-[12px]">
+          {ret.linhas.map((l) => (
+            <div key={l.key} className="flex items-center justify-between gap-2">
+              <dt className={l.aliquota > 0 ? 'text-[var(--pv-text)]' : 'text-[var(--pv-faint)]'}>
+                <span className="font-medium">{l.rotulo}</span>{' '}
+                <span className="text-[11px]">
+                  {l.aliquota > 0 ? `${formatBr(l.aliquota)}%` : '—'}
+                </span>
+              </dt>
+              <dd
+                className={`pv-num font-semibold ${l.aliquota > 0 ? '' : 'text-[var(--pv-faint)]'}`}
+              >
+                {l.aliquota > 0 ? `R$ ${formatBr(l.valor)}` : '—'}
+              </dd>
             </div>
-          )}
+          ))}
+          <div className="flex justify-between gap-2 border-t border-[var(--pv-border-subtle)] pt-1.5 font-semibold">
+            <dt>Total retido</dt>
+            <dd className="pv-num">R$ {formatBr(ret.totalRetido)}</dd>
+          </div>
+          <div className="flex justify-between gap-2 font-semibold text-[var(--pv-accent)]">
+            <dt>Líquido a receber</dt>
+            <dd className="pv-num">R$ {formatBr(ret.liquido)}</dd>
+          </div>
         </dl>
       </div>
     </aside>
@@ -677,15 +828,12 @@ export default function NfseEmitirPage() {
               </div>
               <div>
                 <Field
-                  label="Local da prestação (cMun IBGE)"
-                  hint="Município onde o serviço é prestado."
+                  label="Local da prestação"
+                  hint="Município onde o serviço é prestado. Sugestões ao digitar cidade/estado."
                 >
-                  <Input
+                  <MunicipioCombobox
                     value={locPrestacao}
-                    onChange={(e) => setLocPrestacao(e.target.value.replace(/\D/g, '').slice(0, 7))}
-                    placeholder="2304400"
-                    inputMode="numeric"
-                    maxLength={7}
+                    onChange={(value) => setLocPrestacao(value.replace(/\D/g, '').slice(0, 7))}
                     aria-label="Local da prestação"
                   />
                 </Field>
@@ -879,6 +1027,46 @@ export default function NfseEmitirPage() {
                   }}
                 />
               </Field>
+
+              {ctribNacInfo || nbsInfo || cClassTribInfo || cstInfo || cIndOpInfo ? (
+                <div className="sm:col-span-2 lg:col-span-3 rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)] p-3">
+                  <div className="pv-eyebrow mb-2">Dados fiscais selecionados</div>
+                  <dl className="grid gap-x-4 gap-y-1.5 text-xs sm:grid-cols-2">
+                    <div>
+                      <dt className="text-[var(--pv-muted)]">Serviço (cTribNac)</dt>
+                      <dd className="font-medium">
+                        {ctribNacInfo
+                          ? `${ctribNacInfo.formatted} — ${ctribNacInfo.description}`
+                          : cTribNac || '—'}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[var(--pv-muted)]">NBS</dt>
+                      <dd className="font-medium">
+                        {nbsInfo ? `${nbsInfo.codigoFormatado} — ${nbsInfo.descricao}` : nbs || '—'}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[var(--pv-muted)]">CST / cClassTrib</dt>
+                      <dd className="font-medium">
+                        {cstInfo ? `${cstInfo.codigo} — ${cstInfo.descricao}` : cst || '—'}
+                        {cClassTribInfo
+                          ? ` / ${cClassTribInfo.codigo} — ${cClassTribInfo.descricao}`
+                          : cClassTrib
+                            ? ` / ${cClassTrib}`
+                            : ''}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[var(--pv-muted)]">Operação (cIndOp)</dt>
+                      <dd className="font-medium">
+                        {cIndOpInfo ? `${cIndOpInfo.codigo} — ${cIndOpInfo.nome}` : cIndOp || '—'}
+                      </dd>
+                    </div>
+                  </dl>
+                </div>
+              ) : null}
+
               <div className="sm:col-span-2 lg:col-span-3">
                 <div className="rounded-[var(--pv-radius-control)] border border-[var(--pv-accent-soft-border)] bg-[var(--pv-accent-soft)]/40 p-4">
                   <div className="flex flex-wrap items-center gap-2">
@@ -1273,66 +1461,251 @@ export default function NfseEmitirPage() {
       />
 
       <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
-        <DialogContent className="flex max-h-[88vh] max-w-2xl flex-col gap-0 overflow-hidden p-0">
+        <DialogContent className="flex max-h-[92vh] max-w-4xl flex-col gap-0 overflow-hidden p-0">
           <DialogHeader className="shrink-0 border-b border-[var(--pv-border)] px-5 py-4 pr-14 sm:px-6 sm:py-5">
-            <DialogTitle>Prévia fiscal</DialogTitle>
+            <div className="flex flex-wrap items-center gap-2">
+              <DialogTitle>Prévia da NFS-e</DialogTitle>
+              <span className="rounded-full border border-[var(--pv-warning-border)] bg-[var(--pv-warning-soft)] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.14em] text-[var(--pv-warning)]">
+                Sem valor fiscal
+              </span>
+            </div>
             <DialogDescription>
               {clienteSelecionado ? (
                 <>
-                  Você está emitindo em nome de <strong>{clienteSelecionado.name}</strong>.{' '}
+                  Emissão em nome de <strong>{clienteSelecionado.name}</strong>.{' '}
                 </>
               ) : null}
-              Confirme prestador, tomador, serviço e tributos.
+              Prévia para conferência livre — sem valor fiscal.
             </DialogDescription>
           </DialogHeader>
-          <div className="pv-scroll grid flex-1 gap-4 overflow-y-auto overscroll-contain px-5 py-5 text-sm sm:grid-cols-2 sm:gap-5 sm:px-6 sm:py-6">
-            <div className="rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)] p-3">
-              <div className="pv-eyebrow mb-1">Prestador / Tomador</div>
-              <p className="truncate font-semibold">{clienteSelecionado?.name ?? '—'}</p>
-              <p className="font-mono text-xs text-[var(--pv-muted)]">
-                {clienteSelecionado ? formatDocumentMasked(clienteSelecionado.document) : ''}
-              </p>
-              <p className="mt-1">→ {tomadorNome || '—'}</p>
-              <p className="text-xs text-[var(--pv-muted)]">{competencia || '-'} · Emissão atual</p>
-            </div>
-            <div className="rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)] p-3">
-              <div className="pv-eyebrow mb-1">Serviço</div>
-              <p className="line-clamp-3">{descricao || '—'}</p>
-              <p className="mt-1 font-mono text-xs">
-                cTribNac {cTribNac || '—'} · NBS {nbs || '—'} · CST {cst || '—'}/{cClassTrib || '—'}
-              </p>
-              <p className="mt-1 text-xs text-[var(--pv-muted)]">
-                {sistInfo?.titulo ?? ''} · Base R$ {formatBr(vBaseIbsCbs)}
-              </p>
-            </div>
-            <div className="rounded-[var(--pv-radius-control)] border border-[var(--pv-accent-soft-border)] bg-[var(--pv-accent-soft)] p-3 sm:col-span-2">
-              <div className="pv-eyebrow mb-1">Tributos em destaque</div>
-              <div className="pv-num grid grid-cols-2 gap-2 sm:grid-cols-4">
-                <div>
-                  <div className="text-[11px] text-[var(--pv-muted)]">IBS</div>
-                  <div className="font-semibold">R$ {formatBr(vIbsEst)}</div>
-                </div>
-                <div>
-                  <div className="text-[11px] text-[var(--pv-muted)]">CBS</div>
-                  <div className="font-semibold">R$ {formatBr(vCbsEst)}</div>
-                </div>
-                <div>
-                  <div className="text-[11px] text-[var(--pv-muted)]">ISS</div>
-                  <div className="font-semibold">R$ {formatBr(vISS)}</div>
-                </div>
-                <div>
-                  <div className="text-[11px] text-[var(--pv-muted)]">Líquido</div>
-                  <div className="font-semibold">R$ {formatBr(ret.liquido)}</div>
+
+          <div className="pv-scroll flex-1 overflow-y-auto overscroll-contain px-5 py-5 text-sm sm:px-6 sm:py-6">
+            {/* Chave de acesso + QR */}
+            <div className="mb-4 grid gap-4 rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)] p-4 sm:grid-cols-[1fr_auto]">
+              <div className="min-w-0">
+                <div className="pv-eyebrow mb-1">Chave de acesso (prévia)</div>
+                <p className="font-mono text-[12px] leading-relaxed tracking-[0.08em] text-[var(--pv-text)] break-all">
+                  {previewChave || previewChaveGerada}
+                </p>
+                <p className="mt-2 text-[11px] text-[var(--pv-muted)]">
+                  Chave ilustrativa para conferência. A chave oficial será gerada na autorização.
+                </p>
+                <div className="mt-3 flex flex-wrap gap-2 text-[11px]">
+                  <span className="rounded-full bg-[var(--pv-panel)] px-2.5 py-1 ring-1 ring-inset ring-[var(--pv-border)]">
+                    Competência: <strong>{competencia || '—'}</strong>
+                  </span>
+                  <span className="rounded-full bg-[var(--pv-panel)] px-2.5 py-1 ring-1 ring-inset ring-[var(--pv-border)]">
+                    Série: <strong>{serieNormalizada || '—'}</strong>
+                  </span>
+                  <span className="rounded-full bg-[var(--pv-panel)] px-2.5 py-1 ring-1 ring-inset ring-[var(--pv-border)]">
+                    Local:{' '}
+                    <strong>
+                      {locPrestInfo
+                        ? `${locPrestInfo.municipio}/${locPrestInfo.uf}`
+                        : locPrestacao || '—'}
+                    </strong>
+                  </span>
                 </div>
               </div>
-              <p className="mt-1 text-[11px] text-[var(--pv-muted)]">
-                Base IBS/CBS sem ISS (LC 214/2025). Retido total R$ {formatBr(ret.totalRetido)}.
-              </p>
+              <div className="flex flex-col items-center justify-center">
+                {previewQr ? (
+                  <div className="rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-white p-2">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={previewQr}
+                      alt="QR Code da prévia da NFS-e"
+                      width={140}
+                      height={140}
+                      className="h-[140px] w-[140px]"
+                    />
+                  </div>
+                ) : (
+                  <div className="flex h-[140px] w-[140px] items-center justify-center rounded-[var(--pv-radius-control)] border border-dashed border-[var(--pv-border)] text-[11px] text-[var(--pv-muted)]">
+                    QR indisponível
+                  </div>
+                )}
+                <span className="mt-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--pv-muted)]">
+                  QR Code (prévia)
+                </span>
+              </div>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              {/* Prestador / Tomador */}
+              <div className="rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-4">
+                <div className="pv-eyebrow mb-2">Prestador</div>
+                <p className="font-semibold">{clienteSelecionado?.name ?? '—'}</p>
+                <p className="font-mono text-xs text-[var(--pv-muted)]">
+                  {clienteSelecionado ? formatDocumentMasked(clienteSelecionado.document) : '—'}
+                </p>
+                <div className="mt-3 border-t border-[var(--pv-border-subtle)] pt-3">
+                  <div className="pv-eyebrow mb-1">Tomador</div>
+                  <p className="font-semibold">{tomadorNome || '—'}</p>
+                </div>
+              </div>
+
+              {/* Serviço */}
+              <div className="rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-4">
+                <div className="pv-eyebrow mb-2">Serviço prestado</div>
+                <p className="font-semibold leading-snug">
+                  {ctribNacInfo?.description ?? (descricao || '—')}
+                </p>
+                <p className="mt-1 text-xs text-[var(--pv-muted)] line-clamp-2">
+                  {descricao || '—'}
+                </p>
+                <dl className="mt-3 space-y-1.5 text-xs">
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-[var(--pv-muted)]">cTribNac</dt>
+                    <dd className="text-right font-mono">
+                      {ctribNacInfo
+                        ? `${ctribNacInfo.formatted} — ${ctribNacInfo.description.slice(0, 60)}${ctribNacInfo.description.length > 60 ? '…' : ''}`
+                        : cTribNac || '—'}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-[var(--pv-muted)]">NBS</dt>
+                    <dd className="text-right font-mono">
+                      {nbsInfo
+                        ? `${nbsInfo.codigoFormatado} — ${nbsInfo.descricao.slice(0, 50)}${nbsInfo.descricao.length > 50 ? '…' : ''}`
+                        : nbs || '—'}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-[var(--pv-muted)]">CST / cClassTrib</dt>
+                    <dd className="text-right font-mono">
+                      {cst || '—'} / {cClassTrib || '—'}
+                    </dd>
+                  </div>
+                  {cstInfo || cClassTribInfo ? (
+                    <div className="text-[11px] text-[var(--pv-muted)]">
+                      {cstInfo ? cstInfo.descricao : ''}
+                      {cstInfo && cClassTribInfo ? ' · ' : ''}
+                      {cClassTribInfo ? cClassTribInfo.descricao.slice(0, 80) : ''}
+                    </div>
+                  ) : null}
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-[var(--pv-muted)]">Operação</dt>
+                    <dd className="text-right">
+                      {cIndOpInfo ? `${cIndOpInfo.codigo} — ${cIndOpInfo.nome}` : cIndOp || '—'}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-[var(--pv-muted)]">Local prestação</dt>
+                    <dd className="text-right">
+                      {locPrestInfo
+                        ? `${locPrestInfo.municipio}/${locPrestInfo.uf} (${locPrestInfo.code})`
+                        : locPrestacao || '—'}
+                    </dd>
+                  </div>
+                </dl>
+              </div>
+            </div>
+
+            {/* Valores e tributos */}
+            <div className="mt-4 rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-4">
+              <div className="pv-eyebrow mb-3">Valores e tributos</div>
+              <div className="grid gap-3 sm:grid-cols-4">
+                <div className="rounded-[var(--pv-radius-control)] bg-[var(--pv-panel-2)] p-3">
+                  <div className="text-[11px] uppercase tracking-wide text-[var(--pv-muted)]">
+                    Valor serviço
+                  </div>
+                  <div className="pv-num text-lg font-bold">R$ {formatBr(nVServ)}</div>
+                </div>
+                <div className="rounded-[var(--pv-radius-control)] bg-[var(--pv-panel-2)] p-3">
+                  <div className="text-[11px] uppercase tracking-wide text-[var(--pv-muted)]">
+                    Base de cálculo
+                  </div>
+                  <div className="pv-num text-lg font-bold">R$ {formatBr(vBC)}</div>
+                  <div className="text-[11px] text-[var(--pv-muted)]">ISS {formatBr(nPIss)}%</div>
+                </div>
+                <div className="rounded-[var(--pv-radius-control)] bg-[var(--pv-panel-2)] p-3">
+                  <div className="text-[11px] uppercase tracking-wide text-[var(--pv-muted)]">
+                    ISS
+                  </div>
+                  <div className="pv-num text-lg font-bold">R$ {formatBr(vISS)}</div>
+                  <div className="text-[11px] text-[var(--pv-muted)]">
+                    {issRetido ? 'Retido na fonte' : 'Apurado'}
+                  </div>
+                </div>
+                <div className="rounded-[var(--pv-radius-control)] bg-[var(--pv-accent-soft)] p-3 ring-1 ring-inset ring-[var(--pv-accent-soft-border)]">
+                  <div className="text-[11px] uppercase tracking-wide text-[var(--pv-accent)]">
+                    Valor líquido
+                  </div>
+                  <div className="pv-num text-lg font-bold">R$ {formatBr(ret.liquido)}</div>
+                  <div className="text-[11px] text-[var(--pv-muted)]">Após retenções</div>
+                </div>
+              </div>
+
+              <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                <div className="rounded-[var(--pv-radius-control)] border border-[var(--pv-border-subtle)] p-3">
+                  <div className="mb-2 text-[11px] font-bold uppercase tracking-[0.12em] text-[var(--pv-muted)]">
+                    IBS/CBS (estimativa)
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 text-sm">
+                    <div>
+                      <span className="text-[var(--pv-muted)]">Base IBS/CBS:</span>{' '}
+                      <span className="pv-num font-semibold">R$ {formatBr(vBaseIbsCbs)}</span>
+                    </div>
+                    <div>
+                      <span className="text-[var(--pv-muted)]">Sistemática:</span>{' '}
+                      <span className="font-semibold">{sistInfo?.titulo ?? '—'}</span>
+                    </div>
+                    <div>
+                      <span className="text-[var(--pv-muted)]">
+                        IBS{nPIbs ? ` (${formatBr(nPIbs)}%)` : ''}:
+                      </span>{' '}
+                      <span className="pv-num font-semibold">R$ {formatBr(vIbsEst)}</span>
+                    </div>
+                    <div>
+                      <span className="text-[var(--pv-muted)]">
+                        CBS{nPCbs ? ` (${formatBr(nPCbs)}%)` : ''}:
+                      </span>{' '}
+                      <span className="pv-num font-semibold">R$ {formatBr(vCbsEst)}</span>
+                    </div>
+                  </div>
+                  <p className="mt-2 text-[11px] text-[var(--pv-faint)]">
+                    ISS não compõe a base IBS/CBS (LC 214/2025).
+                  </p>
+                </div>
+
+                <div className="rounded-[var(--pv-radius-control)] border border-[var(--pv-border-subtle)] p-3">
+                  <div className="mb-2 text-[11px] font-bold uppercase tracking-[0.12em] text-[var(--pv-muted)]">
+                    Retenções
+                  </div>
+                  {ret.linhas.filter((l) => l.aliquota > 0).length > 0 ? (
+                    <dl className="space-y-1.5 text-sm">
+                      {ret.linhas
+                        .filter((l) => l.aliquota > 0)
+                        .map((l) => (
+                          <div key={l.key} className="flex items-center justify-between gap-2">
+                            <dt className="text-[var(--pv-muted)]">
+                              {l.rotulo}{' '}
+                              <span className="text-[11px]">
+                                ({formatBr(l.aliquota)}% sobre bruto)
+                              </span>
+                            </dt>
+                            <dd className="pv-num font-semibold">R$ {formatBr(l.valor)}</dd>
+                          </div>
+                        ))}
+                      <div className="flex items-center justify-between gap-2 border-t border-[var(--pv-border-subtle)] pt-1.5 font-semibold">
+                        <dt>Total retido</dt>
+                        <dd className="pv-num">R$ {formatBr(ret.totalRetido)}</dd>
+                      </div>
+                    </dl>
+                  ) : (
+                    <p className="text-[12px] text-[var(--pv-muted)]">
+                      Nenhuma retenção informada. ISS, INSS, PIS, COFINS, CSLL e IRRF não foram
+                      retidos.
+                    </p>
+                  )}
+                </div>
+              </div>
             </div>
           </div>
+
           <DialogFooter className="mx-0 mb-0 shrink-0 gap-2 border-t border-[var(--pv-border)] bg-[var(--pv-panel-2)] px-5 py-3 sm:px-6 sm:py-4">
             <p className="mr-auto hidden pr-4 text-xs leading-relaxed text-[var(--pv-muted)] sm:block">
-              Confirme prestador, tomador, serviço e tributos. Ctrl+Enter emite.
+              Prévia para conferência. Confirme os dados antes de emitir. Ctrl+Enter emite.
             </p>
             <Button variant="secondary" onClick={() => setPreviewOpen(false)} className="h-10 px-4">
               Cancelar
