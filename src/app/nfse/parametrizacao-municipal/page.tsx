@@ -12,7 +12,6 @@ import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Field, Input, Textarea } from '@/components/ui/input'
-import { Select } from '@/components/ui/select'
 import { StrongConfirmDialog } from '@/components/nfse/strong-confirm-dialog'
 import {
   useNfseParamMunicipal,

@@ -32,7 +32,6 @@ import {
   clientNoteUpdateSchema,
   clientContactCreateSchema,
   clientContactIdSchema,
-  clientContactUpdateSchema,
   generatedArtifactFilterSchema,
   generatedArtifactIdSchema,
   clientPartnerCreateSchema,
