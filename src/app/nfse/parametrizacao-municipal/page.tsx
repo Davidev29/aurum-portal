@@ -37,13 +37,11 @@ function NfseParamMunicipalContent() {
     cMun: '',
     uf: '',
     municipio: '',
-    source: 'manual',
     status: 'pendente',
-    validFrom: '',
     validTo: '',
-    notes: '',
     regrasJson: '{\n  "aliquotaIss": "",\n  "retencoes": {},\n  "observacoes": ""\n}',
   })
+  const [consulted, setConsulted] = React.useState(false)
   const [confirmOpen, setConfirmOpen] = React.useState(false)
 
   React.useEffect(() => {
@@ -63,9 +61,16 @@ function NfseParamMunicipalContent() {
       return
     }
     try {
-      const res: any = await consultar.mutateAsync({ clientId, cMun: form.cMun })
-      if (res?.ok) toast.success('Consulta realizada')
-      else toast.warning(res?.message || 'Consulta automática pendente por contrato oficial.')
+      const res: any = await consultar.mutateAsync({
+        clientId,
+        cMun: form.cMun,
+        uf: form.uf || undefined,
+        municipio: form.municipio || undefined,
+      })
+      if (res?.ok) {
+        toast.success('Consulta realizada')
+        setConsulted(true)
+      } else toast.warning(res?.message || 'Consulta automática pendente por contrato oficial.')
     } catch (e) {
       toast.error(errorMessage(e))
     }
@@ -96,12 +101,11 @@ function NfseParamMunicipalContent() {
         cMun: form.cMun,
         uf: form.uf || undefined,
         municipio: form.municipio || undefined,
-        source: form.source,
+        source: consulted ? 'consulta_oficial' : 'manual',
         status: form.status,
         payloadJson,
-        validFrom: form.validFrom || undefined,
+        validFrom: new Date().toISOString().slice(0, 10),
         validTo: form.validTo || undefined,
-        notes: form.notes || undefined,
         reason,
         confirmation,
       })
@@ -172,75 +176,32 @@ function NfseParamMunicipalContent() {
         <div className="grid gap-4 lg:grid-cols-2">
           <section className="rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-surface)] p-4 space-y-3">
             <SectionTitle
-              title="Identificação e vigência"
-              hint="Preencha os dados do município para snapshot local."
+              title="Identificação (automática)"
+              hint="Derivada do cadastro fiscal do cliente. Edite em Configurações fiscais do prestador."
             />
             <div className="grid gap-3 sm:grid-cols-3">
-              <Field label="cMun (IBGE 7 dígitos)">
-                <Input
-                  id="pm-cmun"
-                  value={form.cMun}
-                  onChange={(e) =>
-                    setForm((f) => ({ ...f, cMun: e.target.value.replace(/\D/g, '').slice(0, 7) }))
-                  }
-                />
+              <Field label="Município">
+                <Input id="pm-mun" value={form.municipio || '—'} readOnly />
               </Field>
               <Field label="UF">
-                <Input
-                  id="pm-uf"
-                  value={form.uf}
-                  onChange={(e) =>
-                    setForm((f) => ({ ...f, uf: e.target.value.toUpperCase().slice(0, 2) }))
-                  }
-                />
+                <Input id="pm-uf" value={form.uf || '—'} readOnly />
               </Field>
-              <Field label="Município">
-                <Input
-                  id="pm-mun"
-                  value={form.municipio}
-                  onChange={(e) => setForm((f) => ({ ...f, municipio: e.target.value }))}
-                />
+              <Field label="cMun (IBGE 7 dígitos)">
+                <Input id="pm-cmun" value={form.cMun || '—'} readOnly />
               </Field>
             </div>
-            <div className="grid gap-3 sm:grid-cols-3">
-              <Field label="Fonte">
-                <Select
-                  id="pm-source"
-                  value={form.source}
-                  onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
-                    setForm((f) => ({ ...f, source: e.target.value }))
-                  }
-                >
-                  <option value="manual">Manual</option>
-                  <option value="importado">Importado</option>
-                  <option value="consulta_oficial">Consulta oficial</option>
-                </Select>
-              </Field>
-              <Field label="Vigência início">
-                <Input
-                  id="pm-vf"
-                  type="date"
-                  value={form.validFrom}
-                  onChange={(e) => setForm((f) => ({ ...f, validFrom: e.target.value }))}
-                />
-              </Field>
-              <Field label="Vigência fim">
-                <Input
-                  id="pm-vt"
-                  type="date"
-                  value={form.validTo}
-                  onChange={(e) => setForm((f) => ({ ...f, validTo: e.target.value }))}
-                />
-              </Field>
-            </div>
-            <Field label="Observações">
-              <Textarea
-                id="pm-notes"
-                rows={3}
-                value={form.notes}
-                onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))}
+            <Field label="Vigência fim (opcional)">
+              <Input
+                id="pm-vt"
+                type="date"
+                value={form.validTo}
+                onChange={(e) => setForm((f) => ({ ...f, validTo: e.target.value }))}
               />
             </Field>
+            <p className="text-xs text-[var(--pv-text-muted)]">
+              Fonte e vigência inicial são definidas automaticamente. Observações foram removidas;
+              use o motivo no dialog de confirmação.
+            </p>
           </section>
 
           <section className="rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-surface)] p-4 space-y-3">
@@ -269,10 +230,9 @@ function NfseParamMunicipalContent() {
               <thead className="bg-[var(--pv-surface-2)] text-left text-xs uppercase tracking-wide text-[var(--pv-text-muted)]">
                 <tr>
                   <th className="px-4 py-3">Município</th>
-                  <th className="px-4 py-3">Fonte</th>
+                  <th className="px-4 py-3">Origem</th>
                   <th className="px-4 py-3">Status</th>
                   <th className="px-4 py-3">Atualizado</th>
-                  <th className="px-4 py-3">Notas</th>
                 </tr>
               </thead>
               <tbody>
@@ -291,14 +251,11 @@ function NfseParamMunicipalContent() {
                     <td className="px-4 py-3 text-xs text-[var(--pv-text-muted)]">
                       {it.updated_at ? new Date(it.updated_at).toLocaleString('pt-BR') : '—'}
                     </td>
-                    <td className="px-4 py-3 text-xs text-[var(--pv-text-muted)]">
-                      {it.notes || '—'}
-                    </td>
                   </tr>
                 ))}
                 {items.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="px-4 py-8 text-center text-[var(--pv-text-muted)]">
+                    <td colSpan={4} className="px-4 py-8 text-center text-[var(--pv-text-muted)]">
                       Nenhum snapshot municipal salvo.
                     </td>
                   </tr>

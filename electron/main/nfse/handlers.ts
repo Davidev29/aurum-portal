@@ -1157,6 +1157,8 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
         .string()
         .regex(/^(19|20)\d{2}-(0[1-9]|1[0-2])$/)
         .optional(),
+      uf: z.string().max(2).optional(),
+      municipio: z.string().max(120).optional(),
       certificateId: z.string().min(1).optional(),
       cServ: z.string().max(20).optional(),
     }),
@@ -1167,6 +1169,8 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
         clientId: input.clientId,
         cMun: input.cMun,
         competencia,
+        uf: input.uf ?? null,
+        municipio: input.municipio ?? null,
         cServ: input.cServ ?? null,
         certificateId: input.certificateId ?? null,
       })

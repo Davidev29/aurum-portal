@@ -234,6 +234,31 @@ export function findMunicipio(input: string): NfseMunicipioOption | null {
   return NFSE_MUNICIPIO_OPTIONS.find((option) => option.code === code) ?? null
 }
 
+export function findMunicipioByNameUf(
+  name: string | null | undefined,
+  uf: string | null | undefined,
+): NfseMunicipioOption | null {
+  if (!name || !uf) return null
+  const targetName = normalizeName(name)
+  const targetUf = String(uf).trim().toUpperCase()
+  if (!targetName || targetUf.length !== 2) return null
+  return (
+    NFSE_MUNICIPIO_OPTIONS.find(
+      (option) =>
+        normalizeName(option.municipio) === targetName &&
+        option.uf.toUpperCase() === targetUf,
+    ) ?? null
+  )
+}
+
+function normalizeName(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\\u0300-\\u036f]/g, '')
+    .trim()
+    .toLowerCase()
+}
+
 export function searchMunicipio(query: string, limit = 8): NfseMunicipioOption[] {
   const trimmed = query.trim()
   if (!trimmed) return NFSE_MUNICIPIO_OPTIONS.slice(0, limit)

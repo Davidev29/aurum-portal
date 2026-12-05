@@ -45,6 +45,8 @@ export async function consultarParametrizacao(
     clientId: string
     cMun: string
     competencia: string
+    uf?: string | null
+    municipio?: string | null
     cServ?: string | null
     certificateId?: string | null
     ambiente?: ParametrizacaoAmbiente
@@ -125,13 +127,15 @@ export async function consultarParametrizacao(
       sql`SELECT id FROM nfse_municipal_params WHERE client_id = ${input.clientId} AND c_mun = ${input.cMun}`,
     ) as { id: string } | undefined
     const payload = JSON.stringify(result)
+    const uf = input.uf ?? null
+    const municipio = input.municipio ?? null
     if (existing?.id) {
       db.run(
-        sql`UPDATE nfse_municipal_params SET source='portal', status=${simulated ? 'simulado' : 'ok'}, payload_json=${payload}, fetched_at=${fetchedAt}, updated_by='parametrizacao-service', updated_at=${now} WHERE id=${existing.id}`,
+        sql`UPDATE nfse_municipal_params SET uf=${uf}, municipio=${municipio}, source='portal', status=${simulated ? 'simulado' : 'ok'}, payload_json=${payload}, fetched_at=${fetchedAt}, updated_by='parametrizacao-service', updated_at=${now} WHERE id=${existing.id}`,
       )
     } else {
       db.run(
-        sql`INSERT INTO nfse_municipal_params (id,client_id,c_mun,uf,municipio,source,status,payload_json,fetched_at,updated_by,created_at,updated_at) VALUES (${randomUUID()},${input.clientId},${input.cMun},null,null,'portal',${simulated ? 'simulado' : 'ok'},${payload},${fetchedAt},'parametrizacao-service',${now},${now})`,
+        sql`INSERT INTO nfse_municipal_params (id,client_id,c_mun,uf,municipio,source,status,payload_json,fetched_at,updated_by,created_at,updated_at) VALUES (${randomUUID()},${input.clientId},${input.cMun},${uf},${municipio},'portal',${simulated ? 'simulado' : 'ok'},${payload},${fetchedAt},'parametrizacao-service',${now},${now})`,
       )
     }
   } catch {

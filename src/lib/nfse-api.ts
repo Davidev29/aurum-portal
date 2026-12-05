@@ -128,5 +128,9 @@ export const nfseParamMunicipalSaveSnapshot = (input: {
   reason?: string
   confirmation: string
 }) => nfseApi().paramMunicipal.saveSnapshot(input)
-export const nfseParamMunicipalConsultar = (input: { clientId: string; cMun: string }) =>
-  nfseApi().paramMunicipal.consultar(input)
+export const nfseParamMunicipalConsultar = (input: {
+  clientId: string
+  cMun: string
+  uf?: string
+  municipio?: string
+}) => nfseApi().paramMunicipal.consultar(input)

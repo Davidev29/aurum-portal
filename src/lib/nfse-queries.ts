@@ -443,7 +443,7 @@ export function useNfseParamMunicipalSaveSnapshot() {
 export function useNfseParamMunicipalConsultar() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (input: { clientId: string; cMun: string }) =>
+    mutationFn: (input: { clientId: string; cMun: string; uf?: string; municipio?: string }) =>
       nfseApi().paramMunicipal.consultar(input),
     onSuccess: () => invalidateNfse(queryClient),
   })

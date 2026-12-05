@@ -1,12 +1,16 @@
 'use client'
 
 import * as React from 'react'
+import { useSearchParam } from '@/lib/hooks'
+import { useClient } from '@/lib/queries'
 import NfseDiagnosticoPage from '@/app/nfse/diagnostico/page'
 import NfseHomologacaoPage from '@/app/nfse/homologacao/page'
 import NfseIntegracaoPage from '@/app/nfse/integracao/page'
 import NfseParamMunicipalPage from '@/app/nfse/parametrizacao-municipal/page'
+import { NfseTaxSettingsPanel } from '@/components/nfse/tax-settings-panel'
 
 const TABS = [
+  { id: 'aliquotas', label: 'Alíquotas e regime' },
   { id: 'diagnostico', label: 'Diagnóstico' },
   { id: 'homologacao', label: 'Homologação' },
   { id: 'integracao', label: 'Integração' },
@@ -16,7 +20,9 @@ const TABS = [
 type TabId = (typeof TABS)[number]['id']
 
 export function NfseConfiguracoesTabs() {
-  const [tab, setTab] = React.useState<TabId>('diagnostico')
+  const clientId = useSearchParam('clientId') ?? ''
+  const { data: client } = useClient(clientId || null)
+  const [tab, setTab] = React.useState<TabId>('aliquotas')
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap gap-2 border-b border-[var(--pv-border)] pb-2">
@@ -36,6 +42,9 @@ export function NfseConfiguracoesTabs() {
         ))}
       </div>
       <div>
+        {tab === 'aliquotas' ? (
+          <NfseTaxSettingsPanel clientId={clientId} clientName={client?.name} />
+        ) : null}
         {tab === 'diagnostico' ? <NfseDiagnosticoPage /> : null}
         {tab === 'homologacao' ? <NfseHomologacaoPage /> : null}
         {tab === 'integracao' ? <NfseIntegracaoPage /> : null}

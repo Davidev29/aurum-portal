@@ -126,15 +126,30 @@ export function save(db: AppDatabase, input: NfseTaxSettingsInput): NfseTaxSetti
           : input.simplesParcelaDeducao,
       simplesFatorR:
         input.simplesFatorR === undefined ? current.simplesFatorR : input.simplesFatorR,
-      simplesSistematica: input.simplesSistematica ?? current.simplesSistematica ?? null,
-      ibsAliquota: input.ibsAliquota ?? current.ibsAliquota ?? null,
-      cbsAliquota: input.cbsAliquota ?? current.cbsAliquota ?? null,
-      pisAliquota: input.pisAliquota ?? current.pisAliquota ?? null,
-      cofinsAliquota: input.cofinsAliquota ?? current.cofinsAliquota ?? null,
-      csllAliquota: input.csllAliquota ?? current.csllAliquota ?? null,
-      irrfAliquota: input.irrfAliquota ?? current.irrfAliquota ?? null,
-      inssAliquota: input.inssAliquota ?? current.inssAliquota ?? null,
-      issRetidoPadrao: input.issRetidoPadrao ?? current.issRetidoPadrao ?? null,
+      simplesSistematica:
+        input.simplesSistematica === undefined
+          ? (current.simplesSistematica ?? null)
+          : input.simplesSistematica,
+      ibsAliquota:
+        input.ibsAliquota === undefined ? (current.ibsAliquota ?? null) : input.ibsAliquota,
+      cbsAliquota:
+        input.cbsAliquota === undefined ? (current.cbsAliquota ?? null) : input.cbsAliquota,
+      pisAliquota:
+        input.pisAliquota === undefined ? (current.pisAliquota ?? null) : input.pisAliquota,
+      cofinsAliquota:
+        input.cofinsAliquota === undefined
+          ? (current.cofinsAliquota ?? null)
+          : input.cofinsAliquota,
+      csllAliquota:
+        input.csllAliquota === undefined ? (current.csllAliquota ?? null) : input.csllAliquota,
+      irrfAliquota:
+        input.irrfAliquota === undefined ? (current.irrfAliquota ?? null) : input.irrfAliquota,
+      inssAliquota:
+        input.inssAliquota === undefined ? (current.inssAliquota ?? null) : input.inssAliquota,
+      issRetidoPadrao:
+        input.issRetidoPadrao === undefined
+          ? (current.issRetidoPadrao ?? null)
+          : input.issRetidoPadrao,
       createdAt: current.createdAt,
       updatedAt: now,
     } as unknown as NfseTaxSettingsRow

@@ -228,10 +228,10 @@ test.describe('NFS-e emissor — fluxo visual', () => {
       { label: 'Perfis de serviço', expectedText: 'Perfis de serviço desta empresa' },
       { label: 'Relatórios', expectedText: 'Exportação em lote' },
       { label: 'Fila e status', expectedText: 'Fila vazia' },
-      { label: 'Alíquotas e regime', expectedText: 'Alíquotas e regime tributário' },
+      { label: 'Configurações NFS-e', expectedText: 'Alíquotas e regime tributário' },
       // Volta rápida entre menus para validar ausência de pulo/conflito
       { label: 'Saídas (emitidas)', expectedText: 'Nenhuma saída emitida' },
-      { label: 'Alíquotas e regime', expectedText: 'Alíquotas e regime tributário' },
+      { label: 'Configurações NFS-e', expectedText: 'Alíquotas e regime tributário' },
       { label: 'Emitir NFS-e', expectedText: 'Passo 1 de 4' },
       { label: 'Visão geral', expectedText: 'Emitir agora' },
     ]
