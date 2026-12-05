@@ -639,11 +639,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     return contact
   })
   handle(IPC.clients.updateContact, idInputSchema, ({ id, input }) => {
-    const contact = updateClientContact(
-      db,
-      id,
-      input as Parameters<typeof updateClientContact>[2],
-    )
+    const contact = updateClientContact(db, id, input as Parameters<typeof updateClientContact>[2])
     audit('client.contact_updated', 'client', contact.clientId, { contactId: contact.id })
     broadcast(IPC.events.clientsChanged, null)
     return contact

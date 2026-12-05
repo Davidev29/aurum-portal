@@ -28,17 +28,33 @@ const SIMPLES_SYSTEM_OPTIONS: InlineEditOption[] = [
   { value: 'imune_isenta', label: 'Imune / isenta / exportação' },
 ]
 
-const PROVIDER_FIELDS: Array<{ key: string; label: string; source: string; placeholder?: string }> = [
-  { key: 'prestadorCMun', label: 'Município IBGE (cMun)', source: 'codigoMunicipioIbge', placeholder: '2304400' },
-  { key: 'prestadorUf', label: 'UF', source: 'uf', placeholder: 'CE' },
-  { key: 'prestadorInscricaoMunicipal', label: 'Inscrição Municipal', source: 'municipalRegistration', placeholder: 'IM' },
-  { key: 'prestadorLogradouro', label: 'Logradouro', source: 'logradouro' },
-  { key: 'prestadorNumero', label: 'Número', source: 'numero' },
-  { key: 'prestadorComplemento', label: 'Complemento', source: 'complemento' },
-  { key: 'prestadorBairro', label: 'Bairro', source: 'bairro' },
-  { key: 'prestadorMunicipio', label: 'Município', source: 'municipio', placeholder: 'Fortaleza' },
-  { key: 'prestadorCep', label: 'CEP', source: 'cep', placeholder: '60000000' },
-]
+const PROVIDER_FIELDS: Array<{ key: string; label: string; source: string; placeholder?: string }> =
+  [
+    {
+      key: 'prestadorCMun',
+      label: 'Município IBGE (cMun)',
+      source: 'codigoMunicipioIbge',
+      placeholder: '2304400',
+    },
+    { key: 'prestadorUf', label: 'UF', source: 'uf', placeholder: 'CE' },
+    {
+      key: 'prestadorInscricaoMunicipal',
+      label: 'Inscrição Municipal',
+      source: 'municipalRegistration',
+      placeholder: 'IM',
+    },
+    { key: 'prestadorLogradouro', label: 'Logradouro', source: 'logradouro' },
+    { key: 'prestadorNumero', label: 'Número', source: 'numero' },
+    { key: 'prestadorComplemento', label: 'Complemento', source: 'complemento' },
+    { key: 'prestadorBairro', label: 'Bairro', source: 'bairro' },
+    {
+      key: 'prestadorMunicipio',
+      label: 'Município',
+      source: 'municipio',
+      placeholder: 'Fortaleza',
+    },
+    { key: 'prestadorCep', label: 'CEP', source: 'cep', placeholder: '60000000' },
+  ]
 
 const text = (row: TaxRow | undefined, key: string): string => {
   const value = row?.[key]
@@ -196,9 +212,7 @@ export function ClientTaxSection({ clientId, document }: { clientId: string; doc
           onSave={(next) => saveField('simplesSistematica', next)}
         />
         {isSimples ? (
-          <>
-            {field('simplesAliquota', 'Alíquota efetiva (%)', { placeholder: '6,00' })}
-          </>
+          <>{field('simplesAliquota', 'Alíquota efetiva (%)', { placeholder: '6,00' })}</>
         ) : null}
       </TaxCard>
 

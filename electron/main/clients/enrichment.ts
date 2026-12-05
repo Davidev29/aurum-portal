@@ -75,7 +75,11 @@ const PROVIDER_TAX_FIELDS: Array<{
 }> = [
   { field: 'prestadorCMun', source: 'codigoMunicipioIbge', label: 'cMun IBGE' },
   { field: 'prestadorUf', source: 'uf', label: 'UF' },
-  { field: 'prestadorInscricaoMunicipal', source: 'municipalRegistration', label: 'Inscrição Municipal' },
+  {
+    field: 'prestadorInscricaoMunicipal',
+    source: 'municipalRegistration',
+    label: 'Inscrição Municipal',
+  },
   { field: 'prestadorLogradouro', source: 'logradouro', label: 'Logradouro' },
   { field: 'prestadorNumero', source: 'numero', label: 'Número' },
   { field: 'prestadorComplemento', source: 'complemento', label: 'Complemento' },
@@ -291,9 +295,10 @@ export async function refreshAllClientsFromBrasilApi(
           })
         } else {
           updated += 1
-          const details = [changed ? next.name : null, taxFilled.length > 0 ? `Prestador: ${taxFilled.join(', ')}` : null].filter(
-            Boolean,
-          )
+          const details = [
+            changed ? next.name : null,
+            taxFilled.length > 0 ? `Prestador: ${taxFilled.join(', ')}` : null,
+          ].filter(Boolean)
           items.push({
             clientId: client.id,
             document: client.document,

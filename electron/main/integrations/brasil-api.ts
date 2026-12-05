@@ -84,17 +84,10 @@ export async function lookupCompanyByCnpj(
       data.inscricao_estadual ?? data.inscricaoEstadual ?? data.stateRegistration,
     )
     const municipio =
-      typeof data.municipio === 'string' && data.municipio.trim()
-        ? data.municipio.trim()
-        : null
-    const uf =
-      typeof data.uf === 'string' && data.uf.trim()
-        ? data.uf.trim().toUpperCase()
-        : null
+      typeof data.municipio === 'string' && data.municipio.trim() ? data.municipio.trim() : null
+    const uf = typeof data.uf === 'string' && data.uf.trim() ? data.uf.trim().toUpperCase() : null
     const logradouro =
-      typeof data.logradouro === 'string' && data.logradouro.trim()
-        ? data.logradouro.trim()
-        : null
+      typeof data.logradouro === 'string' && data.logradouro.trim() ? data.logradouro.trim() : null
     const numero =
       typeof data.numero === 'string' || typeof data.numero === 'number'
         ? String(data.numero).trim() || null
@@ -103,15 +96,13 @@ export async function lookupCompanyByCnpj(
       typeof data.complemento === 'string' && data.complemento.trim()
         ? data.complemento.trim()
         : null
-    const bairro =
-      typeof data.bairro === 'string' && data.bairro.trim() ? data.bairro.trim() : null
+    const bairro = typeof data.bairro === 'string' && data.bairro.trim() ? data.bairro.trim() : null
     const cepRaw =
       typeof data.cep === 'string' || typeof data.cep === 'number'
         ? String(data.cep).replace(/\D/g, '')
         : ''
     const cep = cepRaw.length === 8 ? cepRaw : null
-    const rawIbge =
-      data.codigo_municipio_ibge ?? data.codigoMunicipioIbge ?? data.codigo_municipio
+    const rawIbge = data.codigo_municipio_ibge ?? data.codigoMunicipioIbge ?? data.codigo_municipio
     let codigoMunicipioIbge: string | null = null
     if (typeof rawIbge === 'number' && Number.isFinite(rawIbge)) {
       codigoMunicipioIbge = String(rawIbge).padStart(7, '0')

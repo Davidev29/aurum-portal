@@ -165,10 +165,7 @@ export function NfseTaxSettingsPanel({
 
       <div className="grid gap-3 rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-4 sm:grid-cols-2 lg:grid-cols-3">
         <Field label="Regime tributário">
-          <Select
-            value={regime}
-            onChange={(event) => set('regimeTributario', event.target.value)}
-          >
+          <Select value={regime} onChange={(event) => set('regimeTributario', event.target.value)}>
             <option value="simples_nacional">Simples Nacional</option>
             <option value="mei">MEI</option>
             <option value="lucro_presumido">Lucro Presumido</option>

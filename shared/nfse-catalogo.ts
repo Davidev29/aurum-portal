@@ -245,8 +245,7 @@ export function findMunicipioByNameUf(
   return (
     NFSE_MUNICIPIO_OPTIONS.find(
       (option) =>
-        normalizeName(option.municipio) === targetName &&
-        option.uf.toUpperCase() === targetUf,
+        normalizeName(option.municipio) === targetName && option.uf.toUpperCase() === targetUf,
     ) ?? null
   )
 }
