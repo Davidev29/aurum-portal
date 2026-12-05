@@ -1024,4 +1024,22 @@ CREATE INDEX IF NOT EXISTS nfse_municipal_params_client_idx
   ON nfse_municipal_params(client_id);
 `,
   },
+  {
+    version: 29,
+    name: 'client_contacts',
+    sql: `
+-- Contatos relevantes do cliente (responsáveis da empresa ou do CPF).
+CREATE TABLE IF NOT EXISTS client_contacts (
+  id TEXT PRIMARY KEY NOT NULL,
+  client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  phone_fixed TEXT,
+  mobile TEXT,
+  email TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS client_contacts_client_idx ON client_contacts(client_id);
+`,
+  },
 ]

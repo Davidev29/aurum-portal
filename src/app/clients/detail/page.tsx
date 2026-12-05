@@ -64,8 +64,10 @@ import {
   CertificateRenewalBadge,
 } from '@/components/certificates/certificate-details-dialog'
 import { ClientTypeBadge } from '@/components/clients/client-type-badge'
-import { ClientForm } from '@/components/clients/client-form'
+import { ClientContactsManager } from '@/components/clients/client-contacts-manager'
+import { ClientFormDialog } from '@/components/clients/client-form-dialog'
 import { ClientNotesManager } from '@/components/clients/client-notes-manager'
+import { ClientTaxSection } from '@/components/clients/client-tax-section'
 import { ClientReportDialog } from '@/components/clients/client-report-dialog'
 import { CredentialFormDialog } from '@/components/credentials/credential-form-dialog'
 import { CredentialRevealDialog } from '@/components/credentials/credential-reveal-dialog'
@@ -100,7 +102,7 @@ export default function ClientDetailPage() {
   // metadata.clientId). Limitado a 500 — suficiente para a aba.
   const { data: auditPage } = useAudit({ limit: 500 })
 
-  const [editingBasics, setEditingBasics] = React.useState(false)
+  const [editOpen, setEditOpen] = React.useState(false)
   const [reportOpen, setReportOpen] = React.useState(false)
   const [credentialOpen, setCredentialOpen] = React.useState(false)
   const [editingCredential, setEditingCredential] = React.useState<Credential | null>(null)
@@ -120,12 +122,12 @@ export default function ClientDetailPage() {
   )
 
   React.useEffect(() => {
-    if (editParam === '1') setEditingBasics(true)
+    if (editParam === '1') setEditOpen(true)
   }, [editParam])
 
   const startEdit = () => {
     setTab('overview')
-    setEditingBasics(true)
+    setEditOpen(true)
   }
 
   const copyCredential = async (credential: Credential) => {
@@ -291,12 +293,10 @@ export default function ClientDetailPage() {
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
-          {!editingBasics ? (
-            <Button variant="secondary" onClick={startEdit}>
-              <Pencil className="h-4 w-4" />
-              Editar
-            </Button>
-          ) : null}
+          <Button variant="secondary" onClick={startEdit}>
+            <Pencil className="h-4 w-4" />
+            Editar
+          </Button>
           <Button variant="secondary" onClick={() => setReportOpen(true)}>
             <FileText className="h-4 w-4" />
             Relatório
@@ -348,7 +348,9 @@ export default function ClientDetailPage() {
 
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList>
-          <TabsTrigger value="overview">Visao geral</TabsTrigger>
+          <TabsTrigger value="overview">Dados</TabsTrigger>
+          <TabsTrigger value="tax">Tributário</TabsTrigger>
+          <TabsTrigger value="contacts">Contatos</TabsTrigger>
           <TabsTrigger value="certificates">Certificados ({certificates?.length ?? 0})</TabsTrigger>
           <TabsTrigger value="credentials">Credenciais ({credentials?.length ?? 0})</TabsTrigger>
           <TabsTrigger value="services">Serviços</TabsTrigger>
@@ -356,42 +358,35 @@ export default function ClientDetailPage() {
         </TabsList>
 
         <TabsContent value="overview">
-          {editingBasics ? (
+          <div className="grid gap-4 lg:grid-cols-2">
             <Card>
               <CardHeader>
-                <CardTitle>Editar dados do cliente</CardTitle>
+                <CardTitle>Dados do cliente</CardTitle>
               </CardHeader>
-              <CardContent>
-                <ClientForm
-                  client={client}
-                  onSaved={() => setEditingBasics(false)}
-                  onCancel={() => setEditingBasics(false)}
+              <CardContent className="space-y-2 text-sm">
+                <Row label="Tipo" value={clientTypeLabel(client.type)} />
+                <Row label="Documento" value={formatDocumentMasked(client.document)} />
+                <Row label="E-mail" value={client.email ?? '—'} />
+                <Row label="Telefone" value={client.phone ?? '—'} />
+                <Row label="Honorários" value={formatCentsToBRL(client.honorariosCents)} />
+                <Row label="Criado em" value={formatDateTime(client.createdAt)} />
+                <Row label="Atualizado em" value={formatDateTime(client.updatedAt)} />
+                <Row
+                  label="Consentimento"
+                  value={client.consentAt ? formatDateTime(client.consentAt) : 'Não registrado'}
                 />
               </CardContent>
             </Card>
-          ) : (
-            <div className="grid gap-4 lg:grid-cols-2">
-              <Card>
-                <CardHeader>
-                  <CardTitle>Dados do cliente</CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-2 text-sm">
-                  <Row label="Tipo" value={clientTypeLabel(client.type)} />
-                  <Row label="Documento" value={formatDocumentMasked(client.document)} />
-                  <Row label="E-mail" value={client.email ?? '—'} />
-                  <Row label="Telefone" value={client.phone ?? '—'} />
-                  <Row label="Honorários" value={formatCentsToBRL(client.honorariosCents)} />
-                  <Row label="Criado em" value={formatDateTime(client.createdAt)} />
-                  <Row label="Atualizado em" value={formatDateTime(client.updatedAt)} />
-                  <Row
-                    label="Consentimento"
-                    value={client.consentAt ? formatDateTime(client.consentAt) : 'Não registrado'}
-                  />
-                </CardContent>
-              </Card>
-              <ClientNotesManager clientId={client.id} clientName={client.name} />
-            </div>
-          )}
+            <ClientNotesManager clientId={client.id} clientName={client.name} />
+          </div>
+        </TabsContent>
+
+        <TabsContent value="tax">
+          <ClientTaxSection clientId={client.id} document={client.document} />
+        </TabsContent>
+
+        <TabsContent value="contacts">
+          <ClientContactsManager clientId={client.id} />
         </TabsContent>
 
         <TabsContent value="certificates">
@@ -785,6 +780,15 @@ export default function ClientDetailPage() {
         onOpenChange={setDocumentsOpen}
         client={client}
         enabled={settings?.filesModuleEnabled === true}
+      />
+      <ClientFormDialog
+        open={editOpen}
+        onOpenChange={setEditOpen}
+        client={client}
+        onSaved={() => {
+          setEditOpen(false)
+          void invalidate.client(client.id)
+        }}
       />
       <ConfirmDialog
         open={Boolean(unlinkCertificate)}

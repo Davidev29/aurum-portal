@@ -1,9 +1,18 @@
 import * as React from 'react'
 import { cn } from '@/lib/utils'
 
-export function Table({ className, ...props }: React.TableHTMLAttributes<HTMLTableElement>) {
+export function Table({
+  className,
+  wrapperClassName,
+  scroll = true,
+  ...props
+}: React.TableHTMLAttributes<HTMLTableElement> & {
+  wrapperClassName?: string
+  /** Desliga o scroll horizontal quando as colunas são controladas por `table-fixed`. */
+  scroll?: boolean
+}) {
   return (
-    <div className="w-full overflow-x-auto pv-scroll">
+    <div className={cn('w-full', scroll && 'overflow-x-auto pv-scroll', wrapperClassName)}>
       <table className={cn('w-full caption-bottom text-sm', className)} {...props} />
     </div>
   )

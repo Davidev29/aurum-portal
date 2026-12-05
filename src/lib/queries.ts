@@ -15,6 +15,7 @@ export const queryKeys = {
   clients: (filter?: ClientFilter) => ['clients', filter ?? {}] as const,
   client: (id: string) => ['client', id] as const,
   clientNotes: (clientId: string) => ['clientNotes', clientId] as const,
+  clientContacts: (clientId: string) => ['clientContacts', clientId] as const,
   clientPartners: (companyId?: string) => ['clientPartners', companyId ?? 'all'] as const,
   credentials: (filter?: CredentialFilter) => ['credentials', filter ?? {}] as const,
   certificates: (filter?: CertificateFilter) => ['certificates', filter ?? {}] as const,
@@ -47,6 +48,14 @@ export function useClientNotes(clientId: string | null) {
   return useQuery({
     queryKey: queryKeys.clientNotes(clientId ?? ''),
     queryFn: () => aurumBitPortal().clients.listNotes(clientId as string),
+    enabled: Boolean(clientId),
+  })
+}
+
+export function useClientContacts(clientId: string | null) {
+  return useQuery({
+    queryKey: queryKeys.clientContacts(clientId ?? ''),
+    queryFn: () => aurumBitPortal().clients.listContacts(clientId as string),
     enabled: Boolean(clientId),
   })
 }
@@ -140,6 +149,8 @@ export function useInvalidate() {
     client: (id: string) => queryClient.invalidateQueries({ queryKey: ['client', id] }),
     clientNotes: (clientId: string) =>
       queryClient.invalidateQueries({ queryKey: ['clientNotes', clientId] }),
+    clientContacts: (clientId: string) =>
+      queryClient.invalidateQueries({ queryKey: ['clientContacts', clientId] }),
     clientPartners: () => queryClient.invalidateQueries({ queryKey: ['clientPartners'] }),
     credentials: () => queryClient.invalidateQueries({ queryKey: ['credentials'] }),
     certificates: () => queryClient.invalidateQueries({ queryKey: ['certificates'] }),

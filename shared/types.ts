@@ -61,6 +61,25 @@ export interface ClientNote {
   updatedAt: string
 }
 
+/** Contato relevante do cliente (responsável da empresa ou do CPF). */
+export interface ClientContact {
+  id: string
+  clientId: string
+  name: string
+  phoneFixed: string | null
+  mobile: string | null
+  email: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface ClientContactInput {
+  name: string
+  phoneFixed?: string | null
+  mobile?: string | null
+  email?: string | null
+}
+
 /**
  * Sócio de um cliente PJ. O CPF (pessoa física) passa a viver dentro da
  * empresa — não aparece na listagem principal de clientes — e qualquer
@@ -776,6 +795,15 @@ export interface CnpjLookupResult {
   municipalRegistration?: string | null
   /** Inscrição estadual retornada pela Brasil API, quando disponível. */
   stateRegistration?: string | null
+  /** Dados de localização do estabelecimento (Brasil API), quando disponíveis. */
+  municipio?: string | null
+  uf?: string | null
+  codigoMunicipioIbge?: string | null
+  logradouro?: string | null
+  numero?: string | null
+  complemento?: string | null
+  bairro?: string | null
+  cep?: string | null
 }
 
 export type ClientBrasilApiRefreshStatus = 'updated' | 'skipped' | 'error'

@@ -30,6 +30,9 @@ import {
   clientNoteDeleteSchema,
   clientNoteListSchema,
   clientNoteUpdateSchema,
+  clientContactCreateSchema,
+  clientContactIdSchema,
+  clientContactUpdateSchema,
   generatedArtifactFilterSchema,
   generatedArtifactIdSchema,
   clientPartnerCreateSchema,
@@ -124,6 +127,12 @@ import {
   updateClient,
   updateClientNote,
 } from '../db/repositories/clients'
+import {
+  createClientContact,
+  deleteClientContact,
+  listClientContacts,
+  updateClientContact,
+} from '../db/repositories/client-contacts'
 import { linkPartner, listPartners, unlinkPartner } from '../db/repositories/client-partners'
 import {
   createCredential,
@@ -616,6 +625,32 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     }
     deleteClientNote(db, id)
     audit('client.note_deleted', 'client', existing.clientId, { noteId: id })
+    broadcast(IPC.events.clientsChanged, null)
+    return undefined as void
+  })
+
+  handle(IPC.clients.listContacts, clientNoteListSchema, ({ clientId }) =>
+    listClientContacts(db, clientId),
+  )
+  handle(IPC.clients.createContact, clientContactCreateSchema, (input) => {
+    const contact = createClientContact(db, input.clientId, input)
+    audit('client.contact_created', 'client', input.clientId, { contactId: contact.id })
+    broadcast(IPC.events.clientsChanged, null)
+    return contact
+  })
+  handle(IPC.clients.updateContact, idInputSchema, ({ id, input }) => {
+    const contact = updateClientContact(
+      db,
+      id,
+      input as Parameters<typeof updateClientContact>[2],
+    )
+    audit('client.contact_updated', 'client', contact.clientId, { contactId: contact.id })
+    broadcast(IPC.events.clientsChanged, null)
+    return contact
+  })
+  handle(IPC.clients.deleteContact, clientContactIdSchema, ({ id }) => {
+    const contact = deleteClientContact(db, id)
+    audit('client.contact_deleted', 'client', contact.clientId, { contactId: contact.id })
     broadcast(IPC.events.clientsChanged, null)
     return undefined as void
   })

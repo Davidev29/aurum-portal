@@ -64,6 +64,23 @@ export const clientNotes = sqliteTable(
   (table) => [index('client_notes_client_idx').on(table.clientId)],
 )
 
+export const clientContacts = sqliteTable(
+  'client_contacts',
+  {
+    id: text('id').primaryKey(),
+    clientId: text('client_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    phoneFixed: text('phone_fixed'),
+    mobile: text('mobile'),
+    email: text('email'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [index('client_contacts_client_idx').on(table.clientId)],
+)
+
 export const certificates = sqliteTable(
   'certificates',
   {
@@ -782,6 +799,7 @@ export const settings = sqliteTable('settings', {
 export const schema = {
   clients,
   clientNotes,
+  clientContacts,
   certificates,
   certificateClients,
   clientPartners,
@@ -813,6 +831,7 @@ export const schema = {
 
 export type ClientRow = typeof clients.$inferSelect
 export type ClientNoteRow = typeof clientNotes.$inferSelect
+export type ClientContactRow = typeof clientContacts.$inferSelect
 export type CertificateRow = typeof certificates.$inferSelect
 export type CertificateClientRow = typeof certificateClients.$inferSelect
 export type ClientPartnerRow = typeof clientPartners.$inferSelect

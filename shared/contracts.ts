@@ -38,6 +38,7 @@ import type {
   CertificateFilter,
   CertificateTestResult,
   Client,
+  ClientContact,
   ClientFilter,
   ClientNote,
   ClientPartner,
@@ -119,6 +120,10 @@ export const IPC = {
     createNote: 'clients:createNote',
     updateNote: 'clients:updateNote',
     deleteNote: 'clients:deleteNote',
+    listContacts: 'clients:listContacts',
+    createContact: 'clients:createContact',
+    updateContact: 'clients:updateContact',
+    deleteContact: 'clients:deleteContact',
     listPartners: 'clients:listPartners',
     addPartner: 'clients:addPartner',
     removePartner: 'clients:removePartner',
@@ -495,6 +500,24 @@ export const clientNoteUpdateSchema = z.object({
 })
 export const clientNoteListSchema = z.object({ clientId: idSchema })
 export const clientNoteDeleteSchema = z.object({ id: idSchema })
+
+const contactText = z.string().trim().max(120).nullish()
+
+export const clientContactCreateSchema = z.object({
+  clientId: idSchema,
+  name: z.string().trim().min(1).max(120),
+  phoneFixed: contactText,
+  mobile: contactText,
+  email: z.preprocess(
+    (value) => (value === '' ? null : value),
+    z.string().trim().email().max(160).nullish(),
+  ),
+})
+export const clientContactUpdateSchema = clientContactCreateSchema
+  .omit({ clientId: true })
+  .partial()
+  .refine((value) => Object.keys(value).length > 0, 'Informe ao menos um campo')
+export const clientContactIdSchema = z.object({ id: idSchema })
 
 /** Lista de sócios: sem filtro traz todos; com companyId traz os de uma PJ. */
 export const clientPartnerListSchema = z.object({ companyId: idSchema.optional() }).optional()
@@ -1931,6 +1954,13 @@ export interface AurumBitPortalApi {
     createNote(input: z.input<typeof clientNoteCreateSchema>): Promise<ClientNote>
     updateNote(input: z.input<typeof clientNoteUpdateSchema>): Promise<ClientNote>
     deleteNote(id: string): Promise<void>
+    listContacts(clientId: string): Promise<ClientContact[]>
+    createContact(input: z.input<typeof clientContactCreateSchema>): Promise<ClientContact>
+    updateContact(
+      id: string,
+      input: z.input<typeof clientContactUpdateSchema>,
+    ): Promise<ClientContact>
+    deleteContact(id: string): Promise<void>
     /** Sócios (PF) vinculados a uma PJ. Sem companyId devolve todos. */
     listPartners(filter?: { companyId?: string }): Promise<ClientPartner[]>
     addPartner(input: z.input<typeof clientPartnerCreateSchema>): Promise<ClientPartner>

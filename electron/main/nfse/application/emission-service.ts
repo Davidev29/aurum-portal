@@ -298,7 +298,7 @@ export async function emitir(db: AppDatabase, deps: EmissionDeps, rawInput: unkn
         : null
     if (tomadorDoc) validateCpfCnpj(tomadorDoc, { allowAlfanumericCnpj: true })
 
-    const prestDocDigits = String(client.document ?? '').replace(/\\D/g, '')
+    const prestDocDigits = String(client.document ?? '').replace(/\D/g, '')
     const tipoInsc = prestDocDigits.length === 11 ? '1' : '2'
     const doc14 = prestDocDigits.padStart(14, '0').slice(-14)
     const dpsId = `DPS${prest.cMun}${tipoInsc}${doc14}${input.serie}${String(nDps).padStart(15, '0')}`

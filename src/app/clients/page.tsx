@@ -407,18 +407,18 @@ export default function ClientsPage() {
         />
       ) : (
         <div className="overflow-hidden rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] shadow-[var(--pv-shadow)]">
-          <Table>
+          <Table scroll={false} className="table-fixed">
             <TableHeader>
               <TableRow>
-                <TableHead>Cliente</TableHead>
-                <TableHead>Documento</TableHead>
-                <TableHead className="hidden lg:table-cell">Contato</TableHead>
-                <TableHead className="hidden 2xl:table-cell">Tags</TableHead>
-                <TableHead className="hidden lg:table-cell">Certificado</TableHead>
-                <TableHead>NFS-e</TableHead>
-                <TableHead className="hidden lg:table-cell">Sócios</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead className="hidden 2xl:table-cell">Criado</TableHead>
+                <TableHead className="w-[26%] min-w-0">Cliente</TableHead>
+                <TableHead className="w-[14%]">Documento</TableHead>
+                <TableHead className="hidden w-[16%] lg:table-cell">Contato</TableHead>
+                <TableHead className="hidden w-[10%] 2xl:table-cell">Tags</TableHead>
+                <TableHead className="hidden w-[10%] lg:table-cell">Certificado</TableHead>
+                <TableHead className="w-[9%]">NFS-e</TableHead>
+                <TableHead className="hidden w-[10%] lg:table-cell">Sócios</TableHead>
+                <TableHead className="w-[8%]">Status</TableHead>
+                <TableHead className="hidden w-[9%] 2xl:table-cell">Criado</TableHead>
                 <TableHead className="w-[104px] text-right">Ações</TableHead>
               </TableRow>
             </TableHeader>
@@ -428,7 +428,8 @@ export default function ClientsPage() {
                   <TableCell>
                     <Link
                       href={`/clients/detail?id=${encodeURIComponent(client.id)}`}
-                      className="flex max-w-[210px] items-center gap-3 xl:max-w-[340px] 2xl:max-w-none"
+                      title={client.name}
+                      className="flex min-w-0 items-center gap-3"
                     >
                       <span className="flex h-9 w-9 items-center justify-center rounded-full bg-brand-50 text-xs font-semibold text-brand-700 dark:bg-brand-500/10 dark:text-brand-200">
                         {initials(client.name)}
@@ -441,7 +442,7 @@ export default function ClientsPage() {
                       </span>
                     </Link>
                   </TableCell>
-                  <TableCell className="whitespace-nowrap font-mono text-xs">
+                  <TableCell className="truncate font-mono text-xs">
                     {formatDocumentMasked(client.document)}
                   </TableCell>
                   <TableCell className="hidden lg:table-cell">
@@ -647,25 +648,26 @@ export default function ClientsPage() {
       />
       <Dialog open={refreshBusy} onOpenChange={() => undefined} modal>
         <DialogContent
-          className="h-[400px] max-h-[92vh] w-[calc(100vw-2rem)] max-w-md overflow-hidden"
+          className="flex h-[420px] max-h-[92vh] w-[calc(100vw-2rem)] max-w-md flex-col gap-3 overflow-hidden p-6"
           hideClose
           animate={false}
         >
-          <DialogHeader>
+          <DialogHeader className="shrink-0">
             <DialogTitle>Atualizando clientes...</DialogTitle>
             <DialogDescription>
               Consultando CNPJ na Brasil API e preenchendo nome de CPF a partir do certificado
               vinculado. Não feche a janela.
             </DialogDescription>
           </DialogHeader>
-          <div className="flex min-h-0 flex-1 flex-col justify-between gap-4">
-            <div className="flex min-h-[28px] items-center gap-3">
+
+          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
+            <div className="flex h-7 shrink-0 items-center gap-3">
               <Loader2
-                className="h-6 w-6 shrink-0 animate-spin text-[var(--pv-accent)]"
+                className="h-5 w-5 shrink-0 animate-spin text-[var(--pv-accent)]"
                 aria-hidden="true"
               />
               <p
-                className="truncate text-sm tabular-nums text-[var(--pv-muted)]"
+                className="min-w-0 flex-1 truncate text-sm tabular-nums text-[var(--pv-muted)]"
                 aria-live="polite"
               >
                 {refreshProgress
@@ -677,7 +679,7 @@ export default function ClientsPage() {
               </p>
             </div>
 
-            <div className="min-h-[88px]">
+            <div className="min-h-0 flex-1 overflow-y-auto pv-scroll">
               {refreshProgress && refreshProgress.total > 0 ? (
                 <div className="space-y-3">
                   <Progress value={(refreshProgress.completed / refreshProgress.total) * 100} />
@@ -707,7 +709,7 @@ export default function ClientsPage() {
               )}
             </div>
 
-            <p className="min-h-[20px] truncate font-mono text-xs text-[var(--pv-muted)]">
+            <p className="h-5 shrink-0 truncate font-mono text-xs text-[var(--pv-muted)]">
               {refreshProgress?.currentDocument
                 ? `Atual: ${refreshProgress.currentName ?? '—'} • ${formatDocumentMasked(refreshProgress.currentDocument)}`
                 : ' '}
@@ -733,6 +735,30 @@ export default function ClientsPage() {
               Alguns CNPJs não foram encontrados ou a Brasil API estava indisponível. Os demais
               clientes foram atualizados normalmente.
             </Alert>
+          ) : null}
+          {refreshReport && refreshReport.updated > 0 ? (
+            <div className="rounded-xl border border-[var(--pv-success-border)] bg-[var(--pv-success-soft)] p-3">
+              <p className="text-xs font-bold uppercase tracking-wide text-[var(--pv-success)]">
+                Empresas afetadas ({refreshReport.updated})
+              </p>
+              <ul className="mt-2 max-h-24 space-y-1 overflow-y-auto pv-scroll">
+                {refreshReport.items
+                  .filter((item) => item.status === 'updated')
+                  .map((item) => (
+                    <li key={item.clientId} className="text-xs text-[var(--pv-text)]">
+                      <span className="font-semibold">{item.message?.split(' · ')[0]}</span>
+                      <span className="ml-2 font-mono text-[var(--pv-muted)]">
+                        {formatDocumentMasked(item.document)}
+                      </span>
+                      {item.message?.includes(' · ') ? (
+                        <span className="block text-[var(--pv-muted)]">
+                          {item.message.split(' · ').slice(1).join(' · ')}
+                        </span>
+                      ) : null}
+                    </li>
+                  ))}
+              </ul>
+            </div>
           ) : null}
           <div className="max-h-72 overflow-y-auto rounded-lg border border-[var(--pv-border)] pv-scroll">
             <table className="w-full text-sm">

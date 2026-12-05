@@ -40,6 +40,43 @@ describe('lookupCompanyByCnpj (opt-in)', () => {
     expect(result?.email).toBe('contato@empresa.com.br')
   })
 
+  it('mapeia endereço completo e normaliza CEP/IBGE com máscara', async () => {
+    const payload = {
+      razao_social: 'EMPRESA ENDERECO LTDA',
+      cep: '60000-000',
+      logradouro: 'Av. Paulista',
+      numero: 1000,
+      complemento: 'Sala 2',
+      bairro: 'Centro',
+      municipio: 'Fortaleza',
+      uf: 'ce',
+      codigo_municipio_ibge: '2304400',
+      inscricao_municipal: '123456',
+    }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify(payload), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+      ),
+    )
+    const result = await lookupCompanyByCnpj(CNPJ, { enabled: true })
+    expect(result).toMatchObject({
+      cep: '60000000',
+      codigoMunicipioIbge: '2304400',
+      logradouro: 'Av. Paulista',
+      numero: '1000',
+      complemento: 'Sala 2',
+      bairro: 'Centro',
+      municipio: 'Fortaleza',
+      uf: 'CE',
+      municipalRegistration: '123456',
+    })
+  })
+
   it('rejeita CNPJ com tamanho diferente de 14 dígitos', async () => {
     const spy = vi.fn()
     vi.stubGlobal('fetch', spy)

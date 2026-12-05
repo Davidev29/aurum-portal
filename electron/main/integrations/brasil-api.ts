@@ -1,5 +1,6 @@
 import { onlyDigits } from '../../../shared/validation'
 import type { CnpjLookupResult } from '../../../shared/types'
+import { findMunicipio, findMunicipioByNameUf } from '../../../shared/nfse-catalogo'
 
 export type BrasilApiCompanyData = CnpjLookupResult
 
@@ -82,7 +83,65 @@ export async function lookupCompanyByCnpj(
     const stateRegistration = parseRegistration(
       data.inscricao_estadual ?? data.inscricaoEstadual ?? data.stateRegistration,
     )
-    return { name, tradeName, email, phone, municipalRegistration, stateRegistration }
+    const municipio =
+      typeof data.municipio === 'string' && data.municipio.trim()
+        ? data.municipio.trim()
+        : null
+    const uf =
+      typeof data.uf === 'string' && data.uf.trim()
+        ? data.uf.trim().toUpperCase()
+        : null
+    const logradouro =
+      typeof data.logradouro === 'string' && data.logradouro.trim()
+        ? data.logradouro.trim()
+        : null
+    const numero =
+      typeof data.numero === 'string' || typeof data.numero === 'number'
+        ? String(data.numero).trim() || null
+        : null
+    const complemento =
+      typeof data.complemento === 'string' && data.complemento.trim()
+        ? data.complemento.trim()
+        : null
+    const bairro =
+      typeof data.bairro === 'string' && data.bairro.trim() ? data.bairro.trim() : null
+    const cepRaw =
+      typeof data.cep === 'string' || typeof data.cep === 'number'
+        ? String(data.cep).replace(/\D/g, '')
+        : ''
+    const cep = cepRaw.length === 8 ? cepRaw : null
+    const rawIbge =
+      data.codigo_municipio_ibge ?? data.codigoMunicipioIbge ?? data.codigo_municipio
+    let codigoMunicipioIbge: string | null = null
+    if (typeof rawIbge === 'number' && Number.isFinite(rawIbge)) {
+      codigoMunicipioIbge = String(rawIbge).padStart(7, '0')
+    } else if (typeof rawIbge === 'string' && rawIbge.trim()) {
+      const digits = rawIbge.replace(/\D/g, '')
+      codigoMunicipioIbge = digits ? digits.padStart(7, '0').slice(-7) : null
+    }
+    if (codigoMunicipioIbge) {
+      const found = findMunicipio(codigoMunicipioIbge)
+      if (found) codigoMunicipioIbge = found.code
+    } else if (municipio && uf) {
+      const found = findMunicipioByNameUf(municipio, uf)
+      codigoMunicipioIbge = found?.code ?? null
+    }
+    return {
+      name,
+      tradeName,
+      email,
+      phone,
+      municipalRegistration,
+      stateRegistration,
+      municipio,
+      uf,
+      codigoMunicipioIbge,
+      logradouro,
+      numero,
+      complemento,
+      bairro,
+      cep,
+    }
   } catch {
     return null
   }

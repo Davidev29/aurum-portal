@@ -39,16 +39,21 @@ export function TabsTrigger({
 
 export function TabsContent({
   className,
+  children,
   ...props
 }: React.ComponentPropsWithoutRef<typeof TabsPrimitive.Content>) {
   return (
-    <TabsPrimitive.Content asChild {...props}>
+    <TabsPrimitive.Content
+      className={cn('mt-5 focus-visible:ring-2 focus-visible:ring-brand-500', className)}
+      {...props}
+    >
       <motion.div
         initial={{ opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.28, ease: [0.25, 1.1, 0.35, 1] }}
-        className={cn('mt-5 focus-visible:ring-2 focus-visible:ring-brand-500', className)}
-      />
+      >
+        {children}
+      </motion.div>
     </TabsPrimitive.Content>
   )
 }

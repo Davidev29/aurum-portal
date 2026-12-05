@@ -52,6 +52,26 @@ export function ClientForm({
   const [tradeName, setTradeName] = React.useState<string | null>(null)
   const [error, setError] = React.useState<string | null>(null)
 
+  // Mantém o formulário sincronizado quando o cliente muda (ex.: abrir modal
+  // de edição após o carregamento assíncrono), sem descartar edições em
+  // andamento para o mesmo cliente.
+  const lastClientIdRef = React.useRef(client?.id ?? null)
+  React.useEffect(() => {
+    if (client?.id === lastClientIdRef.current) return
+    lastClientIdRef.current = client?.id ?? null
+    setType(client?.type ?? 'PJ')
+    setName(client?.name ?? '')
+    setDocument(client?.document ? formatDocumentPartial(client.document) : '')
+    setEmail(client?.email ?? '')
+    setPhone(client?.phone ?? '')
+    setHonorariosDigits(centsToDigits(client?.honorariosCents ?? null))
+    setTags(client?.tags.join(', ') ?? '')
+    setConsent(Boolean(client?.consentAt))
+    setNfseEnabled(Boolean(client?.nfseEmissionEnabled))
+    setTradeName(null)
+    setError(null)
+  }, [client?.id])
+
   // Informações tributárias (nfse_tax_settings) — preenchidas no cadastro do cliente
   // para que a emissão NFS-e foque só na nota.
   const { data: taxData } = useNfseTaxSettings(client?.id ?? null)
@@ -78,6 +98,10 @@ export function ClientForm({
     prestadorInscricaoMunicipal: '',
     prestadorMunicipio: '',
     prestadorCep: '',
+    prestadorLogradouro: '',
+    prestadorNumero: '',
+    prestadorComplemento: '',
+    prestadorBairro: '',
   })
   const setTaxField = (key: keyof typeof tax, value: string) =>
     setTax((current) => ({ ...current, [key]: value }))
@@ -160,6 +184,35 @@ export function ClientForm({
       if (!email.trim() && company.email) {
         setEmail(company.email)
         filled.push('e-mail')
+      }
+      // Sugestão não-destrutiva de dados fiscais do prestador (NFS-e).
+      if (!tax.prestadorCMun && company.codigoMunicipioIbge) {
+        setTaxField('prestadorCMun', company.codigoMunicipioIbge)
+        filled.push('cMun')
+      }
+      if (!tax.prestadorUf && company.uf) {
+        setTaxField('prestadorUf', company.uf)
+      }
+      if (!tax.prestadorMunicipio && company.municipio) {
+        setTaxField('prestadorMunicipio', company.municipio)
+      }
+      if (!tax.prestadorInscricaoMunicipal && company.municipalRegistration) {
+        setTaxField('prestadorInscricaoMunicipal', company.municipalRegistration)
+      }
+      if (!tax.prestadorLogradouro && company.logradouro) {
+        setTaxField('prestadorLogradouro', company.logradouro)
+      }
+      if (!tax.prestadorNumero && company.numero) {
+        setTaxField('prestadorNumero', company.numero)
+      }
+      if (!tax.prestadorComplemento && company.complemento) {
+        setTaxField('prestadorComplemento', company.complemento)
+      }
+      if (!tax.prestadorBairro && company.bairro) {
+        setTaxField('prestadorBairro', company.bairro)
+      }
+      if (!tax.prestadorCep && company.cep) {
+        setTaxField('prestadorCep', company.cep)
       }
       if (filled.length > 0) {
         toast.success(`Dados do CNPJ preenchidos: ${filled.join(', ')}.`)

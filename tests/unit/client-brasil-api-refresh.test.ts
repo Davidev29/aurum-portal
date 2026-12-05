@@ -17,23 +17,34 @@ import { CertificateService } from '../../electron/main/certificates/service'
 import type { CompanyLookupFn } from '../../electron/main/clients/enrichment'
 import type { WindowsCertificateRecord } from '../../electron/main/certificates/windows-store'
 import type { VaultService } from '../../electron/main/vault/service'
+import type { CnpjLookupResult } from '../../shared/types'
+import * as taxSettingsRepo from '../../electron/main/db/repositories/nfse-tax-settings'
 
 const CNPJ_OK = '11222333000181'
 const CNPJ_HISTORICO = '22233344472000'
 const CNPJ_INDISPONIVEL = '33355566678060'
 const CPF_OK = '52998224725'
 
-function stubLookup(
-  mapping: Record<string, { name: string; email?: string | null; phone?: string | null } | null>,
-) {
+type StubCompany = Pick<CnpjLookupResult, 'name'> & Partial<CnpjLookupResult>
+
+function stubLookup(mapping: Record<string, StubCompany | null>) {
   return async (cnpj: string) => {
     const found = mapping[`${cnpj}`]
     if (!found) return null
     return {
       name: found.name,
-      tradeName: null,
+      tradeName: found.tradeName ?? null,
       email: found.email ?? null,
       phone: found.phone ?? null,
+      codigoMunicipioIbge: found.codigoMunicipioIbge ?? null,
+      uf: found.uf ?? null,
+      municipio: found.municipio ?? null,
+      logradouro: found.logradouro ?? null,
+      numero: found.numero ?? null,
+      complemento: found.complemento ?? null,
+      bairro: found.bairro ?? null,
+      cep: found.cep ?? null,
+      municipalRegistration: found.municipalRegistration ?? null,
     }
   }
 }
@@ -138,6 +149,51 @@ describe('enriquecimento Brasil API — apenas CNPJ', () => {
       expect(getClient(db, pf.id)?.name).toBe('Fulano')
       expect(report.items.find((item) => item.clientId === pf.id)?.status).toBe('skipped')
       expect(report.items.find((item) => item.clientId === pjDown.id)?.status).toBe('error')
+    } finally {
+      close()
+    }
+  })
+
+  it('refreshAll preenche dados do prestador via IBGE e não sobrescreve dados existentes', async () => {
+    const { db, close } = createDatabase(':memory:')
+    try {
+      const client = createClient(db, {
+        type: 'PJ',
+        name: `Cliente ${CNPJ_OK}`,
+        document: CNPJ_OK,
+        consent: true,
+      })
+      const company: CnpjLookupResult = {
+        name: 'ACME LTDA',
+        tradeName: null,
+        email: null,
+        phone: null,
+        codigoMunicipioIbge: '2304400',
+        uf: 'CE',
+        municipio: 'Fortaleza',
+        logradouro: 'Av. Paulista',
+        numero: '1000',
+        bairro: 'Centro',
+        cep: '60000000',
+      }
+      const lookup = stubLookup({ [CNPJ_OK]: company })
+
+      const first = await refreshAllClientsFromBrasilApi(db, { lookup })
+      expect(first.updated).toBe(1)
+      expect(first.items.find((item) => item.clientId === client.id)?.message).toContain(
+        'Prestador:',
+      )
+      const saved = taxSettingsRepo.getByClient(db, client.id)
+      expect(saved?.prestadorCMun).toBe('2304400')
+      expect(saved?.prestadorUf).toBe('CE')
+      expect(saved?.prestadorLogradouro).toBe('Av. Paulista')
+
+      // Dado já preenchido pelo operador nunca é sobrescrito na segunda rodada.
+      taxSettingsRepo.save(db, { clientId: client.id, prestadorUf: 'SP' })
+      const second = await refreshAllClientsFromBrasilApi(db, { lookup })
+      expect(second.updated).toBe(0)
+      expect(second.skipped).toBe(1)
+      expect(taxSettingsRepo.getByClient(db, client.id)?.prestadorUf).toBe('SP')
     } finally {
       close()
     }
