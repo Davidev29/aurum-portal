@@ -180,3 +180,26 @@ Estes pontos **não** foram "resolvidos" porque dependem de certificado/credenci
 8. O endpoint ADN foi implementado conforme o manual v1.1 (03/11/2026) e Swagger público; a última confirmação com certificado real em PR ainda é necessária antes do piloto.
 
 **Critério de pronto inalterado:** nota emitida pela tela em ambiente real, com chave devolvida pelo governo, sem marca de simulação, XSD conferido, arquivo guardado e situação atualizada na consulta.
+
+
+---
+
+## 7. Histórico de commits (NFS-e)
+
+| Commit | Descrição |
+|---|---|
+| `64a5f78` | fix: avaliação completa — habilitação, homologação, coleta ADN, direção, PFX e UI |
+| `a0d2d02` | docs: relatório de avaliação e acertos recentes |
+| `3427a60` | fix: DANFSe no layout padrão nacional (NT 008) gerado localmente |
+| `b8ab571` | fix: regenerar PDF (NT 008) sob demanda na visualização |
+| `bd96356` | fix: DANFSe v2.0 idêntico ao portal (NT 008) via renderer vendored + PDF oficial preservado na visualização |
+
+## 8. DANFSe v2.0 — padrão nacional (NT 008/2026)
+
+A API oficial de geração do DANFSe (`adn.nfse.gov.br/danfse/{chave}`) foi suspensa em 01/07/2026 (NT 008/2026); a partir dessa data o DANFSe passa a ser responsabilidade do emissor. O sistema agora gera localmente o documento no **layout padrão nacional**, idêntico ao do portal:
+
+- **Renderer vendored**: `electron/main/nfse/infrastructure/danfse-nacional/` (implementação de referência `ebnack/NFSe-danfse-nacional-node`, MIT, conferida contra PDFs baixados do portal — "idêntico, palavra por palavra"). Inclui cabeçalho com logomarca oficial (embutida em base64), chave de acesso (50 posições), QR Code de consulta pública, blocos de grade (emitente, tomador, destinatário, intermediário, ISSQN, tributação federal, IBS/CBS, valor total), serviço prestado, informações complementares, total dos tributos, canhoto e marca d'água para notas canceladas/substituídas/homologação.
+- **Emissão**: após `emitirDps`, o XML oficial da NFS-e (`nfseXmlGZipB64` devolvido pelo portal) é decodificado e arquivado, e o PDF é gerado a partir dele.
+- **Coleta (Entradas)**: tenta o PDF oficial do ADN (`obterDocumento`); na indisponibilidade (esperada hoje) cai no renderer local. `pdfOrigem` distingue `oficial` (portal) de `auxiliar` (local).
+- **Visualização**: PDFs oficiais são exibidos como estão; PDFs auxiliares antigos ("em branco") são regenerados com o renderer atual via `nfse:coletas:regenerarPdf`.
+- **Testes**: `tests/unit/nfse-emissao-integridade.test.ts` e `tests/unit/nfse-gate-e-coletas.test.ts` (114 arquivos / 1174 testes passando); typecheck e lint limpos; build OK.
