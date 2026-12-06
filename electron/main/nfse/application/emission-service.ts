@@ -1,5 +1,6 @@
 import type { AppDatabase } from '../../db/database'
 import type { AppSettings } from '@shared/types'
+import { gunzipSync } from 'node:zlib'
 import { AppError } from '../../errors'
 import { getClient } from '../../db/repositories/clients'
 import * as profilesRepo from '../../db/repositories/nfse-service-profiles'
@@ -533,6 +534,24 @@ export async function emitir(db: AppDatabase, deps: EmissionDeps, rawInput: unkn
       ambiente,
     })
 
+    // Tenta recuperar o XML oficial da NFS-e (root <NFSe>) retornado pelo portal,
+    // para que o DANFSe local seja idêntico ao padrão nacional. Cai para o DPS
+    // assinado quando o portal não devolver o XML (homologação/simulado).
+    const rawObj =
+      typeof response.raw === 'object' && response.raw !== null
+        ? (response.raw as Record<string, unknown>)
+        : {}
+    const nfseGzip = (rawObj.nfseXmlGZipB64 ??
+      rawObj.NfseXmlGZipB64 ??
+      rawObj.NFSeXmlGZipB64) as string | undefined
+    let nfseXml = signed.signedXml
+    if (typeof nfseGzip === 'string' && nfseGzip) {
+      try {
+        nfseXml = gunzipSync(Buffer.from(nfseGzip, 'base64')).toString('utf8')
+      } catch {
+        nfseXml = signed.signedXml
+      }
+    }
     const root = settings.filesRoot?.path
     if (root) {
       try {
@@ -543,9 +562,9 @@ export async function emitir(db: AppDatabase, deps: EmissionDeps, rawInput: unkn
           extension: 'xml',
           direcao: 'saidas',
         })
-        await storeCanonicalFile(root, xmlPath, Buffer.from(signed.signedXml, 'utf8'))
-        notesRepo.addDocument(db, noteId, 'xml', xmlPath, sha256Hex(signed.signedXml), true)
-        const pdfBuf = await renderDanfsePdf({ note, xml: signed.signedXml })
+        await storeCanonicalFile(root, xmlPath, Buffer.from(nfseXml, 'utf8'))
+        notesRepo.addDocument(db, noteId, 'xml', xmlPath, sha256Hex(nfseXml), true)
+        const pdfBuf = await renderDanfsePdf({ note, xml: nfseXml })
         const pdfPath = buildNfseRelativePath({
           clientFolder: client.name,
           competencia: input.competencia,

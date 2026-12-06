@@ -320,21 +320,43 @@ export default function NfseEmpresaDashboardPage() {
   /** Visualização interna (auditada) do PDF/XML da nota coletada. */
   const visualizarColeta = async (coleta: ColetaRow, formato: 'pdf' | 'xml') => {
     if (formato === 'pdf') {
-      // Regenera o DANFSe (padrão nacional, NT 008) a partir do XML arquivado,
-      // garantindo que a visualização use sempre o renderer atual — nunca o
-      // PDF auxiliar "em branco" de versões anteriores.
+      // PDFs auxiliares antigos (versão "em branco") são regenerados com o
+      // renderer atual (NT 008). PDFs oficiais do ADN são exibidos como estão.
+      const precisaRegenerar = !coleta.pdfRelativePath || coleta.pdfOrigem !== 'oficial'
+      if (precisaRegenerar) {
+        try {
+          const result = await nfseApi().coletas.regenerarPdf(coleta.id)
+          setPreviewColeta(coleta)
+          setPreviewData({
+            mime: result.mime,
+            bytesBase64: result.bytesBase64,
+            truncated: false,
+            name: result.name,
+          })
+          coleta.pdfRelativePath = result.relativePath
+          coleta.pdfOrigem = 'auxiliar'
+          return
+        } catch (caught) {
+          toast.error(errorMessage(caught))
+          return
+        }
+      }
+      const relativePath = coleta.pdfRelativePath
+      if (!relativePath) {
+        toast.info('PDF ainda não disponível para esta nota.')
+        return
+      }
       try {
-        const result = await nfseApi().coletas.regenerarPdf(coleta.id)
+        const explorer = filesApi().explorer
+        if (!explorer) throw new Error('Módulo de arquivos indisponível nesta janela.')
+        const result = await explorer.read({ relativePath })
         setPreviewColeta(coleta)
         setPreviewData({
           mime: result.mime,
           bytesBase64: result.bytesBase64,
-          truncated: false,
+          truncated: result.truncated,
           name: result.name,
         })
-        // Atualiza o caminho no estado local para refletir o arquivo novo.
-        coleta.pdfRelativePath = result.relativePath
-        coleta.pdfOrigem = 'auxiliar'
       } catch (caught) {
         toast.error(errorMessage(caught))
       }
