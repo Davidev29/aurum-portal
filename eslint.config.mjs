@@ -21,6 +21,7 @@ export default tseslint.config(
       '.playwright-cli/**',
       'build/**',
       'resources/**',
+      'electron/main/nfse/infrastructure/danfse-nacional/**',
       'scripts/spike/.certs/**',
       'tests/e2e/.certs/**',
       '*.config.*',

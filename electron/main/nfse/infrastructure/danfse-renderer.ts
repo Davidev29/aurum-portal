@@ -1,4 +1,4 @@
-import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
+import { PDFDocument, StandardFonts } from 'pdf-lib'
 import { AppError } from '../../errors'
 
 // Vendored: gera o DANFSe v2.0 idêntico ao portal nacional (NT 008/2026).
