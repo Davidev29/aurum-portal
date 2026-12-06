@@ -20,10 +20,12 @@ import { getClient } from '../db/repositories/clients'
 import { dialog } from 'electron'
 import fs from 'node:fs/promises'
 import { emitirSchema, previewSchema, reemitirSchema, cancelarSchema } from './domain/emitir-schema'
+import { isPrestadorFiscalCompleto } from '@shared/nfse-emissao'
 import { SUBSTITUTION_MOTIVES } from './domain/substitution-policy'
 import { NFSE_VERSIONS } from './infrastructure/dps-builder'
 import {
   createGateway,
+  hasRealTransportMaterial,
   resolveRealTransportFetch,
   type NfseGateway,
 } from './infrastructure/sefin-adapter'
@@ -262,9 +264,8 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
           db,
           input.clientId,
         )
-        const cMun = (tax?.prestadorCMun ?? '').replace(/\\D/g, '')
-        const uf = (tax?.prestadorUf ?? '').trim()
-        if (!/^\\d{7}$/.test(cMun) || cMun === '0000000' || !/^[A-Z]{2}$/.test(uf)) {
+        // Regra compartilhada com o cadastro e a emissão (regex única).
+        if (!isPrestadorFiscalCompleto(tax?.prestadorCMun, tax?.prestadorUf)) {
           throw new AppError(
             'FORBIDDEN',
             'Nao e possivel habilitar: preencha o codigo do municipio (IBGE) e a UF da empresa em Informacoes tributarias antes de habilitar a emissao de NFS-e.',
@@ -583,6 +584,8 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
       periodoInicio: z.string().max(10).optional(),
       periodoFim: z.string().max(10).optional(),
       limite: z.number().int().min(1).max(200).optional(),
+      /** NSU inicial do ADN Contribuintes (0 = desde o início). */
+      nsu: z.union([z.number().int().min(0), z.string().regex(/^\d{1,18}$/)]).optional(),
       certificateId: z.string().min(1).optional(),
       ambiente: z.enum(['homologacao', 'producao']).optional(),
     }),
@@ -594,6 +597,7 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
         periodoInicio: input.periodoInicio,
         periodoFim: input.periodoFim,
         limite: input.limite,
+        nsu: input.nsu === undefined ? undefined : Number(input.nsu),
         certificateId: input.certificateId ?? null,
         ambiente: input.ambiente,
       })
@@ -660,8 +664,9 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
     const ambienteDefault: 'homologacao' | 'producao' = productionEnabled
       ? 'producao'
       : 'homologacao'
-    // Derivado: real transport não resolvido/flag off em homologação => simulado;
-    // em produção, sem transporte real o adapter é fail-closed (não simulado).
+    // `simulatedTransport` mantém o contrato: em produção sem transporte o
+    // gateway é fail-closed (não simulado). O bloqueio é sinalizado à parte,
+    // para que a interface não exiba selo de "produção real" enganoso.
     const simulatedTransport = !realTransportEnabled && ambienteDefault !== 'producao'
     return {
       ok: true,
@@ -672,6 +677,7 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
       ambienteDefault,
       realTransportEnabled,
       productionEnabled,
+      producaoBloqueada: productionEnabled && !realTransportEnabled,
       simulatedTransport,
       simulado: simulatedTransport,
       leiaute: NFSE_VERSIONS.leiauteVersion,
@@ -736,21 +742,10 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
     const client = getClient(db, input.clientId)
     if (!client) throw new AppError('NOT_FOUND', 'Cliente nao encontrado')
     const tax = taxSettingsRepo.getByClient(db, input.clientId)
-    const certs = db
-      .select()
-      .from((await import('../db/schema')).certificates)
-      .where(
-        (await import('drizzle-orm')).eq(
-          (await import('../db/schema')).certificates.clientId,
-          input.clientId,
-        ),
-      )
-      .all()
-    const now = new Date()
-    const validCerts = certs.filter((c: any) => {
-      const to = c.validTo ? new Date(c.validTo) : null
-      return !to || to >= now
-    })
+    const { listCertificatesForClient } = await import('../db/repositories/certificates')
+    const validCerts = listCertificatesForClient(db, input.clientId).filter(
+      (c) => c.status !== 'expired',
+    )
     const enabled = s.nfseModuleEnabled === true
     const realTransportEnabled = s.nfseRealTransportEnabled === true
     const productionEnabled = s.nfseProductionEnabled === true
@@ -758,7 +753,14 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
       ? 'producao'
       : 'homologacao'
     const simulatedTransport = !realTransportEnabled && ambienteDefault !== 'producao'
-    const prestadorOk = Boolean(tax?.prestadorCMun && tax?.prestadorUf)
+    const selectedCert = validCerts.find((c) => c.hasPfx) ?? validCerts[0] ?? null
+    const transportMaterial = hasRealTransportMaterial({
+      db,
+      vault: deps.vault ?? null,
+      certificateId: selectedCert?.id ?? null,
+      realTransportEnabled,
+    })
+    const prestadorOk = isPrestadorFiscalCompleto(tax?.prestadorCMun, tax?.prestadorUf)
     const blockers: Array<{ code: string; severity: string; message: string; action?: string }> = []
     if (!enabled)
       blockers.push({
@@ -802,6 +804,16 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
         message: 'Transporte simulado ativo; n?o apto para prova real.',
         action: 'Configure mTLS/certificado e habilite transporte real.',
       })
+    // Flag ligada não garante mTLS: sem PFX aberto no cofre o gateway segue
+    // simulado/fail-closed. Antes o diagnóstico dizia "0 bloqueios" nesse caso.
+    if (realTransportEnabled && !transportMaterial)
+      blockers.push({
+        code: 'CERT_PFX_MISSING',
+        severity: 'FAIL',
+        message:
+          'Transporte real habilitado, mas nenhum certificado com material PFX está disponível no cofre para esta empresa.',
+        action: 'Importe o certificado A1 com senha e vincule-o à empresa.',
+      })
     return {
       ok: blockers.every((b) => b.severity !== 'FAIL'),
       checkedAt: new Date().toISOString(),
@@ -817,14 +829,20 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
         realTransportEnabled,
         productionEnabled,
       },
+      transport: {
+        realFlag: realTransportEnabled,
+        certificateId: selectedCert?.id ?? null,
+        materialDisponivel: transportMaterial,
+        prontoParaMtls: transportMaterial && deps.isVaultUnlocked(),
+      },
       vault: { unlocked: deps.isVaultUnlocked() },
-      certificate: validCerts[0]
+      certificate: selectedCert
         ? {
-            id: validCerts[0].id,
-            label: validCerts[0].label,
-            validTo: validCerts[0].validTo,
-            thumbprintSha256: String(validCerts[0].thumbprintSha256 ?? '').slice(0, 8) + '?',
-            hasPfx: Boolean((validCerts[0] as any).pfxPath || (validCerts[0] as any).pfxEncrypted),
+            id: selectedCert.id,
+            label: selectedCert.label,
+            validTo: selectedCert.validTo,
+            thumbprintSha256: String(selectedCert.thumbprintSha256 ?? '').slice(0, 8) + '…',
+            hasPfx: Boolean(selectedCert.hasPfx),
             count: validCerts.length,
           }
         : { count: 0 },
@@ -854,13 +872,27 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
     async (input) => {
       assertEnabled(deps)
       const started = Date.now()
+      const settings = deps.getSettings()
       const ambiente =
-        input.ambiente ??
-        (deps.getSettings().nfseProductionEnabled === true ? 'producao' : 'homologacao')
-      const gw = gatewayFor(deps, ambiente, input.certificateId)
-      // Sem endpoint de ping dedicado: usa consultarStatus com chave sint?tica inv?lida apenas quando real;
-      // em simulado retorna sucesso controlado.
-      const simulated = (gw as any).isSimulated?.() ?? !deps.getSettings().nfseRealTransportEnabled
+        input.ambiente ?? (settings.nfseProductionEnabled === true ? 'producao' : 'homologacao')
+      let certificateId = input.certificateId ?? null
+      if (!certificateId) {
+        const { listCertificatesForClient } = await import('../db/repositories/certificates')
+        const certs = listCertificatesForClient(db, input.clientId).filter(
+          (c) => c.status !== 'expired',
+        )
+        certificateId = (certs.find((c) => c.hasPfx) ?? certs[0])?.id ?? null
+      }
+      const gw = gatewayFor(deps, ambiente, certificateId)
+      // Sem endpoint de ping dedicado: usa consulta leve apenas quando há mTLS real.
+      // Antes, com a flag ligada mas sem PFX, reportava "conectividade verificada"
+      // apesar de o gateway estar simulado.
+      const simulated = !hasRealTransportMaterial({
+        db,
+        vault: deps.vault ?? null,
+        certificateId,
+        realTransportEnabled: settings.nfseRealTransportEnabled === true,
+      })
       if (simulated) {
         return {
           ok: true,
@@ -984,8 +1016,11 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
       assertEnabled(deps)
       const scope = input.scope ?? (input.clientId ? 'client' : 'global')
       const rows = await ensureHomologacao(db, scope, input.clientId ?? null)
+      // `warn` também bloqueia: sem evidência o item não conta como pronto.
+      // Mesma regra de `homologacao.evaluate` (antes divergiam: get considerava
+      // WARN como pronto e o evaluate como bloqueio).
       const blockers = rows
-        .filter((r: any) => ['fail', 'pendente'].includes(String(r.status)))
+        .filter((r: any) => ['fail', 'pendente', 'warn'].includes(String(r.status)))
         .map((r: any) => ({
           itemKey: r.item_key,
           category: r.category,
@@ -1015,39 +1050,63 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
       const rows = await ensureHomologacao(db, scope, input.clientId ?? null)
       const now = new Date().toISOString()
       const { sql } = await import('drizzle-orm')
-      // Auto checks simples e honestos
+      // Auto checks simples e honestos. NUNCA sobrescrevem evidência registrada
+      // pelo operador: `updated_by` é preenchido apenas por setEvidence. Antes
+      // desta correção, clicar em "Atualizar checks" rebaixava itens já aprovados
+      // (contrato_swagger_congelado/emissao_pr_r1) para PENDENTE/WARN e o gate
+      // nunca ficava pronto.
       const s = deps.getSettings()
       for (const r of rows) {
+        if (r.updated_by || r.evidence_ref || r.checked_at || r.responsible) continue
         let auto: string | null = null
         let note: string | null = null
         if (r.item_key === 'cert_a1_valido') {
-          const certCount = input.clientId
-            ? db.all(sql`SELECT id FROM certificates WHERE client_id = ${input.clientId}`).length
-            : 0
-          auto = certCount > 0 ? 'pass' : 'pendente'
+          const certs = input.clientId
+            ? (db.all(
+                sql`SELECT id, valid_to FROM certificates WHERE client_id = ${input.clientId}`,
+              ) as Array<{ id: string; valid_to: string | null }>)
+            : []
+          const validCerts = certs.filter((c) => !c.valid_to || Date.parse(c.valid_to) >= Date.now())
+          auto = validCerts.length > 0 ? 'pass' : 'pendente'
           note =
-            certCount > 0
-              ? `${certCount} certificado(s) vinculado(s). Validade/credenciamento PR exigem confirma??o manual.`
-              : 'Nenhum certificado vinculado.'
+            validCerts.length > 0
+              ? `${validCerts.length} certificado(s) válido(s) vinculado(s). Credenciamento PR exige confirmação manual.`
+              : 'Nenhum certificado válido vinculado.'
         }
         if (r.item_key === 'contrato_swagger_congelado') {
           auto = 'pendente'
-          note = 'Captura manual de Swagger/OpenAPI/XSD por ambiente ainda necess?ria.'
+          note = 'Captura manual de Swagger/OpenAPI/XSD por ambiente ainda necessária.'
         }
         if (r.item_key === 'auditoria_cadeia') {
           auto = 'pass'
           note =
-            'Auditoria append-only/blocking existe no c?digo; executar verifica??o operacional e exportar evid?ncia.'
+            'Auditoria append-only/blocking existe no código; executar verificação operacional e exportar evidência.'
         }
         if (r.item_key === 'emissao_pr_r1') {
           auto = !s.nfseRealTransportEnabled ? 'pendente' : 'warn'
           note = !s.nfseRealTransportEnabled
             ? 'Transporte real desabilitado.'
-            : 'Transporte real habilitado; falta evid?ncia de emiss?o R$1,00 em PR.'
+            : 'Transporte real habilitado; falta evidência de emissão R$1,00 em PR.'
+        }
+        if (r.item_key === 'tomadas_nsu') {
+          const count = input.clientId
+            ? Number(
+                (
+                  db.get(
+                    sql`SELECT COUNT(*) AS n FROM nfse_collected_notes WHERE client_id = ${input.clientId} AND origem = 'api'`,
+                  ) as { n?: number } | undefined
+                )?.n ?? 0,
+              )
+            : 0
+          auto = count > 0 ? 'pass' : 'pendente'
+          note =
+            count > 0
+              ? `${count} nota(s) tomada(s) via API no acervo de Entradas.`
+              : 'Nenhuma nota tomada via API; executar busca ADN/NSU e conferir deduplicação.'
         }
         if (auto) {
           db.run(
-            sql`UPDATE nfse_homologacao_checklist SET status = ${auto}, evidence_note = COALESCE(evidence_note, ${note}), updated_at = ${now} WHERE id = ${r.id}`,
+            sql`UPDATE nfse_homologacao_checklist SET status = ${auto}, evidence_note = ${note}, updated_at = ${now} WHERE id = ${r.id}`,
           )
         }
       }
@@ -1101,6 +1160,16 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
           'VALIDATION',
           'Motivo/observa??o obrigat?ria para evid?ncia de homologa??o.',
         )
+      // Sem evidência, o item não conta como pronto (regra exibida na tela).
+      if (
+        input.status === 'pass' &&
+        !(input.evidenceRef?.trim() || input.evidenceNote?.trim() || input.observation?.trim())
+      ) {
+        throw new AppError(
+          'VALIDATION',
+          'Para marcar PASS é obrigatório informar uma evidência (referência ou observação).',
+        )
+      }
       const scope = input.scope ?? (input.clientId ? 'client' : 'global')
       await ensureHomologacao(db, scope, input.clientId ?? null)
       const { sql } = await import('drizzle-orm')

@@ -14,6 +14,10 @@ import NfseEmitirPage from './emitir/page'
 import NfseFilaPage from './fila/page'
 import NfseExportarPage from './exportar/page'
 import NfseReemitirPage from './reemitir/page'
+import NfseDiagnosticoPage from './diagnostico/page'
+import NfseHomologacaoPage from './homologacao/page'
+import NfseIntegracaoPage from './integracao/page'
+import NfseParamMunicipalPage from './parametrizacao-municipal/page'
 import { NfseConfiguracoesTabs } from '@/components/nfse/nfse-configuracoes-tabs'
 import NfseNotaDetalhePage from './notas/[id]/nota-detalhe-client'
 
@@ -73,6 +77,10 @@ export default function NfseLayout({ children }: { children: React.ReactNode }) 
   else if (screen === 'exportar') screenNode = <NfseExportarPage />
   else if (screen === 'reemitir') screenNode = <NfseReemitirPage />
   else if (screen === 'configuracoes') screenNode = <NfseConfiguracoesTabs />
+  else if (screen === 'diagnostico') screenNode = <NfseDiagnosticoPage />
+  else if (screen === 'homologacao') screenNode = <NfseHomologacaoPage />
+  else if (screen === 'integracao') screenNode = <NfseIntegracaoPage />
+  else if (screen === 'param-municipal') screenNode = <NfseParamMunicipalPage />
   else if (screen === 'nota-detalhe') screenNode = <NfseNotaDetalhePage />
   else screenNode = <NfseEmpresaDashboardPage />
 

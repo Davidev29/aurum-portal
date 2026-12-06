@@ -18,6 +18,8 @@ export interface NfseCollectedNote {
   pdfRelativePath: string | null
   xmlSha256: string | null
   pdfSha256: string | null
+  direcao: 'entrada' | 'saida' | 'indefinida'
+  pdfOrigem: 'oficial' | 'auxiliar' | null
   origem: string
   createdAt: string
   updatedAt: string
@@ -36,6 +38,8 @@ export interface NfseCollectedNoteInput {
   pdfRelativePath?: string | null
   xmlSha256?: string | null
   pdfSha256?: string | null
+  direcao?: 'entrada' | 'saida' | 'indefinida'
+  pdfOrigem?: 'oficial' | 'auxiliar' | null
   origem?: string
 }
 
@@ -54,6 +58,8 @@ function map(row: NfseCollectedNoteRow): NfseCollectedNote {
     pdfRelativePath: row.pdfRelativePath ?? null,
     xmlSha256: row.xmlSha256 ?? null,
     pdfSha256: row.pdfSha256 ?? null,
+    direcao: (row.direcao as NfseCollectedNote['direcao']) ?? 'indefinida',
+    pdfOrigem: (row.pdfOrigem as NfseCollectedNote['pdfOrigem']) ?? null,
     origem: row.origem,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -115,6 +121,8 @@ export function upsert(db: AppDatabase, input: NfseCollectedNoteInput): NfseColl
         input.pdfRelativePath === undefined ? current.pdfRelativePath : input.pdfRelativePath,
       xmlSha256: input.xmlSha256 === undefined ? current.xmlSha256 : input.xmlSha256,
       pdfSha256: input.pdfSha256 === undefined ? current.pdfSha256 : input.pdfSha256,
+      direcao: input.direcao ?? current.direcao ?? 'indefinida',
+      pdfOrigem: input.pdfOrigem === undefined ? current.pdfOrigem : input.pdfOrigem,
       origem: input.origem ?? current.origem,
       createdAt: current.createdAt,
       updatedAt: now,
@@ -137,6 +145,8 @@ export function upsert(db: AppDatabase, input: NfseCollectedNoteInput): NfseColl
     pdfRelativePath: input.pdfRelativePath ?? null,
     xmlSha256: input.xmlSha256 ?? null,
     pdfSha256: input.pdfSha256 ?? null,
+    direcao: input.direcao ?? 'indefinida',
+    pdfOrigem: input.pdfOrigem ?? null,
     origem: input.origem ?? 'import',
     createdAt: now,
     updatedAt: now,

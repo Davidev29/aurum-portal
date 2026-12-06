@@ -33,6 +33,7 @@ import {
   refreshWindowsPresence,
   setCertificateInstalled,
   unlinkClientFromCertificate,
+  upgradePfxCertificate,
 } from '../db/repositories/certificates'
 import { createClient, findClientByDocument } from '../db/repositories/clients'
 import {
@@ -517,22 +518,52 @@ export class CertificateService {
 
     const existing = findCertificateByThumbprint(this.deps.db, parsed.thumbprintSha256)
     if (existing) {
-      if (options.clientId) {
-        linkClientToCertificate(this.deps.db, existing.id, options.clientId, options.consent)
+      // Mesmo thumbprint: reimportar o PFX atualiza o material no cofre. Antes
+      // o serviço devolvia "duplicado" e deixava o registro sem `pfxEnc`,
+      // impossibilitando mTLS justamente quando o operador tentava corrigir.
+      const buffer = await readFile(filePath)
+      const { row, inheritedClientIds } = upgradePfxCertificate(
+        this.deps.db,
+        this.deps.vault,
+        existing,
+        {
+          parsed,
+          pfx: buffer,
+          password,
+          clientId: options.clientId ?? null,
+          consent: options.consent,
+          install: false,
+          installed: existing.installed,
+        },
+      )
+      if (inheritedClientIds.length > 0) {
+        this.record('certificate.renewal_inherited', row.id, {
+          clientIds: inheritedClientIds,
+          source: 'pfx',
+        })
       }
+      if (attachCertificateToPartner(this.deps.db, parsed.document, row.id)) {
+        this.record('client.partner_certificate_attached', row.id, {
+          document: parsed.document ? maskDocument(parsed.document) : null,
+          source: 'pfx',
+        })
+      }
+      this.record('certificate.material_upgraded', row.id, {
+        document: parsed.document ? maskDocument(parsed.document) : null,
+        source: 'pfx',
+      })
+      this.deps.onChanged?.()
       return {
         filePath,
         fileName: path.basename(filePath),
-        status: 'duplicate',
-        message: options.clientId
-          ? 'Certificado ja importado; vinculo com o cliente atualizado.'
-          : 'Certificado ja importado anteriormente.',
-        certificateId: existing.id,
-        holderName: existing.holderName,
-        document: existing.document,
-        documentType: existing.documentType,
-        validTo: existing.validTo,
-        installed: existing.installed,
+        status: 'success',
+        message: 'Material PFX atualizado no cofre para o certificado já cadastrado.',
+        certificateId: row.id,
+        holderName: parsed.holderName,
+        document: parsed.document,
+        documentType: parsed.documentType,
+        validTo: parsed.validTo,
+        installed: row.installed,
       }
     }
 

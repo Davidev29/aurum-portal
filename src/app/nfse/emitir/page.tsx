@@ -197,6 +197,12 @@ export default function NfseEmitirPage() {
   const [previewQr, setPreviewQr] = React.useState<string | null>(null)
   const [previewChave, setPreviewChave] = React.useState('')
   const [busy, setBusy] = React.useState(false)
+  /** Uma intenção de emissão = uma chave. Reenvios reaproveitam o mesmo job. */
+  const idempotencyRef = React.useRef<string | null>(null)
+  const nextIdempotencyKey = () => {
+    if (!idempotencyRef.current) idempotencyRef.current = crypto.randomUUID()
+    return idempotencyRef.current
+  }
 
   React.useEffect(() => {
     if (queryClientId) setClientId(queryClientId)
@@ -208,6 +214,7 @@ export default function NfseEmitirPage() {
       const raw = sessionStorage.getItem(`nfse:reprocessar:${reprocessarId}`)
       if (!raw) return
       const draft = JSON.parse(raw) as Record<string, unknown>
+      idempotencyRef.current = null // nova intenção (reprocessamento)
       const servico = (draft.servico ?? {}) as Record<string, unknown>
       const valores = (draft.valores ?? {}) as Record<string, unknown>
       const ibsCbs = (draft.ibsCbs ?? {}) as Record<string, unknown>
@@ -268,6 +275,12 @@ export default function NfseEmitirPage() {
   React.useEffect(() => {
     const t = taxSettings as Record<string, string | null> | undefined
     if (!t) return
+    // Local de prestação padrão = município do prestador já cadastrado. Sem
+    // isso a emissão era bloqueada por um campo que o operador não sabia que
+    // precisava preencher (mensagem genérica de "campos não preenchidos").
+    if (t.prestadorCMun && !locPrestacao) {
+      setLocPrestacao(String(t.prestadorCMun).replace(/\D/g, '').slice(0, 7))
+    }
     if (t.issAliquota && !aliquotaIss) setAliquotaIss(String(t.issAliquota).replace('.', ','))
     if (t.pisAliquota && !pisAliq) setPisAliq(String(t.pisAliquota).replace('.', ','))
     if (t.cofinsAliquota && !cofinsAliq) setCofinsAliq(String(t.cofinsAliquota).replace('.', ','))
@@ -514,7 +527,7 @@ export default function NfseEmitirPage() {
         ? { chSubstda: substChave, cMotivo: substMotivo }
         : null
     return {
-      idempotencyKey: crypto.randomUUID(),
+      idempotencyKey: nextIdempotencyKey(),
       clientId,
       profileId: perfilId || undefined,
       tomador,
@@ -609,6 +622,18 @@ export default function NfseEmitirPage() {
         toast.error('Selecione o NBS (9 dígitos).')
         return
       }
+      if (cstDigits.length !== 3 || cClassDigits.length !== 6 || cIndOpDigits.length !== 6) {
+        toast.error('Selecione CST (3), cClassTrib (6) e cIndOp (6) na aba Serviço.')
+        return
+      }
+      if (!(nPIss >= 2 && nPIss <= 5)) {
+        toast.error('Informe a alíquota do ISS entre 2% e 5%.')
+        return
+      }
+      if (locPrestacao.replace(/\D/g, '').length !== 7) {
+        toast.error('Informe o local da prestação (cMun IBGE, 7 dígitos).')
+        return
+      }
       if (!(nVServ > 0)) {
         toast.error('Informe o valor do serviço.')
         return
@@ -676,12 +701,34 @@ export default function NfseEmitirPage() {
         toast.error(erroSerie ?? 'Série fora da faixa da API (E0010): use 00001–49999.')
         return
       }
-      toast.error('Preencha cliente, tomador, serviço, valor e certificado.')
+      // Mensagem acionável: antes dizia "certificado" mesmo sendo um campo do
+      // formulário que faltava, o que levava o operador a procurar erro errado.
+      const faltando: string[] = []
+      if (!clientId) faltando.push('cliente prestador')
+      if (tomadorTipo === 'identificado' && !tomadorId) faltando.push('tomador')
+      if (
+        tomadorTipo === 'exterior' &&
+        !(tomadorExterior.nome && tomadorExterior.nifExterior && tomadorExterior.paisISO2)
+      ) {
+        faltando.push('tomador exterior (nome, NIF e país)')
+      }
+      if (!tomadorCmunOk) faltando.push('município do tomador')
+      if (!descricao) faltando.push('descrição do serviço')
+      if (!cTribNac) faltando.push('cTribNac')
+      if (nbsDigits.length !== 9) faltando.push('NBS')
+      if (cstDigits.length !== 3 || cClassDigits.length !== 6 || cIndOpDigits.length !== 6) {
+        faltando.push('CST / cClassTrib / cIndOp')
+      }
+      if (!(nPIss >= 2 && nPIss <= 5)) faltando.push('alíquota do ISS (2% a 5%)')
+      if (!(nVServ > 0)) faltando.push('valor do serviço')
+      if (locPrestacao.replace(/\D/g, '').length !== 7) faltando.push('local da prestação')
+      toast.error(`Preencha: ${faltando.join(', ') || 'campos obrigatórios'}.`)
       return
     }
     setBusy(true)
     try {
       await aurumBitPortal().nfse?.emitir?.(buildPayload())
+      idempotencyRef.current = null // emissão concluída: próximo clique = nova nota
       toast.success('Emissão solicitada.')
       if (emitter) {
         selectEmitterView('notas', clientId)

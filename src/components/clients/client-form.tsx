@@ -10,6 +10,7 @@ import { CertificateImportWizard } from '@/components/certificates/certificate-i
 import { useNfseTaxSettings, useNfseTaxSettingsSave } from '@/lib/nfse-queries'
 import { formatDocumentPartial, onlyDigits } from '@shared/validation'
 import { validateClientDraft } from '@shared/client-registration-gate'
+import { isPrestadorFiscalCompleto } from '@shared/nfse-emissao'
 import { centsToDigits, digitsToCents, digitsToCurrencyText } from '@shared/currency'
 import { Button } from '@/components/ui/button'
 import { Checkbox, Switch } from '@/components/ui/switch'
@@ -148,10 +149,9 @@ export function ClientForm({
     return new Date(c.validTo) >= now
   })
   const hasValidCert = validCerts.length > 0
-  const taxCMun = (tax.prestadorCMun ?? '').replace(/\\D/g, '')
-  const taxUf = (tax.prestadorUf ?? '').trim().toUpperCase()
-  const hasTaxComplete =
-    /^\\d{7}$/.test(taxCMun) && taxCMun !== '0000000' && /^[A-Z]{2}$/.test(taxUf)
+  // Regra única compartilhada com o main (handlers) e a emissão — evita o
+  // portão da tela divergir do servidor e bloquear um cadastro já completo.
+  const hasTaxComplete = isPrestadorFiscalCompleto(tax.prestadorCMun, tax.prestadorUf)
   const canEnableNfse = hasValidCert && hasTaxComplete
 
   const handleDocumentChange = (value: string) => {

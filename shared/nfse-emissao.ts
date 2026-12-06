@@ -87,6 +87,27 @@ function asString(value: string | number | null | undefined): string | null {
   return text.length > 0 ? text : null
 }
 
+/** Remove tudo que não é dígito do código IBGE do município. */
+export function normalizarCMun(value: string | null | undefined): string {
+  return String(value ?? '').replace(/\D/g, '')
+}
+
+/**
+ * Pré-requisito mínimo para habilitar/emitar NFS-e: cMun IBGE de 7 dígitos
+ * (não `0000000`) e UF com duas letras. Única fonte da regra — usada pelo
+ * cadastro (renderer), pelo IPC de habilitação (main) e pela emissão.
+ */
+export function isPrestadorFiscalCompleto(
+  cMun: string | null | undefined,
+  uf: string | null | undefined,
+): boolean {
+  const codigo = normalizarCMun(cMun)
+  const sigla = String(uf ?? '')
+    .trim()
+    .toUpperCase()
+  return /^\d{7}$/.test(codigo) && codigo !== '0000000' && /^[A-Z]{2}$/.test(sigla)
+}
+
 /**
  * Converte o payload versionado do perfil em atualizações tipadas para o draft
  * da emissão. Somente preenche campos não tocados pelo operador.

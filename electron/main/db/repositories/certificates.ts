@@ -415,14 +415,9 @@ export function createPfxCertificate(
 ): CreatedCertificate {
   const existing = findCertificateByThumbprint(db, input.parsed.thumbprintSha256)
   if (existing) {
-    if (input.clientId)
-      linkClientToCertificate(db, existing.id, input.clientId, input.consent === true)
-    throw new AppError(
-      'CONFLICT',
-      'Certificado ja importado',
-      'Este certificado ja esta cadastrado.',
-      { certificateId: existing.id },
-    )
+    // Mesmo thumbprint = mesmo certificado: reimportar atualiza o material
+    // PFX no cofre (nunca descarta o vínculo nem inventa outro registro).
+    return upgradePfxCertificate(db, vault, existing, input)
   }
   if (input.clientId && input.consent !== true) {
     throw new AppError(
@@ -479,6 +474,55 @@ export function createPfxCertificate(
     inheritedClientIds = inheritRenewalClientLinks(db, row, now)
   })
   return { row, inheritedClientIds }
+}
+
+/**
+ * Reimportação do MESMO PFX (thumbprint já cadastrado): atualiza o material
+ * cifrado no cofre em vez de devolver CONFLICT. Sem isso, um certificado
+ * antes registrado pelo Windows (sem `pfxEnc`) nunca consegue estabelecer
+ * mTLS — e a tentativa de reimportar apenas diz "duplicado".
+ */
+export function upgradePfxCertificate(
+  db: AppDatabase,
+  vault: VaultService,
+  existing: CertificateRow,
+  input: CreatePfxCertificateInput,
+): CreatedCertificate {
+  const sealed = vault.sealPfx(existing.id, input.pfx, input.password)
+  const now = new Date().toISOString()
+  const updated: CertificateRow = {
+    ...existing,
+    label: input.label?.trim() || existing.label || input.parsed.holderName,
+    holderName: input.parsed.holderName,
+    document: input.parsed.document,
+    documentType: input.parsed.documentType,
+    subjectDn: input.parsed.subjectDn,
+    issuerDn: input.parsed.issuerDn,
+    serialHex: input.parsed.serialHex,
+    thumbprintSha1: input.parsed.thumbprintSha1.toUpperCase(),
+    thumbprintSha256: input.parsed.thumbprintSha256.toUpperCase(),
+    validFrom: input.parsed.validFrom,
+    validTo: input.parsed.validTo,
+    source: 'pfx',
+    pfxEnc: sealed.pfxEnc,
+    pfxPasswordEnc: sealed.passwordEnc,
+    installed: input.installed || existing.installed,
+    installedAt: input.installed ? (existing.installedAt ?? now) : existing.installedAt,
+    lastSeenAt: input.installed ? now : existing.lastSeenAt,
+    chainStatus: input.chainStatus ?? existing.chainStatus,
+    updatedAt: now,
+  }
+  let inheritedClientIds: string[] = []
+  db.transaction(() => {
+    db.update(certificates).set(updated).where(eq(certificates.id, existing.id)).run()
+    inheritedClientIds = inheritRenewalClientLinks(db, updated, now)
+  })
+  // linkClientToCertificate abre sua própria transação: chamá-la fora evita
+  // transação aninhada e preserva o material já gravado se o vínculo falhar.
+  if (input.clientId && input.consent) {
+    linkClientToCertificate(db, existing.id, input.clientId, true)
+  }
+  return { row: updated, inheritedClientIds }
 }
 
 export function createWindowsCertificate(

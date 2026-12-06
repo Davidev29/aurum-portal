@@ -1042,4 +1042,26 @@ CREATE TABLE IF NOT EXISTS client_contacts (
 CREATE INDEX IF NOT EXISTS client_contacts_client_idx ON client_contacts(client_id);
 `,
   },
+  {
+    version: 30,
+    name: 'nfse_coletas_direcao_pdf_oficial',
+    sql: `
+-- Direção fiscal das notas coletadas pelo ADN: o contribuinte pode figurar
+-- como tomador (entrada) OU como emitente (saída na distribuição nacional).
+ALTER TABLE nfse_collected_notes ADD COLUMN direcao TEXT NOT NULL DEFAULT 'indefinida';
+ALTER TABLE nfse_collected_notes ADD COLUMN pdf_origem TEXT;
+UPDATE nfse_collected_notes
+   SET direcao = CASE
+     WHEN emitente_documento IS NOT NULL
+      AND REPLACE(REPLACE(REPLACE(emitente_documento, '.', ''), '-', ''), '/', '') =
+          (SELECT REPLACE(REPLACE(REPLACE(c.document, '.', ''), '-', ''), '/', '')
+             FROM clients c WHERE c.id = nfse_collected_notes.client_id)
+       THEN 'saida'
+     ELSE 'entrada'
+   END
+ WHERE emitente_documento IS NOT NULL;
+CREATE INDEX IF NOT EXISTS nfse_collected_notes_direcao_idx
+  ON nfse_collected_notes(client_id, direcao);
+`,
+  },
 ]

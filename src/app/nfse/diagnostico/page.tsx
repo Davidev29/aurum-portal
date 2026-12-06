@@ -180,6 +180,14 @@ function NfseDiagnosticoContent() {
                     <dd>{data.module?.nfseRealTransportEnabled ? 'Habilitado' : 'Desabilitado'}</dd>
                   </div>
                   <div className="flex justify-between gap-4">
+                    <dt className="text-[var(--pv-text-muted)]">Material mTLS (PFX no cofre)</dt>
+                    <dd>{data.transport?.materialDisponivel ? 'Disponível' : 'AUSENTE'}</dd>
+                  </div>
+                  <div className="flex justify-between gap-4">
+                    <dt className="text-[var(--pv-text-muted)]">Pronto para mTLS</dt>
+                    <dd>{data.transport?.prontoParaMtls ? 'Sim' : 'Não'}</dd>
+                  </div>
+                  <div className="flex justify-between gap-4">
                     <dt className="text-[var(--pv-text-muted)]">Produção habilitada</dt>
                     <dd>{data.module?.nfseProductionEnabled ? 'Sim' : 'Não'}</dd>
                   </div>

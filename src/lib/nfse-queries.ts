@@ -299,6 +299,8 @@ export function useNfseColetasBuscar() {
       periodoInicio?: string
       periodoFim?: string
       limite?: number
+      /** NSU inicial do ADN Contribuintes. */
+      nsu?: number
       certificateId?: string
       ambiente?: 'homologacao' | 'producao'
     }) => nfseApi().coletas.buscar(input),

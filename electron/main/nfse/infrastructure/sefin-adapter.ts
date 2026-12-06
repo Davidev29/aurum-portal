@@ -66,6 +66,10 @@ export interface TomadasFiltro {
   periodoFim?: string
   /** Teto de itens por busca (portal pagina; default 50). */
   limite?: number
+  /** NSU inicial do ADN Contribuintes (0 = desde o início do acervo). */
+  nsu?: number | string
+  /** CNPJ/CPF consultado quando diferente do titular do certificado. */
+  cnpjConsulta?: string
 }
 
 export interface NfseGateway {
@@ -124,6 +128,68 @@ function extractChaveFromNfseGzip(nfseXmlGZipB64: string): string | null {
     return m?.[1] ?? null
   } catch {
     return null
+  }
+}
+
+/** Lê um bloco XML (com ou sem prefixo de namespace). */
+function xmlBloco(xml: string, names: string[]): string | null {
+  for (const name of names) {
+    const re = new RegExp(
+      `<(?:[\\w.-]+:)?${name}\\b[^>]*>([\\s\\S]*?)<\\/(?:[\\w.-]+:)?${name}>`,
+      'i',
+    )
+    const value = re.exec(xml)?.[1]
+    if (value) return value
+  }
+  return null
+}
+
+/** Lê uma tag XML (com ou sem prefixo de namespace). */
+function xmlTag(xml: string | null, names: string[]): string | null {
+  if (!xml) return null
+  for (const name of names) {
+    const re = new RegExp(`<(?:[\\w.-]+:)?${name}\\b[^>]*>([^<]*)<\\/(?:[\\w.-]+:)?${name}>`, 'i')
+    const value = re.exec(xml)?.[1]?.trim()
+    if (value) return value
+  }
+  return null
+}
+
+/** `ArquivoXml` do ADN vem em GZip+Base64; o acervo guarda XML em claro. */
+function decodeXmlDoAdn(value: unknown): string | null {
+  if (typeof value !== 'string' || value.length === 0) return null
+  try {
+    const buffer = Buffer.from(value, 'base64')
+    if (buffer.length === 0) return null
+    const xml = (buffer[0] === 0x1f && buffer[1] === 0x8b ? gunzipSync(buffer) : buffer).toString(
+      'utf8',
+    )
+    return xml.trim().length > 0 ? xml : null
+  } catch {
+    return null
+  }
+}
+
+function metadataDoXml(xml: string, item: Record<string, unknown>): Partial<TomadaConsultada> {
+  const dh = xmlTag(xml, ['dhEmi', 'dCompet', 'dhEmiNfse']) ?? ''
+  const valor = Number(xmlTag(xml, ['vServ', 'vServico']) ?? '')
+  const chaveXml = xmlTag(xml, ['chNFSe', 'ChaveAcesso', 'chAcesso'])
+  const chaveId = /\bId="NFS([A-Za-z0-9]{50})"/i.exec(xml)?.[1] ?? null
+  return {
+    chaveAcesso:
+      typeof item['ChaveAcesso'] === 'string' ? item['ChaveAcesso'] : (chaveXml ?? chaveId ?? ''),
+    numero:
+      (typeof item['Numero'] === 'string' ? item['Numero'] : null) ??
+      xmlTag(xml, ['nNFSe', 'nNF', 'Numero', 'nDps']),
+    competencia: /^(19|20)\d{2}-(0[1-9]|1[0-2])/.exec(dh)?.[0] ?? null,
+    emitenteNome:
+      (typeof item['EmitenteNome'] === 'string' ? item['EmitenteNome'] : null) ??
+      xmlTag(xml, ['xNome', 'RazaoSocial', 'xNomPrest']),
+    emitenteDocumento:
+      (typeof item['EmitenteDocumento'] === 'string' ? item['EmitenteDocumento'] : null) ??
+      xmlTag(xmlBloco(xml, ['prest', 'prestador', 'emit']), ['CNPJ', 'CPF']) ??
+      xmlTag(xml, ['CNPJ', 'CPF']),
+    valorCentavos: Number.isFinite(valor) ? Math.round(valor * 100) : null,
   }
 }
 
@@ -310,25 +376,33 @@ export class SefinNacionalAdapter implements NfseGateway {
     })
   }
 
+  /**
+   * Distribuição de documentos do ADN Contribuintes (rota oficial):
+   * `GET /contribuintes/DFe/{NSU}?cnpjConsulta=...&lote=true`.
+   * O endpoint `/SefinNacional/tomadas` usado antes não existe na documentação
+   * pública e nunca devolveu notas em ambiente real.
+   */
   async consultarTomadas(filtro: TomadasFiltro): Promise<{
     status: number
     tomadas: TomadaConsultada[]
     raw?: unknown
   }> {
-    const params = new URLSearchParams({ tomador: filtro.tomadorDocumento })
-    if (filtro.competencia) params.set('competencia', filtro.competencia)
-    if (filtro.periodoInicio) params.set('periodoInicio', filtro.periodoInicio)
-    if (filtro.periodoFim) params.set('periodoFim', filtro.periodoFim)
-    if (filtro.limite) params.set('limite', String(filtro.limite))
+    const nsu = Number(filtro.nsu ?? 0)
     // Sem transporte real = simulado explícito com lista VAZIA (nunca inventa nota fiscal).
     if (!this.fetchImpl) {
       return {
         status: 200,
         tomadas: [],
-        raw: { simulado: true, ambiente: this.ambiente, filtro: { ...filtro } },
+        raw: { simulado: true, ambiente: this.ambiente, nsu, filtro: { ...filtro } },
       }
     }
-    const url = `${this.resolveBaseUrl(this.ambiente)}/SefinNacional/tomadas?${params.toString()}`
+    const params = new URLSearchParams({ lote: 'true' })
+    const cnpjConsulta = String(filtro.cnpjConsulta ?? filtro.tomadorDocumento ?? '').replace(
+      /\D/g,
+      '',
+    )
+    if (cnpjConsulta) params.set('cnpjConsulta', cnpjConsulta)
+    const url = `${SEFIN_ENVIRONMENTS[this.ambiente].adn}/contribuintes/DFe/${Number.isFinite(nsu) ? nsu : 0}?${params.toString()}`
     const ctrl = new AbortController()
     const t = setTimeout(() => ctrl.abort(), 20000)
     try {
@@ -338,30 +412,56 @@ export class SefinNacionalAdapter implements NfseGateway {
         signal: ctrl.signal,
       })
       const text = await res.text().catch(() => '')
-      let raw: unknown = text
+      let raw: unknown = null
       try {
         raw = text ? JSON.parse(text) : null
       } catch {
-        /* mantém texto */
+        /* mantém vazio: contrato ADN é JSON */
       }
-      const list = Array.isArray((raw as Record<string, unknown> | null)?.['tomadas'])
-        ? ((raw as Record<string, unknown>)['tomadas'] as Record<string, unknown>[])
-        : []
-      const tomadas: TomadaConsultada[] = list
-        .filter((item) => typeof item?.['chaveAcesso'] === 'string')
-        .map((item) => ({
-          chaveAcesso: String(item['chaveAcesso']),
-          numero: typeof item['numero'] === 'string' ? item['numero'] : null,
-          competencia: typeof item['competencia'] === 'string' ? item['competencia'] : null,
-          emitenteNome: typeof item['emitenteNome'] === 'string' ? item['emitenteNome'] : null,
-          emitenteDocumento:
-            typeof item['emitenteDocumento'] === 'string' ? item['emitenteDocumento'] : null,
-          valorCentavos: typeof item['valorCentavos'] === 'number' ? item['valorCentavos'] : null,
+      const obj = (raw ?? {}) as Record<string, unknown>
+      const codigo = obj['Codigo'] ?? obj['codigo'] ?? obj['CodigoErro']
+      // E2220/E2230 = sem documentos a partir do NSU informado: não é falha.
+      if (
+        res.status === 404 &&
+        /^E22(20|30|40)$/.test(String(codigo ?? 'E2220')) &&
+        !Array.isArray(obj['LoteDFe'])
+      ) {
+        return { status: 200, tomadas: [], raw: { ...obj, semDados: true, ambiente: this.ambiente } }
+      }
+      if (!res.ok) return { status: res.status, tomadas: [], raw: { ...obj, httpStatus: res.status } }
+      if (obj['StatusProcessamento'] === 'SEM_DADOS') {
+        return { status: res.status, tomadas: [], raw: { ...obj, semDados: true } }
+      }
+      const lote = Array.isArray(obj['LoteDFe'])
+        ? (obj['LoteDFe'] as Record<string, unknown>[])
+        : Array.isArray(obj['loteDFe'])
+          ? (obj['loteDFe'] as Record<string, unknown>[])
+          : []
+      const tomadas: TomadaConsultada[] = []
+      for (const item of lote) {
+        const xml = decodeXmlDoAdn(item['ArquivoXml'] ?? item['arquivoXml'] ?? item['xmlBase64'])
+        if (!xml) continue
+        const meta = metadataDoXml(xml, item)
+        if (!meta.chaveAcesso || meta.chaveAcesso.length < 20) continue
+        tomadas.push({
+          chaveAcesso: meta.chaveAcesso,
+          numero: meta.numero ?? null,
+          competencia: meta.competencia ?? filtro.competencia ?? null,
+          emitenteNome: meta.emitenteNome ?? null,
+          emitenteDocumento: meta.emitenteDocumento ?? null,
+          valorCentavos: meta.valorCentavos ?? null,
           situacao: typeof item['situacao'] === 'string' ? item['situacao'] : 'coletada',
-          xmlBase64: typeof item['xmlBase64'] === 'string' ? item['xmlBase64'] : null,
+          xmlBase64: Buffer.from(xml, 'utf8').toString('base64'),
           pdfBase64: typeof item['pdfBase64'] === 'string' ? item['pdfBase64'] : null,
-        }))
-      return { status: res.status, tomadas, raw }
+        })
+      }
+      const ultimoNSU = obj['UltimoNSU'] ?? obj['ultimoNSU'] ?? obj['MaiorNSU'] ?? null
+      const maiorNSU = obj['MaiorNSU'] ?? obj['maiorNSU'] ?? null
+      return {
+        status: res.status,
+        tomadas,
+        raw: { ...obj, ultimoNSU, maiorNSU, nsu, simulado: false, origem: 'adn' },
+      }
     } finally {
       clearTimeout(t)
     }
@@ -494,6 +594,22 @@ function asVaultService(vault: unknown): VaultService | null {
   if (typeof candidate.openPfx !== 'function') return null
   if (typeof candidate.openPfxPassword !== 'function') return null
   return vault as VaultService
+}
+
+/**
+ * Verifica, sem abrir o PFX, se o transporte real pode ser estabelecido.
+ * Usado por diagnóstico/teste de conexão para não anunciar "conectividade"
+ * quando na verdade o gateway está em modo simulado.
+ */
+export function hasRealTransportMaterial(source: RealTransportSource): boolean {
+  if (source.realTransportEnabled !== true || !source.certificateId) return false
+  if (!asVaultService(source.vault)) return false
+  try {
+    const row = getCertificateRow(source.db, source.certificateId)
+    return Boolean(row.pfxEnc && row.pfxPasswordEnc)
+  } catch {
+    return false
+  }
 }
 
 /**

@@ -1117,6 +1117,10 @@ export const nfseCollectedNotes = sqliteTable(
     pdfRelativePath: text('pdf_relative_path'),
     xmlSha256: text('xml_sha256'),
     pdfSha256: text('pdf_sha256'),
+    /** Direção fiscal: entrada (tomada), saida (emitida pelo cliente) ou indefinida. */
+    direcao: text('direcao').notNull().default('indefinida'),
+    /** `oficial` = DANFSe do ADN; `auxiliar` = PDF gerado localmente. */
+    pdfOrigem: text('pdf_origem'),
     origem: text('origem').notNull().default('import'),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),

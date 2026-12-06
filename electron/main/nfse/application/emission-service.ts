@@ -7,7 +7,7 @@ import * as taxSettingsRepo from '../../db/repositories/nfse-tax-settings'
 import * as certificatesRepo from '../../db/repositories/certificates'
 import * as notesRepo from '../../db/repositories/nfse-notes'
 import * as sequencesRepo from '../../db/repositories/nfse-sequences'
-import { normalizePortalError } from '@shared/nfse-emissao'
+import { isPrestadorFiscalCompleto, normalizePortalError } from '@shared/nfse-emissao'
 import * as jobsRepo from '../../db/repositories/nfse-jobs'
 import { validateCompetencia } from '../domain/competencia-policy'
 import { validateSerie, validateNDps } from '../domain/numbering-policy'
@@ -63,16 +63,11 @@ function resolvePrestador(
   const im = tax?.prestadorInscricaoMunicipal?.trim() || null
   const regime = tax?.regimeTributario ?? 'simples_nacional'
 
-  if (!/^\d{7}$/.test(cMun) || cMun === '0000000') {
+  // Validação idêntica à do cadastro e do IPC de habilitação.
+  if (!isPrestadorFiscalCompleto(cMun, uf)) {
     throw new AppError(
       'VALIDATION',
       'Cadastro fiscal incompleto: informe o município (cMun IBGE) e UF do prestador em Configurações fiscais. Emissão bloqueada para evitar DPS inválida.',
-    )
-  }
-  if (!/^[A-Z]{2}$/.test(uf)) {
-    throw new AppError(
-      'VALIDATION',
-      'Cadastro fiscal incompleto: informe a UF do prestador em Configurações fiscais.',
     )
   }
 

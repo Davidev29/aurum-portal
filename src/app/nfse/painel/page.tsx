@@ -37,12 +37,14 @@ import { formatDocumentMasked, initials } from '@/lib/utils'
 import { AppShell } from '@/components/app-shell'
 import { PageHeader } from '@/components/page-header'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
 import { Alert } from '@/components/ui/alert'
 import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
@@ -81,6 +83,8 @@ interface ColetaRow {
   origem: string
   xmlRelativePath: string | null
   pdfRelativePath: string | null
+  direcao?: 'entrada' | 'saida' | 'indefinida'
+  pdfOrigem?: 'oficial' | 'auxiliar' | null
   createdAt: string
 }
 
@@ -141,6 +145,15 @@ export default function NfseEmpresaDashboardPage() {
   const buscarTomadas = useNfseColetasBuscar()
   const removerColeta = useNfseColetasRemove()
   const [buscando, setBuscando] = React.useState(false)
+  const [nsuBusca, setNsuBusca] = React.useState('0')
+  const [coletaFiltro, setColetaFiltro] = React.useState<'todas' | 'entrada' | 'saida'>('todas')
+  const [previewColeta, setPreviewColeta] = React.useState<ColetaRow | null>(null)
+  const [previewData, setPreviewData] = React.useState<{
+    mime: string
+    bytesBase64: string
+    truncated: boolean
+    name: string
+  } | null>(null)
   const emitter = useIsEmitter()
   const emitterQuery = emitter ? '&emitter=1' : ''
   const viewParam = useSearchParam('view')
@@ -167,7 +180,14 @@ export default function NfseEmpresaDashboardPage() {
   const data = dashboard as DashboardData | undefined
   const resumo = data?.resumo
   const notaRows = (notes ?? data?.notas ?? []) as NoteRow[]
-  const coletaRows = (coletas ?? data?.coletas ?? []) as ColetaRow[]
+  const todasColetas = (coletas ?? data?.coletas ?? []) as ColetaRow[]
+  const coletaRows = todasColetas.filter((c) => {
+    if (coletaFiltro === 'todas') return true
+    const direcao = c.direcao ?? 'entrada'
+    return direcao === coletaFiltro
+  })
+  const coletasEntrada = todasColetas.filter((c) => (c.direcao ?? 'entrada') === 'entrada').length
+  const coletasSaida = todasColetas.filter((c) => c.direcao === 'saida').length
   const profileRows = (profiles ?? []) as ProfileRow[]
   const tomadorRows = (tomadores ?? []) as TomadorRow[]
 
@@ -238,19 +258,32 @@ export default function NfseEmpresaDashboardPage() {
     setBuscando(true)
     try {
       const competencia = new Date().toISOString().slice(0, 7)
-      const result = (await buscarTomadas.mutateAsync({ clientId, competencia })) as {
+      const nsu = /^\d{1,18}$/.test(nsuBusca.trim()) ? Number(nsuBusca.trim()) : 0
+      const result = (await buscarTomadas.mutateAsync({ clientId, competencia, nsu })) as {
         encontradas: number
         novas: number
         atualizadas: number
         simulado: boolean
+        certificateLabel?: string | null
+        ambiente?: string
+        direcoes?: { entrada: number; saida: number; indefinida: number }
       }
       if (result.simulado) {
+        toast.warning(
+          'Nenhuma nota foi consultada no governo: o gateway está em modo simulado. Confira em Integração e flags se o transporte real está ligado e se há certificado A1 com PFX vinculado à empresa.',
+        )
+      } else if (result.encontradas === 0) {
         toast.info(
-          `Busca concluída em modo simulado: ${result.encontradas} encontrada(s). Conecte o transporte real para dados fiscais.`,
+          `ADN (${result.ambiente ?? 'produção'}): nenhuma nota tomada a partir do NSU ${nsu}${
+            result.certificateLabel ? ` — certificado: ${result.certificateLabel}` : ''
+          }.`,
         )
       } else {
+        const d = result.direcoes
         toast.success(
-          `SEFIN: ${result.encontradas} tomada(s) — ${result.novas} nova(s), ${result.atualizadas} atualizada(s). PDF+XML arquivados em Entradas.`,
+          `ADN (${result.ambiente ?? 'produção'}): ${result.encontradas} nota(s) — ${d?.entrada ?? 0} entrada(s), ${d?.saida ?? 0} saída(s)${
+            d?.indefinida ? `, ${d.indefinida} indefinida(s)` : ''
+          }. ${result.novas} nova(s), ${result.atualizadas} atualizada(s). Arquivadas conforme a direção (Entradas/Saídas).`,
         )
       }
     } catch (caught) {
@@ -283,6 +316,38 @@ export default function NfseEmpresaDashboardPage() {
       toast.error(errorMessage(caught))
     }
   }
+
+  /** Visualização interna (auditada) do PDF/XML da nota coletada. */
+  const visualizarColeta = async (coleta: ColetaRow, formato: 'pdf' | 'xml') => {
+    const relativePath = formato === 'pdf' ? coleta.pdfRelativePath : coleta.xmlRelativePath
+    if (!relativePath) {
+      toast.info(`${formato.toUpperCase()} ainda não disponível para esta nota.`)
+      return
+    }
+    try {
+      const explorer = filesApi().explorer
+      if (!explorer) throw new Error('Módulo de arquivos indisponível nesta janela.')
+      const result = await explorer.read({ relativePath })
+      setPreviewColeta(coleta)
+      setPreviewData({
+        mime: result.mime,
+        bytesBase64: result.bytesBase64,
+        truncated: result.truncated,
+        name: result.name,
+      })
+    } catch (caught) {
+      toast.error(errorMessage(caught))
+    }
+  }
+
+  const previewUrl = React.useMemo(() => {
+    if (!previewData) return null
+    const bytes = Uint8Array.from(atob(previewData.bytesBase64), (c) => c.charCodeAt(0))
+    return URL.createObjectURL(new Blob([bytes.buffer as ArrayBuffer], { type: previewData.mime }))
+  }, [previewData])
+  React.useEffect(() => () => {
+    if (previewUrl) URL.revokeObjectURL(previewUrl)
+  }, [previewUrl])
 
   /** Baixa PDF/XML de uma nota EMITIDA (Saídas) via `nfse:notes:documents`. */
   const baixarNotaEmitida = async (noteId: string, formato: 'xml' | 'pdf') => {
@@ -389,6 +454,16 @@ export default function NfseEmpresaDashboardPage() {
       {!emitter || tab === 'overview' ? (
         <>
           <div className="mb-5 flex flex-wrap items-center gap-2 rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-3">
+            <label className="flex items-center gap-2 text-xs text-[var(--pv-muted)]">
+              NSU inicial
+              <Input
+                aria-label="NSU inicial (ADN)"
+                value={nsuBusca}
+                onChange={(e) => setNsuBusca(e.target.value.replace(/\D/g, '').slice(0, 18))}
+                inputMode="numeric"
+                className="h-9 w-28"
+              />
+            </label>
             <Button
               variant="secondary"
               size="sm"
@@ -397,8 +472,8 @@ export default function NfseEmpresaDashboardPage() {
             >
               <RefreshCw className="h-4 w-4" />
               {buscando || buscarTomadas.isPending
-                ? 'Buscando na SEFIN…'
-                : 'Buscar tomadas na SEFIN'}
+                ? 'Buscando no ADN…'
+                : 'Buscar tomadas no ADN'}
             </Button>
             <Button variant="secondary" size="sm" onClick={() => void importarColeta()}>
               <Import className="h-4 w-4" />
@@ -429,7 +504,11 @@ export default function NfseEmpresaDashboardPage() {
             />
             <StatCard label="Pendentes" value={resumo?.pendentes ?? 0} />
             <StatCard label="Falhas" value={resumo?.falhas ?? 0} />
-            <StatCard label="Entradas (tomadas)" value={resumo?.coletas ?? coletaRows.length} />
+            <StatCard
+              label="Entradas (tomadas)"
+              value={coletasEntrada || resumo?.coletas || 0}
+              hint={`${coletasSaida} saída(s) da distribuição`}
+            />
           </div>
         </>
       ) : null}
@@ -578,12 +657,12 @@ export default function NfseEmpresaDashboardPage() {
           <EmptyState
             icon={<FileText className="h-6 w-6" />}
             title="Nenhuma entrada encontrada"
-            description="Busque as tomadas na SEFIN (automático, via API) ou importe o XML/PDF. O par PDF+XML é arquivado em DEPARTAMENTOS/FISCAL/NFS-e/Entradas."
+            description="Busque as tomadas no ADN Contribuintes por NSU (API oficial) ou importe o XML/PDF. O par PDF+XML é arquivado em DEPARTAMENTOS/FISCAL/NFS-e/Entradas."
             action={
               <div className="flex flex-wrap items-center justify-center gap-2">
                 <Button onClick={() => void buscarNaSefin()}>
                   <RefreshCw className="h-4 w-4" />
-                  Buscar na SEFIN
+                  Buscar no ADN
                 </Button>
                 <Button variant="secondary" onClick={() => void importarColeta()}>
                   <Import className="h-4 w-4" />
@@ -596,12 +675,40 @@ export default function NfseEmpresaDashboardPage() {
           <div className="overflow-hidden rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)]">
             <div className="flex flex-wrap items-center gap-2 border-b border-[var(--pv-border)] bg-[var(--pv-panel-2)] px-4 py-2">
               <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--pv-muted)]">
-                Entradas · tomadas pelo cliente · PDF + XML no acervo
+                Distribuição ADN · classificadas por direção · PDF + XML no acervo
               </p>
-              <div className="ml-auto flex gap-2">
+              <div className="flex flex-wrap items-center gap-1">
+                {(
+                  [
+                    ['todas', `Todas (${todasColetas.length})`],
+                    ['entrada', `Entradas (${coletasEntrada})`],
+                    ['saida', `Saídas (${coletasSaida})`],
+                  ] as const
+                ).map(([value, label]) => (
+                  <Button
+                    key={value}
+                    size="sm"
+                    variant={coletaFiltro === value ? 'default' : 'secondary'}
+                    onClick={() => setColetaFiltro(value)}
+                  >
+                    {label}
+                  </Button>
+                ))}
+              </div>
+              <div className="ml-auto flex flex-wrap items-center gap-2">
+                <label className="flex items-center gap-2 text-xs text-[var(--pv-muted)]">
+                  NSU inicial
+                  <Input
+                    aria-label="NSU inicial (ADN)"
+                    value={nsuBusca}
+                    onChange={(e) => setNsuBusca(e.target.value.replace(/\D/g, '').slice(0, 18))}
+                    inputMode="numeric"
+                    className="h-9 w-28"
+                  />
+                </label>
                 <Button variant="secondary" size="sm" onClick={() => void buscarNaSefin()}>
                   <RefreshCw className="h-4 w-4" />
-                  Buscar na SEFIN
+                  Buscar no ADN
                 </Button>
                 <Button variant="secondary" size="sm" onClick={() => void importarColeta()}>
                   <Import className="h-4 w-4" />
@@ -615,10 +722,11 @@ export default function NfseEmpresaDashboardPage() {
                   <th className="px-4 py-3 font-medium">Número</th>
                   <th className="px-4 py-3 font-medium">Emitente</th>
                   <th className="px-4 py-3 font-medium">Competência</th>
+                  <th className="px-4 py-3 font-medium">Direção</th>
                   <th className="px-4 py-3 font-medium">Situação</th>
                   <th className="px-4 py-3 font-medium">Origem</th>
                   <th className="px-4 py-3 font-medium">Chave</th>
-                  <th className="px-4 py-3 text-right font-medium">PDF / XML</th>
+                  <th className="px-4 py-3 text-right font-medium">Visualizar / PDF / XML</th>
                 </tr>
               </thead>
               <tbody>
@@ -627,6 +735,24 @@ export default function NfseEmpresaDashboardPage() {
                     <td className="px-4 py-3 font-mono text-xs">{coleta.numero ?? '—'}</td>
                     <td className="px-4 py-3">{coleta.emitenteNome ?? '—'}</td>
                     <td className="px-4 py-3">{coleta.competencia ?? '—'}</td>
+                    <td className="px-4 py-3">
+                      <Badge
+                        variant={
+                          coleta.direcao === 'saida'
+                            ? 'warning'
+                            : coleta.direcao === 'indefinida'
+                              ? 'secondary'
+                              : 'success'
+                        }
+                        title="Classificação pela participação da empresa no documento fiscal"
+                      >
+                        {coleta.direcao === 'saida'
+                          ? 'Saída (emitida)'
+                          : coleta.direcao === 'indefinida'
+                            ? 'Indefinida'
+                            : 'Entrada (tomada)'}
+                      </Badge>
+                    </td>
                     <td className="px-4 py-3">
                       <NfseStateBadge state={coleta.situacao} />
                     </td>
@@ -641,14 +767,23 @@ export default function NfseEmpresaDashboardPage() {
                     <td className="px-4 py-3 text-right">
                       <div className="inline-flex items-center justify-end gap-1">
                         <Button
+                          variant="secondary"
+                          size="sm"
+                          disabled={!coleta.pdfRelativePath && !coleta.xmlRelativePath}
+                          onClick={() =>
+                            void visualizarColeta(coleta, coleta.pdfRelativePath ? 'pdf' : 'xml')
+                          }
+                          title="Visualizar DANFSe/XML dentro do sistema"
+                        >
+                          Visualizar
+                        </Button>
+                        <Button
                           variant="ghost"
                           size="sm"
                           disabled={!coleta.xmlRelativePath}
                           onClick={() => void baixarRelativo(coleta.xmlRelativePath, 'XML')}
                           title={
-                            coleta.xmlRelativePath
-                              ? `Baixar XML (Entradas): ${coleta.xmlRelativePath}`
-                              : 'XML ainda não arquivado'
+                            coleta.xmlRelativePath ? `Baixar XML: ${coleta.xmlRelativePath}` : 'XML ainda não arquivado'
                           }
                         >
                           XML
@@ -660,7 +795,7 @@ export default function NfseEmpresaDashboardPage() {
                           onClick={() => void baixarRelativo(coleta.pdfRelativePath, 'PDF')}
                           title={
                             coleta.pdfRelativePath
-                              ? `Baixar PDF (Entradas): ${coleta.pdfRelativePath}`
+                              ? `Baixar PDF ${coleta.pdfOrigem === 'oficial' ? '(padrão nacional ADN)' : '(auxiliar local)'}: ${coleta.pdfRelativePath}`
                               : 'PDF ainda não arquivado'
                           }
                         >
@@ -948,6 +1083,52 @@ export default function NfseEmpresaDashboardPage() {
         busy={deleting}
         onConfirm={() => void removeProfile()}
       />
+
+      <Dialog
+        open={previewColeta !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setPreviewColeta(null)
+            setPreviewData(null)
+          }
+        }}
+      >
+        <DialogContent className="max-h-[90vh] max-w-4xl">
+          <DialogHeader>
+            <DialogTitle className="truncate">
+              {previewColeta?.numero ?? 'Nota'} ·{' '}
+              {previewColeta?.direcao === 'saida' ? 'Saída (emitida)' : 'Entrada (tomada)'}
+            </DialogTitle>
+            <DialogDescription>
+              Visualização interna — o arquivo permanece no acervo canônico.
+              {previewData?.truncated ? ' Prévia limitada aos primeiros 10 MB.' : ''}
+              {previewColeta?.pdfOrigem === 'oficial' && previewData?.mime.includes('pdf')
+                ? ' DANFSe padrão nacional (ADN).'
+                : ''}
+            </DialogDescription>
+          </DialogHeader>
+          {previewData && previewUrl ? (
+            previewData.mime.startsWith('text/') || /\.xml$/i.test(previewData.name) ? (
+              <pre className="max-h-[60vh] overflow-auto rounded-lg border bg-[var(--pv-surface-2)] p-3 text-xs">
+                {atob(previewData.bytesBase64).slice(0, 20000)}
+              </pre>
+            ) : (
+              <iframe
+                title="Prévia do documento fiscal"
+                src={previewUrl}
+                className="h-[60vh] w-full rounded-lg border"
+              />
+            )
+          ) : (
+            <p className="text-sm text-[var(--pv-muted)]">Carregando…</p>
+          )}
+          <DialogFooter>
+            <Button variant="secondary" onClick={() => setPreviewColeta(null)}>
+              Fechar
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   )
 

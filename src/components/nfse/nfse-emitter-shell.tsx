@@ -3,20 +3,25 @@
 import * as React from 'react'
 import { useRouter } from 'next/navigation'
 import {
+  Activity,
   ArrowLeft,
+  ClipboardCheck,
   FileDown,
   FilePlus2,
   Inbox,
+  Landmark,
   LayoutDashboard,
   ListChecks,
   Receipt,
   Settings2,
+  ShieldCheck,
   SlidersHorizontal,
   Users,
   X,
 } from 'lucide-react'
 import { APP_DISPLAY_NAME, APP_LOGO_URL } from '@shared/constants'
 import { useClient } from '@/lib/queries'
+import { useNfseStatus } from '@/lib/nfse-queries'
 import { setSearchParams } from '@/lib/hooks'
 import { formatDocumentMasked, initials, cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
@@ -130,7 +135,13 @@ const NAV_GROUPS: Array<{ section: string; items: EmitterNavItem[] }> = [
   },
   {
     section: 'Configurações',
-    items: [{ view: 'configuracoes', label: 'Configurações NFS-e', icon: Settings2 }],
+    items: [
+      { view: 'configuracoes', label: 'Configurações NFS-e', icon: Settings2 },
+      { view: 'integracao', label: 'Integração e flags', icon: ShieldCheck },
+      { view: 'homologacao', label: 'Homologação (PR)', icon: ClipboardCheck },
+      { view: 'diagnostico', label: 'Diagnóstico', icon: Activity },
+      { view: 'param-municipal', label: 'Param. Municipal', icon: Landmark },
+    ],
   },
 ]
 
@@ -164,6 +175,20 @@ export function NfseEmitterShell({
 }) {
   const router = useRouter()
   const { data: client } = useClient(clientId || null)
+  const { data: nfseStatusRaw } = useNfseStatus()
+  const nfseStatus = nfseStatusRaw as
+    | { ambienteDefault?: string; simulado?: boolean; producaoBloqueada?: boolean }
+    | undefined
+  const isProducao = nfseStatus?.ambienteDefault === 'producao'
+  const isSimulado = nfseStatus?.simulado ?? true
+  const producaoBloqueada = nfseStatus?.producaoBloqueada === true
+  const environmentBadge = isProducao
+    ? producaoBloqueada
+      ? { label: 'Produção · BLOQUEADA', variant: 'danger' as const, title: 'Produção sem transporte real (fail-closed) — a emissão é bloqueada.' }
+      : { label: 'Produção · REAL', variant: 'success' as const, title: 'Transporte real habilitado em produção.' }
+    : isSimulado
+      ? { label: 'Homologação · SIMULADO', variant: 'outline' as const, title: 'Produção Restrita em modo simulado — sem valor fiscal até piloto SEFIN.' }
+      : { label: 'Homologação · REAL', variant: 'success' as const, title: 'Produção Restrita com transporte real habilitado.' }
   const current = NAV_GROUPS.flatMap((group) => group.items).find((item) => item.view === active)
   const scrollContainerRef = React.useRef<HTMLDivElement>(null)
 
@@ -327,13 +352,23 @@ export function NfseEmitterShell({
                 Emissor Nacional
               </Badge>
               <Badge
-                variant="outline"
+                variant={environmentBadge.variant}
                 className="whitespace-nowrap text-[9px]"
-                title="Homologação (produção restrita) — sem valor fiscal até piloto SEFIN"
+                title={environmentBadge.title}
               >
-                Homologação · SIMULADO
+                {environmentBadge.label}
               </Badge>
             </div>
+            {(isSimulado || producaoBloqueada) && clientId ? (
+              <a
+                href={hrefFor('integracao', clientId)}
+                onClick={(event) => handleNavClick(event, 'integracao')}
+                className="mt-2 inline-flex items-center gap-1.5 rounded-[var(--pv-radius-xs)] px-1 py-0.5 text-[10px] font-semibold text-[var(--pv-accent)] hover:underline focus-visible:ring-2 focus-visible:ring-[var(--pv-accent-solid)]"
+              >
+                <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                Configurar transporte real
+              </a>
+            ) : null}
           </div>
         </div>
 
