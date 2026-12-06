@@ -92,6 +92,12 @@ Ao tentar importar novamente o mesmo `.pfx`, o assistente reportava **"Duplicado
 
 **Regressão coberta:** 2 testes (promoção do certificado Windows e reimportação pelo mesmo thumbprint sem `CONFLICT`).
 
+### 2.3.4 PDF do sistema: padrão nacional gerado localmente (NT 008)
+
+A API oficial de geração do DANFSe (`adn.nfse.gov.br/danfse/{chave}`) foi **suspensa em 01/07/2026** (NT 008/2026): o DANFSe passa a ser responsabilidade do emissor. O renderer anterior produzia um PDF "em branco" com poucas informações; a visualização no sistema mostrava isso.
+
+**Correção:** `renderDanfsePdf` foi reescrito para gerar o **DANFSe no layout padrão nacional** (A4, cabeçalho, chave de acesso, QR Code de consulta pública, emitente/tomador, serviço, valores, IBS/CBS, protocolo/situação e carimbo de homologação), extraído do XML autorizado. O PDF oficial do ADN continua sendo tentado quando disponível; na indisponibilidade (esperada), o documento local é o padrão.
+
 ### 2.3.3 ADN devolve entradas E saídas — era preciso classificar
 
 A distribuição do ADN entrega **todos** os documentos em que o contribuinte aparece como emitente, tomador ou intermediário. O sistema guardava tudo como "tomada/entrada" e arquivava tudo em `Entradas`. Além disso, quando o lote vinha só com XML, o PDF era o **DANFSe auxiliar gerado localmente**, não o DANFSe padrão nacional do ADN.
