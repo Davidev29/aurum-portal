@@ -267,7 +267,9 @@ export default function NfseEmitirPage() {
       if (f.irrfAliq) setIrrfAliq(f.irrfAliq)
       if (f.inssAliq) setInssAliq(f.inssAliq)
       if (f.issRetAliq) setIssRetAliq(f.issRetAliq)
-      if (updates.issRetido === true) setIssRetido(true)
+      if (updates.issRetido !== null && updates.issRetido !== undefined) {
+        setIssRetido(updates.issRetido)
+      }
       if (updates.obra) {
         const o = updates.obra
         setOpType('obra')
@@ -281,6 +283,20 @@ export default function NfseEmitirPage() {
         setObraCidade(o.cidade)
         setObraCmun(o.cMun)
         setObraUf(o.uf)
+      } else if (!touched.has('obra')) {
+        // Perfil sem dados de obra: limpa campos anteriores para não emitir
+        // obra "fantasma" ao trocar de perfil.
+        setOpType('padrao')
+        setObraCno('')
+        setObraInscricaoImobiliaria('')
+        setObraCep('')
+        setObraLogradouro('')
+        setObraNumero('')
+        setObraComplemento('')
+        setObraBairro('')
+        setObraCidade('')
+        setObraCmun('')
+        setObraUf('')
       }
       toast.success('Perfil aplicado — confira os tributos.')
     } catch (err) {
@@ -383,7 +399,10 @@ export default function NfseEmitirPage() {
     const tomadorList = (tomadores ?? []) as Array<Record<string, unknown>>
     const t = tomadorList.find((x) => (x.id as string) === tomadorId) as
       Record<string, unknown> | undefined
-    const doc = String(t?.document ?? t?.documento ?? '').replace(/\D/g, '')
+    const doc = String(t?.document ?? t?.documento ?? '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '')
     const nome = String(t?.name ?? t?.nome ?? '').trim() || 'Tomador'
     const email = (t?.email as string) || null
     // Tomador identificado completo (endereço do cadastro em lote)
@@ -492,11 +511,11 @@ export default function NfseEmitirPage() {
         toast.error('Preencha a descrição do serviço.')
         return
       }
-      if (cTribNac.replace(/\\D/g, '').length !== 6) {
+      if (cTribNac.replace(/\D/g, '').length !== 6) {
         toast.error('Selecione o código de tributação nacional (cTribNac).')
         return
       }
-      if (nbs.replace(/\\D/g, '').length !== 9) {
+      if (nbs.replace(/\D/g, '').length !== 9) {
         toast.error('Selecione o NBS (9 dígitos).')
         return
       }
@@ -513,7 +532,7 @@ export default function NfseEmitirPage() {
           toast.error('Informe a cidade da obra.')
           return
         }
-        if (obraCmun.replace(/\\D/g, '').length !== 7) {
+        if (obraCmun.replace(/\D/g, '').length !== 7) {
           toast.error('Informe o município da obra (cMun IBGE, 7 dígitos).')
           return
         }
@@ -553,7 +572,7 @@ export default function NfseEmitirPage() {
         toast.error('Informe a cidade da obra.')
         return
       }
-      if (obraCmun.replace(/\\D/g, '').length !== 7) {
+      if (obraCmun.replace(/\D/g, '').length !== 7) {
         toast.error('Informe o município da obra (cMun IBGE, 7 dígitos).')
         return
       }

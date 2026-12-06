@@ -2,7 +2,7 @@
 
 import * as React from 'react'
 import { toast } from 'sonner'
-import { FileUp, Loader2, SlidersHorizontal } from 'lucide-react'
+import { FileUp, Loader2, Pencil, SlidersHorizontal } from 'lucide-react'
 import { aurumBitPortal, errorMessage } from '@/lib/api'
 import { useNfseInvalidate, useNfseTaxSettings } from '@/lib/nfse-queries'
 import { SIMPLES_SISTEMATICAS } from '@shared/nfse-tributos'
@@ -69,6 +69,22 @@ export interface ProfileFormValues {
   obraUf: string
 }
 
+/** Identificação do perfil quando o diálogo é usado para edição. */
+export interface ProfileEditTarget {
+  id: string
+  name: string
+  slug: string
+}
+
+/** Versão carregada do cadastro para preencher o formulário na edição. */
+export interface ProfileVersionLike {
+  id?: string
+  version?: number
+  validFrom?: string | null
+  validTo?: string | null
+  payloadJson?: Record<string, unknown> | null
+}
+
 const EMPTY: ProfileFormValues = {
   name: '',
   slug: '',
@@ -111,17 +127,74 @@ function slugify(value: string): string {
     .slice(0, 60)
 }
 
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
+}
+
+function asText(value: unknown): string {
+  return value === null || value === undefined ? '' : String(value)
+}
+
+/** Converte a última versão salva + a identificação do perfil em valores do form. */
+function formFromProfile(
+  profile: ProfileEditTarget,
+  version: ProfileVersionLike | null,
+): ProfileFormValues {
+  const payload = asRecord(version?.payloadJson)
+  const retencoes = asRecord(payload.retencoes)
+  const obra = asRecord(payload.construcaoCivil)
+  const endereco = asRecord(obra.endereco)
+  return {
+    ...EMPTY,
+    name: profile.name ?? '',
+    slug: profile.slug ?? '',
+    validFrom: String(version?.validFrom ?? '').slice(0, 7) || EMPTY.validFrom,
+    cTribNac: asText(payload.cTribNac),
+    cTribMun: asText(payload.cTribMun),
+    nbs: asText(payload.nbs),
+    cIndOp: asText(payload.cIndOp),
+    cst: asText(payload.cst),
+    cClassTrib: asText(payload.cClassTrib),
+    aliquotaIss: asText(payload.aliquotaIss),
+    pisAliq: asText(retencoes.pisAliq),
+    cofinsAliq: asText(retencoes.cofinsAliq),
+    csllAliq: asText(retencoes.csllAliq),
+    irrfAliq: asText(retencoes.irrfAliq),
+    inssAliq: asText(retencoes.inssAliq),
+    issRetidoAliq: asText(retencoes.issRetidoAliq),
+    issRetidoPadrao: retencoes.issRetidoPadrao === true,
+    descricaoPadrao: asText(payload.descricaoPadrao),
+    construcaoCivil: Boolean(payload.construcaoCivil),
+    obraCno: asText(obra.cno),
+    obraInscricaoImobiliaria: asText(obra.inscricaoImobiliaria),
+    obraCep: asText(endereco.cep),
+    obraLogradouro: asText(endereco.logradouro),
+    obraNumero: asText(endereco.numero),
+    obraComplemento: asText(endereco.complemento),
+    obraBairro: asText(endereco.bairro),
+    obraCidade: asText(endereco.cidade),
+    obraCmun: asText(endereco.cMun),
+    obraUf: asText(endereco.uf),
+  }
+}
+
 export function ProfileFormDialog({
   open,
   onOpenChange,
   clientId,
   clientName,
+  profile,
+  version,
   onSaved,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   clientId: string
   clientName?: string
+  /** Quando informado, o diálogo edita este perfil em vez de criar um novo. */
+  profile?: ProfileEditTarget | null
+  /** Última versão do perfil — usada para preencher o formulário na edição. */
+  version?: ProfileVersionLike | null
   onSaved?: (profile: { id: string; name: string }) => void
 }) {
   const invalidate = useNfseInvalidate()
@@ -142,12 +215,16 @@ export function ProfileFormDialog({
     SIMPLES_SISTEMATICAS.find((s) => s.value === sistematicaEmpresa) ?? SIMPLES_SISTEMATICAS[0]!
 
   React.useEffect(() => {
+    setError(null)
+    setXmlPreview(null)
     if (!open) {
       setForm(EMPTY)
-      setError(null)
-      setXmlPreview(null)
+      return
     }
-  }, [open])
+    setForm(profile ? formFromProfile(profile, version ?? null) : EMPTY)
+    // profile/version são recriados a cada render; as chaves estáveis são os ids.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, profile?.id, version?.id])
 
   const set = <K extends keyof ProfileFormValues>(key: K, value: ProfileFormValues[K]) =>
     setForm((current) => ({ ...current, [key]: value }))
@@ -228,58 +305,77 @@ export function ProfileFormDialog({
     setBusy(true)
     setError(null)
     try {
-      const created = (await aurumBitPortal().nfse?.profiles?.create?.({
-        clientId,
-        name: form.name.trim(),
-        slug: form.slug.trim() || slugify(form.name),
-      })) as { id?: string; name?: string } | undefined
-      if (!created?.id) throw new Error('Perfil criado sem identificador.')
-      await aurumBitPortal().nfse?.profiles?.createVersion?.({
-        profileId: created.id,
-        validFrom: `${form.validFrom || new Date().toISOString().slice(0, 7)}-01`,
-        payloadJson: {
-          cTribNac: normalizeCtribNac(form.cTribNac),
-          cTribMun: form.cTribMun.trim() || null,
-          nbs: normalizeNbs(form.nbs) || null,
-          cIndOp: normalizeCindOp(form.cIndOp) || null,
-          cst: normalizeCst(form.cst) || null,
-          cClassTrib: normalizeCclassTrib(form.cClassTrib) || null,
-          aliquotaIss: form.aliquotaIss.trim() || null,
-          simplesSistematica: sistematicaEmpresa,
-          regimeTributario:
-            (taxSettings as { regimeTributario?: string | null } | undefined)?.regimeTributario ??
-            'simples_nacional',
-          retencoes: {
-            pisAliq: form.pisAliq.trim() || null,
-            cofinsAliq: form.cofinsAliq.trim() || null,
-            csllAliq: form.csllAliq.trim() || null,
-            irrfAliq: form.irrfAliq.trim() || null,
-            inssAliq: form.inssAliq.trim() || null,
-            issRetidoAliq: form.issRetidoAliq.trim() || null,
-            issRetidoPadrao: form.issRetidoPadrao,
-          },
-          descricaoPadrao: form.descricaoPadrao.trim() || null,
-          construcaoCivil: form.construcaoCivil
-            ? {
-                cno: form.obraCno.trim() || null,
-                inscricaoImobiliaria: form.obraInscricaoImobiliaria.trim() || null,
-                endereco: {
-                  cep: form.obraCep.trim() || null,
-                  logradouro: form.obraLogradouro.trim() || null,
-                  numero: form.obraNumero.trim() || null,
-                  complemento: form.obraComplemento.trim() || null,
-                  bairro: form.obraBairro.trim() || null,
-                  cidade: form.obraCidade.trim() || null,
-                  cMun: form.obraCmun.replace(/\D/g, '') || null,
-                  uf: form.obraUf.trim() || null,
-                },
-              }
-            : null,
+      const name = form.name.trim()
+      const slug = form.slug.trim() || slugify(name)
+      const validFrom = `${form.validFrom || new Date().toISOString().slice(0, 7)}-01`
+      const payloadJson = {
+        cTribNac: normalizeCtribNac(form.cTribNac),
+        cTribMun: form.cTribMun.trim() || null,
+        nbs: normalizeNbs(form.nbs) || null,
+        cIndOp: normalizeCindOp(form.cIndOp) || null,
+        cst: normalizeCst(form.cst) || null,
+        cClassTrib: normalizeCclassTrib(form.cClassTrib) || null,
+        aliquotaIss: form.aliquotaIss.trim() || null,
+        simplesSistematica: sistematicaEmpresa,
+        regimeTributario:
+          (taxSettings as { regimeTributario?: string | null } | undefined)?.regimeTributario ??
+          'simples_nacional',
+        retencoes: {
+          pisAliq: form.pisAliq.trim() || null,
+          cofinsAliq: form.cofinsAliq.trim() || null,
+          csllAliq: form.csllAliq.trim() || null,
+          irrfAliq: form.irrfAliq.trim() || null,
+          inssAliq: form.inssAliq.trim() || null,
+          issRetidoAliq: form.issRetidoAliq.trim() || null,
+          issRetidoPadrao: form.issRetidoPadrao,
         },
-      })
-      toast.success('Perfil de serviço criado com a versão vigente.')
-      await invalidate()
-      onSaved?.({ id: created.id, name: created.name ?? form.name.trim() })
+        descricaoPadrao: form.descricaoPadrao.trim() || null,
+        construcaoCivil: form.construcaoCivil
+          ? {
+              cno: form.obraCno.trim() || null,
+              inscricaoImobiliaria: form.obraInscricaoImobiliaria.trim() || null,
+              endereco: {
+                cep: form.obraCep.trim() || null,
+                logradouro: form.obraLogradouro.trim() || null,
+                numero: form.obraNumero.trim() || null,
+                complemento: form.obraComplemento.trim() || null,
+                bairro: form.obraBairro.trim() || null,
+                cidade: form.obraCidade.trim() || null,
+                cMun: form.obraCmun.replace(/\D/g, '') || null,
+                uf: form.obraUf.trim() || null,
+              },
+            }
+          : null,
+      }
+
+      if (profile) {
+        // Edição preserva o histórico: identificação é atualizada e uma nova
+        // versão é registrada com a vigência informada.
+        await aurumBitPortal().nfse?.profiles?.update?.({ id: profile.id, name, slug })
+        await aurumBitPortal().nfse?.profiles?.createVersion?.({
+          profileId: profile.id,
+          validFrom,
+          payloadJson,
+        })
+        toast.success('Perfil atualizado e nova versão registrada.')
+        await invalidate()
+        onSaved?.({ id: profile.id, name })
+      } else {
+        const created = (await aurumBitPortal().nfse?.profiles?.create?.({
+          clientId,
+          name,
+          slug,
+        })) as { id?: string; name?: string } | undefined
+        if (!created?.id) throw new Error('Perfil criado sem identificador.')
+        await aurumBitPortal().nfse?.profiles?.createVersion?.({
+          profileId: created.id,
+          validFrom,
+          payloadJson,
+        })
+        toast.success('Perfil de serviço criado com a versão vigente.')
+        await invalidate()
+        onSaved?.({ id: created.id, name: created.name ?? name })
+      }
       onOpenChange(false)
     } catch (caught) {
       setError(errorMessage(caught))
@@ -293,8 +389,12 @@ export function ProfileFormDialog({
       <DialogContent className="flex max-h-[88vh] max-w-3xl flex-col gap-0 overflow-hidden p-0">
         <DialogHeader className="shrink-0 border-b border-[var(--pv-border)] px-5 py-4 pr-14 sm:px-6 sm:py-5">
           <DialogTitle className="flex items-center gap-2">
-            <SlidersHorizontal className="h-4 w-4" />
-            Novo perfil de serviço
+            {profile ? (
+              <Pencil className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+            )}
+            {profile ? 'Editar perfil de serviço' : 'Novo perfil de serviço'}
           </DialogTitle>
           <DialogDescription>
             {clientName ? (
@@ -302,7 +402,9 @@ export function ProfileFormDialog({
                 Você está parametrizando em nome de <strong>{clientName}</strong>.{' '}
               </>
             ) : null}
-            Esta criação será registrada com seu usuário e horário.
+            {profile
+              ? 'A edição preserva o histórico: uma nova versão é registrada com a vigência informada.'
+              : 'Esta criação será registrada com seu usuário e horário.'}
           </DialogDescription>
         </DialogHeader>
 
@@ -632,8 +734,8 @@ export function ProfileFormDialog({
                     <Badge variant="outline">{sistematicaInfo.titulo}</Badge>
                   </div>
                   <p className="mt-1.5 text-xs leading-relaxed text-[var(--pv-muted)]">
-                    {sistematicaInfo.descricao} Para trocar, ajuste em Alíquotas e regime no painel
-                    da empresa — o perfil acompanha automaticamente.
+                    {sistematicaInfo.descricao} Para trocar, ajuste na aba Tributária do cadastro da
+                    empresa — o perfil acompanha automaticamente.
                   </p>
                 </div>
               </div>
@@ -859,7 +961,9 @@ export function ProfileFormDialog({
 
         <DialogFooter className="sticky bottom-0 mx-0 mb-0 shrink-0 gap-3 border-t border-[var(--pv-border)] bg-[var(--pv-panel-2)] px-6 py-5 sm:items-center">
           <span className="mr-auto hidden pr-4 text-xs leading-relaxed text-[var(--pv-muted)] sm:block">
-            Esta criação gera a versão vigente.
+            {profile
+              ? 'A edição gera uma nova versão; o histórico é mantido.'
+              : 'Esta criação gera a versão vigente.'}
           </span>
           <Button
             type="button"
@@ -872,10 +976,12 @@ export function ProfileFormDialog({
           <Button type="submit" form="nfse-profile-form" disabled={busy} className="h-10 px-4">
             {busy ? (
               <Loader2 className="h-4 w-4 animate-spin" />
+            ) : profile ? (
+              <Pencil className="h-4 w-4" aria-hidden="true" />
             ) : (
-              <SlidersHorizontal className="h-4 w-4" />
+              <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
             )}
-            Criar perfil
+            {profile ? 'Salvar alterações' : 'Criar perfil'}
           </Button>
         </DialogFooter>
       </DialogContent>

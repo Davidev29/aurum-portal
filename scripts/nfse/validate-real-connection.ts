@@ -31,7 +31,6 @@ import forge from 'node-forge'
 import { createDatabase } from '../../electron/main/db/database'
 import { certificates } from '../../electron/main/db/schema'
 import { createClient, setNfseEmissionEnabled } from '../../electron/main/db/repositories/clients'
-import * as authzRepo from '../../electron/main/db/repositories/nfse-authorizations'
 import * as profilesRepo from '../../electron/main/db/repositories/nfse-service-profiles'
 import * as jobsRepo from '../../electron/main/db/repositories/nfse-jobs'
 import * as notesRepo from '../../electron/main/db/repositories/nfse-notes'
@@ -368,19 +367,6 @@ async function stepEmissionService(): Promise<string> {
         updatedAt: now,
       })
       .run()
-    authzRepo.create(db, {
-      clientId: client.id,
-      provider: 'RFB-NFSe',
-      externalRef: 'proc-validacao',
-      outorganteDocument: CNPJ_PREST,
-      validFrom: '2020-01-01',
-      validTo: '2030-12-31',
-      outorganteName: null,
-      procuradorName: null,
-      procuradorDocument: null,
-      serviceName: null,
-      evidenceHash: 'ev-validacao',
-    })
     const profile = profilesRepo.createProfile(db, {
       clientId: client.id,
       slug: 'consultoria',

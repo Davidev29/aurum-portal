@@ -226,14 +226,50 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
       clientId: z.string(),
       enabled: z.boolean(),
       reason: z.string().max(500).nullish(),
-      approvedBy: z.string().min(1),
+      // Opcional: em estacoes de usuario unico, a aprovacao e o proprio operador.
+      // Quando informado, a regra de separacao de funcoes (SoD) e aplicada.
+      approvedBy: z.string().min(1).optional(),
     }),
     async (input) => {
       assertEnabled(deps)
-      // SoD: quem habilita não auto-aprova
+      // SoD: quando houver um aprovador informado, ele deve ser diferente de quem habilita.
+      // Em estacoes de usuario unico (sem segundo ator), a habilitacao e registrada
+      // com aprovador nulo e a separacao de funcoes nao e exigida.
       const enabledBy = 'operator'
-      if (input.approvedBy === enabledBy) {
+      if (input.approvedBy && input.approvedBy === enabledBy) {
         throw new AppError('FORBIDDEN', 'SoD: aprovador deve ser diferente do solicitante')
+      }
+      // Guarda de habilitacao: so permite habilitar quando a empresa ja tem
+      // certificado digital vinculado (nao vencido) e dados fiscais minimos
+      // (codigo do municipio + UF). Evita habilitar uma empresa que nao consegue
+      // emitir e falharia apenas na hora da emissao.
+      if (input.enabled) {
+        const { listCertificatesForClient } = await import('../db/repositories/certificates')
+        const certs = listCertificatesForClient(db, input.clientId)
+        const now = new Date()
+        const validCerts = certs.filter((c: { validTo?: string | null; status?: string }) => {
+          if (c.status === 'expired') return false
+          if (!c.validTo) return true
+          return new Date(c.validTo) >= now
+        })
+        if (validCerts.length === 0) {
+          throw new AppError(
+            'FORBIDDEN',
+            'Nao e possivel habilitar: a empresa nao tem certificado digital vinculado e valido. Vincule um certificado A1 antes de habilitar a emissao de NFS-e.',
+          )
+        }
+        const tax = (await import('../db/repositories/nfse-tax-settings')).getByClient(
+          db,
+          input.clientId,
+        )
+        const cMun = (tax?.prestadorCMun ?? '').replace(/\\D/g, '')
+        const uf = (tax?.prestadorUf ?? '').trim()
+        if (!/^\\d{7}$/.test(cMun) || cMun === '0000000' || !/^[A-Z]{2}$/.test(uf)) {
+          throw new AppError(
+            'FORBIDDEN',
+            'Nao e possivel habilitar: preencha o codigo do municipio (IBGE) e a UF da empresa em Informacoes tributarias antes de habilitar a emissao de NFS-e.',
+          )
+        }
       }
       const { setNfseEmissionEnabled } = await import('../db/repositories/clients')
       const result = setNfseEmissionEnabled(

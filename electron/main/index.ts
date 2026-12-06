@@ -453,6 +453,10 @@ if (!singleInstance) {
           // de UI é app-level; a varredura só roda com o módulo habilitado.
           isVaultUnlocked: () => true,
           broadcast,
+          vault,
+          // O worker resolve o certificado por nota (cliente -> certificado válido),
+          // com fallback para o certificado global informado aqui.
+          certificateId: null,
         })
       }
 

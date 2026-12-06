@@ -166,14 +166,14 @@ export function buildDpsXml(input: BuildDpsInput): string {
 
   const tomadorXml =
     input.tomador.tipo === 'nao_identificado'
-      ? `<toma><indNaoIdentificado>1</indNaoIdentificado></toma>`
+      ? `<toma><cNaoNIF>0</cNaoNIF></toma>`
       : input.tomador.tipo === 'exterior'
         ? `<toma><cNaoNIF>2</cNaoNIF><xNome>${esc(input.tomador.nome)}</xNome><end><endExt><cPais>${esc(input.tomador.paisISO2)}</cPais><cEndPost>00000000</cEndPost><xCidade>-</xCidade><xEstProvReg>-</xEstProvReg></endExt><xLgr>-</xLgr><nro>0</nro><xBairro>-</xBairro></end></toma>`
         : `<toma><${tomaDocTag}>${esc(tomaDoc)}</${tomaDocTag}><xNome>${esc(input.tomador.nome)}</xNome><end><endNac><cMun>${esc(digits(input.tomador.cMun))}</cMun><CEP>${esc(digits(input.tomador.cep))}</CEP></endNac><xLgr>${esc(input.tomador.logradouro)}</xLgr><nro>${esc(input.tomador.numero || 'S/N')}</nro>${input.tomador.complemento ? `<xCpl>${esc(input.tomador.complemento)}</xCpl>` : ''}<xBairro>${esc(input.tomador.bairro || '-')}</xBairro></end>${input.tomador.email ? `<email>${esc(input.tomador.email)}</email>` : ''}</toma>`
 
   const obraXml =
     input.obra && Object.keys(input.obra).length > 0
-      ? `<obra>${input.obra.cno ? `<cno>${esc(String(input.obra.cno))}</cno>` : ''}${input.obra.inscricaoImobiliaria ? `<inscImob>${esc(String(input.obra.inscricaoImobiliaria))}</inscImob>` : ''}<end>${input.obra.cep ? `<CEP>${esc(digits(String(input.obra.cep)))}</CEP>` : ''}${input.obra.logradouro ? `<xLgr>${esc(String(input.obra.logradouro))}</xLgr>` : ''}${input.obra.numero ? `<nro>${esc(String(input.obra.numero))}</nro>` : ''}${input.obra.complemento ? `<xCpl>${esc(String(input.obra.complemento))}</xCpl>` : ''}${input.obra.bairro ? `<xBairro>${esc(String(input.obra.bairro))}</xBairro>` : ''}${input.obra.cidade ? `<xMun>${esc(String(input.obra.cidade))}</xMun>` : ''}${input.obra.cMun ? `<cMun>${esc(digits(String(input.obra.cMun)))}</cMun>` : ''}${input.obra.uf ? `<UF>${esc(String(input.obra.uf).toUpperCase())}</UF>` : ''}</end></obra>`
+      ? `<obra>${input.obra.inscricaoImobiliaria ? `<inscImobFisc>${esc(String(input.obra.inscricaoImobiliaria))}</inscImobFisc>` : ''}${input.obra.cno ? `<cObra>${esc(String(input.obra.cno))}</cObra>` : `<end>${input.obra.cep ? `<CEP>${esc(digits(String(input.obra.cep)))}</CEP>` : ''}${input.obra.logradouro ? `<xLgr>${esc(String(input.obra.logradouro))}</xLgr>` : ''}${input.obra.numero ? `<nro>${esc(String(input.obra.numero))}</nro>` : ''}${input.obra.complemento ? `<xCpl>${esc(String(input.obra.complemento))}</xCpl>` : ''}<xBairro>${esc(String(input.obra.bairro || '-'))}</xBairro></end>`}</obra>`
       : ''
 
   const cLocPrestacao = digits(input.cLocPrestacao || input.prestador.cMun)

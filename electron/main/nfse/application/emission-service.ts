@@ -18,7 +18,6 @@ import {
   validateValores,
   validateObra,
 } from '../domain/fiscal-values-policy'
-import { resolveMandate } from '../domain/mandate-policy'
 import { acquireCertificateLease, releaseCertificateLease } from '../../db/repositories/nfse-leases'
 import {
   createGateway,
@@ -214,13 +213,9 @@ export async function emitir(db: AppDatabase, deps: EmissionDeps, rawInput: unkn
   })
   validateObra(input.servico.cTribNac, input.obra)
 
-  // Mandato vigente (fail-closed) — antes de consumir número
-  const mandato = resolveMandate(db, {
-    clientId: input.clientId,
-    certificateId: certificateId,
-    dhEmi: input.dhEmi,
-    clientDocument: client.document,
-  })
+  // Opcao B (decisao do dono): emissao direta com o certificado digital do proprio
+  // cliente. Nao ha procuracao/mandato intermediario. Estrutura de procuracao removida.
+  const mandatoId: string | null = null
 
   // Idempotência ANTES de alocar número: mesma intenção = mesmo job/dps
   const existingJob = jobsRepo.getByIdempotencyKey(db, input.idempotencyKey)
@@ -531,7 +526,7 @@ export async function emitir(db: AppDatabase, deps: EmissionDeps, rawInput: unkn
         simplesSistematica: input.valores.simplesSistematica ?? null,
         xmlSha256: sha256Hex(signed.signedXml),
         thumbprint: signed.thumbprint,
-        mandatoId: mandato.id,
+        mandatoId: mandatoId,
         idempotencyKey: input.idempotencyKey,
       },
     })
@@ -584,7 +579,7 @@ export async function emitir(db: AppDatabase, deps: EmissionDeps, rawInput: unkn
       clientId: input.clientId,
       dpsId,
       chaveAcessoHash: response.chaveAcesso ? sha256Hex(response.chaveAcesso) : null,
-      mandatoId: mandato.id,
+      mandatoId: mandatoId,
       idempotencyKey: input.idempotencyKey,
       ambiente,
     })

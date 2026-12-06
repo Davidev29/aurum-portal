@@ -8,10 +8,13 @@ import {
   Building2,
   Download,
   FileText,
+  History,
   Import,
+  Pencil,
   Plus,
   RefreshCw,
   Receipt,
+  Trash2,
   Users,
 } from 'lucide-react'
 import { useClient } from '@/lib/queries'
@@ -22,6 +25,7 @@ import {
   useNfseColetasRemove,
   useNfseDashboard,
   useNfseNotes,
+  useNfseProfileDelete,
   useNfseProfiles,
   useNfseTomadores,
 } from '@/lib/nfse-queries'
@@ -35,11 +39,23 @@ import { PageHeader } from '@/components/page-header'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Alert } from '@/components/ui/alert'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { ScreenSkeleton, StatCard } from '@/components/ui/primitives'
 import { EmptyState } from '@/components/ui/empty-state'
 import { NfseStateBadge } from '@/components/nfse/nfse-state-badge'
 import { TomadorFormDialog } from '@/components/nfse/tomador-form-dialog'
-import { ProfileFormDialog } from '@/components/nfse/profile-form-dialog'
+import {
+  ProfileFormDialog,
+  type ProfileEditTarget,
+  type ProfileVersionLike,
+} from '@/components/nfse/profile-form-dialog'
 import { EmitterPageFrame } from '@/components/nfse/emitter-page-frame'
 import { NfseTaxSettingsPanel } from '@/components/nfse/tax-settings-panel'
 
@@ -72,6 +88,13 @@ interface ProfileRow {
   id: string
   name: string
   slug: string
+}
+
+interface ProfileVersionRow extends ProfileVersionLike {
+  version?: number
+  validFrom?: string | null
+  validTo?: string | null
+  payloadJson?: Record<string, unknown> | null
 }
 
 interface TomadorRow {
@@ -132,6 +155,14 @@ export default function NfseEmpresaDashboardPage() {
   }, [])
   const [tomadorDialogOpen, setTomadorDialogOpen] = React.useState(false)
   const [profileDialogOpen, setProfileDialogOpen] = React.useState(false)
+  const [editingProfile, setEditingProfile] = React.useState<ProfileEditTarget | null>(null)
+  const [editingVersion, setEditingVersion] = React.useState<ProfileVersionLike | null>(null)
+  const [versionsProfile, setVersionsProfile] = React.useState<ProfileRow | null>(null)
+  const [versions, setVersions] = React.useState<ProfileVersionRow[]>([])
+  const [versionsLoading, setVersionsLoading] = React.useState(false)
+  const [deletingProfile, setDeletingProfile] = React.useState<ProfileRow | null>(null)
+  const [deleting, setDeleting] = React.useState(false)
+  const deleteProfile = useNfseProfileDelete()
 
   const data = dashboard as DashboardData | undefined
   const resumo = data?.resumo
@@ -139,6 +170,55 @@ export default function NfseEmpresaDashboardPage() {
   const coletaRows = (coletas ?? data?.coletas ?? []) as ColetaRow[]
   const profileRows = (profiles ?? []) as ProfileRow[]
   const tomadorRows = (tomadores ?? []) as TomadorRow[]
+
+  const fetchProfileVersions = async (profileId: string): Promise<ProfileVersionRow[]> => {
+    const result = await nfseApi().profiles.versions(profileId)
+    return Array.isArray(result) ? (result as ProfileVersionRow[]) : []
+  }
+
+  const openNewProfile = () => {
+    setEditingProfile(null)
+    setEditingVersion(null)
+    setProfileDialogOpen(true)
+  }
+
+  const openEditProfile = async (profile: ProfileRow) => {
+    try {
+      const list = await fetchProfileVersions(profile.id)
+      setEditingProfile({ id: profile.id, name: profile.name, slug: profile.slug })
+      setEditingVersion(list[0] ?? null)
+      setProfileDialogOpen(true)
+    } catch (caught) {
+      toast.error(errorMessage(caught))
+    }
+  }
+
+  const openVersions = async (profile: ProfileRow) => {
+    setVersionsProfile(profile)
+    setVersions([])
+    setVersionsLoading(true)
+    try {
+      setVersions(await fetchProfileVersions(profile.id))
+    } catch (caught) {
+      toast.error(errorMessage(caught))
+    } finally {
+      setVersionsLoading(false)
+    }
+  }
+
+  const removeProfile = async () => {
+    if (!deletingProfile) return
+    setDeleting(true)
+    try {
+      await deleteProfile.mutateAsync(deletingProfile.id)
+      toast.success('Perfil de serviço removido.')
+      setDeletingProfile(null)
+    } catch (caught) {
+      toast.error(errorMessage(caught))
+    } finally {
+      setDeleting(false)
+    }
+  }
 
   const importarColeta = async () => {
     try {
@@ -606,14 +686,14 @@ export default function NfseEmpresaDashboardPage() {
 
       {tab === 'perfis' ? (
         <div className="space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-semibold">Perfis de serviço desta empresa</h3>
               <p className="text-xs text-[var(--pv-muted)]">
-                Dados obrigatórios e tributações usados na emissão.
+                Dados obrigatórios e tributações usados na emissão. Edite ou remova cada perfil.
               </p>
             </div>
-            <Button onClick={() => setProfileDialogOpen(true)} disabled={!clientId}>
+            <Button onClick={openNewProfile} disabled={!clientId}>
               <Plus className="h-4 w-4" />
               Novo perfil
             </Button>
@@ -623,18 +703,50 @@ export default function NfseEmpresaDashboardPage() {
               icon={<FileText className="h-6 w-6" />}
               title="Nenhum perfil cadastrado"
               description="Crie um perfil com cTribNac, cTribMun, NBS, cIndOp, CST/cClassTrib e alíquota."
-              action={<Button onClick={() => setProfileDialogOpen(true)}>Novo perfil</Button>}
+              action={<Button onClick={openNewProfile}>Novo perfil</Button>}
             />
           ) : (
             <div className="grid gap-3 sm:grid-cols-2">
               {profileRows.map((profile) => (
                 <div
                   key={profile.id}
-                  className="rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-4"
+                  className="flex flex-col rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-4 transition-colors hover:border-[var(--pv-accent-soft-border)]"
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold">{profile.name}</span>
-                    <Badge variant="outline">{profile.slug}</Badge>
+                  <button
+                    type="button"
+                    onClick={() => void openEditProfile(profile)}
+                    className="min-w-0 text-left"
+                    title="Editar perfil"
+                  >
+                    <span className="block truncate text-sm font-semibold hover:text-[var(--pv-accent)]">
+                      {profile.name}
+                    </span>
+                    <span className="mt-0.5 block truncate font-mono text-[11px] text-[var(--pv-muted)]">
+                      {profile.slug}
+                    </span>
+                  </button>
+                  <div className="mt-3 flex flex-wrap gap-2 border-t border-[var(--pv-border-subtle)] pt-3">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => void openEditProfile(profile)}
+                    >
+                      <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                      Editar
+                    </Button>
+                    <Button variant="ghost" size="sm" onClick={() => void openVersions(profile)}>
+                      <History className="h-3.5 w-3.5" aria-hidden="true" />
+                      Versões
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="text-[var(--pv-danger)]"
+                      onClick={() => setDeletingProfile(profile)}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      Excluir
+                    </Button>
                   </div>
                 </div>
               ))}
@@ -745,9 +857,96 @@ export default function NfseEmpresaDashboardPage() {
       />
       <ProfileFormDialog
         open={profileDialogOpen}
-        onOpenChange={setProfileDialogOpen}
+        onOpenChange={(open) => {
+          setProfileDialogOpen(open)
+          if (!open) {
+            setEditingProfile(null)
+            setEditingVersion(null)
+          }
+        }}
         clientId={clientId}
         clientName={client?.name}
+        profile={editingProfile}
+        version={editingVersion}
+      />
+
+      <Dialog
+        open={Boolean(versionsProfile)}
+        onOpenChange={(open) => {
+          if (!open) setVersionsProfile(null)
+        }}
+      >
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <History className="h-4 w-4" aria-hidden="true" />
+              Versões de {versionsProfile?.name ?? 'perfil'}
+            </DialogTitle>
+            <DialogDescription>
+              Histórico de parametrizações. A versão vigente para a competência é usada na emissão.
+            </DialogDescription>
+          </DialogHeader>
+          {versionsLoading ? (
+            <p className="text-sm text-[var(--pv-muted)]">Carregando versões…</p>
+          ) : versions.length === 0 ? (
+            <p className="text-sm text-[var(--pv-muted)]">Nenhuma versão registrada.</p>
+          ) : (
+            <ul className="pv-scroll max-h-[50vh] space-y-2 overflow-y-auto">
+              {versions.map((version) => {
+                const payload = (version.payloadJson ?? {}) as Record<string, unknown>
+                const retencoes = (payload.retencoes ?? {}) as Record<string, unknown>
+                const linhas: Array<[string, unknown]> = [
+                  ['cTribNac', payload.cTribNac],
+                  ['NBS', payload.nbs],
+                  ['CST', payload.cst],
+                  ['cClassTrib', payload.cClassTrib],
+                  ['ISS (%)', payload.aliquotaIss],
+                  ['PIS (%)', retencoes.pisAliq],
+                  ['COFINS (%)', retencoes.cofinsAliq],
+                ]
+                return (
+                  <li
+                    key={version.id ?? String(version.version)}
+                    className="rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)] p-3 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold">Versão {version.version ?? '—'}</span>
+                      <Badge variant="outline">
+                        {String(version.validFrom ?? '').slice(0, 7) || '—'}
+                        {version.validTo ? ` → ${String(version.validTo).slice(0, 7)}` : ' → atual'}
+                      </Badge>
+                    </div>
+                    <dl className="mt-2 grid gap-x-4 gap-y-1 sm:grid-cols-2">
+                      {linhas.map(([label, value]) => (
+                        <div key={label} className="flex min-w-0 justify-between gap-2">
+                          <dt className="shrink-0 text-[var(--pv-muted)]">{label}</dt>
+                          <dd className="truncate font-mono">{value ? String(value) : '—'}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(deletingProfile)}
+        onOpenChange={(open) => {
+          if (!open) setDeletingProfile(null)
+        }}
+        title="Excluir perfil de serviço?"
+        description={
+          <>
+            O perfil <strong>{deletingProfile?.name}</strong> e todo o seu histórico de versões
+            serão removidos. Esta ação não pode ser desfeita.
+          </>
+        }
+        confirmLabel="Excluir perfil"
+        busy={deleting}
+        onConfirm={() => void removeProfile()}
       />
     </>
   )

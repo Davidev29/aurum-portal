@@ -953,36 +953,6 @@ export const nfseDpsSequences = sqliteTable(
   ],
 )
 
-export const nfseAuthorizations = sqliteTable(
-  'nfse_authorizations',
-  {
-    id: text('id').primaryKey(),
-    clientId: text('client_id')
-      .notNull()
-      .references(() => clients.id, { onDelete: 'cascade' }),
-    provider: text('provider').notNull(),
-    externalRef: text('external_ref').notNull(),
-    outorganteName: text('outorgante_name'),
-    outorganteDocument: text('outorgante_document'),
-    procuradorName: text('procurador_name'),
-    procuradorDocument: text('procurador_document'),
-    serviceName: text('service_name'),
-    validFrom: text('valid_from'),
-    validTo: text('valid_to'),
-    evidenceHash: text('evidence_hash'),
-    createdAt: text('created_at').notNull(),
-    updatedAt: text('updated_at').notNull(),
-  },
-  (table) => [
-    uniqueIndex('nfse_authorizations_client_provider_ref_unique').on(
-      table.clientId,
-      table.provider,
-      table.externalRef,
-    ),
-    index('nfse_authorizations_client_idx').on(table.clientId),
-  ],
-)
-
 export const nfseCertificateLeases = sqliteTable(
   'nfse_certificate_leases',
   {
@@ -1289,7 +1259,6 @@ export type NfseTomadorRow = typeof nfseTomadores.$inferSelect
 export type NfseServiceProfileRow = typeof nfseServiceProfiles.$inferSelect
 export type NfseServiceProfileVersionRow = typeof nfseServiceProfileVersions.$inferSelect
 export type NfseDpsSequenceRow = typeof nfseDpsSequences.$inferSelect
-export type NfseAuthorizationRow = typeof nfseAuthorizations.$inferSelect
 export type NfseCertificateLeaseRow = typeof nfseCertificateLeases.$inferSelect
 export type NfseJobRow = typeof nfseJobs.$inferSelect
 export type NfseNoteRow = typeof nfseNotes.$inferSelect

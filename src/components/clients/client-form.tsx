@@ -5,7 +5,8 @@ import { toast } from 'sonner'
 import { Loader2, ScanSearch, Banknote, Receipt, Landmark } from 'lucide-react'
 import type { Client, ClientInput } from '@shared/types'
 import { aurumBitPortal, errorMessage } from '@/lib/api'
-import { useInvalidate } from '@/lib/queries'
+import { useCertificates, useInvalidate } from '@/lib/queries'
+import { CertificateImportWizard } from '@/components/certificates/certificate-import-wizard'
 import { useNfseTaxSettings, useNfseTaxSettingsSave } from '@/lib/nfse-queries'
 import { formatDocumentPartial, onlyDigits } from '@shared/validation'
 import { validateClientDraft } from '@shared/client-registration-gate'
@@ -49,6 +50,7 @@ export function ClientForm({
   const [consent, setConsent] = React.useState(Boolean(client?.consentAt))
   const [nfseEnabled, setNfseEnabled] = React.useState(Boolean(client?.nfseEmissionEnabled))
   const [nfseTogglePulse, setNfseTogglePulse] = React.useState(false)
+  const [certWizardOpen, setCertWizardOpen] = React.useState(false)
   const [tradeName, setTradeName] = React.useState<string | null>(null)
   const [error, setError] = React.useState<string | null>(null)
 
@@ -76,6 +78,9 @@ export function ClientForm({
   // para que a emissão NFS-e foque só na nota.
   const { data: taxData } = useNfseTaxSettings(client?.id ?? null)
   const saveTax = useNfseTaxSettingsSave()
+  const { data: certsData } = useCertificates(
+    client?.id ? { clientId: client.id } : undefined,
+  )
   const [tax, setTax] = React.useState({
     regimeTributario: 'simples_nacional',
     issAliquota: '',
@@ -134,6 +139,22 @@ export function ClientForm({
   )
   const canLookupCnpj = draftGate.ok && type === 'PJ' && !busy
 
+  // Pre-requisitos para habilitar a emissao de NFS-e: certificado digital
+  // vinculado e valido + dados fiscais minimos (codigo do municipio + UF).
+  const certsList = (certsData as Array<{ validTo?: string | null; status?: string }> | undefined) ?? []
+  const now = new Date()
+  const validCerts = certsList.filter((c) => {
+    if (c.status === 'expired') return false
+    if (!c.validTo) return true
+    return new Date(c.validTo) >= now
+  })
+  const hasValidCert = validCerts.length > 0
+  const taxCMun = (tax.prestadorCMun ?? '').replace(/\\D/g, '')
+  const taxUf = (tax.prestadorUf ?? '').trim().toUpperCase()
+  const hasTaxComplete =
+    /^\\d{7}$/.test(taxCMun) && taxCMun !== '0000000' && /^[A-Z]{2}$/.test(taxUf)
+  const canEnableNfse = hasValidCert && hasTaxComplete
+
   const handleDocumentChange = (value: string) => {
     setDocument(formatDocumentPartial(value))
   }
@@ -144,6 +165,12 @@ export function ClientForm({
    * é imediata e auditada; para cliente novo, aplica-se ao salvar.
    */
   const handleNfseToggle = async (checked: boolean) => {
+    if (checked && !canEnableNfse) {
+      toast.error(
+        'Para habilitar a emissão, vincule um certificado digital válido e preencha o código do município e a UF em Informações tributárias.',
+      )
+      return
+    }
     setNfseEnabled(checked)
     setNfseTogglePulse(true)
     window.setTimeout(() => setNfseTogglePulse(false), 460)
@@ -671,6 +698,43 @@ export function ClientForm({
         </div>
       </div>
 
+      {!client ? (
+        <p className="rounded-xl border border-[var(--pv-border)] bg-[var(--pv-surface)] p-3.5 text-xs text-[var(--pv-muted)]">
+          Salve o cliente primeiro. Depois vincule um certificado digital e preencha os dados fiscais para habilitar a emissão de NFS-e.
+        </p>
+      ) : (
+        <div className="rounded-xl border border-[var(--pv-border)] bg-[var(--pv-surface)] p-3.5 text-xs space-y-2">
+          <p className="font-medium text-[var(--pv-text)]">Pré-requisitos para habilitar a emissão</p>
+          <ul className="space-y-1.5">
+            <li className="flex items-center justify-between gap-2">
+              <span className={hasValidCert ? 'text-[var(--pv-success)]' : 'text-[var(--pv-danger)]'}>
+                {hasValidCert
+                  ? `Certificado digital válido vinculado (${validCerts.length})`
+                  : 'Certificado digital válido vinculado — ausente'}
+              </span>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => setCertWizardOpen(true)}
+              >
+                {hasValidCert ? 'Gerenciar' : 'Importar/vincular'}
+              </Button>
+            </li>
+            <li className={hasTaxComplete ? 'text-[var(--pv-success)]' : 'text-[var(--pv-danger)]'}>
+              {hasTaxComplete
+                ? 'Dados fiscais do prestador completos (município + UF)'
+                : 'Dados fiscais do prestador incompletos (preencha código do município e UF acima)'}
+            </li>
+          </ul>
+          {!canEnableNfse ? (
+            <p className="text-[var(--pv-muted)]">
+              A habilitação só é liberada quando todos os pré-requisitos acima estiverem atendidos.
+            </p>
+          ) : null}
+        </div>
+      )}
+
       <div
         className={
           nfseEnabled
@@ -696,6 +760,7 @@ export function ClientForm({
               <Switch
                 id="nfse-emissor-nacional"
                 checked={nfseEnabled}
+                disabled={!client || (!canEnableNfse && !nfseEnabled)}
                 onCheckedChange={(checked) => void handleNfseToggle(checked === true)}
                 aria-label="Habilitar emissão de NFS-e pelo emissor nacional"
               />
@@ -732,6 +797,13 @@ export function ClientForm({
             : 'mt-2 flex flex-col-reverse gap-2 border-t border-[var(--pv-border)] pt-4 sm:flex-row sm:items-center sm:justify-end'
         }
       >
+        {client ? (
+          <CertificateImportWizard
+            open={certWizardOpen}
+            onOpenChange={setCertWizardOpen}
+            defaultClientId={client.id}
+          />
+        ) : null}
         {onCancel ? (
           <Button type="button" variant="secondary" onClick={onCancel} disabled={busy}>
             Cancelar
