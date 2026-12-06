@@ -3,7 +3,6 @@ import { randomUUID } from 'node:crypto'
 import { createDatabase } from '../../electron/main/db/database'
 import { certificates } from '../../electron/main/db/schema'
 import { createClient, setNfseEmissionEnabled } from '../../electron/main/db/repositories/clients'
-import * as authzRepo from '../../electron/main/db/repositories/nfse-authorizations'
 import * as profilesRepo from '../../electron/main/db/repositories/nfse-service-profiles'
 import * as jobsRepo from '../../electron/main/db/repositories/nfse-jobs'
 import * as taxSettingsRepo from '../../electron/main/db/repositories/nfse-tax-settings'
@@ -46,19 +45,6 @@ describe('E2E homologação — emitir ponta a ponta (fail-closed + idempotênci
           updatedAt: now,
         })
         .run()
-      authzRepo.create(db, {
-        clientId: cli.id,
-        provider: 'RFB-NFSe',
-        externalRef: 'proc-e2e',
-        outorganteDocument: CNPJ_PREST,
-        validFrom: '2026-01-01',
-        validTo: '2026-12-31',
-        outorganteName: null,
-        procuradorName: null,
-        procuradorDocument: null,
-        serviceName: null,
-        evidenceHash: 'ev-e2e',
-      })
       const prof = profilesRepo.createProfile(db, {
         clientId: cli.id,
         slug: 'consultoria',
@@ -156,19 +142,6 @@ describe('E2E homologação — emitir ponta a ponta (fail-closed + idempotênci
           })
           .run()
       }
-      authzRepo.create(db, {
-        clientId: cli.id,
-        provider: 'RFB-NFSe',
-        externalRef: 'proc-p',
-        outorganteDocument: CNPJ_PREST,
-        validFrom: '2026-01-01',
-        validTo: '2026-12-31',
-        outorganteName: null,
-        procuradorName: null,
-        procuradorDocument: null,
-        serviceName: null,
-        evidenceHash: 'ev',
-      })
       const prof = profilesRepo.createProfile(db, { clientId: cli.id, slug: 'c2', name: 'C2' })
       profilesRepo.createVersion(db, {
         profileId: prof.id,

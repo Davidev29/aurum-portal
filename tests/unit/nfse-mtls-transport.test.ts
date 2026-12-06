@@ -49,7 +49,6 @@ import { emitir } from '../../electron/main/nfse/application/emission-service'
 import { createDatabase } from '../../electron/main/db/database'
 import { certificates } from '../../electron/main/db/schema'
 import { createClient, setNfseEmissionEnabled } from '../../electron/main/db/repositories/clients'
-import * as authzRepo from '../../electron/main/db/repositories/nfse-authorizations'
 import * as profilesRepo from '../../electron/main/db/repositories/nfse-service-profiles'
 import * as taxSettingsRepo from '../../electron/main/db/repositories/nfse-tax-settings'
 import { createMtlsFetch } from '../../electron/main/nfse/infrastructure/mtls-transport'
@@ -295,19 +294,6 @@ describe('regressão — resposta simulada em produção é rejeitada', () => {
           updatedAt: agora,
         })
         .run()
-      authzRepo.create(db, {
-        clientId: cli.id,
-        provider: 'RFB-NFSe',
-        externalRef: 'proc-guard',
-        outorganteDocument: '11222333000181',
-        validFrom: '2026-01-01',
-        validTo: '2026-12-31',
-        outorganteName: null,
-        procuradorName: null,
-        procuradorDocument: null,
-        serviceName: null,
-        evidenceHash: 'ev-guard',
-      })
       const prof = profilesRepo.createProfile(db, {
         clientId: cli.id,
         slug: 'guard',

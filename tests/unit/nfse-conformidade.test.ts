@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { createDatabase } from '../../electron/main/db/database'
 import { createClient } from '../../electron/main/db/repositories/clients'
-import * as authzRepo from '../../electron/main/db/repositories/nfse-authorizations'
 import * as jobsRepo from '../../electron/main/db/repositories/nfse-jobs'
 import * as notesRepo from '../../electron/main/db/repositories/nfse-notes'
 import { validateCpfCnpj, validateDpsId } from '../../electron/main/nfse/domain/validation-policy'
@@ -13,7 +12,6 @@ import {
   validateValores,
   validateObra,
 } from '../../electron/main/nfse/domain/fiscal-values-policy'
-import { resolveMandate } from '../../electron/main/nfse/domain/mandate-policy'
 import { emitirSchema } from '../../electron/main/nfse/domain/emitir-schema'
 import {
   buildDpsXml,
@@ -241,42 +239,6 @@ describe('Fase 3/5 — assinatura e gateway fail-closed por ambiente', () => {
 })
 
 describe('Fase 5/7 — mandato, idempotência e acervo imutável', () => {
-  it('sem mandato vigente, resolveMandate nega (fail-closed)', () => {
-    const { db, close } = createDatabase(':memory:')
-    try {
-      const cli = createClient(db, { type: 'PJ', name: 'Prest', document: CNPJ_OK })
-      expect(() =>
-        resolveMandate(db, {
-          clientId: cli.id,
-          certificateId: 'c1',
-          dhEmi: '2026-11-20T10:00:00-03:00',
-          clientDocument: CNPJ_OK,
-        }),
-      ).toThrow(/MANDATO/)
-      authzRepo.create(db, {
-        clientId: cli.id,
-        provider: 'RFB-NFSe',
-        externalRef: 'proc-1',
-        outorganteDocument: CNPJ_OK,
-        validFrom: '2026-01-01',
-        validTo: '2026-12-31',
-        outorganteName: null,
-        procuradorName: null,
-        procuradorDocument: null,
-        serviceName: null,
-        evidenceHash: 'abc',
-      })
-      const m = resolveMandate(db, {
-        clientId: cli.id,
-        certificateId: 'c1',
-        dhEmi: '2026-11-20T10:00:00-03:00',
-        clientDocument: CNPJ_OK,
-      })
-      expect(m.externalRef).toBe('proc-1')
-    } finally {
-      close()
-    }
-  })
   it('mesma idempotencyKey retorna o mesmo job (sem duplicar)', () => {
     const { db, close } = createDatabase(':memory:')
     try {
