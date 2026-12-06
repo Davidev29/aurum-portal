@@ -11,7 +11,12 @@
   "files": [
     { "arquivo": "nfse-ctribnac.json", "versao": "AnexoB-v1.01", "registros": 338 },
     { "arquivo": "nfse-lc116.json", "versao": "LC116-2003", "registros": 201 },
-    { "arquivo": "nfse-nbs.json", "versao": "NBS2.0-agregado", "registros": 2414, "nota": "Niveis agregados da NBS; o combobox usa nfse-nbs-subitens.json (892 subitens de 9 digitos)." },
+    {
+      "arquivo": "nfse-nbs.json",
+      "versao": "NBS2.0-agregado",
+      "registros": 2414,
+      "nota": "Niveis agregados da NBS; o combobox usa nfse-nbs-subitens.json (892 subitens de 9 digitos)."
+    },
     { "arquivo": "nfse-nbs-subitens.json", "versao": "NBS2.0", "registros": 892 },
     { "arquivo": "nfse-cst.json", "versao": "LC214-2025", "registros": 18 },
     { "arquivo": "nfse-cclasstrib.json", "versao": "LC214-2025-IndNFSE", "registros": 73 },

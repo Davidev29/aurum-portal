@@ -78,9 +78,7 @@ export function ClientForm({
   // para que a emissão NFS-e foque só na nota.
   const { data: taxData } = useNfseTaxSettings(client?.id ?? null)
   const saveTax = useNfseTaxSettingsSave()
-  const { data: certsData } = useCertificates(
-    client?.id ? { clientId: client.id } : undefined,
-  )
+  const { data: certsData } = useCertificates(client?.id ? { clientId: client.id } : undefined)
   const [tax, setTax] = React.useState({
     regimeTributario: 'simples_nacional',
     issAliquota: '',
@@ -141,7 +139,8 @@ export function ClientForm({
 
   // Pre-requisitos para habilitar a emissao de NFS-e: certificado digital
   // vinculado e valido + dados fiscais minimos (codigo do municipio + UF).
-  const certsList = (certsData as Array<{ validTo?: string | null; status?: string }> | undefined) ?? []
+  const certsList =
+    (certsData as Array<{ validTo?: string | null; status?: string }> | undefined) ?? []
   const now = new Date()
   const validCerts = certsList.filter((c) => {
     if (c.status === 'expired') return false
@@ -700,14 +699,19 @@ export function ClientForm({
 
       {!client ? (
         <p className="rounded-xl border border-[var(--pv-border)] bg-[var(--pv-surface)] p-3.5 text-xs text-[var(--pv-muted)]">
-          Salve o cliente primeiro. Depois vincule um certificado digital e preencha os dados fiscais para habilitar a emissão de NFS-e.
+          Salve o cliente primeiro. Depois vincule um certificado digital e preencha os dados
+          fiscais para habilitar a emissão de NFS-e.
         </p>
       ) : (
         <div className="rounded-xl border border-[var(--pv-border)] bg-[var(--pv-surface)] p-3.5 text-xs space-y-2">
-          <p className="font-medium text-[var(--pv-text)]">Pré-requisitos para habilitar a emissão</p>
+          <p className="font-medium text-[var(--pv-text)]">
+            Pré-requisitos para habilitar a emissão
+          </p>
           <ul className="space-y-1.5">
             <li className="flex items-center justify-between gap-2">
-              <span className={hasValidCert ? 'text-[var(--pv-success)]' : 'text-[var(--pv-danger)]'}>
+              <span
+                className={hasValidCert ? 'text-[var(--pv-success)]' : 'text-[var(--pv-danger)]'}
+              >
                 {hasValidCert
                   ? `Certificado digital válido vinculado (${validCerts.length})`
                   : 'Certificado digital válido vinculado — ausente'}

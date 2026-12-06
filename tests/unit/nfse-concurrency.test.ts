@@ -59,7 +59,11 @@ describe('NFS-e — concorrência / duplo clique (fila + lease)', () => {
     const { db, close } = createDatabase(':memory:')
     try {
       const cli = createClient(db, { type: 'PJ', name: 'P', document: '11222333000181' })
-      const job = jobsRepo.create(db, { idempotencyKey: crypto.randomUUID(), clientId: cli.id, kind: 'nfse_emit' })
+      const job = jobsRepo.create(db, {
+        idempotencyKey: crypto.randomUUID(),
+        clientId: cli.id,
+        kind: 'nfse_emit',
+      })
       const a = jobsRepo.acquire(db, job.id, { leaseMs: 60_000 })
       const b = jobsRepo.acquire(db, job.id, { leaseMs: 60_000 })
       expect(a).not.toBeNull()
@@ -73,12 +77,17 @@ describe('NFS-e — concorrência / duplo clique (fila + lease)', () => {
     const { db, close } = createDatabase(':memory:')
     try {
       const cli = createClient(db, { type: 'PJ', name: 'P', document: '11222333000181' })
-      const job = jobsRepo.create(db, { idempotencyKey: crypto.randomUUID(), clientId: cli.id, kind: 'nfse_emit' })
+      const job = jobsRepo.create(db, {
+        idempotencyKey: crypto.randomUUID(),
+        clientId: cli.id,
+        kind: 'nfse_emit',
+      })
       const past = new Date(Date.now() - 1000).toISOString()
       // força lease expirado
       // Simula job que falhou e cujo lease expirou: deve ser reprocessável.
       db.run(
-        (require('drizzle-orm').sql)`UPDATE nfse_jobs SET lease_until = ${past}, status = 'failed' WHERE id = ${job.id}`,
+        require('drizzle-orm')
+          .sql`UPDATE nfse_jobs SET lease_until = ${past}, status = 'failed' WHERE id = ${job.id}`,
       )
       const ok = jobsRepo.acquire(db, job.id, { leaseMs: 60_000, now: new Date().toISOString() })
       expect(ok).not.toBeNull()

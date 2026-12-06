@@ -72,32 +72,100 @@ describe('NFS-e — golden XSD (DPS v1.01) por cenário', () => {
 
   const cenarios: Array<{ nome: string; overrides: Record<string, unknown> }> = [
     { nome: 'simples_nacional (padrão)', overrides: {} },
-    { nome: 'mei', overrides: { prestador: { cnpj: '11222333000181', xNome: 'P', cMun: '3550308', uf: 'SP', im: '1', regime: 'mei' } } },
-    { nome: 'lucro_presumido', overrides: { prestador: { cnpj: '11222333000181', xNome: 'P', cMun: '3550308', uf: 'SP', im: '1', regime: 'lucro_presumido' }, cst: '000', cClassTrib: '000001' } },
-    { nome: 'imune_isento', overrides: { prestador: { cnpj: '11222333000181', xNome: 'P', cMun: '3550308', uf: 'SP', im: '1', regime: 'imune_isento' }, cst: '410', cClassTrib: '000001', pAliq: 2 } },
-    { nome: 'obra (construção civil)', overrides: { cTribNac: '070101', obra: { cno: '1234567', cep: '01310100', logradouro: 'Rua X', numero: '1', cidade: 'Sao Paulo', cMun: '3550308', uf: 'SP' } } },
-    { nome: 'tomador exterior', overrides: { tomador: { tipo: 'exterior', nome: 'Foreign Co', nifExterior: '12345', paisISO2: 'US' } } },
+    {
+      nome: 'mei',
+      overrides: {
+        prestador: {
+          cnpj: '11222333000181',
+          xNome: 'P',
+          cMun: '3550308',
+          uf: 'SP',
+          im: '1',
+          regime: 'mei',
+        },
+      },
+    },
+    {
+      nome: 'lucro_presumido',
+      overrides: {
+        prestador: {
+          cnpj: '11222333000181',
+          xNome: 'P',
+          cMun: '3550308',
+          uf: 'SP',
+          im: '1',
+          regime: 'lucro_presumido',
+        },
+        cst: '000',
+        cClassTrib: '000001',
+      },
+    },
+    {
+      nome: 'imune_isento',
+      overrides: {
+        prestador: {
+          cnpj: '11222333000181',
+          xNome: 'P',
+          cMun: '3550308',
+          uf: 'SP',
+          im: '1',
+          regime: 'imune_isento',
+        },
+        cst: '410',
+        cClassTrib: '000001',
+        pAliq: 2,
+      },
+    },
+    {
+      nome: 'obra (construção civil)',
+      overrides: {
+        cTribNac: '070101',
+        obra: {
+          cno: '1234567',
+          cep: '01310100',
+          logradouro: 'Rua X',
+          numero: '1',
+          cidade: 'Sao Paulo',
+          cMun: '3550308',
+          uf: 'SP',
+        },
+      },
+    },
+    {
+      nome: 'tomador exterior',
+      overrides: {
+        tomador: { tipo: 'exterior', nome: 'Foreign Co', nifExterior: '12345', paisISO2: 'US' },
+      },
+    },
     { nome: 'tomador não identificado', overrides: { tomador: { tipo: 'nao_identificado' } } },
   ]
 
   for (const c of cenarios) {
-    it.skipIf(!validator)(`DPS válido contra XSD: ${c.nome}`, async () => {
-      const xml = buildDpsXml(baseInput(c.overrides) as any)
-      const v = validator!
-      const result = await v(xml, { ambiente: 'homologacao', schemaName: 'dps' })
-      if (!result.ok) {
-        // eslint-disable-next-line no-console
-        console.error('XSD FAIL', c.nome, JSON.stringify(result.issues))
-      }
-      expect(result.ok).toBe(true)
-      expect(result.validatedByRealEngine).toBe(true)
-    }, 30000)
+    it.skipIf(!validator)(
+      `DPS válido contra XSD: ${c.nome}`,
+      async () => {
+        const xml = buildDpsXml(baseInput(c.overrides) as any)
+        const v = validator!
+        const result = await v(xml, { ambiente: 'homologacao', schemaName: 'dps' })
+        if (!result.ok) {
+          // eslint-disable-next-line no-console
+          console.error('XSD FAIL', c.nome, JSON.stringify(result.issues))
+        }
+        expect(result.ok).toBe(true)
+        expect(result.validatedByRealEngine).toBe(true)
+      },
+      30000,
+    )
   }
 
-  it.skipIf(!validator)('XML malformado é rejeitado pelo validador real', async () => {
-    const v = validator!
-    const result = await v('<DPS><lixo/></DPS>', { ambiente: 'homologacao', schemaName: 'dps' })
-    expect(result.ok).toBe(false)
-    expect(result.validatedByRealEngine).toBe(true)
-  }, 30000)
+  it.skipIf(!validator)(
+    'XML malformado é rejeitado pelo validador real',
+    async () => {
+      const v = validator!
+      const result = await v('<DPS><lixo/></DPS>', { ambiente: 'homologacao', schemaName: 'dps' })
+      expect(result.ok).toBe(false)
+      expect(result.validatedByRealEngine).toBe(true)
+    },
+    30000,
+  )
 })

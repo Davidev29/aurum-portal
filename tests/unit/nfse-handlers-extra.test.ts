@@ -79,7 +79,11 @@ describe('nfse handlers - validação Zod e assertEnabled', () => {
   it('nfse:profiles:createVersion rejeita payloadJson inválido', async () => {
     const { handlers } = makeDeps()
     await expect(
-      invoke(handlers, 'nfse:profiles:createVersion', { profileId: 'p1', validFrom: '2026-01-01', payloadJson: 'not-object' }),
+      invoke(handlers, 'nfse:profiles:createVersion', {
+        profileId: 'p1',
+        validFrom: '2026-01-01',
+        payloadJson: 'not-object',
+      }),
     ).rejects.toThrow()
   })
 

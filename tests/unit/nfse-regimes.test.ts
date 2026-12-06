@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { validateFiscalEnquadramento, validateValores, validateObra } from '../../electron/main/nfse/domain/fiscal-values-policy'
+import {
+  validateFiscalEnquadramento,
+  validateValores,
+  validateObra,
+} from '../../electron/main/nfse/domain/fiscal-values-policy'
 
 describe('NFS-e — múltiplos regimes (enquadramento + valores)', () => {
   const base = {
@@ -15,14 +19,24 @@ describe('NFS-e — múltiplos regimes (enquadramento + valores)', () => {
     const map: Record<string, string> = { '000': '000001', '200': '200001', '410': '410001' }
     for (const cst of ['000', '200', '410']) {
       expect(() =>
-        validateFiscalEnquadramento({ ...base, cst, cClassTrib: map[cst] as string, regimeTributario: 'simples_nacional' }),
+        validateFiscalEnquadramento({
+          ...base,
+          cst,
+          cClassTrib: map[cst] as string,
+          regimeTributario: 'simples_nacional',
+        }),
       ).not.toThrow()
     }
   })
 
   it('simples_nacional rejeita CST fora da lista', () => {
     expect(() =>
-      validateFiscalEnquadramento({ ...base, cst: '500', cClassTrib: '500001', regimeTributario: 'simples_nacional' }),
+      validateFiscalEnquadramento({
+        ...base,
+        cst: '500',
+        cClassTrib: '500001',
+        regimeTributario: 'simples_nacional',
+      }),
     ).toThrow()
   })
 
@@ -30,17 +44,32 @@ describe('NFS-e — múltiplos regimes (enquadramento + valores)', () => {
     const map: Record<string, string> = { '000': '000001', '200': '200001', '410': '410001' }
     for (const cst of ['000', '200', '410']) {
       expect(() =>
-        validateFiscalEnquadramento({ ...base, cst, cClassTrib: map[cst] as string, regimeTributario: 'mei' }),
+        validateFiscalEnquadramento({
+          ...base,
+          cst,
+          cClassTrib: map[cst] as string,
+          regimeTributario: 'mei',
+        }),
       ).not.toThrow()
     }
   })
 
   it('imune_isento exige CST 410', () => {
     expect(() =>
-      validateFiscalEnquadramento({ ...base, cst: '410', cClassTrib: '410001', regimeTributario: 'imune_isento' }),
+      validateFiscalEnquadramento({
+        ...base,
+        cst: '410',
+        cClassTrib: '410001',
+        regimeTributario: 'imune_isento',
+      }),
     ).not.toThrow()
     expect(() =>
-      validateFiscalEnquadramento({ ...base, cst: '000', cClassTrib: '000001', regimeTributario: 'imune_isento' }),
+      validateFiscalEnquadramento({
+        ...base,
+        cst: '000',
+        cClassTrib: '000001',
+        regimeTributario: 'imune_isento',
+      }),
     ).toThrow()
   })
 
@@ -54,7 +83,11 @@ describe('NFS-e — múltiplos regimes (enquadramento + valores)', () => {
 
   it('cIndOp inexistente é rejeitado', () => {
     expect(() =>
-      validateFiscalEnquadramento({ ...base, cIndOp: '999999', regimeTributario: 'simples_nacional' }),
+      validateFiscalEnquadramento({
+        ...base,
+        cIndOp: '999999',
+        regimeTributario: 'simples_nacional',
+      }),
     ).toThrow()
   })
 
@@ -83,7 +116,14 @@ describe('NFS-e — múltiplos regimes (enquadramento + valores)', () => {
 
   it('validateValores: desconto+dedução não pode exceder vServ', () => {
     expect(() =>
-      validateValores({ vServ: 100, vDescIncond: 60, deducao: 50, pAliq: 5, issRetido: false, tomadorTipo: 'identificado' }),
+      validateValores({
+        vServ: 100,
+        vDescIncond: 60,
+        deducao: 50,
+        pAliq: 5,
+        issRetido: false,
+        tomadorTipo: 'identificado',
+      }),
     ).toThrow()
   })
 
