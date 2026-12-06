@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { sql } from 'drizzle-orm'
 import { createDatabase } from '../../electron/main/db/database'
-import { createClient, setNfseEmissionEnabled } from '../../electron/main/db/repositories/clients'
+import { createClient } from '../../electron/main/db/repositories/clients'
 import * as jobsRepo from '../../electron/main/db/repositories/nfse-jobs'
 import {
   acquireCertificateLease,
@@ -86,8 +87,7 @@ describe('NFS-e — concorrência / duplo clique (fila + lease)', () => {
       // força lease expirado
       // Simula job que falhou e cujo lease expirou: deve ser reprocessável.
       db.run(
-        require('drizzle-orm')
-          .sql`UPDATE nfse_jobs SET lease_until = ${past}, status = 'failed' WHERE id = ${job.id}`,
+        sql`UPDATE nfse_jobs SET lease_until = ${past}, status = 'failed' WHERE id = ${job.id}`,
       )
       const ok = jobsRepo.acquire(db, job.id, { leaseMs: 60_000, now: new Date().toISOString() })
       expect(ok).not.toBeNull()

@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createDatabase } from '../../electron/main/db/database'
-import { createClient } from '../../electron/main/db/repositories/clients'
 import { startNfseStatusWorker } from '../../electron/main/nfse/application/status-worker'
 
 vi.mock('electron', () => ({ dialog: { showOpenDialog: vi.fn() } }))
