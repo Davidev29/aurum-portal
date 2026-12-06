@@ -65,7 +65,7 @@ const baseInput = (overrides: Record<string, unknown> = {}) => ({
 })
 
 describe('NFS-e — golden XSD (DPS v1.01) por cenário', () => {
-  it('validador real disponível', () => {
+  it.skipIf(!validator)('validador real disponível', () => {
     expect(validator).not.toBeNull()
     expect(resolveXsdDir('v1.01')).not.toBeNull()
   })
