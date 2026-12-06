@@ -635,6 +635,15 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
     return row
   })
 
+  handle(
+    'nfse:coletas:regenerarPdf',
+    z.object({ id: z.string().min(1) }),
+    async (input) => {
+      assertEnabled(deps)
+      return tomadasService.regenerarPdfColeta(db, serviceDeps(deps), input.id)
+    },
+  )
+
   handle(IPC.nfse.coletas.remove, z.object({ id: z.string().min(1) }), async (input) => {
     assertEnabled(deps)
     const result = coletasRepo.remove(db, input.id)

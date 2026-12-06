@@ -319,9 +319,30 @@ export default function NfseEmpresaDashboardPage() {
 
   /** Visualização interna (auditada) do PDF/XML da nota coletada. */
   const visualizarColeta = async (coleta: ColetaRow, formato: 'pdf' | 'xml') => {
-    const relativePath = formato === 'pdf' ? coleta.pdfRelativePath : coleta.xmlRelativePath
+    if (formato === 'pdf') {
+      // Regenera o DANFSe (padrão nacional, NT 008) a partir do XML arquivado,
+      // garantindo que a visualização use sempre o renderer atual — nunca o
+      // PDF auxiliar "em branco" de versões anteriores.
+      try {
+        const result = await nfseApi().coletas.regenerarPdf(coleta.id)
+        setPreviewColeta(coleta)
+        setPreviewData({
+          mime: result.mime,
+          bytesBase64: result.bytesBase64,
+          truncated: false,
+          name: result.name,
+        })
+        // Atualiza o caminho no estado local para refletir o arquivo novo.
+        coleta.pdfRelativePath = result.relativePath
+        coleta.pdfOrigem = 'auxiliar'
+      } catch (caught) {
+        toast.error(errorMessage(caught))
+      }
+      return
+    }
+    const relativePath = coleta.xmlRelativePath
     if (!relativePath) {
-      toast.info(`${formato.toUpperCase()} ainda não disponível para esta nota.`)
+      toast.info('XML ainda não disponível para esta nota.')
       return
     }
     try {

@@ -342,6 +342,7 @@ export const IPC = {
       buscar: 'nfse:coletas:buscar',
       get: 'nfse:coletas:get',
       remove: 'nfse:coletas:remove',
+      regenerarPdf: 'nfse:coletas:regenerarPdf',
     },
     dashboard: 'nfse:dashboard',
     taxSettings: {
@@ -2410,6 +2411,7 @@ export interface AurumBitPortalApi {
       }>
       get(id: string): Promise<unknown>
       remove(id: string): Promise<{ deleted: true }>
+      regenerarPdf(id: string): Promise<{ name: string; mime: string; bytesBase64: string; relativePath: string }>
     }
     dashboard(clientId: string): Promise<unknown>
     taxSettings: {

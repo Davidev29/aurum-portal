@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto'
+import fs from 'node:fs/promises'
+import path from 'node:path'
 import type { AppDatabase } from '../../db/database'
 import type { AppSettings } from '@shared/types'
 import { AppError } from '../../errors'
@@ -12,6 +14,7 @@ import {
   type NfseDirecao,
 } from '../infrastructure/canonical-file-store'
 import { classificarDirecao, type NfseDirecaoFiscal } from '../domain/direcao-policy'
+import { resolveVerified } from '../../files/storage'
 import { sha256Hex } from '../../files/storage'
 import { renderDanfsePdf } from '../infrastructure/danfse-renderer'
 import {
@@ -337,7 +340,13 @@ export async function buscarTomadas(
       }
     }
     // XML sem PDF oficial: gera o DANFSe auxiliar localmente para fechar o par.
-    if (xmlBytes && !pdfBytes && (!pdfPath || precisaRealocar)) {
+    // Também regenera PDFs auxiliares antigos (renderer evoluído) para que o
+    // acervo reflita o padrão nacional atual, não a versão "em branco".
+    if (
+      xmlBytes &&
+      !pdfBytes &&
+      (!pdfPath || precisaRealocar || existente?.pdfOrigem === 'auxiliar')
+    ) {
       try {
         const pdfBuf = await renderDanfsePdf({
           chaveAcesso: tomada.chaveAcesso,
@@ -412,6 +421,61 @@ export async function buscarTomadas(
     ambiente,
     direcoes,
     tomadas,
+  }
+}
+
+/**
+ * Regenera o DANFSe local (padrão nacional, NT 008) a partir do XML já
+ * arquivado. Usado pelo botão "Visualizar/Regenerar PDF" e para atualizar
+ * PDFs auxiliares antigos sem precisar reprocessar o NSU.
+ */
+export async function regenerarPdfColeta(
+  db: AppDatabase,
+  deps: TomadasDeps,
+  id: string,
+): Promise<{ name: string; mime: string; bytesBase64: string; relativePath: string }> {
+  const coleta = coletasRepo.getById(db, id)
+  if (!coleta) throw new AppError('NOT_FOUND', 'Nota coletada não encontrada')
+  if (!coleta.xmlRelativePath)
+    throw new AppError('VALIDATION', 'XML não arquivado para esta nota')
+  const root = deps.getSettings().filesRoot?.path
+  if (!root) throw new AppError('UNAVAILABLE', 'Pasta de arquivos não configurada')
+  const client = getClient(db, coleta.clientId)
+  if (!client) throw new AppError('NOT_FOUND', 'Cliente não encontrado')
+  const absolute = await resolveVerified(root, coleta.xmlRelativePath)
+  const xml = await fs.readFile(absolute, 'utf8')
+  const pdfBuf = await renderDanfsePdf({ chaveAcesso: coleta.chaveAcesso, xml })
+  const numero = coleta.numero ?? coleta.chaveAcesso.slice(-12)
+  const competencia = coleta.competencia ?? competenciaCorrente()
+  const direcao: NfseDirecao = coleta.direcao === 'saida' ? 'saidas' : 'entradas'
+  const saved = await arquivarDocumento(root, client.name, competencia, numero, 'pdf', pdfBuf, direcao)
+  if (!saved) throw new AppError('UNAVAILABLE', 'Falha ao arquivar PDF regenerado')
+  coletasRepo.upsert(db, {
+    clientId: coleta.clientId,
+    chaveAcesso: coleta.chaveAcesso,
+    numero: coleta.numero,
+    competencia: coleta.competencia,
+    emitenteNome: coleta.emitenteNome,
+    emitenteDocumento: coleta.emitenteDocumento,
+    valorCentavos: coleta.valorCentavos,
+    situacao: coleta.situacao,
+    xmlRelativePath: coleta.xmlRelativePath,
+    pdfRelativePath: saved.relativePath,
+    xmlSha256: coleta.xmlSha256,
+    pdfSha256: saved.sha256,
+    direcao: coleta.direcao,
+    pdfOrigem: 'auxiliar',
+    origem: coleta.origem,
+  })
+  deps.audit('nfse.coleta_pdf_regenerated', 'nfse_collected_note', id, {
+    direcao,
+    pdfOrigem: 'auxiliar',
+  })
+  return {
+    name: path.basename(saved.relativePath),
+    mime: 'application/pdf',
+    bytesBase64: pdfBuf.toString('base64'),
+    relativePath: saved.relativePath,
   }
 }
 
