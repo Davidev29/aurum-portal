@@ -178,6 +178,7 @@ test.describe('NFS-e emissor — fluxo visual', () => {
     // 07 — tela de emissão
     await stubPortal(page)
     await page.goto('/nfse/emitir?clientId=cli-demo')
+    await page.getByRole('button', { name: /2\. Tomador/ }).click()
     await expect(page.getByRole('button', { name: 'Novo tomador' })).toBeVisible()
     await expectNoBreakage(page, pageErrors)
     await shot(page, '07-emitir-form.png')
@@ -191,6 +192,7 @@ test.describe('NFS-e emissor — fluxo visual', () => {
     await page.keyboard.press('Escape')
 
     // 09 — dialog Novo perfil no emitir
+    await page.getByRole('button', { name: /3\. Serviço/ }).click()
     await page.getByRole('button', { name: 'Novo perfil' }).click()
     await expect(page.getByRole('dialog')).toBeVisible()
     await page.waitForTimeout(400)

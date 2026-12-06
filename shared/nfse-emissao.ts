@@ -8,6 +8,7 @@
 
 export interface NfseObraDraft {
   cno: string
+  cib?: string
   inscricaoImobiliaria: string
   cep: string
   logradouro: string
@@ -209,6 +210,13 @@ export interface NfseEmissionPayload {
         uf: string
       }
     | { tipo: 'nao_identificado' }
+    | {
+        tipo: 'exterior'
+        nome: string
+        nifExterior: string
+        paisISO2: string
+        email?: string | null
+      }
   competencia: string
   dhEmi: string
   serie: string
@@ -239,6 +247,7 @@ export interface NfseEmissionPayload {
   ibsCbs: { cst: string; cClassTrib: string; cIndOp: string }
   obra?: {
     cno?: string | null
+    cib?: string | null
     inscricaoImobiliaria?: string | null
     cep?: string | null
     logradouro?: string | null

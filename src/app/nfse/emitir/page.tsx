@@ -3,7 +3,7 @@
 import * as React from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
-import { FileText, Loader2, Plus, Receipt, Save } from 'lucide-react'
+import { ArrowLeft, ArrowRight, FileText, Loader2, Plus, Receipt, Save } from 'lucide-react'
 import type { Client } from '@shared/types'
 import {
   SIMPLES_SISTEMATICAS,
@@ -72,7 +72,14 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 
-type OpType = 'padrao' | 'obra' | 'evento' | 'exportacao'
+type OpType = 'padrao' | 'obra' | 'evento' | 'exportacao' | 'reembolso' | 'compraGov'
+
+const STEPS = [
+  { id: 1, label: 'Contexto' },
+  { id: 2, label: 'Tomador' },
+  { id: 3, label: 'Serviço' },
+  { id: 4, label: 'Valores' },
+] as const
 
 export default function NfseEmitirPage() {
   const router = useRouter()
@@ -90,8 +97,8 @@ export default function NfseEmitirPage() {
   })
   const [dhEmiFixo] = React.useState(() => new Date().toISOString())
   const [locPrestacao, setLocPrestacao] = React.useState('')
-  // Obra (exibida dinamicamente quando cTribNac for de construção civil)
   const [obraCno, setObraCno] = React.useState('')
+  const [obraCib, setObraCib] = React.useState('')
   const [obraInscricaoImobiliaria, setObraInscricaoImobiliaria] = React.useState('')
   const [obraCep, setObraCep] = React.useState('')
   const [obraLogradouro, setObraLogradouro] = React.useState('')
@@ -110,6 +117,15 @@ export default function NfseEmitirPage() {
     { simulado?: boolean; ambienteDefault?: string; realTransportEnabled?: boolean } | undefined
 
   const [tomadorId, setTomadorId] = React.useState('')
+  const [tomadorTipo, setTomadorTipo] = React.useState<
+    'identificado' | 'nao_identificado' | 'exterior'
+  >('identificado')
+  const [tomadorExterior, setTomadorExterior] = React.useState({
+    nome: '',
+    nifExterior: '',
+    paisISO2: '',
+    email: '',
+  })
   const [perfilId, setPerfilId] = React.useState('')
   const [touched, setTouched] = React.useState<ReadonlySet<NfseProfileField>>(new Set())
   const [cTribNac, setCTribNac] = React.useState('')
@@ -120,28 +136,61 @@ export default function NfseEmitirPage() {
   const [cClassTrib, setCClassTrib] = React.useState('')
   const [descricao, setDescricao] = React.useState('')
   const [serie, setSerie] = React.useState('00001')
+  const [observacao, setObservacao] = React.useState('')
 
-  // Valores
   const [vServ, setVServ] = React.useState('')
   const [descIncond, setDescIncond] = React.useState('')
   const [deducao, setDeducao] = React.useState('')
   const [aliquotaIss, setAliquotaIss] = React.useState('')
   const [issRetido, setIssRetido] = React.useState(false)
-  // Retenções (%)
   const [pisAliq, setPisAliq] = React.useState('')
   const [cofinsAliq, setCofinsAliq] = React.useState('')
   const [csllAliq, setCsllAliq] = React.useState('')
   const [irrfAliq, setIrrfAliq] = React.useState('')
   const [inssAliq, setInssAliq] = React.useState('')
   const [issRetAliq, setIssRetAliq] = React.useState('')
-  // Simulação IBS/CBS (alíquotas-teste informativas)
   const [pIbs, setPIbs] = React.useState('')
   const [pCbs, setPCbs] = React.useState('')
+  const [vAjusteBC, setVAjusteBC] = React.useState('')
+  const [ufIbs, setUfIbs] = React.useState('')
+  const [munIbs, setMunIbs] = React.useState('')
+  const [fedIbs, setFedIbs] = React.useState('')
 
   const [opType, setOpType] = React.useState<OpType>('padrao')
   const [eventoNome, setEventoNome] = React.useState('')
-  const [comExtMoeda, setComExtMoeda] = React.useState('')
+  const [eventoDtIni, setEventoDtIni] = React.useState('')
+  const [eventoDtFim, setEventoDtFim] = React.useState('')
+  const [eventoId, setEventoId] = React.useState('')
+  const [eventoCep, setEventoCep] = React.useState('')
+  const [eventoLogradouro, setEventoLogradouro] = React.useState('')
+  const [eventoNumero, setEventoNumero] = React.useState('')
+  const [eventoCidade, setEventoCidade] = React.useState('')
+  const [eventoCmun, setEventoCmun] = React.useState('')
+  const [eventoUf, setEventoUf] = React.useState('')
 
+  const [comExtModo, setComExtModo] = React.useState('')
+  const [comExtVinculo, setComExtVinculo] = React.useState('')
+  const [comExtMoeda, setComExtMoeda] = React.useState('')
+  const [comExtValorMoeda, setComExtValorMoeda] = React.useState('')
+  const [comExtMecanismo, setComExtMecanismo] = React.useState('')
+  const [comExtDI, setComExtDI] = React.useState('')
+  const [comExtRE, setComExtRE] = React.useState('')
+  const [comExtMDIC, setComExtMDIC] = React.useState('')
+
+  const [reembolsoValor, setReembolsoValor] = React.useState('')
+  const [compraGov, setCompraGov] = React.useState(false)
+
+  const [indDest, setIndDest] = React.useState<'0' | '1'>('0')
+  const [destDoc, setDestDoc] = React.useState('')
+  const [destNome, setDestNome] = React.useState('')
+  const [intermDoc, setIntermDoc] = React.useState('')
+  const [intermNome, setIntermNome] = React.useState('')
+  const [substChave, setSubstChave] = React.useState('')
+  const [substMotivo, setSubstMotivo] = React.useState('')
+  const [cMotivoEmisTI, setCMotivoEmisTI] = React.useState('')
+  const [chNFSeRej, setChNFSeRej] = React.useState('')
+
+  const [activeStep, setActiveStep] = React.useState(1)
   const [previewOpen, setPreviewOpen] = React.useState(false)
   const [previewQr, setPreviewQr] = React.useState<string | null>(null)
   const [previewChave, setPreviewChave] = React.useState('')
@@ -151,7 +200,6 @@ export default function NfseEmitirPage() {
     if (queryClientId) setClientId(queryClientId)
   }, [queryClientId])
 
-  // Reabertura de nota rejeitada: restaura o payload original para correção.
   React.useEffect(() => {
     if (!reprocessarId) return
     try {
@@ -215,7 +263,6 @@ export default function NfseEmitirPage() {
     }
   }, [cTribNac])
 
-  // Defaults vindos das configurações fiscais da empresa
   React.useEffect(() => {
     const t = taxSettings as Record<string, string | null> | undefined
     if (!t) return
@@ -232,7 +279,6 @@ export default function NfseEmitirPage() {
 
   const mark = (field: NfseProfileField) => setTouched((current) => new Set(current).add(field))
 
-  // Autofill a partir da versão vigente do perfil
   const aplicarPerfil = async (profileId: string) => {
     setPerfilId(profileId)
     if (!profileId) return
@@ -242,7 +288,6 @@ export default function NfseEmitirPage() {
         validFrom?: string | null
         validTo?: string | null
       }>
-      // Usa a versão VIGENTE para a competência — não a última por número.
       const vigente =
         versions?.find((v) => {
           const from = v.validFrom?.slice(0, 7)
@@ -284,10 +329,9 @@ export default function NfseEmitirPage() {
         setObraCmun(o.cMun)
         setObraUf(o.uf)
       } else if (!touched.has('obra')) {
-        // Perfil sem dados de obra: limpa campos anteriores para não emitir
-        // obra "fantasma" ao trocar de perfil.
         setOpType('padrao')
         setObraCno('')
+        setObraCib('')
         setObraInscricaoImobiliaria('')
         setObraCep('')
         setObraLogradouro('')
@@ -309,14 +353,12 @@ export default function NfseEmitirPage() {
     [clients, clientId],
   )
 
-  // ---- Cálculos (tempo real) ----
   const nVServ = parseBrNumber(vServ)
   const nDesc = parseBrNumber(descIncond)
   const nDed = parseBrNumber(deducao)
   const nPIss = parseBrNumber(aliquotaIss)
   const vBC = round2(Math.max(0, nVServ - nDesc - nDed))
   const vISS = calcIssProprio(vBC, nPIss)
-  // REGRA DE OURO: base IBS/CBS exclui ISS — usa a mesma fórmula sem ISS.
   const vBaseIbsCbs = baseIbsCbs({ vServ: nVServ, vDescIncond: nDesc, deducao: nDed })
   const ret = calcRetencoes({
     vServ: nVServ,
@@ -332,17 +374,17 @@ export default function NfseEmitirPage() {
   const nPCbs = parseBrNumber(pCbs)
   const vIbsEst = calcRetencao(vBaseIbsCbs, nPIbs)
   const vCbsEst = calcRetencao(vBaseIbsCbs, nPCbs)
-  // Sistemática IBS/CBS herdada do cadastro da empresa — a emissão só exibe.
   const sistematicaEmpresa =
     (taxSettings as { simplesSistematica?: string | null } | undefined)?.simplesSistematica ||
     'simples_das'
   const sistInfo = SIMPLES_SISTEMATICAS.find((s) => s.value === sistematicaEmpresa)
 
   const tomadorNome = React.useMemo(() => {
+    if (tomadorTipo === 'exterior') return tomadorExterior.nome
     const list = (tomadores ?? []) as Array<{ id?: string; nome?: string; name?: string }>
     const t = list.find((x) => x.id === tomadorId)
     return t?.nome ?? t?.name ?? ''
-  }, [tomadores, tomadorId])
+  }, [tomadores, tomadorId, tomadorTipo, tomadorExterior.nome])
 
   const ctribNacInfo = React.useMemo(() => findCtribNac(cTribNac), [cTribNac])
   const nbsInfo = React.useMemo(() => findNbs(nbs), [nbs])
@@ -351,9 +393,14 @@ export default function NfseEmitirPage() {
   const cIndOpInfo = React.useMemo(() => findCindOp(cIndOp), [cIndOp])
   const locPrestInfo = React.useMemo(() => findMunicipio(locPrestacao), [locPrestacao])
 
-  const step = !clientId ? 1 : !tomadorId ? 2 : !descricao || !cTribNac ? 3 : 4
-  // Série da DPS — faixa oficial por canal (Anexo I v1.01; E0010). Este sistema
-  // emite via API: só 00001–49999. Normaliza para 5 dígitos antes de validar.
+  const stepProgress = !clientId
+    ? 1
+    : !tomadorId && tomadorTipo === 'identificado'
+      ? 2
+      : !descricao || !cTribNac
+        ? 3
+        : 4
+
   const serieNormalizada = formatarSerie(serie)
   const serieOk = isSerieApi(serieNormalizada)
   const erroSerie =
@@ -363,10 +410,14 @@ export default function NfseEmitirPage() {
   const cClassDigits = cClassTrib.replace(/\D/g, '')
   const cIndOpDigits = cIndOp.replace(/\D/g, '')
   const tomadorRecord = (tomadores ?? []).find((x: any) => (x.id ?? x.id) === tomadorId) as any
-  const tomadorCmunOk = String(tomadorRecord?.cMun ?? '').replace(/\D/g, '').length === 7
+  const tomadorCmunOk =
+    tomadorTipo !== 'identificado' ||
+    String(tomadorRecord?.cMun ?? '').replace(/\D/g, '').length === 7
   const isValid = Boolean(
     clientId &&
-    tomadorId &&
+    (tomadorTipo !== 'identificado' || tomadorId) &&
+    (tomadorTipo !== 'exterior' ||
+      (tomadorExterior.nome && tomadorExterior.nifExterior && tomadorExterior.paisISO2)) &&
     tomadorCmunOk &&
     descricao &&
     cTribNac &&
@@ -381,16 +432,15 @@ export default function NfseEmitirPage() {
 
   const previewChaveGerada = React.useMemo(() => {
     const cMun = (locPrestacao || '0000000').replace(/\D/g, '').padStart(7, '0').slice(0, 7)
-    const dh = (competencia || '').replace(/\D/g, '').slice(0, 6).padEnd(6, '0') // AAAAMM
+    const dh = (competencia || '').replace(/\D/g, '').slice(0, 6).padEnd(6, '0')
     const doc = (clienteSelecionado?.document ?? '')
       .replace(/\D/g, '')
       .padStart(14, '0')
       .slice(0, 14)
     const ser = (serieNormalizada || '00001').replace(/\D/g, '').padStart(5, '0').slice(0, 5)
-    const num = '0000000000' // prévia — número ainda não alocado
+    const num = '0000000000'
     const tipo = '1'
     const cod = '00'
-    // 50 chars preview key (formato ilustrativo, marcado como prévia na UI)
     const base = `${cMun}${dh}${doc}${ser}${num}${tipo}${cod}`
     return base.padEnd(50, '0').slice(0, 50)
   }, [locPrestacao, competencia, clienteSelecionado?.document, serieNormalizada])
@@ -399,31 +449,63 @@ export default function NfseEmitirPage() {
     const tomadorList = (tomadores ?? []) as Array<Record<string, unknown>>
     const t = tomadorList.find((x) => (x.id as string) === tomadorId) as
       Record<string, unknown> | undefined
-    const doc = String(t?.document ?? t?.documento ?? '')
-      .trim()
-      .toUpperCase()
-      .replace(/[^A-Z0-9]/g, '')
-    const nome = String(t?.name ?? t?.nome ?? '').trim() || 'Tomador'
-    const email = (t?.email as string) || null
-    // Tomador identificado completo (endereço do cadastro em lote)
-    const tomador =
-      doc.length >= 11
+    let tomador: NfseEmissionPayload['tomador']
+    if (tomadorTipo === 'exterior') {
+      tomador = {
+        tipo: 'exterior' as const,
+        nome: tomadorExterior.nome,
+        nifExterior: tomadorExterior.nifExterior,
+        paisISO2: tomadorExterior.paisISO2,
+        email: tomadorExterior.email || null,
+      }
+    } else if (tomadorTipo === 'nao_identificado') {
+      tomador = { tipo: 'nao_identificado' as const }
+    } else {
+      const doc = String(t?.document ?? t?.documento ?? '')
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9]/g, '')
+      const nome = String(t?.name ?? t?.nome ?? '').trim() || 'Tomador'
+      const email = (t?.email as string) || null
+      tomador =
+        doc.length >= 11
+          ? {
+              tipo: 'identificado' as const,
+              documento: doc,
+              nome,
+              email,
+              telefone: ((t?.phone as string) || null) as string | null,
+              cep: (String(t?.cep ?? '').replace(/\D/g, '') || '00000000') as string,
+              logradouro: (String(t?.logradouro ?? 'Não informado') || 'Não informado') as string,
+              numero: (String(t?.numero ?? 'S/N') || 'S/N') as string,
+              complemento: ((t?.complemento as string) || null) as string | null,
+              bairro: ((t?.bairro as string) || null) as string | null,
+              municipio: (String(t?.municipio ?? 'Não informado') || 'Não informado') as string,
+              cMun: (String(t?.cMun ?? '').replace(/\D/g, '') || '0000000') as string,
+              uf: (String(t?.uf ?? 'SP').toUpperCase() || 'SP') as string,
+            }
+          : { tipo: 'nao_identificado' as const }
+    }
+    const comExt =
+      opType === 'exportacao'
         ? {
-            tipo: 'identificado' as const,
-            documento: doc,
-            nome,
-            email,
-            telefone: ((t?.phone as string) || null) as string | null,
-            cep: (String(t?.cep ?? '').replace(/\D/g, '') || '00000000') as string,
-            logradouro: (String(t?.logradouro ?? 'Não informado') || 'Não informado') as string,
-            numero: (String(t?.numero ?? 'S/N') || 'S/N') as string,
-            complemento: ((t?.complemento as string) || null) as string | null,
-            bairro: ((t?.bairro as string) || null) as string | null,
-            municipio: (String(t?.municipio ?? 'Não informado') || 'Não informado') as string,
-            cMun: (String(t?.cMun ?? '').replace(/\D/g, '') || '0000000') as string,
-            uf: (String(t?.uf ?? 'SP').toUpperCase() || 'SP') as string,
+            modoPrestacao: comExtModo || null,
+            vinculo: comExtVinculo || null,
+            moeda: comExtMoeda || null,
+            valorMoeda: parseBrNumber(comExtValorMoeda) || null,
+            mecanismoApoio: comExtMecanismo || null,
+            di: comExtDI || null,
+            re: comExtRE || null,
+            mdic: comExtMDIC || null,
           }
-        : { tipo: 'nao_identificado' as const }
+        : null
+    const dest =
+      indDest === '1' && (destDoc || destNome)
+        ? { documento: destDoc || null, nome: destNome || null }
+        : null
+    const interm =
+      intermDoc || intermNome ? { documento: intermDoc || null, nome: intermNome || null } : null
+    const subst = substChave && substMotivo ? { chSubstda: substChave, cMotivo: substMotivo } : null
     return {
       idempotencyKey: crypto.randomUUID(),
       clientId,
@@ -466,6 +548,7 @@ export default function NfseEmitirPage() {
         opType === 'obra' || isConstrucaoCivilCode(cTribNac)
           ? {
               cno: obraCno.trim() || null,
+              cib: obraCib.trim() || null,
               inscricaoImobiliaria: obraInscricaoImobiliaria.trim() || null,
               cep: obraCep.replace(/\D/g, '') || null,
               logradouro: obraLogradouro.trim() || null,
@@ -477,15 +560,15 @@ export default function NfseEmitirPage() {
               uf: obraUf.trim().toUpperCase() || null,
             }
           : null,
-      indDest: 0,
-      dest: null,
-      interm: null,
-      subst: null,
-      cMotivoEmisTI: null,
-      chNFSeRej: null,
-      comExt: null,
-      vAjusteBCIBSCBSComExt: null,
-      observacao: tomadorNome ? `Tomador: ${tomadorNome}` : null,
+      observacao: observacao.trim() || (tomadorNome ? `Tomador: ${tomadorNome}` : null),
+      indDest: indDest === '1' ? 1 : 0,
+      dest,
+      interm,
+      subst,
+      cMotivoEmisTI: cMotivoEmisTI.trim() || null,
+      chNFSeRej: chNFSeRej.trim() || null,
+      comExt,
+      vAjusteBCIBSCBSComExt: parseBrNumber(vAjusteBC) || null,
     }
   }
 
@@ -630,32 +713,39 @@ export default function NfseEmitirPage() {
     )
   }
 
+  const goNext = () => setActiveStep((s) => Math.min(4, s + 1))
+  const goPrev = () => setActiveStep((s) => Math.max(1, s - 1))
+
   const stepper = (
     <ol
       className="pv-stagger mb-4 flex flex-wrap items-center gap-2"
       aria-label="Progresso da emissão"
     >
-      {[
-        { id: 1, label: 'Contexto' },
-        { id: 2, label: 'Tomador' },
-        { id: 3, label: 'Serviço' },
-        { id: 4, label: 'Valores' },
-      ].map((s) => (
-        <li
-          key={s.id}
-          aria-current={step === s.id ? 'step' : undefined}
-          className={
-            step === s.id
-              ? 'pv-step rounded-full bg-[var(--pv-accent-solid)] px-3 py-1 text-xs font-semibold text-[var(--pv-on-accent)]'
-              : step > s.id
-                ? 'pv-step rounded-full bg-[var(--pv-success-soft)] px-3 py-1 text-xs font-semibold text-[var(--pv-success)] ring-1 ring-inset ring-[var(--pv-success-border)]'
-                : 'pv-step rounded-full bg-[var(--pv-panel-2)] px-3 py-1 text-xs font-semibold text-[var(--pv-muted)]'
-          }
-        >
-          {s.id}. {s.label}
-          {step > s.id ? ' ✓' : ''}
-        </li>
-      ))}
+      {STEPS.map((s) => {
+        const done = stepProgress > s.id
+        const active = activeStep === s.id
+        return (
+          <li key={s.id}>
+            <button
+              type="button"
+              onClick={() => {
+                if (s.id <= stepProgress + 1) setActiveStep(s.id)
+              }}
+              aria-current={active ? 'step' : undefined}
+              className={`pv-step rounded-full px-3 py-1 text-xs font-semibold transition-all duration-200 ${
+                active
+                  ? 'bg-[var(--pv-accent-solid)] text-[var(--pv-on-accent)] shadow-[var(--pv-shadow)]'
+                  : done
+                    ? 'bg-[var(--pv-success-soft)] text-[var(--pv-success)] ring-1 ring-inset ring-[var(--pv-success-border)]'
+                    : 'bg-[var(--pv-panel-2)] text-[var(--pv-muted)]'
+              }`}
+            >
+              {s.id}. {s.label}
+              {done ? ' ✓' : ''}
+            </button>
+          </li>
+        )
+      })}
     </ol>
   )
 
@@ -697,22 +787,12 @@ export default function NfseEmitirPage() {
               {nbsInfo ? nbsInfo.codigoFormatado : nbs || '—'}
             </dd>
           </div>
-          {nbsInfo ? (
-            <div className="text-[11px] text-[var(--pv-muted)] leading-snug">
-              {nbsInfo.descricao}
-            </div>
-          ) : null}
           <div className="flex justify-between gap-2">
             <dt className="text-[var(--pv-muted)]">CST / cClassTrib</dt>
             <dd className="text-right font-mono text-[11px]">
               {cst || '—'} / {cClassTrib || '—'}
             </dd>
           </div>
-          {cClassTribInfo ? (
-            <div className="text-[11px] text-[var(--pv-muted)] leading-snug">
-              {cClassTribInfo.descricao}
-            </div>
-          ) : null}
           <div className="flex justify-between gap-2 border-t border-[var(--pv-border-subtle)] pt-2">
             <dt className="text-[var(--pv-muted)]">Total</dt>
             <dd className="pv-num text-[18px] font-semibold tracking-tight">
@@ -724,7 +804,6 @@ export default function NfseEmitirPage() {
             <dd className="pv-num font-semibold">R$ {formatBr(ret.liquido)}</dd>
           </div>
         </dl>
-
         <div className="mt-3 grid grid-cols-2 gap-2">
           <div className="rounded-[var(--pv-radius-control)] bg-[var(--pv-accent-soft)] px-3 py-2 ring-1 ring-inset ring-[var(--pv-accent-soft-border)]">
             <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-[var(--pv-accent)]">
@@ -739,10 +818,6 @@ export default function NfseEmitirPage() {
             <div className="pv-num text-sm font-semibold">R$ {formatBr(vCbsEst)}</div>
           </div>
         </div>
-        <p className="mt-2 text-[11px] leading-relaxed text-[var(--pv-faint)]">
-          ISS R$ {formatBr(vISS)} não compõe base IBS/CBS (LC 214/2025).
-        </p>
-
         <div className="mt-3 flex gap-2">
           <Button
             variant="secondary"
@@ -759,38 +834,6 @@ export default function NfseEmitirPage() {
           </Button>
         </div>
         <p className="mt-1 text-[11px] text-[var(--pv-faint)]">Ctrl+Enter emite.</p>
-      </div>
-
-      <div className="rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-4">
-        <div className="pv-eyebrow mb-1">Retenções na fonte</div>
-        <p className="mb-2 text-[11px] text-[var(--pv-muted)]">
-          Calculadas sobre o valor bruto do serviço.
-        </p>
-        <dl className="space-y-1.5 text-[12px]">
-          {ret.linhas.map((l) => (
-            <div key={l.key} className="flex items-center justify-between gap-2">
-              <dt className={l.aliquota > 0 ? 'text-[var(--pv-text)]' : 'text-[var(--pv-faint)]'}>
-                <span className="font-medium">{l.rotulo}</span>{' '}
-                <span className="text-[11px]">
-                  {l.aliquota > 0 ? `${formatBr(l.aliquota)}%` : '—'}
-                </span>
-              </dt>
-              <dd
-                className={`pv-num font-semibold ${l.aliquota > 0 ? '' : 'text-[var(--pv-faint)]'}`}
-              >
-                {l.aliquota > 0 ? `R$ ${formatBr(l.valor)}` : '—'}
-              </dd>
-            </div>
-          ))}
-          <div className="flex justify-between gap-2 border-t border-[var(--pv-border-subtle)] pt-1.5 font-semibold">
-            <dt>Total retido</dt>
-            <dd className="pv-num">R$ {formatBr(ret.totalRetido)}</dd>
-          </div>
-          <div className="flex justify-between gap-2 font-semibold text-[var(--pv-accent)]">
-            <dt>Líquido a receber</dt>
-            <dd className="pv-num">R$ {formatBr(ret.liquido)}</dd>
-          </div>
-        </dl>
       </div>
     </aside>
   )
@@ -837,657 +880,1024 @@ export default function NfseEmitirPage() {
       ) : null}
 
       {stepper}
+
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
-        <div className="min-w-0 space-y-4">
-          {/* 1 contexto */}
-          <section className="pv-anim-fade-up rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-4 shadow-[var(--pv-shadow)]">
-            <p className="pv-eyebrow">Passo 1 de 4</p>
-            <h3 className="mb-3 text-sm font-bold">① Contexto</h3>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              <Field label="Cliente prestador">
-                {queryClientId ? (
-                  <div className="flex h-10 items-center rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)] px-3 text-sm">
-                    {clienteSelecionado?.name ?? 'Cliente selecionado'}
+        <div className="min-w-0">
+          <div
+            key={activeStep}
+            className="pv-anim-fade-up space-y-4 transition-all duration-300 ease-out"
+          >
+            {activeStep === 1 ? (
+              <section className="rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-4 shadow-[var(--pv-shadow)]">
+                <p className="pv-eyebrow">Passo 1 de 4</p>
+                <h3 className="mb-3 text-sm font-bold">① Contexto</h3>
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  <Field label="Cliente prestador">
+                    {queryClientId ? (
+                      <div className="flex h-10 items-center rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)] px-3 text-sm">
+                        {clienteSelecionado?.name ?? 'Cliente selecionado'}
+                      </div>
+                    ) : (
+                      <Select value={clientId} onChange={(e) => setClientId(e.target.value)}>
+                        <option value="">Selecione</option>
+                        {(clients ?? []).map((c: Client) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </Select>
+                    )}
+                  </Field>
+                  <div>
+                    <Field label="Data de emissão" hint="Fixa — sempre a data atual.">
+                      <Input
+                        value={new Date(dhEmiFixo).toLocaleDateString('pt-BR')}
+                        readOnly
+                        disabled
+                        aria-label="Data de emissão"
+                      />
+                    </Field>
                   </div>
-                ) : (
-                  <Select value={clientId} onChange={(e) => setClientId(e.target.value)}>
-                    <option value="">Selecione</option>
-                    {(clients ?? []).map((c: Client) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </Select>
-                )}
-              </Field>
-              <div>
-                <Field label="Data de emissão" hint="Fixa — sempre a data atual.">
-                  <Input
-                    value={new Date(dhEmiFixo).toLocaleDateString('pt-BR')}
-                    readOnly
-                    disabled
-                    aria-label="Data de emissão"
-                  />
-                </Field>
-              </div>
-              <div>
-                <Field label="Competência">
-                  <Input
-                    type="month"
-                    value={competencia}
-                    onChange={(e) => setCompetencia(e.target.value)}
-                    aria-label="Competência"
-                  />
-                </Field>
-              </div>
-              <div>
-                <Field
-                  label="Local da prestação"
-                  hint="Município onde o serviço é prestado. Sugestões ao digitar cidade/estado."
-                >
-                  <MunicipioCombobox
-                    value={locPrestacao}
-                    onChange={(value) => setLocPrestacao(value.replace(/\D/g, '').slice(0, 7))}
-                    aria-label="Local da prestação"
-                  />
-                </Field>
-              </div>
-              <div>
-                <Field
-                  label="Série"
-                  hint="API: 00001–49999. Outros canais (móvel/web/transcrição) são recusados com E0010."
-                  error={!serieOk && serie.trim() ? erroSerie : null}
-                >
-                  <div className="flex items-stretch gap-2">
-                    <Input
-                      value={serie}
-                      onChange={(e) => setSerie(e.target.value.replace(/\D/g, '').slice(0, 5))}
-                      maxLength={5}
-                      inputMode="numeric"
-                      placeholder="00001"
-                      className="min-w-0 flex-1 font-mono"
-                      aria-label="Série da DPS"
-                    />
-                    <span
-                      className={`inline-flex h-10 shrink-0 items-center rounded-[var(--pv-radius-control)] border px-2.5 text-xs font-bold ${
-                        serieOk
-                          ? 'border-[var(--pv-success-border)] bg-[var(--pv-success-soft)] text-[var(--pv-success)]'
-                          : 'border-[var(--pv-danger-border)] bg-[var(--pv-danger-soft)] text-[var(--pv-danger)]'
-                      }`}
-                      title={serieOk ? 'Faixa API (00001–49999)' : (erroSerie ?? 'Série inválida')}
+                  <div>
+                    <Field label="Competência">
+                      <Input
+                        type="month"
+                        value={competencia}
+                        onChange={(e) => setCompetencia(e.target.value)}
+                        aria-label="Competência"
+                      />
+                    </Field>
+                  </div>
+                  <div>
+                    <Field
+                      label="Local da prestação"
+                      hint="Município onde o serviço é prestado. Sugestões ao digitar cidade/estado."
                     >
-                      {serieOk ? 'API ✓' : 'E0010'}
-                    </span>
+                      <MunicipioCombobox
+                        value={locPrestacao}
+                        onChange={(value) => setLocPrestacao(value.replace(/\D/g, '').slice(0, 7))}
+                        aria-label="Local da prestação"
+                      />
+                    </Field>
                   </div>
-                </Field>
-              </div>
-            </div>
-          </section>
-
-          {/* 2 tomador */}
-          <section className="pv-anim-fade-up rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-4 shadow-[var(--pv-shadow)]">
-            <p className="pv-eyebrow">Passo 2 de 4</p>
-            <h3 className="mb-3 text-sm font-bold">② Tomador</h3>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Tomador">
-                <div className="flex items-stretch gap-2">
-                  <Select
-                    value={tomadorId}
-                    onChange={(e) => setTomadorId(e.target.value)}
-                    className="min-w-0 flex-1"
-                  >
-                    <option value="">Selecione</option>
-                    {tomadorList.map((t) => (
-                      <option key={t.id} value={t.id ?? ''}>
-                        {(t.nome ?? t.name ?? t.id) as string}
-                      </option>
-                    ))}
-                  </Select>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    onClick={() => setTomadorDialogOpen(true)}
-                    disabled={!clientId}
-                    className="h-10 shrink-0"
-                  >
-                    <Plus className="h-4 w-4" />
-                    Novo tomador
-                  </Button>
+                  <div>
+                    <Field
+                      label="Série"
+                      hint="API: 00001–49999. Outros canais (móvel/web/transcrição) são recusados com E0010."
+                      error={!serieOk && serie.trim() ? erroSerie : null}
+                    >
+                      <div className="flex items-stretch gap-2">
+                        <Input
+                          value={serie}
+                          onChange={(e) => setSerie(e.target.value.replace(/\D/g, '').slice(0, 5))}
+                          maxLength={5}
+                          inputMode="numeric"
+                          placeholder="00001"
+                          className="min-w-0 flex-1 font-mono"
+                          aria-label="Série da DPS"
+                        />
+                        <span
+                          className={`inline-flex h-10 shrink-0 items-center rounded-[var(--pv-radius-control)] border px-2.5 text-xs font-bold ${
+                            serieOk
+                              ? 'border-[var(--pv-success-border)] bg-[var(--pv-success-soft)] text-[var(--pv-success)]'
+                              : 'border-[var(--pv-danger-border)] bg-[var(--pv-danger-soft)] text-[var(--pv-danger)]'
+                          }`}
+                          title={
+                            serieOk ? 'Faixa API (00001–49999)' : (erroSerie ?? 'Série inválida')
+                          }
+                        >
+                          {serieOk ? 'API ✓' : 'E0010'}
+                        </span>
+                      </div>
+                    </Field>
+                  </div>
+                  <div>
+                    <Field label="Ambiente">
+                      <Select
+                        value={
+                          nfseStatus?.ambienteDefault === 'producao' ? 'producao' : 'homologacao'
+                        }
+                        onChange={() => {}}
+                      >
+                        <option value="homologacao">Homologação</option>
+                        <option value="producao">Produção</option>
+                      </Select>
+                    </Field>
+                  </div>
                 </div>
-              </Field>
-            </div>
-            {!clientId ? (
-              <p className="mt-2 text-xs text-[var(--pv-muted)]">
-                Selecione um cliente para listar tomadores.
-              </p>
-            ) : tomadorList.length === 0 ? (
-              <p className="mt-2 text-xs text-[var(--pv-muted)]">Nenhum tomador cadastrado.</p>
+              </section>
             ) : null}
-          </section>
 
-          {/* 3 serviço */}
-          <section className="pv-anim-fade-up rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-4 shadow-[var(--pv-shadow)]">
-            <p className="pv-eyebrow">Passo 3 de 4</p>
-            <h3 className="mb-3 text-sm font-bold">③ Serviço e IBS/CBS</h3>
-            <div className="mb-3 flex flex-wrap gap-2" role="group" aria-label="Tipo de operação">
-              {(['padrao', 'obra', 'evento', 'exportacao'] as OpType[]).map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  aria-pressed={opType === t}
-                  onClick={() => setOpType(t)}
-                  className={`pv-pressable rounded-full px-3 py-1 text-xs font-semibold ${
-                    opType === t
-                      ? 'bg-[var(--pv-accent-soft)] text-[var(--pv-accent)] ring-1 ring-inset ring-[var(--pv-accent-soft-border)]'
-                      : 'bg-[var(--pv-panel-2)] text-[var(--pv-muted)]'
-                  }`}
-                >
-                  {t === 'padrao'
-                    ? 'Serviço padrão'
-                    : t === 'obra'
-                      ? 'Obra'
-                      : t === 'evento'
-                        ? 'Evento'
-                        : 'Exportação'}
-                </button>
-              ))}
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              <Field label="Perfil">
-                <div className="flex items-stretch gap-2">
-                  <Select
-                    value={perfilId}
-                    onChange={(e) => void aplicarPerfil(e.target.value)}
-                    className="min-w-0 flex-1"
-                  >
-                    <option value="">Selecione</option>
-                    {profileList.map((p) => (
-                      <option key={p.id} value={p.id ?? ''}>
-                        {p.name ?? p.id} {p.version ? `v${p.version}` : ''}
-                      </option>
-                    ))}
-                  </Select>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    onClick={() => setProfileDialogOpen(true)}
-                    disabled={!clientId}
-                    className="h-10 shrink-0"
-                  >
-                    <Plus className="h-4 w-4" />
-                    Novo perfil
-                  </Button>
+            {activeStep === 2 ? (
+              <section className="rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-4 shadow-[var(--pv-shadow)]">
+                <p className="pv-eyebrow">Passo 2 de 4</p>
+                <h3 className="mb-3 text-sm font-bold">② Tomador</h3>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field label="Tipo de tomador">
+                    <Select
+                      value={tomadorTipo}
+                      onChange={(e) =>
+                        setTomadorTipo(
+                          e.target.value as 'identificado' | 'nao_identificado' | 'exterior',
+                        )
+                      }
+                    >
+                      <option value="identificado">Identificado (CPF/CNPJ)</option>
+                      <option value="nao_identificado">Não identificado</option>
+                      <option value="exterior">Exterior</option>
+                    </Select>
+                  </Field>
+                  {tomadorTipo === 'identificado' ? (
+                    <Field label="Tomador">
+                      <div className="flex items-stretch gap-2">
+                        <Select
+                          value={tomadorId}
+                          onChange={(e) => setTomadorId(e.target.value)}
+                          className="min-w-0 flex-1"
+                        >
+                          <option value="">Selecione</option>
+                          {tomadorList.map((t) => (
+                            <option key={t.id} value={t.id ?? ''}>
+                              {(t.nome ?? t.name ?? t.id) as string}
+                            </option>
+                          ))}
+                        </Select>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          onClick={() => setTomadorDialogOpen(true)}
+                          disabled={!clientId}
+                          className="h-10 shrink-0"
+                        >
+                          <Plus className="h-4 w-4" />
+                          Novo tomador
+                        </Button>
+                      </div>
+                    </Field>
+                  ) : null}
                 </div>
-              </Field>
-              <Field label="cTribNac">
-                <CtribNacCombobox
-                  value={cTribNac}
-                  onChange={(value) => {
-                    setCTribNac(value)
-                    mark('cTribNac')
-                  }}
-                />
-              </Field>
-              <Field label="cTribMun">
-                <Input
-                  value={cTribMun}
-                  onChange={(e) => {
-                    setCTribMun(e.target.value)
-                    mark('cTribMun')
-                  }}
-                  placeholder="0012"
-                />
-              </Field>
-              <Field label="NBS">
-                <NbsCombobox
-                  value={nbs}
-                  onChange={(value) => {
-                    setNbs(value)
-                    mark('nbs')
-                  }}
-                />
-              </Field>
-              <Field label="cIndOp">
-                <CindOpCombobox
-                  value={cIndOp}
-                  onChange={(value) => {
-                    setCIndOp(value)
-                    mark('cIndOp')
-                  }}
-                />
-              </Field>
-              <Field label="CST">
-                <CstCombobox
-                  value={cst}
-                  onChange={(value, option) => {
-                    setCst(value)
-                    mark('cst')
-                    if (option && cClassTrib && !isCclassTribOfCst(cClassTrib, value)) {
-                      setCClassTrib('')
-                    }
-                  }}
-                />
-              </Field>
-              <Field label="cClassTrib">
-                <CclassTribCombobox
-                  value={cClassTrib}
-                  cst={cst}
-                  onChange={(value, option) => {
-                    setCClassTrib(value)
-                    mark('cClassTrib')
-                    if (option && option.cst !== cst) {
-                      setCst(option.cst)
-                    }
-                  }}
-                />
-              </Field>
-
-              {ctribNacInfo || nbsInfo || cClassTribInfo || cstInfo || cIndOpInfo ? (
-                <div className="sm:col-span-2 lg:col-span-3 rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)] p-3">
-                  <div className="pv-eyebrow mb-2">Dados fiscais selecionados</div>
-                  <dl className="grid gap-x-4 gap-y-1.5 text-xs sm:grid-cols-2">
-                    <div>
-                      <dt className="text-[var(--pv-muted)]">Serviço (cTribNac)</dt>
-                      <dd className="font-medium">
-                        {ctribNacInfo
-                          ? `${ctribNacInfo.formatted} — ${ctribNacInfo.description}`
-                          : cTribNac || '—'}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-[var(--pv-muted)]">NBS</dt>
-                      <dd className="font-medium">
-                        {nbsInfo ? `${nbsInfo.codigoFormatado} — ${nbsInfo.descricao}` : nbs || '—'}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-[var(--pv-muted)]">CST / cClassTrib</dt>
-                      <dd className="font-medium">
-                        {cstInfo ? `${cstInfo.codigo} — ${cstInfo.descricao}` : cst || '—'}
-                        {cClassTribInfo
-                          ? ` / ${cClassTribInfo.codigo} — ${cClassTribInfo.descricao}`
-                          : cClassTrib
-                            ? ` / ${cClassTrib}`
-                            : ''}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-[var(--pv-muted)]">Operação (cIndOp)</dt>
-                      <dd className="font-medium">
-                        {cIndOpInfo ? `${cIndOpInfo.codigo} — ${cIndOpInfo.nome}` : cIndOp || '—'}
-                      </dd>
-                    </div>
-                  </dl>
-                </div>
-              ) : null}
-
-              <div className="sm:col-span-2 lg:col-span-3">
-                <div className="rounded-[var(--pv-radius-control)] border border-[var(--pv-accent-soft-border)] bg-[var(--pv-accent-soft)]/40 p-4">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-bold uppercase tracking-wide text-[var(--pv-muted)]">
-                      Sistemática herdada da empresa
-                    </span>
-                    <Badge variant="outline">{sistInfo?.titulo ?? 'Simples Nacional'}</Badge>
+                {tomadorTipo === 'exterior' ? (
+                  <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                    <Field label="Nome do tomador (exterior)">
+                      <Input
+                        value={tomadorExterior.nome}
+                        onChange={(e) =>
+                          setTomadorExterior((s) => ({ ...s, nome: e.target.value }))
+                        }
+                        placeholder="Foreign Co"
+                      />
+                    </Field>
+                    <Field label="NIF exterior">
+                      <Input
+                        value={tomadorExterior.nifExterior}
+                        onChange={(e) =>
+                          setTomadorExterior((s) => ({ ...s, nifExterior: e.target.value }))
+                        }
+                        placeholder="12345"
+                      />
+                    </Field>
+                    <Field label="País (ISO2)">
+                      <Input
+                        value={tomadorExterior.paisISO2}
+                        onChange={(e) =>
+                          setTomadorExterior((s) => ({
+                            ...s,
+                            paisISO2: e.target.value.toUpperCase().slice(0, 2),
+                          }))
+                        }
+                        placeholder="US"
+                        maxLength={2}
+                      />
+                    </Field>
+                    <Field label="E-mail">
+                      <Input
+                        value={tomadorExterior.email}
+                        onChange={(e) =>
+                          setTomadorExterior((s) => ({ ...s, email: e.target.value }))
+                        }
+                        placeholder="t@t.com"
+                      />
+                    </Field>
                   </div>
-                  <p className="mt-1.5 text-xs leading-relaxed text-[var(--pv-muted)]">
-                    {sistInfo?.descricao ?? 'Definida no cadastro da empresa (Alíquotas e regime).'}
+                ) : null}
+                {!clientId ? (
+                  <p className="mt-2 text-xs text-[var(--pv-muted)]">
+                    Selecione um cliente para listar tomadores.
                   </p>
-                </div>
-              </div>
-              <div className="sm:col-span-2 lg:col-span-3">
-                <Field label="Descrição">
-                  <Textarea
-                    value={descricao}
-                    onChange={(e) => {
-                      setDescricao(e.target.value)
-                      mark('descricao')
-                    }}
-                    placeholder="Descrição do serviço"
-                  />
-                </Field>
-              </div>
-            </div>
-
-            <div key={opType} className="pv-anim-slide-up">
-              {opType === 'obra' || isConstrucaoCivilCode(cTribNac) ? (
-                <div className="mt-3 rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)] p-3">
-                  <p className="mb-2 text-xs font-semibold">Obra (construção civil)</p>
+                ) : tomadorTipo === 'identificado' && tomadorList.length === 0 ? (
+                  <p className="mt-2 text-xs text-[var(--pv-muted)]">Nenhum tomador cadastrado.</p>
+                ) : null}
+                <div className="mt-4 rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)] p-3">
+                  <div className="pv-eyebrow mb-2">Prestação para o exterior / intermediário</div>
                   <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                    <Field label="Código da obra (CNO/CEI)">
+                    <Field label="indDest">
+                      <Select
+                        value={indDest}
+                        onChange={(e) => setIndDest(e.target.value as '0' | '1')}
+                      >
+                        <option value="0">0 — mesmo município</option>
+                        <option value="1">1 — outro município/exterior</option>
+                      </Select>
+                    </Field>
+                    <Field label="Destinatário (doc)">
                       <Input
-                        value={obraCno}
-                        onChange={(e) => setObraCno(e.target.value)}
-                        placeholder="CNO/CEI"
+                        value={destDoc}
+                        onChange={(e) => setDestDoc(e.target.value)}
+                        placeholder="CNPJ/CPF"
                       />
                     </Field>
-                    <Field label="Inscrição imobiliária">
+                    <Field label="Destinatário (nome)">
+                      <Input value={destNome} onChange={(e) => setDestNome(e.target.value)} />
+                    </Field>
+                    <Field label="Intermediário (doc)">
                       <Input
-                        value={obraInscricaoImobiliaria}
-                        onChange={(e) => setObraInscricaoImobiliaria(e.target.value)}
+                        value={intermDoc}
+                        onChange={(e) => setIntermDoc(e.target.value)}
+                        placeholder="CNPJ/CPF"
                       />
                     </Field>
-                    <Field label="CEP da obra">
+                    <Field label="Intermediário (nome)">
+                      <Input value={intermNome} onChange={(e) => setIntermNome(e.target.value)} />
+                    </Field>
+                    <Field label="Motivo emis. TI">
                       <Input
-                        value={obraCep}
-                        onChange={(e) => setObraCep(e.target.value.replace(/\D/g, '').slice(0, 8))}
-                        inputMode="numeric"
-                        maxLength={8}
+                        value={cMotivoEmisTI}
+                        onChange={(e) => setCMotivoEmisTI(e.target.value.slice(0, 1))}
+                        maxLength={1}
                       />
                     </Field>
-                    <Field label="Logradouro">
+                    <Field label="Chave NFSe rejeitada">
                       <Input
-                        value={obraLogradouro}
-                        onChange={(e) => setObraLogradouro(e.target.value)}
+                        value={chNFSeRej}
+                        onChange={(e) => setChNFSeRej(e.target.value)}
+                        placeholder="44 dígitos"
                       />
                     </Field>
-                    <Field label="Número">
-                      <Input value={obraNumero} onChange={(e) => setObraNumero(e.target.value)} />
+                    <Field label="Subst. — chave (44)">
+                      <Input value={substChave} onChange={(e) => setSubstChave(e.target.value)} />
                     </Field>
-                    <Field label="Complemento">
+                    <Field label="Subst. — motivo (2)">
                       <Input
-                        value={obraComplemento}
-                        onChange={(e) => setObraComplemento(e.target.value)}
-                      />
-                    </Field>
-                    <Field label="Bairro">
-                      <Input value={obraBairro} onChange={(e) => setObraBairro(e.target.value)} />
-                    </Field>
-                    <Field label="Cidade">
-                      <Input value={obraCidade} onChange={(e) => setObraCidade(e.target.value)} />
-                    </Field>
-                    <Field label="cMun (IBGE)">
-                      <Input
-                        value={obraCmun}
-                        onChange={(e) => setObraCmun(e.target.value.replace(/\D/g, '').slice(0, 7))}
-                        inputMode="numeric"
-                        maxLength={7}
-                      />
-                    </Field>
-                    <Field label="UF">
-                      <Input
-                        value={obraUf}
-                        onChange={(e) => setObraUf(e.target.value.toUpperCase().slice(0, 2))}
+                        value={substMotivo}
+                        onChange={(e) => setSubstMotivo(e.target.value.slice(0, 2))}
                         maxLength={2}
                       />
                     </Field>
                   </div>
                 </div>
-              ) : null}
-              {opType === 'evento' ? (
-                <div className="mt-3 rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)] p-3">
-                  <p className="mb-2 text-xs font-semibold">Evento</p>
-                  <Input
-                    value={eventoNome}
-                    onChange={(e) => setEventoNome(e.target.value)}
-                    placeholder="Nome do evento"
-                    aria-label="Nome do evento"
-                  />
-                </div>
-              ) : null}
-              {opType === 'exportacao' ? (
-                <div className="mt-3 rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)] p-3">
-                  <p className="mb-2 text-xs font-semibold">Comércio exterior</p>
-                  <Input
-                    value={comExtMoeda}
-                    onChange={(e) => setComExtMoeda(e.target.value)}
-                    placeholder="Moeda"
-                    aria-label="Moeda"
-                  />
-                </div>
-              ) : null}
-            </div>
-          </section>
+              </section>
+            ) : null}
 
-          {/* 4 valores */}
-          <section className="pv-anim-fade-up rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-4 shadow-[var(--pv-shadow)]">
-            <p className="pv-eyebrow">Passo 4 de 4</p>
-            <h3 className="mb-1 text-sm font-bold">④ Valores e retenções</h3>
-            <p className="mb-3 text-xs text-[var(--pv-muted)]">
-              Retenções calculadas sobre o valor bruto. O ISS não compõe a base do IBS/CBS.
-            </p>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <div>
-                <Field label="Serviço (R$)" required>
-                  <Input
-                    value={vServ}
-                    onChange={(e) => setVServ(e.target.value)}
-                    placeholder="10.000,00"
-                    inputMode="decimal"
-                  />
-                </Field>
-              </div>
-              <div>
-                <Field label="Desc. incond. (R$)">
-                  <Input
-                    value={descIncond}
-                    onChange={(e) => setDescIncond(e.target.value)}
-                    placeholder="0,00"
-                    inputMode="decimal"
-                  />
-                </Field>
-              </div>
-              <div>
-                <Field label="Dedução (R$)">
-                  <Input
-                    value={deducao}
-                    onChange={(e) => setDeducao(e.target.value)}
-                    placeholder="0,00"
-                    inputMode="decimal"
-                  />
-                </Field>
-              </div>
-              <div>
-                <Field label="Alíquota ISS (%)" hint="2–5%.">
-                  <Input
-                    value={aliquotaIss}
-                    onChange={(e) => {
-                      setAliquotaIss(e.target.value)
-                      mark('aliquotaIss')
-                    }}
-                    placeholder="5,00"
-                    inputMode="decimal"
-                  />
-                </Field>
-              </div>
-            </div>
-
-            <div className="mt-3 grid gap-3 rounded-[var(--pv-radius-control)] border border-[var(--pv-accent-soft-border)] bg-[var(--pv-accent-soft)]/40 p-3 sm:grid-cols-2 lg:grid-cols-4">
-              <div>
-                <span className="mb-1 block text-xs font-semibold">Base ISS/IBS/CBS</span>
-                <span className="pv-num block text-sm font-semibold">R$ {formatBr(vBC)}</span>
-                <span className="text-[11px] text-[var(--pv-muted)]">vServ − desc − dedução</span>
-              </div>
-              <div>
-                <span className="mb-1 block text-xs font-semibold">ISS próprio</span>
-                <span className="pv-num block text-sm font-semibold">R$ {formatBr(vISS)}</span>
-                <span className="text-[11px] text-[var(--pv-muted)]">Fora da base IBS/CBS</span>
-              </div>
-              <div>
-                <span className="mb-1 block text-xs font-semibold">IBS estimado</span>
-                <span className="pv-num block text-sm font-semibold">R$ {formatBr(vIbsEst)}</span>
-                <span className="text-[11px] text-[var(--pv-muted)]">Base × alíquota</span>
-              </div>
-              <div>
-                <span className="mb-1 block text-xs font-semibold">CBS estimada</span>
-                <span className="pv-num block text-sm font-semibold">R$ {formatBr(vCbsEst)}</span>
-                <span className="text-[11px] text-[var(--pv-muted)]">Base × alíquota</span>
-              </div>
-            </div>
-
-            <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <div>
-                <Field
-                  label="PIS (%)"
-                  hint={`R$ ${formatBr(calcRetencao(nVServ, parseBrNumber(pisAliq)))}`}
+            {activeStep === 3 ? (
+              <section className="rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-4 shadow-[var(--pv-shadow)]">
+                <p className="pv-eyebrow">Passo 3 de 4</p>
+                <h3 className="mb-3 text-sm font-bold">③ Serviço e IBS/CBS</h3>
+                <div
+                  className="mb-3 flex flex-wrap gap-2"
+                  role="group"
+                  aria-label="Tipo de operação"
                 >
-                  <Input
-                    value={pisAliq}
-                    onChange={(e) => {
-                      setPisAliq(e.target.value)
-                      mark('pisAliq')
-                    }}
-                    placeholder="0,65"
-                    inputMode="decimal"
-                  />
-                </Field>
-              </div>
-              <div>
-                <Field
-                  label="COFINS (%)"
-                  hint={`R$ ${formatBr(calcRetencao(nVServ, parseBrNumber(cofinsAliq)))}`}
-                >
-                  <Input
-                    value={cofinsAliq}
-                    onChange={(e) => {
-                      setCofinsAliq(e.target.value)
-                      mark('cofinsAliq')
-                    }}
-                    placeholder="3,00"
-                    inputMode="decimal"
-                  />
-                </Field>
-              </div>
-              <div>
-                <Field
-                  label="CSLL (%)"
-                  hint={`R$ ${formatBr(calcRetencao(nVServ, parseBrNumber(csllAliq)))}`}
-                >
-                  <Input
-                    value={csllAliq}
-                    onChange={(e) => {
-                      setCsllAliq(e.target.value)
-                      mark('csllAliq')
-                    }}
-                    placeholder="1,00"
-                    inputMode="decimal"
-                  />
-                </Field>
-              </div>
-              <div>
-                <Field
-                  label="IRRF (%)"
-                  hint={`R$ ${formatBr(calcRetencao(nVServ, parseBrNumber(irrfAliq)))}`}
-                >
-                  <Input
-                    value={irrfAliq}
-                    onChange={(e) => {
-                      setIrrfAliq(e.target.value)
-                      mark('irrfAliq')
-                    }}
-                    placeholder="1,50"
-                    inputMode="decimal"
-                  />
-                </Field>
-              </div>
-              <div>
-                <Field
-                  label="INSS (%)"
-                  hint={`R$ ${formatBr(calcRetencao(nVServ, parseBrNumber(inssAliq)))}`}
-                >
-                  <Input
-                    value={inssAliq}
-                    onChange={(e) => {
-                      setInssAliq(e.target.value)
-                      mark('inssAliq')
-                    }}
-                    placeholder="11,00"
-                    inputMode="decimal"
-                  />
-                </Field>
-              </div>
-              <div className="rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)] p-3">
-                <label className="flex cursor-pointer items-center justify-between gap-3">
-                  <span className="text-sm font-semibold">Reter ISS na fonte</span>
-                  <input
-                    type="checkbox"
-                    checked={issRetido}
-                    onChange={(e) => {
-                      const on = e.target.checked
-                      setIssRetido(on)
-                      if (on && !issRetAliq && aliquotaIss) setIssRetAliq(aliquotaIss)
-                    }}
-                    className="h-5 w-5 shrink-0 accent-[var(--pv-accent-solid)]"
-                    aria-label="Reter ISS na fonte"
-                  />
-                </label>
-                {issRetido ? (
-                  <div className="pv-anim-fade-up mt-3">
-                    <Field
-                      label="ISS retido (%)"
-                      hint={`R$ ${formatBr(calcRetencao(nVServ, parseBrNumber(issRetAliq || aliquotaIss)))} sobre o bruto`}
-                    >
-                      <div className="flex items-stretch gap-2">
-                        <Input
-                          value={issRetAliq}
-                          onChange={(e) => {
-                            setIssRetAliq(e.target.value)
-                            mark('issRetAliq')
-                          }}
-                          placeholder={aliquotaIss || '5,00'}
-                          inputMode="decimal"
-                          className="min-w-0 flex-1"
-                        />
-                      </div>
-                    </Field>
+                  {(
+                    [
+                      { key: 'padrao', label: 'Serviço padrão' },
+                      { key: 'obra', label: 'Obra' },
+                      { key: 'evento', label: 'Evento' },
+                      { key: 'exportacao', label: 'Exportação' },
+                      { key: 'reembolso', label: 'Reembolso/repasse' },
+                      { key: 'compraGov', label: 'Compra governamental' },
+                    ] as { key: OpType; label: string }[]
+                  ).map((t) => (
                     <button
+                      key={t.key}
                       type="button"
-                      onClick={() => setIssRetAliq(aliquotaIss)}
-                      disabled={!aliquotaIss}
-                      className="mt-2 text-xs font-semibold text-[var(--pv-accent)] hover:underline disabled:opacity-50"
+                      aria-pressed={opType === t.key}
+                      onClick={() => setOpType(t.key)}
+                      className={`pv-pressable rounded-full px-3 py-1 text-xs font-semibold transition-colors duration-150 ${
+                        opType === t.key
+                          ? 'bg-[var(--pv-accent-soft)] text-[var(--pv-accent)] ring-1 ring-inset ring-[var(--pv-accent-soft-border)]'
+                          : 'bg-[var(--pv-panel-2)] text-[var(--pv-muted)]'
+                      }`}
                     >
-                      Usar alíquota do ISS ({aliquotaIss || '—'}%)
+                      {t.label}
                     </button>
-                  </div>
-                ) : (
-                  <p className="mt-2 text-xs leading-relaxed text-[var(--pv-muted)]">
-                    ISS próprio de R$ {formatBr(vISS)} recolhido pelo prestador. Preencher a
-                    alíquota acima não retém — ative a chave para reter.
-                  </p>
-                )}
-              </div>
-              <div>
-                <Field label="IBS sim. (%)">
-                  <Input
-                    value={pIbs}
-                    onChange={(e) => setPIbs(e.target.value)}
-                    placeholder="0,10"
-                    inputMode="decimal"
-                  />
-                </Field>
-              </div>
-              <div>
-                <Field label="CBS sim. (%)">
-                  <Input
-                    value={pCbs}
-                    onChange={(e) => setPCbs(e.target.value)}
-                    placeholder="0,90"
-                    inputMode="decimal"
-                  />
-                </Field>
-              </div>
-            </div>
+                  ))}
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  <Field label="Perfil">
+                    <div className="flex items-stretch gap-2">
+                      <Select
+                        value={perfilId}
+                        onChange={(e) => void aplicarPerfil(e.target.value)}
+                        className="min-w-0 flex-1"
+                      >
+                        <option value="">Selecione</option>
+                        {profileList.map((p) => (
+                          <option key={p.id} value={p.id ?? ''}>
+                            {p.name ?? p.id} {p.version ? `v${p.version}` : ''}
+                          </option>
+                        ))}
+                      </Select>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        onClick={() => setProfileDialogOpen(true)}
+                        disabled={!clientId}
+                        className="h-10 shrink-0"
+                      >
+                        <Plus className="h-4 w-4" />
+                        Novo perfil
+                      </Button>
+                    </div>
+                  </Field>
+                  <Field label="cTribNac">
+                    <CtribNacCombobox
+                      value={cTribNac}
+                      onChange={(value) => {
+                        setCTribNac(value)
+                        mark('cTribNac')
+                      }}
+                    />
+                  </Field>
+                  <Field label="cTribMun">
+                    <Input
+                      value={cTribMun}
+                      onChange={(e) => {
+                        setCTribMun(e.target.value)
+                        mark('cTribMun')
+                      }}
+                      placeholder="0012"
+                    />
+                  </Field>
+                  <Field label="NBS">
+                    <NbsCombobox
+                      value={nbs}
+                      onChange={(value) => {
+                        setNbs(value)
+                        mark('nbs')
+                      }}
+                    />
+                  </Field>
+                  <Field label="cIndOp">
+                    <CindOpCombobox
+                      value={cIndOp}
+                      onChange={(value) => {
+                        setCIndOp(value)
+                        mark('cIndOp')
+                      }}
+                    />
+                  </Field>
+                  <Field label="CST">
+                    <CstCombobox
+                      value={cst}
+                      onChange={(value, option) => {
+                        setCst(value)
+                        mark('cst')
+                        if (option && cClassTrib && !isCclassTribOfCst(cClassTrib, value)) {
+                          setCClassTrib('')
+                        }
+                      }}
+                    />
+                  </Field>
+                  <Field label="cClassTrib">
+                    <CclassTribCombobox
+                      value={cClassTrib}
+                      cst={cst}
+                      onChange={(value, option) => {
+                        setCClassTrib(value)
+                        mark('cClassTrib')
+                        if (option && option.cst !== cst) {
+                          setCst(option.cst)
+                        }
+                      }}
+                    />
+                  </Field>
 
-            <div className="mt-3 grid gap-3 sm:grid-cols-3" aria-live="polite">
-              <div className="rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)] p-3">
-                <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--pv-muted)]">
-                  Total da nota
+                  {ctribNacInfo || nbsInfo || cClassTribInfo || cstInfo || cIndOpInfo ? (
+                    <div className="sm:col-span-2 lg:col-span-3 rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)] p-3">
+                      <div className="pv-eyebrow mb-2">Dados fiscais selecionados</div>
+                      <dl className="grid gap-x-4 gap-y-1.5 text-xs sm:grid-cols-2">
+                        <div>
+                          <dt className="text-[var(--pv-muted)]">Serviço (cTribNac)</dt>
+                          <dd className="font-medium">
+                            {ctribNacInfo
+                              ? `${ctribNacInfo.formatted} — ${ctribNacInfo.description}`
+                              : cTribNac || '—'}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-[var(--pv-muted)]">NBS</dt>
+                          <dd className="font-medium">
+                            {nbsInfo
+                              ? `${nbsInfo.codigoFormatado} — ${nbsInfo.descricao}`
+                              : nbs || '—'}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-[var(--pv-muted)]">CST / cClassTrib</dt>
+                          <dd className="font-medium">
+                            {cstInfo ? `${cstInfo.codigo} — ${cstInfo.descricao}` : cst || '—'}
+                            {cClassTribInfo
+                              ? ` / ${cClassTribInfo.codigo} — ${cClassTribInfo.descricao}`
+                              : cClassTrib
+                                ? ` / ${cClassTrib}`
+                                : ''}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-[var(--pv-muted)]">Operação (cIndOp)</dt>
+                          <dd className="font-medium">
+                            {cIndOpInfo
+                              ? `${cIndOpInfo.codigo} — ${cIndOpInfo.nome}`
+                              : cIndOp || '—'}
+                          </dd>
+                        </div>
+                      </dl>
+                    </div>
+                  ) : null}
+
+                  <div className="sm:col-span-2 lg:col-span-3">
+                    <div className="rounded-[var(--pv-radius-control)] border border-[var(--pv-accent-soft-border)] bg-[var(--pv-accent-soft)]/40 p-4">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-bold uppercase tracking-wide text-[var(--pv-muted)]">
+                          Sistemática herdada da empresa
+                        </span>
+                        <Badge variant="outline">{sistInfo?.titulo ?? 'Simples Nacional'}</Badge>
+                      </div>
+                      <p className="mt-1.5 text-xs leading-relaxed text-[var(--pv-muted)]">
+                        {sistInfo?.descricao ??
+                          'Definida no cadastro da empresa (Alíquotas e regime).'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="sm:col-span-2 lg:col-span-3">
+                    <Field label="Descrição">
+                      <Textarea
+                        value={descricao}
+                        onChange={(e) => {
+                          setDescricao(e.target.value)
+                          mark('descricao')
+                        }}
+                        placeholder="Descrição do serviço"
+                      />
+                    </Field>
+                  </div>
+                  <div className="sm:col-span-2 lg:col-span-3">
+                    <Field label="Observação (xOutInf)">
+                      <Textarea
+                        value={observacao}
+                        onChange={(e) => setObservacao(e.target.value)}
+                        placeholder="Observações da nota (até 2000 caracteres)"
+                      />
+                    </Field>
+                  </div>
                 </div>
-                <div className="pv-num text-lg font-bold">R$ {formatBr(totalNota)}</div>
-              </div>
-              <div className="rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)] p-3">
-                <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--pv-muted)]">
-                  Total retido
+
+                <div key={opType} className="pv-anim-slide-up mt-3">
+                  {opType === 'obra' || isConstrucaoCivilCode(cTribNac) ? (
+                    <div className="rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)] p-3">
+                      <p className="mb-2 text-xs font-semibold">Obra (construção civil)</p>
+                      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                        <Field label="Código da obra (CNO/CEI)">
+                          <Input
+                            value={obraCno}
+                            onChange={(e) => setObraCno(e.target.value)}
+                            placeholder="CNO/CEI"
+                          />
+                        </Field>
+                        <Field label="CIB (código imobiliário)">
+                          <Input
+                            value={obraCib}
+                            onChange={(e) => setObraCib(e.target.value)}
+                            placeholder="CIB"
+                          />
+                        </Field>
+                        <Field label="Inscrição imobiliária">
+                          <Input
+                            value={obraInscricaoImobiliaria}
+                            onChange={(e) => setObraInscricaoImobiliaria(e.target.value)}
+                          />
+                        </Field>
+                        <Field label="CEP da obra">
+                          <Input
+                            value={obraCep}
+                            onChange={(e) =>
+                              setObraCep(e.target.value.replace(/\D/g, '').slice(0, 8))
+                            }
+                            inputMode="numeric"
+                            maxLength={8}
+                          />
+                        </Field>
+                        <Field label="Logradouro">
+                          <Input
+                            value={obraLogradouro}
+                            onChange={(e) => setObraLogradouro(e.target.value)}
+                          />
+                        </Field>
+                        <Field label="Número">
+                          <Input
+                            value={obraNumero}
+                            onChange={(e) => setObraNumero(e.target.value)}
+                          />
+                        </Field>
+                        <Field label="Complemento">
+                          <Input
+                            value={obraComplemento}
+                            onChange={(e) => setObraComplemento(e.target.value)}
+                          />
+                        </Field>
+                        <Field label="Bairro">
+                          <Input
+                            value={obraBairro}
+                            onChange={(e) => setObraBairro(e.target.value)}
+                          />
+                        </Field>
+                        <Field label="Cidade">
+                          <Input
+                            value={obraCidade}
+                            onChange={(e) => setObraCidade(e.target.value)}
+                          />
+                        </Field>
+                        <Field label="cMun (IBGE)">
+                          <Input
+                            value={obraCmun}
+                            onChange={(e) =>
+                              setObraCmun(e.target.value.replace(/\D/g, '').slice(0, 7))
+                            }
+                            inputMode="numeric"
+                            maxLength={7}
+                          />
+                        </Field>
+                        <Field label="UF">
+                          <Input
+                            value={obraUf}
+                            onChange={(e) => setObraUf(e.target.value.toUpperCase().slice(0, 2))}
+                            maxLength={2}
+                          />
+                        </Field>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {opType === 'evento' ? (
+                    <div className="rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)] p-3">
+                      <p className="mb-2 text-xs font-semibold">Atividade de evento</p>
+                      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                        <Field label="Nome do evento">
+                          <Input
+                            value={eventoNome}
+                            onChange={(e) => setEventoNome(e.target.value)}
+                            placeholder="Nome do evento"
+                          />
+                        </Field>
+                        <Field label="Data início">
+                          <Input
+                            type="date"
+                            value={eventoDtIni}
+                            onChange={(e) => setEventoDtIni(e.target.value)}
+                          />
+                        </Field>
+                        <Field label="Data fim">
+                          <Input
+                            type="date"
+                            value={eventoDtFim}
+                            onChange={(e) => setEventoDtFim(e.target.value)}
+                          />
+                        </Field>
+                        <Field label="ID atividade (idAtvEvt)">
+                          <Input value={eventoId} onChange={(e) => setEventoId(e.target.value)} />
+                        </Field>
+                        <Field label="CEP">
+                          <Input
+                            value={eventoCep}
+                            onChange={(e) =>
+                              setEventoCep(e.target.value.replace(/\D/g, '').slice(0, 8))
+                            }
+                          />
+                        </Field>
+                        <Field label="Logradouro">
+                          <Input
+                            value={eventoLogradouro}
+                            onChange={(e) => setEventoLogradouro(e.target.value)}
+                          />
+                        </Field>
+                        <Field label="Número">
+                          <Input
+                            value={eventoNumero}
+                            onChange={(e) => setEventoNumero(e.target.value)}
+                          />
+                        </Field>
+                        <Field label="Cidade">
+                          <Input
+                            value={eventoCidade}
+                            onChange={(e) => setEventoCidade(e.target.value)}
+                          />
+                        </Field>
+                        <Field label="cMun (IBGE)">
+                          <Input
+                            value={eventoCmun}
+                            onChange={(e) =>
+                              setEventoCmun(e.target.value.replace(/\D/g, '').slice(0, 7))
+                            }
+                          />
+                        </Field>
+                        <Field label="UF">
+                          <Input
+                            value={eventoUf}
+                            onChange={(e) => setEventoUf(e.target.value.toUpperCase().slice(0, 2))}
+                            maxLength={2}
+                          />
+                        </Field>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {opType === 'exportacao' ? (
+                    <div className="rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)] p-3">
+                      <p className="mb-2 text-xs font-semibold">Comércio exterior</p>
+                      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                        <Field label="Modo de prestação">
+                          <Input
+                            value={comExtModo}
+                            onChange={(e) => setComExtModo(e.target.value)}
+                            placeholder="0/1/2/3"
+                          />
+                        </Field>
+                        <Field label="Vínculo">
+                          <Input
+                            value={comExtVinculo}
+                            onChange={(e) => setComExtVinculo(e.target.value)}
+                          />
+                        </Field>
+                        <Field label="Moeda">
+                          <Input
+                            value={comExtMoeda}
+                            onChange={(e) => setComExtMoeda(e.target.value)}
+                            placeholder="USD"
+                          />
+                        </Field>
+                        <Field label="Valor em moeda">
+                          <Input
+                            value={comExtValorMoeda}
+                            onChange={(e) => setComExtValorMoeda(e.target.value)}
+                            placeholder="0,00"
+                          />
+                        </Field>
+                        <Field label="Mecanismo de apoio">
+                          <Input
+                            value={comExtMecanismo}
+                            onChange={(e) => setComExtMecanismo(e.target.value)}
+                          />
+                        </Field>
+                        <Field label="DI">
+                          <Input value={comExtDI} onChange={(e) => setComExtDI(e.target.value)} />
+                        </Field>
+                        <Field label="RE">
+                          <Input value={comExtRE} onChange={(e) => setComExtRE(e.target.value)} />
+                        </Field>
+                        <Field label="MDIC">
+                          <Input
+                            value={comExtMDIC}
+                            onChange={(e) => setComExtMDIC(e.target.value)}
+                          />
+                        </Field>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {opType === 'reembolso' ? (
+                    <div className="rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)] p-3">
+                      <p className="mb-2 text-xs font-semibold">Reembolso / repasse (gReeRepRes)</p>
+                      <Field label="Valor de reembolso/repasse (R$)">
+                        <Input
+                          value={reembolsoValor}
+                          onChange={(e) => setReembolsoValor(e.target.value)}
+                          placeholder="0,00"
+                        />
+                      </Field>
+                    </div>
+                  ) : null}
+
+                  {opType === 'compraGov' ? (
+                    <div className="rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)] p-3">
+                      <p className="mb-2 text-xs font-semibold">
+                        Compra governamental (gTribCompraGov)
+                      </p>
+                      <label className="flex cursor-pointer items-center gap-3">
+                        <input
+                          type="checkbox"
+                          checked={compraGov}
+                          onChange={(e) => setCompraGov(e.target.checked)}
+                          className="h-5 w-5 shrink-0 accent-[var(--pv-accent-solid)]"
+                        />
+                        <span className="text-sm">Operação de compra governamental</span>
+                      </label>
+                    </div>
+                  ) : null}
+
+                  <div className="sm:col-span-2 lg:col-span-3">
+                    <div className="rounded-[var(--pv-radius-control)] border border-[var(--pv-accent-soft-border)] bg-[var(--pv-accent-soft)]/40 p-3">
+                      <div className="pv-eyebrow mb-2">IBS/CBS — ajustes e localização</div>
+                      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                        <Field label="vAjusteBC (IBS/CBS)">
+                          <Input
+                            value={vAjusteBC}
+                            onChange={(e) => setVAjusteBC(e.target.value)}
+                            placeholder="0,00"
+                          />
+                        </Field>
+                        <Field label="UF (IBS/CBS)">
+                          <Input
+                            value={ufIbs}
+                            onChange={(e) => setUfIbs(e.target.value.toUpperCase().slice(0, 2))}
+                            maxLength={2}
+                          />
+                        </Field>
+                        <Field label="Município (IBS/CBS)">
+                          <Input value={munIbs} onChange={(e) => setMunIbs(e.target.value)} />
+                        </Field>
+                        <Field label="Federação (IBS/CBS)">
+                          <Input value={fedIbs} onChange={(e) => setFedIbs(e.target.value)} />
+                        </Field>
+                      </div>
+                    </div>
+                  </div>
                 </div>
-                <div className="pv-num text-lg font-bold">R$ {formatBr(ret.totalRetido)}</div>
-              </div>
-              <div className="rounded-[var(--pv-radius-control)] border border-[var(--pv-accent-soft-border)] bg-[var(--pv-accent-soft)] p-3">
-                <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--pv-accent)]">
-                  Valor líquido
+              </section>
+            ) : null}
+
+            {activeStep === 4 ? (
+              <section className="rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-4 shadow-[var(--pv-shadow)]">
+                <p className="pv-eyebrow">Passo 4 de 4</p>
+                <h3 className="mb-1 text-sm font-bold">④ Valores e retenções</h3>
+                <p className="mb-3 text-xs text-[var(--pv-muted)]">
+                  Retenções calculadas sobre o valor bruto. O ISS não compõe a base do IBS/CBS.
+                </p>
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <div>
+                    <Field label="Serviço (R$)" required>
+                      <Input
+                        value={vServ}
+                        onChange={(e) => setVServ(e.target.value)}
+                        placeholder="10.000,00"
+                        inputMode="decimal"
+                      />
+                    </Field>
+                  </div>
+                  <div>
+                    <Field label="Desc. incond. (R$)">
+                      <Input
+                        value={descIncond}
+                        onChange={(e) => setDescIncond(e.target.value)}
+                        placeholder="0,00"
+                        inputMode="decimal"
+                      />
+                    </Field>
+                  </div>
+                  <div>
+                    <Field label="Dedução (R$)">
+                      <Input
+                        value={deducao}
+                        onChange={(e) => setDeducao(e.target.value)}
+                        placeholder="0,00"
+                        inputMode="decimal"
+                      />
+                    </Field>
+                  </div>
+                  <div>
+                    <Field label="Alíquota ISS (%)" hint="2–5%.">
+                      <Input
+                        value={aliquotaIss}
+                        onChange={(e) => {
+                          setAliquotaIss(e.target.value)
+                          mark('aliquotaIss')
+                        }}
+                        placeholder="5,00"
+                        inputMode="decimal"
+                      />
+                    </Field>
+                  </div>
                 </div>
-                <div className="pv-num text-lg font-bold">R$ {formatBr(ret.liquido)}</div>
+
+                <div className="mt-3 grid gap-3 rounded-[var(--pv-radius-control)] border border-[var(--pv-accent-soft-border)] bg-[var(--pv-accent-soft)]/40 p-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <div>
+                    <span className="mb-1 block text-xs font-semibold">Base ISS/IBS/CBS</span>
+                    <span className="pv-num block text-sm font-semibold">R$ {formatBr(vBC)}</span>
+                    <span className="text-[11px] text-[var(--pv-muted)]">
+                      vServ − desc − dedução
+                    </span>
+                  </div>
+                  <div>
+                    <span className="mb-1 block text-xs font-semibold">ISS próprio</span>
+                    <span className="pv-num block text-sm font-semibold">R$ {formatBr(vISS)}</span>
+                    <span className="text-[11px] text-[var(--pv-muted)]">Fora da base IBS/CBS</span>
+                  </div>
+                  <div>
+                    <span className="mb-1 block text-xs font-semibold">IBS estimado</span>
+                    <span className="pv-num block text-sm font-semibold">
+                      R$ {formatBr(vIbsEst)}
+                    </span>
+                    <span className="text-[11px] text-[var(--pv-muted)]">Base × alíquota</span>
+                  </div>
+                  <div>
+                    <span className="mb-1 block text-xs font-semibold">CBS estimada</span>
+                    <span className="pv-num block text-sm font-semibold">
+                      R$ {formatBr(vCbsEst)}
+                    </span>
+                    <span className="text-[11px] text-[var(--pv-muted)]">Base × alíquota</span>
+                  </div>
+                </div>
+
+                <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <div>
+                    <Field
+                      label="PIS (%)"
+                      hint={`R$ ${formatBr(calcRetencao(nVServ, parseBrNumber(pisAliq)))}`}
+                    >
+                      <Input
+                        value={pisAliq}
+                        onChange={(e) => {
+                          setPisAliq(e.target.value)
+                          mark('pisAliq')
+                        }}
+                        placeholder="0,65"
+                        inputMode="decimal"
+                      />
+                    </Field>
+                  </div>
+                  <div>
+                    <Field
+                      label="COFINS (%)"
+                      hint={`R$ ${formatBr(calcRetencao(nVServ, parseBrNumber(cofinsAliq)))}`}
+                    >
+                      <Input
+                        value={cofinsAliq}
+                        onChange={(e) => {
+                          setCofinsAliq(e.target.value)
+                          mark('cofinsAliq')
+                        }}
+                        placeholder="3,00"
+                        inputMode="decimal"
+                      />
+                    </Field>
+                  </div>
+                  <div>
+                    <Field
+                      label="CSLL (%)"
+                      hint={`R$ ${formatBr(calcRetencao(nVServ, parseBrNumber(csllAliq)))}`}
+                    >
+                      <Input
+                        value={csllAliq}
+                        onChange={(e) => {
+                          setCsllAliq(e.target.value)
+                          mark('csllAliq')
+                        }}
+                        placeholder="1,00"
+                        inputMode="decimal"
+                      />
+                    </Field>
+                  </div>
+                  <div>
+                    <Field
+                      label="IRRF (%)"
+                      hint={`R$ ${formatBr(calcRetencao(nVServ, parseBrNumber(irrfAliq)))}`}
+                    >
+                      <Input
+                        value={irrfAliq}
+                        onChange={(e) => {
+                          setIrrfAliq(e.target.value)
+                          mark('irrfAliq')
+                        }}
+                        placeholder="1,50"
+                        inputMode="decimal"
+                      />
+                    </Field>
+                  </div>
+                  <div>
+                    <Field
+                      label="INSS (%)"
+                      hint={`R$ ${formatBr(calcRetencao(nVServ, parseBrNumber(inssAliq)))}`}
+                    >
+                      <Input
+                        value={inssAliq}
+                        onChange={(e) => {
+                          setInssAliq(e.target.value)
+                          mark('inssAliq')
+                        }}
+                        placeholder="11,00"
+                        inputMode="decimal"
+                      />
+                    </Field>
+                  </div>
+                  <div className="rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)] p-3">
+                    <label className="flex cursor-pointer items-center justify-between gap-3">
+                      <span className="text-sm font-semibold">Reter ISS na fonte</span>
+                      <input
+                        type="checkbox"
+                        checked={issRetido}
+                        onChange={(e) => {
+                          const on = e.target.checked
+                          setIssRetido(on)
+                          if (on && !issRetAliq && aliquotaIss) setIssRetAliq(aliquotaIss)
+                        }}
+                        className="h-5 w-5 shrink-0 accent-[var(--pv-accent-solid)]"
+                        aria-label="Reter ISS na fonte"
+                      />
+                    </label>
+                    {issRetido ? (
+                      <div className="pv-anim-fade-up mt-3">
+                        <Field
+                          label="ISS retido (%)"
+                          hint={`R$ ${formatBr(calcRetencao(nVServ, parseBrNumber(issRetAliq || aliquotaIss)))} sobre o bruto`}
+                        >
+                          <div className="flex items-stretch gap-2">
+                            <Input
+                              value={issRetAliq}
+                              onChange={(e) => {
+                                setIssRetAliq(e.target.value)
+                                mark('issRetAliq')
+                              }}
+                              placeholder={aliquotaIss || '5,00'}
+                              inputMode="decimal"
+                              className="min-w-0 flex-1"
+                            />
+                          </div>
+                        </Field>
+                        <button
+                          type="button"
+                          onClick={() => setIssRetAliq(aliquotaIss)}
+                          disabled={!aliquotaIss}
+                          className="mt-2 text-xs font-semibold text-[var(--pv-accent)] hover:underline disabled:opacity-50"
+                        >
+                          Usar alíquota do ISS ({aliquotaIss || '—'}%)
+                        </button>
+                      </div>
+                    ) : (
+                      <p className="mt-2 text-xs leading-relaxed text-[var(--pv-muted)]">
+                        ISS próprio de R$ {formatBr(vISS)} recolhido pelo prestador. Preencher a
+                        alíquota acima não retém — ative a chave para reter.
+                      </p>
+                    )}
+                  </div>
+                  <div>
+                    <Field label="IBS sim. (%)">
+                      <Input
+                        value={pIbs}
+                        onChange={(e) => setPIbs(e.target.value)}
+                        placeholder="0,10"
+                        inputMode="decimal"
+                      />
+                    </Field>
+                  </div>
+                  <div>
+                    <Field label="CBS sim. (%)">
+                      <Input
+                        value={pCbs}
+                        onChange={(e) => setPCbs(e.target.value)}
+                        placeholder="0,90"
+                        inputMode="decimal"
+                      />
+                    </Field>
+                  </div>
+                </div>
+
+                <div className="mt-3 grid gap-3 sm:grid-cols-3" aria-live="polite">
+                  <div className="rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)] p-3">
+                    <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--pv-muted)]">
+                      Total da nota
+                    </div>
+                    <div className="pv-num text-lg font-bold">R$ {formatBr(totalNota)}</div>
+                  </div>
+                  <div className="rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)] p-3">
+                    <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--pv-muted)]">
+                      Total retido
+                    </div>
+                    <div className="pv-num text-lg font-bold">R$ {formatBr(ret.totalRetido)}</div>
+                  </div>
+                  <div className="rounded-[var(--pv-radius-control)] border border-[var(--pv-accent-soft-border)] bg-[var(--pv-accent-soft)] p-3">
+                    <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--pv-accent)]">
+                      Valor líquido
+                    </div>
+                    <div className="pv-num text-lg font-bold">R$ {formatBr(ret.liquido)}</div>
+                  </div>
+                </div>
+              </section>
+            ) : null}
+
+            <div className="flex items-center justify-between gap-2 pt-2">
+              <Button variant="secondary" onClick={goPrev} disabled={activeStep === 1}>
+                <ArrowLeft className="h-4 w-4" />
+                Voltar
+              </Button>
+              <div className="flex gap-2">
+                {activeStep < 4 ? (
+                  <Button onClick={goNext}>
+                    Próximo
+                    <ArrowRight className="h-4 w-4" />
+                  </Button>
+                ) : null}
               </div>
             </div>
-          </section>
+          </div>
         </div>
         {resumo}
       </div>
@@ -1534,7 +1944,6 @@ export default function NfseEmitirPage() {
           </DialogHeader>
 
           <div className="pv-scroll flex-1 overflow-y-auto overscroll-contain px-5 py-5 text-sm sm:px-6 sm:py-6">
-            {/* Chave de acesso + QR */}
             <div className="mb-4 grid gap-4 rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)] p-4 sm:grid-cols-[1fr_auto]">
               <div className="min-w-0">
                 <div className="pv-eyebrow mb-1">Chave de acesso (prévia)</div>
@@ -1544,22 +1953,6 @@ export default function NfseEmitirPage() {
                 <p className="mt-2 text-[11px] text-[var(--pv-muted)]">
                   Chave ilustrativa para conferência. A chave oficial será gerada na autorização.
                 </p>
-                <div className="mt-3 flex flex-wrap gap-2 text-[11px]">
-                  <span className="rounded-full bg-[var(--pv-panel)] px-2.5 py-1 ring-1 ring-inset ring-[var(--pv-border)]">
-                    Competência: <strong>{competencia || '—'}</strong>
-                  </span>
-                  <span className="rounded-full bg-[var(--pv-panel)] px-2.5 py-1 ring-1 ring-inset ring-[var(--pv-border)]">
-                    Série: <strong>{serieNormalizada || '—'}</strong>
-                  </span>
-                  <span className="rounded-full bg-[var(--pv-panel)] px-2.5 py-1 ring-1 ring-inset ring-[var(--pv-border)]">
-                    Local:{' '}
-                    <strong>
-                      {locPrestInfo
-                        ? `${locPrestInfo.municipio}/${locPrestInfo.uf}`
-                        : locPrestacao || '—'}
-                    </strong>
-                  </span>
-                </div>
               </div>
               <div className="flex flex-col items-center justify-center">
                 {previewQr ? (
@@ -1577,14 +1970,10 @@ export default function NfseEmitirPage() {
                     QR indisponível
                   </div>
                 )}
-                <span className="mt-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--pv-muted)]">
-                  QR Code (prévia)
-                </span>
               </div>
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">
-              {/* Prestador / Tomador */}
               <div className="rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-4">
                 <div className="pv-eyebrow mb-2">Prestador</div>
                 <p className="font-semibold">{clienteSelecionado?.name ?? '—'}</p>
@@ -1594,10 +1983,13 @@ export default function NfseEmitirPage() {
                 <div className="mt-3 border-t border-[var(--pv-border-subtle)] pt-3">
                   <div className="pv-eyebrow mb-1">Tomador</div>
                   <p className="font-semibold">{tomadorNome || '—'}</p>
+                  {tomadorTipo === 'exterior' ? (
+                    <p className="text-xs text-[var(--pv-muted)]">
+                      {tomadorExterior.nifExterior} · {tomadorExterior.paisISO2}
+                    </p>
+                  ) : null}
                 </div>
               </div>
-
-              {/* Serviço */}
               <div className="rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-4">
                 <div className="pv-eyebrow mb-2">Serviço prestado</div>
                 <p className="font-semibold leading-snug">
@@ -1629,13 +2021,6 @@ export default function NfseEmitirPage() {
                       {cst || '—'} / {cClassTrib || '—'}
                     </dd>
                   </div>
-                  {cstInfo || cClassTribInfo ? (
-                    <div className="text-[11px] text-[var(--pv-muted)]">
-                      {cstInfo ? cstInfo.descricao : ''}
-                      {cstInfo && cClassTribInfo ? ' · ' : ''}
-                      {cClassTribInfo ? cClassTribInfo.descricao.slice(0, 80) : ''}
-                    </div>
-                  ) : null}
                   <div className="flex justify-between gap-3">
                     <dt className="text-[var(--pv-muted)]">Operação</dt>
                     <dd className="text-right">
@@ -1650,11 +2035,16 @@ export default function NfseEmitirPage() {
                         : locPrestacao || '—'}
                     </dd>
                   </div>
+                  {opType !== 'padrao' ? (
+                    <div className="flex justify-between gap-3">
+                      <dt className="text-[var(--pv-muted)]">Tipo de operação</dt>
+                      <dd className="text-right font-semibold">{opType}</dd>
+                    </div>
+                  ) : null}
                 </dl>
               </div>
             </div>
 
-            {/* Valores e tributos */}
             <div className="mt-4 rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-4">
               <div className="pv-eyebrow mb-3">Valores e tributos</div>
               <div className="grid gap-3 sm:grid-cols-4">
@@ -1686,71 +2076,6 @@ export default function NfseEmitirPage() {
                   </div>
                   <div className="pv-num text-lg font-bold">R$ {formatBr(ret.liquido)}</div>
                   <div className="text-[11px] text-[var(--pv-muted)]">Após retenções</div>
-                </div>
-              </div>
-
-              <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                <div className="rounded-[var(--pv-radius-control)] border border-[var(--pv-border-subtle)] p-3">
-                  <div className="mb-2 text-[11px] font-bold uppercase tracking-[0.12em] text-[var(--pv-muted)]">
-                    IBS/CBS (estimativa)
-                  </div>
-                  <div className="grid grid-cols-2 gap-2 text-sm">
-                    <div>
-                      <span className="text-[var(--pv-muted)]">Base IBS/CBS:</span>{' '}
-                      <span className="pv-num font-semibold">R$ {formatBr(vBaseIbsCbs)}</span>
-                    </div>
-                    <div>
-                      <span className="text-[var(--pv-muted)]">Sistemática:</span>{' '}
-                      <span className="font-semibold">{sistInfo?.titulo ?? '—'}</span>
-                    </div>
-                    <div>
-                      <span className="text-[var(--pv-muted)]">
-                        IBS{nPIbs ? ` (${formatBr(nPIbs)}%)` : ''}:
-                      </span>{' '}
-                      <span className="pv-num font-semibold">R$ {formatBr(vIbsEst)}</span>
-                    </div>
-                    <div>
-                      <span className="text-[var(--pv-muted)]">
-                        CBS{nPCbs ? ` (${formatBr(nPCbs)}%)` : ''}:
-                      </span>{' '}
-                      <span className="pv-num font-semibold">R$ {formatBr(vCbsEst)}</span>
-                    </div>
-                  </div>
-                  <p className="mt-2 text-[11px] text-[var(--pv-faint)]">
-                    ISS não compõe a base IBS/CBS (LC 214/2025).
-                  </p>
-                </div>
-
-                <div className="rounded-[var(--pv-radius-control)] border border-[var(--pv-border-subtle)] p-3">
-                  <div className="mb-2 text-[11px] font-bold uppercase tracking-[0.12em] text-[var(--pv-muted)]">
-                    Retenções
-                  </div>
-                  {ret.linhas.filter((l) => l.aliquota > 0).length > 0 ? (
-                    <dl className="space-y-1.5 text-sm">
-                      {ret.linhas
-                        .filter((l) => l.aliquota > 0)
-                        .map((l) => (
-                          <div key={l.key} className="flex items-center justify-between gap-2">
-                            <dt className="text-[var(--pv-muted)]">
-                              {l.rotulo}{' '}
-                              <span className="text-[11px]">
-                                ({formatBr(l.aliquota)}% sobre bruto)
-                              </span>
-                            </dt>
-                            <dd className="pv-num font-semibold">R$ {formatBr(l.valor)}</dd>
-                          </div>
-                        ))}
-                      <div className="flex items-center justify-between gap-2 border-t border-[var(--pv-border-subtle)] pt-1.5 font-semibold">
-                        <dt>Total retido</dt>
-                        <dd className="pv-num">R$ {formatBr(ret.totalRetido)}</dd>
-                      </div>
-                    </dl>
-                  ) : (
-                    <p className="text-[12px] text-[var(--pv-muted)]">
-                      Nenhuma retenção informada. ISS, INSS, PIS, COFINS, CSLL e IRRF não foram
-                      retidos.
-                    </p>
-                  )}
                 </div>
               </div>
             </div>

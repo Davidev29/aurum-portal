@@ -84,6 +84,7 @@ export const ibsCbsSchema = z.object({
 
 export const obraSchema = z.object({
   cno: z.string().min(1).max(20),
+  cib: z.string().max(30).nullish(),
   inscricaoImobiliaria: z.string().max(30).nullish(),
   cep: z.string().regex(/^\d{8}$/),
   logradouro: z.string().min(1),

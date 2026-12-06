@@ -173,7 +173,7 @@ export function buildDpsXml(input: BuildDpsInput): string {
 
   const obraXml =
     input.obra && Object.keys(input.obra).length > 0
-      ? `<obra>${input.obra.inscricaoImobiliaria ? `<inscImobFisc>${esc(String(input.obra.inscricaoImobiliaria))}</inscImobFisc>` : ''}${input.obra.cno ? `<cObra>${esc(String(input.obra.cno))}</cObra>` : `<end>${input.obra.cep ? `<CEP>${esc(digits(String(input.obra.cep)))}</CEP>` : ''}${input.obra.logradouro ? `<xLgr>${esc(String(input.obra.logradouro))}</xLgr>` : ''}${input.obra.numero ? `<nro>${esc(String(input.obra.numero))}</nro>` : ''}${input.obra.complemento ? `<xCpl>${esc(String(input.obra.complemento))}</xCpl>` : ''}<xBairro>${esc(String(input.obra.bairro || '-'))}</xBairro></end>`}</obra>`
+      ? `<obra>${input.obra.inscricaoImobiliaria ? `<inscImobFisc>${esc(String(input.obra.inscricaoImobiliaria))}</inscImobFisc>` : ''}${input.obra.cno ? `<cObra>${esc(String(input.obra.cno))}</cObra>${input.obra.cib ? `<cCIB>${esc(String(input.obra.cib))}</cCIB>` : ''}` : `<end>${input.obra.cep ? `<CEP>${esc(digits(String(input.obra.cep)))}</CEP>` : ''}${input.obra.logradouro ? `<xLgr>${esc(String(input.obra.logradouro))}</xLgr>` : ''}${input.obra.numero ? `<nro>${esc(String(input.obra.numero))}</nro>` : ''}${input.obra.complemento ? `<xCpl>${esc(String(input.obra.complemento))}</xCpl>` : ''}<xBairro>${esc(String(input.obra.bairro || '-'))}</xBairro></end>`}</obra>`
       : ''
 
   const cLocPrestacao = digits(input.cLocPrestacao || input.prestador.cMun)
