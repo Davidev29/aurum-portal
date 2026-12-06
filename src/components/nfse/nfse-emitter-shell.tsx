@@ -177,18 +177,33 @@ export function NfseEmitterShell({
   const { data: client } = useClient(clientId || null)
   const { data: nfseStatusRaw } = useNfseStatus()
   const nfseStatus = nfseStatusRaw as
-    | { ambienteDefault?: string; simulado?: boolean; producaoBloqueada?: boolean }
-    | undefined
+    { ambienteDefault?: string; simulado?: boolean; producaoBloqueada?: boolean } | undefined
   const isProducao = nfseStatus?.ambienteDefault === 'producao'
   const isSimulado = nfseStatus?.simulado ?? true
   const producaoBloqueada = nfseStatus?.producaoBloqueada === true
   const environmentBadge = isProducao
     ? producaoBloqueada
-      ? { label: 'Produção · BLOQUEADA', variant: 'danger' as const, title: 'Produção sem transporte real (fail-closed) — a emissão é bloqueada.' }
-      : { label: 'Produção · REAL', variant: 'success' as const, title: 'Transporte real habilitado em produção.' }
+      ? {
+          label: 'Produção · BLOQUEADA',
+          variant: 'danger' as const,
+          title: 'Produção sem transporte real (fail-closed) — a emissão é bloqueada.',
+        }
+      : {
+          label: 'Produção · REAL',
+          variant: 'success' as const,
+          title: 'Transporte real habilitado em produção.',
+        }
     : isSimulado
-      ? { label: 'Homologação · SIMULADO', variant: 'outline' as const, title: 'Produção Restrita em modo simulado — sem valor fiscal até piloto SEFIN.' }
-      : { label: 'Homologação · REAL', variant: 'success' as const, title: 'Produção Restrita com transporte real habilitado.' }
+      ? {
+          label: 'Homologação · SIMULADO',
+          variant: 'outline' as const,
+          title: 'Produção Restrita em modo simulado — sem valor fiscal até piloto SEFIN.',
+        }
+      : {
+          label: 'Homologação · REAL',
+          variant: 'success' as const,
+          title: 'Produção Restrita com transporte real habilitado.',
+        }
   const current = NAV_GROUPS.flatMap((group) => group.items).find((item) => item.view === active)
   const scrollContainerRef = React.useRef<HTMLDivElement>(null)
 

@@ -541,9 +541,8 @@ export async function emitir(db: AppDatabase, deps: EmissionDeps, rawInput: unkn
       typeof response.raw === 'object' && response.raw !== null
         ? (response.raw as Record<string, unknown>)
         : {}
-    const nfseGzip = (rawObj.nfseXmlGZipB64 ??
-      rawObj.NfseXmlGZipB64 ??
-      rawObj.NFSeXmlGZipB64) as string | undefined
+    const nfseGzip = (rawObj.nfseXmlGZipB64 ?? rawObj.NfseXmlGZipB64 ?? rawObj.NFSeXmlGZipB64) as
+      string | undefined
     let nfseXml = signed.signedXml
     if (typeof nfseGzip === 'string' && nfseGzip) {
       try {

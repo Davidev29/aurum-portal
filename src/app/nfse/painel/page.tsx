@@ -388,9 +388,12 @@ export default function NfseEmpresaDashboardPage() {
     const bytes = Uint8Array.from(atob(previewData.bytesBase64), (c) => c.charCodeAt(0))
     return URL.createObjectURL(new Blob([bytes.buffer as ArrayBuffer], { type: previewData.mime }))
   }, [previewData])
-  React.useEffect(() => () => {
-    if (previewUrl) URL.revokeObjectURL(previewUrl)
-  }, [previewUrl])
+  React.useEffect(
+    () => () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl)
+    },
+    [previewUrl],
+  )
 
   /** Baixa PDF/XML de uma nota EMITIDA (Saídas) via `nfse:notes:documents`. */
   const baixarNotaEmitida = async (noteId: string, formato: 'xml' | 'pdf') => {
@@ -514,9 +517,7 @@ export default function NfseEmpresaDashboardPage() {
               disabled={buscando || buscarTomadas.isPending}
             >
               <RefreshCw className="h-4 w-4" />
-              {buscando || buscarTomadas.isPending
-                ? 'Buscando no ADN…'
-                : 'Buscar tomadas no ADN'}
+              {buscando || buscarTomadas.isPending ? 'Buscando no ADN…' : 'Buscar tomadas no ADN'}
             </Button>
             <Button variant="secondary" size="sm" onClick={() => void importarColeta()}>
               <Import className="h-4 w-4" />
@@ -826,7 +827,9 @@ export default function NfseEmpresaDashboardPage() {
                           disabled={!coleta.xmlRelativePath}
                           onClick={() => void baixarRelativo(coleta.xmlRelativePath, 'XML')}
                           title={
-                            coleta.xmlRelativePath ? `Baixar XML: ${coleta.xmlRelativePath}` : 'XML ainda não arquivado'
+                            coleta.xmlRelativePath
+                              ? `Baixar XML: ${coleta.xmlRelativePath}`
+                              : 'XML ainda não arquivado'
                           }
                         >
                           XML

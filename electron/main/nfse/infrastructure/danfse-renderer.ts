@@ -16,11 +16,16 @@ function fallbackPdf(input: Record<string, unknown>): Promise<Buffer> {
     const { width } = page.getSize()
     const margin = 36
     let y = 800
-    page.drawText('DANFSe - Documento Auxiliar da NFS-e (previa)', { x: margin, y, size: 14, font: bold })
+    page.drawText('DANFSe - Documento Auxiliar da NFS-e (previa)', {
+      x: margin,
+      y,
+      size: 14,
+      font: bold,
+    })
     y -= 20
     const note = (input.note ?? {}) as Record<string, unknown>
     const xml = typeof input.xml === 'string' ? input.xml : ''
-    const chave = String((input as any).chaveAcesso ?? (note.chaveAcesso ?? '')).trim()
+    const chave = String((input as any).chaveAcesso ?? note.chaveAcesso ?? '').trim()
     const lines = [
       `Chave de acesso: ${chave || '—'}`,
       `DPS: ${note.dpsId ?? '—'}`,

@@ -603,8 +603,7 @@ describe('Direção fiscal das notas coletadas (ADN)', () => {
       const out = await buscarTomadas(
         db,
         {
-          getSettings: () =>
-            ({ nfseModuleEnabled: true, filesRoot: { path: root } }) as never,
+          getSettings: () => ({ nfseModuleEnabled: true, filesRoot: { path: root } }) as never,
           isVaultUnlocked: () => true,
           audit: () => undefined,
           vault: null,

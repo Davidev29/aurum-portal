@@ -328,7 +328,7 @@ const api: AurumBitPortalApi = {
       buscar: (input) => call('nfse:coletas:buscar', input),
       get: (id) => call('nfse:coletas:get', { id }),
       remove: (id) => call('nfse:coletas:remove', { id }),
-regenerarPdf: (id) => call('nfse:coletas:regenerarPdf', { id }),
+      regenerarPdf: (id) => call('nfse:coletas:regenerarPdf', { id }),
     },
     dashboard: (clientId) => call('nfse:dashboard', { clientId }),
     taxSettings: {

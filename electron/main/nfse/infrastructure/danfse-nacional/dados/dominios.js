@@ -7,7 +7,12 @@ module.exports = {
   tpAmb: { 1: 'Produção', 2: 'Homologação' },
   ambGer: { 1: 'Prefeitura', 2: 'Sistema Nacional da NFS-e' },
   tpEmit: { 1: 'Prestador', 2: 'Tomador', 3: 'Intermediário' },
-  cStat: { 100: 'NFS-e Gerada', 102: 'NFS-e de Decisão Judicial', 103: 'NFS-e Avulsa', 107: 'NFS-e MEI' },
+  cStat: {
+    100: 'NFS-e Gerada',
+    102: 'NFS-e de Decisão Judicial',
+    103: 'NFS-e Avulsa',
+    107: 'NFS-e MEI',
+  },
   finNFSe: { 0: 'NFS-e regular' },
   opSimpNac: {
     1: 'Não Optante',
@@ -20,10 +25,21 @@ module.exports = {
     3: 'Regime de apuração dos tributos federais e municipal por fora do Simples Nacional conforme respectivas legislações federal e municipal de cada tributo',
   },
   regEspTrib: {
-    0: 'Nenhum', 1: 'Ato Cooperado (Cooperativa)', 2: 'Estimativa', 3: 'Microempresa Municipal',
-    4: 'Notário ou Registrador', 5: 'Profissional Autônomo', 6: 'Sociedade de Profissionais', 9: 'Outros',
+    0: 'Nenhum',
+    1: 'Ato Cooperado (Cooperativa)',
+    2: 'Estimativa',
+    3: 'Microempresa Municipal',
+    4: 'Notário ou Registrador',
+    5: 'Profissional Autônomo',
+    6: 'Sociedade de Profissionais',
+    9: 'Outros',
   },
-  tribISSQN: { 1: 'Operação Tributável', 2: 'Imunidade', 3: 'Exportação de Serviço', 4: 'Não Incidência' },
+  tribISSQN: {
+    1: 'Operação Tributável',
+    2: 'Imunidade',
+    3: 'Exportação de Serviço',
+    4: 'Não Incidência',
+  },
   tpImunidade: {
     0: 'Imunidade (tipo não informado na nota de origem)',
     1: 'Patrimônio, renda ou serviços, uns dos outros (CF88, Art 150, VI, a)',
@@ -36,7 +52,12 @@ module.exports = {
     1: 'Exigibilidade Suspensa por Decisão Judicial',
     2: 'Exigibilidade Suspensa por Processo Administrativo',
   },
-  tpBM: { 1: 'Isenção', 2: 'Redução da BC em %', 3: 'Redução da BC em R$', 4: 'Alíquota Diferenciada' },
+  tpBM: {
+    1: 'Isenção',
+    2: 'Redução da BC em %',
+    3: 'Redução da BC em R$',
+    4: 'Alíquota Diferenciada',
+  },
   tpRetISSQN: { 1: 'Não Retido', 2: 'Retido pelo Tomador', 3: 'Retido pelo Intermediário' },
   tpRetPisCofins: {
     0: 'PIS/COFINS/CSLL Não Retidos',
@@ -50,4 +71,4 @@ module.exports = {
     8: 'PIS/COFINS Não Retidos, CSLL Retido',
     9: 'COFINS Não Retido, PIS/CSLL Retidos',
   },
-};
+}

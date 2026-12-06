@@ -436,8 +436,7 @@ export async function regenerarPdfColeta(
 ): Promise<{ name: string; mime: string; bytesBase64: string; relativePath: string }> {
   const coleta = coletasRepo.getById(db, id)
   if (!coleta) throw new AppError('NOT_FOUND', 'Nota coletada não encontrada')
-  if (!coleta.xmlRelativePath)
-    throw new AppError('VALIDATION', 'XML não arquivado para esta nota')
+  if (!coleta.xmlRelativePath) throw new AppError('VALIDATION', 'XML não arquivado para esta nota')
   const root = deps.getSettings().filesRoot?.path
   if (!root) throw new AppError('UNAVAILABLE', 'Pasta de arquivos não configurada')
   const client = getClient(db, coleta.clientId)
@@ -448,7 +447,15 @@ export async function regenerarPdfColeta(
   const numero = coleta.numero ?? coleta.chaveAcesso.slice(-12)
   const competencia = coleta.competencia ?? competenciaCorrente()
   const direcao: NfseDirecao = coleta.direcao === 'saida' ? 'saidas' : 'entradas'
-  const saved = await arquivarDocumento(root, client.name, competencia, numero, 'pdf', pdfBuf, direcao)
+  const saved = await arquivarDocumento(
+    root,
+    client.name,
+    competencia,
+    numero,
+    'pdf',
+    pdfBuf,
+    direcao,
+  )
   if (!saved) throw new AppError('UNAVAILABLE', 'Falha ao arquivar PDF regenerado')
   coletasRepo.upsert(db, {
     clientId: coleta.clientId,
@@ -542,8 +549,9 @@ export async function importarArquivo(
   const existente = chaveReal ? coletasRepo.getByChave(db, input.clientId, chaveReal) : null
   const emitenteDocumentoXml =
     ext === 'xml'
-      ? texto.match(/<(?:[\w.-]+:)?(?:CNPJ|CPF)\b[^>]*>([^<]*)<\/(?:[\w.-]+:)?(?:CNPJ|CPF)>/i)?.[1] ??
-        null
+      ? (texto.match(
+          /<(?:[\w.-]+:)?(?:CNPJ|CPF)\b[^>]*>([^<]*)<\/(?:[\w.-]+:)?(?:CNPJ|CPF)>/i,
+        )?.[1] ?? null)
       : null
   const direcao: NfseDirecaoFiscal =
     ext === 'xml'

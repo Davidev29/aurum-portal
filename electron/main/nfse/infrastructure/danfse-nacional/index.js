@@ -5,9 +5,9 @@
  *   const pdf = await gerarDanfse(xml);                          // Buffer do PDF
  *   const pdf = await gerarDanfse(xml, { situacao: 'cancelada' });
  */
-const { lerNota } = require('./ler/nota');
-const { renderizar } = require('./pdf/danfse');
-const { SITUACOES } = require('./pdf/marca');
+const { lerNota } = require('./ler/nota')
+const { renderizar } = require('./pdf/danfse')
+const { SITUACOES } = require('./pdf/marca')
 
 /**
  * @param {string|Buffer} xml  XML da NFS-e (elemento raiz <NFSe>), assinado ou não.
@@ -21,11 +21,11 @@ const { SITUACOES } = require('./pdf/marca');
  * @returns {Promise<Buffer>}
  */
 async function gerarDanfse(xml, opcoes = {}) {
-  const situacao = opcoes.situacao || 'normal';
+  const situacao = opcoes.situacao || 'normal'
   if (situacao !== 'normal' && !SITUACOES.includes(situacao)) {
-    throw new TypeError(`situacao inválida: "${situacao}". Use normal, ${SITUACOES.join(' ou ')}.`);
+    throw new TypeError(`situacao inválida: "${situacao}". Use normal, ${SITUACOES.join(' ou ')}.`)
   }
-  return renderizar(lerNota(xml), { ...opcoes, situacao, canhoto: opcoes.canhoto !== false });
+  return renderizar(lerNota(xml), { ...opcoes, situacao, canhoto: opcoes.canhoto !== false })
 }
 
-module.exports = { gerarDanfse, lerNota };
+module.exports = { gerarDanfse, lerNota }

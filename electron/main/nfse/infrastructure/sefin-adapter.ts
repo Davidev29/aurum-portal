@@ -426,9 +426,14 @@ export class SefinNacionalAdapter implements NfseGateway {
         /^E22(20|30|40)$/.test(String(codigo ?? 'E2220')) &&
         !Array.isArray(obj['LoteDFe'])
       ) {
-        return { status: 200, tomadas: [], raw: { ...obj, semDados: true, ambiente: this.ambiente } }
+        return {
+          status: 200,
+          tomadas: [],
+          raw: { ...obj, semDados: true, ambiente: this.ambiente },
+        }
       }
-      if (!res.ok) return { status: res.status, tomadas: [], raw: { ...obj, httpStatus: res.status } }
+      if (!res.ok)
+        return { status: res.status, tomadas: [], raw: { ...obj, httpStatus: res.status } }
       if (obj['StatusProcessamento'] === 'SEM_DADOS') {
         return { status: res.status, tomadas: [], raw: { ...obj, semDados: true } }
       }

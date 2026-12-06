@@ -635,14 +635,10 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
     return row
   })
 
-  handle(
-    'nfse:coletas:regenerarPdf',
-    z.object({ id: z.string().min(1) }),
-    async (input) => {
-      assertEnabled(deps)
-      return tomadasService.regenerarPdfColeta(db, serviceDeps(deps), input.id)
-    },
-  )
+  handle('nfse:coletas:regenerarPdf', z.object({ id: z.string().min(1) }), async (input) => {
+    assertEnabled(deps)
+    return tomadasService.regenerarPdfColeta(db, serviceDeps(deps), input.id)
+  })
 
   handle(IPC.nfse.coletas.remove, z.object({ id: z.string().min(1) }), async (input) => {
     assertEnabled(deps)
@@ -1075,7 +1071,9 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
                 sql`SELECT id, valid_to FROM certificates WHERE client_id = ${input.clientId}`,
               ) as Array<{ id: string; valid_to: string | null }>)
             : []
-          const validCerts = certs.filter((c) => !c.valid_to || Date.parse(c.valid_to) >= Date.now())
+          const validCerts = certs.filter(
+            (c) => !c.valid_to || Date.parse(c.valid_to) >= Date.now(),
+          )
           auto = validCerts.length > 0 ? 'pass' : 'pendente'
           note =
             validCerts.length > 0

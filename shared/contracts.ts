@@ -2411,7 +2411,9 @@ export interface AurumBitPortalApi {
       }>
       get(id: string): Promise<unknown>
       remove(id: string): Promise<{ deleted: true }>
-      regenerarPdf(id: string): Promise<{ name: string; mime: string; bytesBase64: string; relativePath: string }>
+      regenerarPdf(
+        id: string,
+      ): Promise<{ name: string; mime: string; bytesBase64: string; relativePath: string }>
     }
     dashboard(clientId: string): Promise<unknown>
     taxSettings: {
