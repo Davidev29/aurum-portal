@@ -565,6 +565,53 @@ body::after {
   animation: pv-fade-up 0.32s var(--pv-ease-out-expo) both;
 }
 
+/* Onda líquida dos steps de emissão: fica contida no pill (overflow:hidden)
+ * e varre da esquerda para a direita a cada avanço de progresso. */
+@keyframes pv-step-wave {
+  0% {
+    transform: translateX(-130%) scaleY(0.55) rotate(-4deg);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.9;
+  }
+  70% {
+    opacity: 0.65;
+  }
+  100% {
+    transform: translateX(130%) scaleY(1.35) rotate(3deg);
+    opacity: 0;
+  }
+}
+
+.pv-step-liquid {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.pv-step-wave {
+  position: absolute;
+  inset: -80% -12%;
+  z-index: 0;
+  pointer-events: none;
+  border-radius: 46% 54% 52% 48% / 52% 48% 46% 54%;
+  background: radial-gradient(
+    ellipse at 32% 50%,
+    rgba(255, 255, 255, 0.38),
+    rgba(255, 255, 255, 0.1) 52%,
+    transparent 72%
+  );
+  animation: pv-step-wave 900ms var(--pv-ease-out-expo) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pv-step-wave {
+    animation: none;
+    opacity: 0;
+  }
+}
+
 /* `backwards`, não `both`: o fill-forwards manteria transform no elemento e
  * impediria micro-interações de hover após a entrada. */
 .pv-stagger > * {

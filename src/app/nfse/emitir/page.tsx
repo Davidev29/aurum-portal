@@ -180,6 +180,8 @@ export default function NfseEmitirPage() {
   const [reembolsoValor, setReembolsoValor] = React.useState('')
   const [compraGov, setCompraGov] = React.useState(false)
 
+  const [servicoExterior, setServicoExterior] = React.useState(false)
+  const [temIntermediario, setTemIntermediario] = React.useState(false)
   const [indDest, setIndDest] = React.useState<'0' | '1'>('0')
   const [destDoc, setDestDoc] = React.useState('')
   const [destNome, setDestNome] = React.useState('')
@@ -500,12 +502,17 @@ export default function NfseEmitirPage() {
           }
         : null
     const dest =
-      indDest === '1' && (destDoc || destNome)
+      servicoExterior && indDest === '1' && (destDoc || destNome)
         ? { documento: destDoc || null, nome: destNome || null }
         : null
     const interm =
-      intermDoc || intermNome ? { documento: intermDoc || null, nome: intermNome || null } : null
-    const subst = substChave && substMotivo ? { chSubstda: substChave, cMotivo: substMotivo } : null
+      temIntermediario && (intermDoc || intermNome)
+        ? { documento: intermDoc || null, nome: intermNome || null }
+        : null
+    const subst =
+      servicoExterior && substChave && substMotivo
+        ? { chSubstda: substChave, cMotivo: substMotivo }
+        : null
     return {
       idempotencyKey: crypto.randomUUID(),
       clientId,
@@ -561,14 +568,14 @@ export default function NfseEmitirPage() {
             }
           : null,
       observacao: observacao.trim() || (tomadorNome ? `Tomador: ${tomadorNome}` : null),
-      indDest: indDest === '1' ? 1 : 0,
+      indDest: servicoExterior && indDest === '1' ? 1 : 0,
       dest,
       interm,
       subst,
-      cMotivoEmisTI: cMotivoEmisTI.trim() || null,
-      chNFSeRej: chNFSeRej.trim() || null,
+      cMotivoEmisTI: servicoExterior ? cMotivoEmisTI.trim() || null : null,
+      chNFSeRej: servicoExterior ? chNFSeRej.trim() || null : null,
       comExt,
-      vAjusteBCIBSCBSComExt: parseBrNumber(vAjusteBC) || null,
+      vAjusteBCIBSCBSComExt: servicoExterior ? parseBrNumber(vAjusteBC) || null : null,
     }
   }
 
@@ -629,7 +636,7 @@ export default function NfseEmitirPage() {
       setPreviewChave(chave)
       try {
         const qr = await qrcodeToDataURL(`https://www.nfse.gov.br/ConsultaPublica?chave=${chave}`, {
-          width: 180,
+          width: 104,
           margin: 1,
           errorCorrectionLevel: 'M',
         })
@@ -732,7 +739,7 @@ export default function NfseEmitirPage() {
                 if (s.id <= stepProgress + 1) setActiveStep(s.id)
               }}
               aria-current={active ? 'step' : undefined}
-              className={`pv-step rounded-full px-3 py-1 text-xs font-semibold transition-all duration-200 ${
+              className={`pv-step pv-step-liquid rounded-full px-3 py-1 text-xs font-semibold transition-all duration-200 ${
                 active
                   ? 'bg-[var(--pv-accent-solid)] text-[var(--pv-on-accent)] shadow-[var(--pv-shadow)]'
                   : done
@@ -740,8 +747,16 @@ export default function NfseEmitirPage() {
                     : 'bg-[var(--pv-panel-2)] text-[var(--pv-muted)]'
               }`}
             >
-              {s.id}. {s.label}
-              {done ? ' ✓' : ''}
+              <span
+                key={`${activeStep}-${s.id}`}
+                className="pv-step-wave"
+                style={{ animationDelay: `${s.id * 70}ms` }}
+                aria-hidden="true"
+              />
+              <span className="relative z-10">
+                {s.id}. {s.label}
+                {done ? ' ✓' : ''}
+              </span>
             </button>
           </li>
         )
@@ -1088,62 +1103,117 @@ export default function NfseEmitirPage() {
                   <p className="mt-2 text-xs text-[var(--pv-muted)]">Nenhum tomador cadastrado.</p>
                 ) : null}
                 <div className="mt-4 rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)] p-3">
-                  <div className="pv-eyebrow mb-2">Prestação para o exterior / intermediário</div>
-                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                    <Field label="indDest">
-                      <Select
-                        value={indDest}
-                        onChange={(e) => setIndDest(e.target.value as '0' | '1')}
-                      >
-                        <option value="0">0 — mesmo município</option>
-                        <option value="1">1 — outro município/exterior</option>
-                      </Select>
-                    </Field>
-                    <Field label="Destinatário (doc)">
-                      <Input
-                        value={destDoc}
-                        onChange={(e) => setDestDoc(e.target.value)}
-                        placeholder="CNPJ/CPF"
+                  <div className="pv-eyebrow mb-3">Exterior e intermediário</div>
+                  <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+                    <label className="flex cursor-pointer items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={servicoExterior}
+                        onChange={(e) => {
+                          const on = e.target.checked
+                          setServicoExterior(on)
+                          if (!on) {
+                            setIndDest('0')
+                            setDestDoc('')
+                            setDestNome('')
+                            setCMotivoEmisTI('')
+                            setChNFSeRej('')
+                            setSubstChave('')
+                            setSubstMotivo('')
+                          }
+                        }}
+                        className="h-5 w-5 shrink-0 accent-[var(--pv-accent-solid)]"
+                        aria-label="Serviço para o exterior"
                       />
-                    </Field>
-                    <Field label="Destinatário (nome)">
-                      <Input value={destNome} onChange={(e) => setDestNome(e.target.value)} />
-                    </Field>
-                    <Field label="Intermediário (doc)">
-                      <Input
-                        value={intermDoc}
-                        onChange={(e) => setIntermDoc(e.target.value)}
-                        placeholder="CNPJ/CPF"
+                      <span className="text-sm font-semibold">Serviço para o exterior</span>
+                    </label>
+                    <label className="flex cursor-pointer items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={temIntermediario}
+                        onChange={(e) => {
+                          const on = e.target.checked
+                          setTemIntermediario(on)
+                          if (!on) {
+                            setIntermDoc('')
+                            setIntermNome('')
+                          }
+                        }}
+                        className="h-5 w-5 shrink-0 accent-[var(--pv-accent-solid)]"
+                        aria-label="Informar intermediário"
                       />
-                    </Field>
-                    <Field label="Intermediário (nome)">
-                      <Input value={intermNome} onChange={(e) => setIntermNome(e.target.value)} />
-                    </Field>
-                    <Field label="Motivo emis. TI">
-                      <Input
-                        value={cMotivoEmisTI}
-                        onChange={(e) => setCMotivoEmisTI(e.target.value.slice(0, 1))}
-                        maxLength={1}
-                      />
-                    </Field>
-                    <Field label="Chave NFSe rejeitada">
-                      <Input
-                        value={chNFSeRej}
-                        onChange={(e) => setChNFSeRej(e.target.value)}
-                        placeholder="44 dígitos"
-                      />
-                    </Field>
-                    <Field label="Subst. — chave (44)">
-                      <Input value={substChave} onChange={(e) => setSubstChave(e.target.value)} />
-                    </Field>
-                    <Field label="Subst. — motivo (2)">
-                      <Input
-                        value={substMotivo}
-                        onChange={(e) => setSubstMotivo(e.target.value.slice(0, 2))}
-                        maxLength={2}
-                      />
-                    </Field>
+                      <span className="text-sm font-semibold">Informar intermediário</span>
+                    </label>
                   </div>
+
+                  {servicoExterior ? (
+                    <div className="pv-anim-fade-up mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                      <Field label="indDest">
+                        <Select
+                          value={indDest}
+                          onChange={(e) => setIndDest(e.target.value as '0' | '1')}
+                        >
+                          <option value="0">0 — mesmo município</option>
+                          <option value="1">1 — outro município/exterior</option>
+                        </Select>
+                      </Field>
+                      <Field label="Destinatário (doc)">
+                        <Input
+                          value={destDoc}
+                          onChange={(e) => setDestDoc(e.target.value)}
+                          placeholder="CNPJ/CPF"
+                        />
+                      </Field>
+                      <Field label="Destinatário (nome)">
+                        <Input value={destNome} onChange={(e) => setDestNome(e.target.value)} />
+                      </Field>
+                      <Field label="Motivo emis. TI">
+                        <Input
+                          value={cMotivoEmisTI}
+                          onChange={(e) => setCMotivoEmisTI(e.target.value.slice(0, 1))}
+                          maxLength={1}
+                        />
+                      </Field>
+                      <Field label="Chave NFSe rejeitada">
+                        <Input
+                          value={chNFSeRej}
+                          onChange={(e) => setChNFSeRej(e.target.value)}
+                          placeholder="44 dígitos"
+                        />
+                      </Field>
+                      <Field label="Subst. — chave (44)">
+                        <Input value={substChave} onChange={(e) => setSubstChave(e.target.value)} />
+                      </Field>
+                      <Field label="Subst. — motivo (2)">
+                        <Input
+                          value={substMotivo}
+                          onChange={(e) => setSubstMotivo(e.target.value.slice(0, 2))}
+                          maxLength={2}
+                        />
+                      </Field>
+                    </div>
+                  ) : null}
+
+                  {temIntermediario ? (
+                    <div className="pv-anim-fade-up mt-3 grid gap-3 sm:grid-cols-2">
+                      <Field label="Intermediário (doc)">
+                        <Input
+                          value={intermDoc}
+                          onChange={(e) => setIntermDoc(e.target.value)}
+                          placeholder="CNPJ/CPF"
+                        />
+                      </Field>
+                      <Field label="Intermediário (nome)">
+                        <Input value={intermNome} onChange={(e) => setIntermNome(e.target.value)} />
+                      </Field>
+                    </div>
+                  ) : null}
+
+                  {!servicoExterior && !temIntermediario ? (
+                    <p className="mt-3 text-xs text-[var(--pv-muted)]">
+                      Marque uma flag acima para revelar os campos correspondentes.
+                    </p>
+                  ) : null}
                 </div>
               </section>
             ) : null}
@@ -1956,17 +2026,17 @@ export default function NfseEmitirPage() {
               </div>
               <div className="flex flex-col items-center justify-center">
                 {previewQr ? (
-                  <div className="rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-white p-2">
+                  <div className="rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-white p-1.5">
                     <img
                       src={previewQr}
                       alt="QR Code da prévia da NFS-e"
-                      width={140}
-                      height={140}
-                      className="h-[140px] w-[140px]"
+                      width={104}
+                      height={104}
+                      className="h-[104px] w-[104px]"
                     />
                   </div>
                 ) : (
-                  <div className="flex h-[140px] w-[140px] items-center justify-center rounded-[var(--pv-radius-control)] border border-dashed border-[var(--pv-border)] text-[11px] text-[var(--pv-muted)]">
+                  <div className="flex h-[104px] w-[104px] items-center justify-center rounded-[var(--pv-radius-control)] border border-dashed border-[var(--pv-border)] text-[10px] text-[var(--pv-muted)]">
                     QR indisponível
                   </div>
                 )}
