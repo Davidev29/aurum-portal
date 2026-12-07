@@ -470,6 +470,9 @@ if (!singleInstance) {
           isVaultUnlocked: () => true,
           broadcast,
           vault,
+          ambiente: 'producao',
+          runAtHour: 18,
+          runAtMinute: 0,
         })
       }
 

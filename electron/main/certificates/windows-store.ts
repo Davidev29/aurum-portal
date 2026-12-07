@@ -119,6 +119,38 @@ $result | ConvertTo-Json -Compress
 `
 }
 
+/**
+ * Variante COM cadeia (intermediária + raiz) no PFX exportado.
+ * Sem ela, servidores mTLS que validam a cadeia do cliente (ex.: SEFAZ)
+ * falham com "unable to get local issuer certificate".
+ */
+export function buildExportScriptWithChain(thumbprintSha1: string): string {
+  const normalized = normalizeSha1(thumbprintSha1)
+  return `${PREAMBLE}
+$pfxPath = $env:PV_PFX_PATH
+$pfxPassword = $env:PV_PFX_PASSWORD
+if (-not $pfxPath -or -not $pfxPassword) {
+  @{ ok = $false; error = 'caminho ou senha do PFX ausentes' } | ConvertTo-Json -Compress
+  exit 1
+}
+$result = $null
+try {
+  $cert = Get-Item -LiteralPath 'Cert:\\CurrentUser\\My\\${normalized}' -ErrorAction Stop
+  if (-not $cert.HasPrivateKey) { throw 'O certificado nao possui chave privada no repositorio do Windows.' }
+  $secure = ConvertTo-SecureString -String $pfxPassword -AsPlainText -Force
+  Export-PfxCertificate -Cert $cert -Password $secure -FilePath $pfxPath -ChainOption BuildChain -Force -ErrorAction Stop | Out-Null
+  $result = [pscustomobject]@{ ok = $true; error = $null }
+} catch {
+  $result = [pscustomobject]@{ ok = $false; error = $_.Exception.Message }
+} finally {
+  $pfxPassword = $null
+  $secure = $null
+  $env:PV_PFX_PASSWORD = $null
+}
+$result | ConvertTo-Json -Compress
+`
+}
+
 export function buildRemoveScript(thumbprintSha1: string): string {
   const thumbprint = normalizeSha1(thumbprintSha1)
   return `${PREAMBLE}
@@ -329,8 +361,9 @@ export async function removePfxFromWindowsStore(
  * imediatamente após a leitura. Se a chave for não-exportável, lança erro
  * claro em PT-BR (fail-closed, sem pedir o PFX de novo).
  */
-export async function exportPfxFromWindowsStore(
+async function exportPfxWithScript(
   thumbprintSha1: string,
+  buildScript: (thumbprint: string) => string,
 ): Promise<{ pfx: Buffer; password: string }> {
   const normalized = normalizeSha1(thumbprintSha1)
   const directory = await mkdtemp(path.join(tmpdir(), 'aurumbit-portal-export-'))
@@ -338,7 +371,7 @@ export async function exportPfxFromWindowsStore(
   // Senha temporária forte, apenas para o transporte do PFX exportado.
   const password = randomBytes(32).toString('base64')
   try {
-    const script = buildExportScript(normalized)
+    const script = buildScript(normalized)
     const result = await runPowerShell(script, 60_000, {
       PV_PFX_PATH: filePath,
       PV_PFX_PASSWORD: password,
@@ -378,6 +411,20 @@ export async function exportPfxFromWindowsStore(
   } finally {
     await rm(directory, { recursive: true, force: true }).catch(() => undefined)
   }
+}
+
+/** Exportação transitória padrão (assinatura local; sem cadeia). */
+export async function exportPfxFromWindowsStore(
+  thumbprintSha1: string,
+): Promise<{ pfx: Buffer; password: string }> {
+  return exportPfxWithScript(thumbprintSha1, buildExportScript)
+}
+
+/** Exportação transitória COM cadeia — para mTLS contra servidores que validam o cliente (SEFAZ). */
+export async function exportPfxWithChainFromWindowsStore(
+  thumbprintSha1: string,
+): Promise<{ pfx: Buffer; password: string }> {
+  return exportPfxWithScript(thumbprintSha1, buildExportScriptWithChain)
 }
 
 export function extractDocumentFromSubject(subject: string): string | null {

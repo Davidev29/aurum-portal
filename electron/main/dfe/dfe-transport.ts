@@ -5,9 +5,25 @@ import {
   listCertificates,
   listCertificatesForClient,
 } from '../db/repositories/certificates'
+import type { Certificate } from '../../../shared/types'
 import type { VaultService } from '../vault/service'
 import type { AppDatabase } from '../db/database'
 import { clients } from '../db/schema'
+import { exportPfxFromWindowsStore } from '../certificates/windows-store'
+import { isValidDocument } from '../../../shared/validation'
+
+export interface DfeTransport {
+  fetchImpl: typeof fetch
+  certificateId: string
+  /** CNPJ de 14 dígitos do titular do certificado usado na consulta DistDFe. */
+  cnpj: string
+  /**
+   * Material PFX retido para assinatura XMLDSig de eventos (ciência).
+   * Fica apenas em memória durante a sessão/sync — nunca logado ou persistido.
+   */
+  pfx?: Buffer
+  passphrase?: string
+}
 
 function asVaultService(vault: unknown): VaultService | null {
   if (!vault || typeof vault !== 'object') return null
@@ -17,36 +33,102 @@ function asVaultService(vault: unknown): VaultService | null {
   return candidate as VaultService
 }
 
-export function resolveDfeTransport(
-  db: AppDatabase,
-  vault: unknown,
-  companyId: string,
-): { fetchImpl: typeof fetch; certificateId: string } | undefined {
-  const v = asVaultService(vault)
-  if (!v) return undefined
+export function onlyDfeDigits(value: string | null | undefined): string {
+  return (value ?? '').replace(/\D/g, '')
+}
 
-  let certs: ReturnType<typeof listCertificatesForClient> = []
+/** Extrai um CNPJ válido (14 dígitos, DV conferido) de um subject DN, se houver. */
+export function cnpjFromSubjectDn(subjectDn: string | null | undefined): string | null {
+  if (!subjectDn) return null
+  const normalized = subjectDn.replace(/[./-]/g, '')
+  const matches = normalized.match(/\d{14}/g) ?? []
+  for (const m of matches) {
+    if (isValidDocument(m)) return m
+  }
+  return matches[0] ?? null
+}
+
+/** CNPJ titular do certificado: campo document ou, em fallback, subject DN. */
+export function certificateCnpjOf(cert: {
+  document?: string | null
+  subjectDn?: string | null
+}): string {
+  const fromDoc = onlyDfeDigits(cert.document)
+  if (fromDoc.length === 14) return fromDoc
+  return cnpjFromSubjectDn(cert.subjectDn) ?? fromDoc
+}
+
+function isUsableCertificate(cert: Certificate | undefined | null, nowMs: number): boolean {
+  if (!cert?.id) return false
+  if (cert.status === 'expired') return false
+  if (cert.validTo) {
+    const expMs = Date.parse(cert.validTo)
+    if (Number.isFinite(expMs) && expMs <= nowMs) return false
+  }
+  if (cert.validFrom) {
+    const startMs = Date.parse(cert.validFrom)
+    if (Number.isFinite(startMs) && startMs > nowMs) return false
+  }
+  return true
+}
+
+/** Preferir o certificado mais novo (validTo decrescente) — o repo ordena crescente. */
+function byNewest(certA: Certificate, certB: Certificate): number {
+  const a = certA.validTo ? Date.parse(certA.validTo) : 0
+  const b = certB.validTo ? Date.parse(certB.validTo) : 0
+  return b - a
+}
+
+/**
+ * Candidatos de certificado para uma empresa: vinculados em `certificate_clients`
+ * + e-CNPJs do cofre com o **mesmo CNPJ de 14 dígitos** ainda não vinculados.
+ * A correspondência por raiz de 8 dígitos foi removida: matriz e filial compartilham
+ * os 8 primeiros dígitos e isso associava o certificado de outra empresa à consulta.
+ * Deduplicados por id, sem descartar certificados diferentes da mesma empresa.
+ */
+export function listDfeCertificateCandidates(
+  db: AppDatabase,
+  companyId: string,
+  nowMs: number = Date.now(),
+): Certificate[] {
+  let clientCnpj = ''
   try {
-    certs = listCertificatesForClient(db, companyId)
+    const clientRow = db.select().from(clients).where(eq(clients.id, companyId)).get()
+    clientCnpj = onlyDfeDigits(clientRow?.document)
+  } catch {
+    clientCnpj = ''
+  }
+
+  let certs: Certificate[] = []
+  try {
+    certs = (listCertificatesForClient(db, companyId) ?? []).filter((c) =>
+      isUsableCertificate(c, nowMs),
+    )
   } catch {
     certs = []
   }
 
-  // Fallback inteligente: se o e-CNPJ está no cofre com o mesmo CNPJ (ou raiz 8 dígitos matriz/filial)
-  // da empresa mas ainda não foi vinculado manualmente em certificate_clients, inclui como candidato.
+  // Certificado vinculado de OUTRA raiz de CNPJ não pode ser usado nesta empresa:
+  // gerava consulta rejeitada (cStat 472) e notas arquivadas no cliente errado.
+  // Aceita: mesmo CNPJ (14d) ou mesma raiz de 8 dígitos (matriz/filial).
+  if (clientCnpj.length === 14) {
+    certs = certs.filter((c) => {
+      const certCnpj = certificateCnpjOf(c)
+      return (
+        certCnpj === clientCnpj ||
+        (certCnpj.length === 14 && certCnpj.slice(0, 8) === clientCnpj.slice(0, 8))
+      )
+    })
+  }
+
   try {
-    const clientRow = db.select().from(clients).where(eq(clients.id, companyId)).get()
-    const cnpjDigits = (clientRow?.document ?? '').replace(/\D/g, '')
+    const cnpjDigits = clientCnpj
     if (cnpjDigits.length === 14) {
       const seenIds = new Set(certs.map((c) => c.id))
-      const allCnpjCerts = listCertificates(db, { documentType: 'CNPJ', status: 'all' })
+      const allCnpjCerts = listCertificates(db, { documentType: 'CNPJ', status: 'all' }) ?? []
       for (const cert of allCnpjCerts) {
-        if (seenIds.has(cert.id)) continue
-        const certDoc = (cert.document ?? '').replace(/\D/g, '')
-        if (
-          certDoc === cnpjDigits ||
-          (certDoc.length === 14 && certDoc.slice(0, 8) === cnpjDigits.slice(0, 8))
-        ) {
+        if (seenIds.has(cert.id) || !isUsableCertificate(cert, nowMs)) continue
+        if (certificateCnpjOf(cert) === cnpjDigits) {
           certs.push(cert)
           seenIds.add(cert.id)
         }
@@ -55,9 +137,30 @@ export function resolveDfeTransport(
   } catch {
     // continua com os certificados diretamente vinculados
   }
+  return certs.sort(byNewest)
+}
 
-  for (const c of certs ?? []) {
-    if (!c?.id) continue
+/**
+ * Resolve TODOS os transportes mTLS utilizáveis de uma empresa — um por
+ * certificado e-CNPJ válido — preservando o CNPJ do titular de cada certificado.
+ * A resolução de apenas um certificado era a causa de "apenas um cliente ser
+ * consultado" quando existem matriz/filial ou vários e-CNPJ no cofre.
+ */
+export function resolveDfeTransports(
+  db: AppDatabase,
+  vault: unknown,
+  companyId: string,
+  nowMs: number = Date.now(),
+): DfeTransport[] {
+  const v = asVaultService(vault)
+  if (!v) return []
+
+  const transports: DfeTransport[] = []
+  const seenCertificateIds = new Set<string>()
+  const seenCnpjs = new Set<string>()
+
+  for (const c of listDfeCertificateCandidates(db, companyId, nowMs)) {
+    if (!c?.id || seenCertificateIds.has(c.id)) continue
     let row
     try {
       row = getCertificateRow(db, c.id)
@@ -86,9 +189,9 @@ export function resolveDfeTransport(
       }
       continue
     }
+    let fetchImpl: typeof fetch
     try {
-      const fetchImpl = createMtlsFetch({ pfx, passphrase })
-      return { fetchImpl, certificateId: row.id }
+      fetchImpl = createMtlsFetch({ pfx, passphrase })
     } catch {
       try {
         pfx.fill(0)
@@ -97,6 +200,111 @@ export function resolveDfeTransport(
       }
       continue
     }
+
+    // O CNPJ consultado na SEFAZ é o do titular do certificado (pode ser filial).
+    const certCnpj = certificateCnpjOf(c) || certificateCnpjOf(row)
+    if (certCnpj.length !== 14 || seenCnpjs.has(certCnpj)) continue
+    seenCnpjs.add(certCnpj)
+    seenCertificateIds.add(c.id)
+    transports.push({ fetchImpl, certificateId: row.id, cnpj: certCnpj, pfx, passphrase })
   }
-  return undefined
+
+  return transports
+}
+
+/** Compatibilidade: primeiro transporte válido (mantém assinatura antiga). */
+export function resolveDfeTransport(
+  db: AppDatabase,
+  vault: unknown,
+  companyId: string,
+  nowMs?: number,
+): DfeTransport | undefined {
+  return resolveDfeTransports(db, vault, companyId, nowMs)[0]
+}
+
+export interface ResolveDfeTransportsAsyncOptions {
+  /** Injetável em testes; default exporta da loja do Windows via PowerShell. */
+  exportWindowsPfx?: (thumbprintSha1: string) => Promise<{ pfx: Buffer; password: string }>
+}
+
+/**
+ * Resolve TODOS os transportes de uma empresa incluindo certificados instalados
+ * na loja do Windows SEM material PFX no cofre (caso real: 36 de 37 e-CNPJs).
+ * Para esses, exporta o PFX transitoriamente via PowerShell (senha temporária,
+ * arquivo apagado após a leitura) e monta o fetch mTLS. Um certificado que
+ * falha (chave não-exportável, erro de PowerShell) é isolado e o próximo é tentado.
+ */
+export async function resolveDfeTransportsAsync(
+  db: AppDatabase,
+  vault: unknown,
+  companyId: string,
+  nowMs: number = Date.now(),
+  options?: ResolveDfeTransportsAsyncOptions,
+): Promise<DfeTransport[]> {
+  // Exportação simples (rápida e suficiente para a Distribuição DF-e);
+  // BuildChain tornava cada exportação lenta (construção de cadeia com rede).
+  const exporter = options?.exportWindowsPfx ?? exportPfxFromWindowsStore
+  const v = asVaultService(vault)
+  const transports: DfeTransport[] = []
+  const seenCertificateIds = new Set<string>()
+  const seenCnpjs = new Set<string>()
+
+  for (const c of listDfeCertificateCandidates(db, companyId, nowMs)) {
+    if (!c?.id || seenCertificateIds.has(c.id)) continue
+    let row
+    try {
+      row = getCertificateRow(db, c.id)
+    } catch {
+      continue
+    }
+    if (!row) continue
+    const certCnpj = certificateCnpjOf(c) || certificateCnpjOf(row)
+    if (certCnpj.length !== 14 || seenCnpjs.has(certCnpj)) continue
+
+    // Caminho A: PFX no cofre (fluxo síncrono existente).
+    if (v && row.pfxEnc && row.pfxPasswordEnc) {
+      let pfx: Buffer | undefined
+      try {
+        pfx = v.openPfx(row.id, row.pfxEnc)
+        const passphrase = v.openPfxPassword(row.id, row.pfxPasswordEnc)
+        if (pfx && pfx.length > 0 && passphrase) {
+          const fetchImpl = createMtlsFetch({ pfx, passphrase })
+          seenCnpjs.add(certCnpj)
+          seenCertificateIds.add(c.id)
+          transports.push({ fetchImpl, certificateId: row.id, cnpj: certCnpj, pfx, passphrase })
+          continue
+        }
+      } catch {
+        try {
+          pfx?.fill(0)
+        } catch {
+          /* best-effort */
+        }
+        // cai para o caminho B (loja do Windows) se houver thumbprint
+      }
+    }
+
+    // Caminho B: certificado instalado na loja do Windows (sem PFX no cofre).
+    const thumbprint = (row.thumbprintSha1 ?? '').trim()
+    if (thumbprint) {
+      try {
+        const exported = await exporter(thumbprint)
+        if (!exported?.pfx?.length || !exported.password) continue
+        const fetchImpl = createMtlsFetch({ pfx: exported.pfx, passphrase: exported.password })
+        seenCnpjs.add(certCnpj)
+        seenCertificateIds.add(c.id)
+        transports.push({
+          fetchImpl,
+          certificateId: row.id,
+          cnpj: certCnpj,
+          pfx: exported.pfx,
+          passphrase: exported.password,
+        })
+      } catch {
+        // chave não-exportável / PowerShell indisponível: isola e segue
+        continue
+      }
+    }
+  }
+  return transports
 }

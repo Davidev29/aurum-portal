@@ -12,7 +12,7 @@
     "dev": "concurrently -k -n renderer,main,electron -c cyan,magenta,green \"npm:dev:renderer\" \"npm:dev:main\" \"npm:dev:electron\"",
     "dev:renderer": "next dev --port 3002",
     "dev:main": "tsup --watch",
-    "dev:electron": "wait-on http://localhost:3002 dist-electron/main.cjs && cross-env AURUMBIT_DEV_URL=http://localhost:3002 electron .",
+    "dev:electron": "wait-on http://localhost:3002 dist-electron/main.cjs && node scripts/wait-main-ready.mjs dist-electron/main.cjs && cross-env AURUMBIT_DEV_URL=http://localhost:3002 electron .",
     "build": "npm run build:renderer && npm run build:main",
     "build:renderer": "next build",
     "build:main": "tsup",

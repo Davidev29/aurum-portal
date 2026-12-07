@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm'
+import { eq, and } from 'drizzle-orm'
 import { randomUUID } from 'node:crypto'
 import type { AppDatabase } from '../../db/database'
 import { dfeEvents } from '../../db/schema'
@@ -53,4 +53,17 @@ export function create(db: AppDatabase, input: Omit<DfeEvent, 'id' | 'createdAt'
 
 export function listByChave(db: AppDatabase, chaveAcesso: string): DfeEvent[] {
   return db.select().from(dfeEvents).where(eq(dfeEvents.chaveAcesso, chaveAcesso)).all().map(map)
+}
+
+export function getByChaveAndTipo(
+  db: AppDatabase,
+  chaveAcesso: string,
+  tpEvento: string,
+): DfeEvent | null {
+  const row = db
+    .select()
+    .from(dfeEvents)
+    .where(and(eq(dfeEvents.chaveAcesso, chaveAcesso), eq(dfeEvents.tpEvento, tpEvento)))
+    .get()
+  return row ? map(row) : null
 }

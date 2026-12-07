@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { PDFDocument } from 'pdf-lib'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { eq, and } from 'drizzle-orm'
@@ -18,6 +19,12 @@ import {
   SEFAZ_MIN_POLL_COOLDOWN_MS,
   startDfeIntegrityWorker,
 } from '../../electron/main/dfe/dfe-integrity-worker'
+import { pdfLayoutIsCurrent } from '../../electron/main/dfe/dfe-pdf'
+import {
+  buildDfeFileName,
+  buildDfeSubDir,
+  resolveClientFolder,
+} from '../../electron/main/dfe/dfe-sync'
 
 const CHAVE_NFE_1 = '35260112345678000199550010000001231000001230'
 const CHAVE_NFE_2 = '35260198765432000188550020000004561000004565'
@@ -167,7 +174,21 @@ describe('DF-e Worker Bot de Coleta e Integridade', () => {
         }),
       })
 
-      const expectedFilePath = path.join(dir, 'dfe', client.id, `${CHAVE_NFE_1}.xml`)
+      const numeroEsperado = String(parseInt(CHAVE_NFE_1.slice(25, 34), 10))
+      const expectedRelPath = path.join(
+        'Comercio Destinatario LTDA',
+        'DEPARTAMENTOS',
+        'FISCAL',
+        'NF 55',
+        '2026',
+        '2026-01',
+        'XML',
+        `NF N°${numeroEsperado}.xml`,
+      )
+      const expectedFilePath = path.join(dir, expectedRelPath)
+      const expectedPdfPath = expectedFilePath
+        .replace(`${path.sep}XML${path.sep}`, `${path.sep}PDF${path.sep}`)
+        .replace(/\.xml$/, '.pdf')
       expect(existsSync(expectedFilePath)).toBe(false)
 
       const sweep1 = await runDfeIntegritySweep({
@@ -182,6 +203,7 @@ describe('DF-e Worker Bot de Coleta e Integridade', () => {
       expect(sweep1.xmlRepaired).toBe(1)
       expect(sweep1.verifiedXmlCount).toBe(1)
       expect(existsSync(expectedFilePath)).toBe(true)
+      expect(existsSync(expectedPdfPath)).toBe(true)
 
       const writtenXml = readFileSync(expectedFilePath, 'utf8')
       const expectedSha256 = createHash('sha256').update(writtenXml).digest('hex')
@@ -189,7 +211,7 @@ describe('DF-e Worker Bot de Coleta e Integridade', () => {
       expect(writtenXml).toContain('<xNome>FORNECEDOR TESTE S/A</xNome>')
 
       const updatedRow = db.select().from(dfeDocuments).where(eq(dfeDocuments.id, doc.id)).get()
-      expect(updatedRow?.xmlPath).toBe(path.join('dfe', client.id, `${CHAVE_NFE_1}.xml`))
+      expect(updatedRow?.xmlPath).toBe(expectedRelPath)
       expect(updatedRow?.xmlHash).toBe(expectedSha256)
 
       // Corrompe o arquivo no disco e verifica se a próxima ronda detecta divergência de SHA-256 e autorrepara
@@ -319,6 +341,7 @@ describe('DF-e Worker Bot de Coleta e Integridade', () => {
         rootPath: dir,
         now: () => clockMs,
         resolveTransport: () => ({ fetchImpl: mockFetch, certificateId: 'cert-1' }),
+        sefazPacingMs: 0,
       })
 
       expect(sefazCalls).toBe(1)
@@ -334,6 +357,7 @@ describe('DF-e Worker Bot de Coleta e Integridade', () => {
         rootPath: dir,
         now: () => clockMs,
         resolveTransport: () => ({ fetchImpl: mockFetch, certificateId: 'cert-1' }),
+        sefazPacingMs: 0,
       })
 
       expect(sefazCalls).toBe(1)
@@ -350,6 +374,7 @@ describe('DF-e Worker Bot de Coleta e Integridade', () => {
         rootPath: dir,
         now: () => clockMs,
         resolveTransport: () => ({ fetchImpl: mockFetch, certificateId: 'cert-1' }),
+        sefazPacingMs: 0,
       })
 
       expect(sefazCalls).toBe(2)
@@ -377,6 +402,7 @@ describe('DF-e Worker Bot de Coleta e Integridade', () => {
         rootPath: dir,
         now: () => clockMs,
         resolveTransport: () => ({ fetchImpl: mockFetch, certificateId: 'cert-1' }),
+        sefazPacingMs: 0,
       })
       expect(sefazCalls).toBe(2)
       expect(sweep4.companiesSkippedCooldown).toBe(1)
@@ -403,6 +429,135 @@ describe('DF-e Worker Bot de Coleta e Integridade', () => {
       stop()
       const statusStopped = getDfeWorkerStatus(db)
       expect(statusStopped.active).toBe(false)
+    } finally {
+      close()
+    }
+  })
+
+  it('regenera o PDF arquivado quando o layout está desatualizado e não regera quando está atual', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'dfe-worker-pdf-layout-'))
+    const { db, close } = createDatabase(path.join(dir, 'test.db'))
+    try {
+      const client = createClient(db, {
+        name: 'Empresa Layout PDF LTDA',
+        document: '11222333000181',
+        type: 'PJ',
+      })
+
+      const doc = docRepo.upsert(db, {
+        companyId: client.id,
+        chaveAcesso: CHAVE_NFE_2,
+        modelo: '55',
+        tipo: 'NF-e',
+        nsu: '000000000000002',
+        status: 'COMPLETO',
+        emitenteCnpj: '98765432000188',
+        emitenteNome: 'FORNECEDOR INDUSTRIAL LTDA',
+        destinatarioCnpj: '11222333000181',
+        destinatarioNome: 'Empresa Layout PDF LTDA',
+        cfop: '5102',
+        numero: '456',
+        serie: '2',
+        valorTotal: '1500.00',
+        dataEmissao: '2026-02-10T14:30:00-03:00',
+      })
+
+      const folder = resolveClientFolder(db, client.id)
+      const stored = await saveRawXml(dir, client.id, CHAVE_NFE_2, PROC_NFE_WITH_CFOP_XML, {
+        subDir: buildDfeSubDir(folder, '55', doc.dataEmissao, '456', 'XML'),
+        fileName: buildDfeFileName('456', 'xml'),
+      })
+      docRepo.upsert(db, {
+        companyId: client.id,
+        chaveAcesso: CHAVE_NFE_2,
+        modelo: '55',
+        tipo: 'NF-e',
+        status: 'COMPLETO',
+        xmlPath: stored.relativePath,
+        xmlHash: stored.hash,
+      })
+
+      const pdfPath = path.join(
+        dir,
+        buildDfeSubDir(folder, '55', doc.dataEmissao, '456', 'PDF'),
+        buildDfeFileName('456', 'pdf'),
+      )
+      mkdirSync(path.dirname(pdfPath), { recursive: true })
+
+      // PDF arquivado com o layout ANTIGO (Producer v1)
+      const outdatedDoc = await PDFDocument.create()
+      outdatedDoc.setProducer('AurumBit DANFE Layout v1')
+      outdatedDoc.addPage([200, 200])
+      writeFileSync(pdfPath, await outdatedDoc.save())
+      expect(await pdfLayoutIsCurrent(readFileSync(pdfPath))).toBe(false)
+
+      const sweepDeps = {
+        db,
+        getSettings: () => ({ dfeModuleEnabled: true }) as never,
+        isVaultUnlocked: () => true,
+        rootPath: dir,
+        enableAutoSync: false,
+        enableAutoCiencia: false,
+      }
+
+      const sweep1 = await runDfeIntegritySweep(sweepDeps)
+      expect(sweep1.pdfsRegenerated).toBe(1)
+      expect(await pdfLayoutIsCurrent(readFileSync(pdfPath))).toBe(true)
+      const afterFirst = readFileSync(pdfPath)
+
+      // Segunda ronda: layout já atual — NÃO regera (arquivo intacto)
+      const sweep2 = await runDfeIntegritySweep(sweepDeps)
+      expect(sweep2.pdfsRegenerated).toBe(0)
+      expect(readFileSync(pdfPath).equals(afterFirst)).toBe(true)
+    } finally {
+      close()
+    }
+  })
+
+  it('listagem pública inclui resumos sinalizados; somenteCompletos segue opt-in e contadores refletem a listagem', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'dfe-worker-somente-completos-'))
+    const { db, close } = createDatabase(path.join(dir, 'test.db'))
+    try {
+      const client = createClient(db, {
+        name: 'Empresa Completude LTDA',
+        document: '11222333000181',
+        type: 'PJ',
+      })
+      docRepo.upsert(db, {
+        companyId: client.id,
+        chaveAcesso: CHAVE_NFE_1,
+        modelo: '55',
+        tipo: 'NF-e',
+        status: 'RESUMO',
+        emitenteCnpj: '12345678000199',
+        emitenteNome: 'FORNECEDOR TESTE S/A',
+        valorTotal: '890.50',
+        dataEmissao: '2026-01-20T09:15:00-03:00',
+      })
+      docRepo.upsert(db, {
+        companyId: client.id,
+        chaveAcesso: CHAVE_NFE_2,
+        modelo: '55',
+        tipo: 'NF-e',
+        status: 'COMPLETO',
+        emitenteCnpj: '98765432000188',
+        emitenteNome: 'FORNECEDOR INDUSTRIAL LTDA',
+        valorTotal: '1500.00',
+        dataEmissao: '2026-02-10T14:30:00-03:00',
+      })
+
+      // Listagem padrão (handler público): inclui o resumo recém-coletado —
+      // escondê-lo fazia notas de hoje sumirem da Central até a completude.
+      expect(docRepo.listAllOrFiltered(db, { companyId: client.id })).toHaveLength(2)
+      // Opt-in somenteCompletos continua disponível para chamadores internos.
+      const publicList = docRepo.listAllOrFiltered(db, {
+        companyId: client.id,
+        somenteCompletos: true,
+      })
+      expect(publicList).toHaveLength(1)
+      expect(publicList[0]?.chaveAcesso).toBe(CHAVE_NFE_2)
+      // Contadores por modelo espelham a listagem exibida (resumo incluso).
+      expect(docRepo.countByModelo(db, client.id)).toEqual([{ modelo: '55', total: 2 }])
     } finally {
       close()
     }

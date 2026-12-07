@@ -8,19 +8,26 @@ import type { AppSettings } from '../../../shared/types'
 import type { AppDatabase } from '../db/database'
 import { clients, dfeDocuments, dfeNsuControl, type DfeDocumentRow } from '../db/schema'
 import { appendAuditEvent } from '../db/repositories/audit'
-import { listCertificatesForClient } from '../db/repositories/certificates'
 import { logger } from '../logger'
 import {
   emitenteCnpjFromChave,
+  modeloFromChave,
   numeroFromChave,
   parseProcNFe,
   parseResNFe,
   serieFromChave,
 } from './dfe-parser'
 import { isCompleteDfeXml, saveRawXml } from './dfe-storage'
-import { syncCompany } from './dfe-sync'
+import {
+  buildDfeFileName,
+  buildDfeSubDir,
+  fetchCompleteXmlByChave,
+  resolveClientFolder,
+  syncCompany,
+} from './dfe-sync'
+import { generateDfePdf, pdfLayoutIsCurrent } from './dfe-pdf'
 import { processarCiencia } from './dfe-manifestacao-job'
-import { resolveDfeTransport } from './dfe-transport'
+import { resolveDfeTransportsAsync } from './dfe-transport'
 import * as nsuRepo from './repositories/dfe-nsu-control'
 
 /** Intervalo padrão entre varreduras locais do Worker Bot (60s). */
@@ -56,7 +63,15 @@ export interface DfeIntegrityWorkerDeps {
   vault?: unknown
   rootPath?: string
   intervalMs?: number
+  /** Se definido, usa agendamento diário ao final do dia (hora local, 0-23). Default 18. */
+  runAtHour?: number
+  /** Minuto da execução diária (0-59). Default 0. */
+  runAtMinute?: number
+  /** Força modo diário mesmo com intervalMs. Default: daily se intervalMs não informado. */
+  dailyMode?: boolean
   sefazCooldownMs?: number
+  /** Pacing entre consultas SEFAZ de empresas distintas (default 1500ms; 0 desliga — testes). */
+  sefazPacingMs?: number
   orphanLockTtlMs?: number
   ambiente?: 'producao' | 'homologacao'
   now?: () => number
@@ -76,6 +91,17 @@ export interface DfeIntegritySweepResult {
   durationMs: number
   orphanLocksHealed: number
   expiredBackoffsCleared: number
+  errorLocksCleared?: number
+  /** XMLs migrados/arquivados para a pasta estruturada do cliente nesta ronda. */
+  clientFoldersArchived?: number
+  /** Documentos reatribuídos à empresa emitente/destinatária correta (ou duplicatas removidas). */
+  ownershipRepaired?: number
+  /** PDFs regerados porque o layout arquivado não é o atual (Producer diverge). */
+  pdfsRegenerated?: number
+  /** Documentos completados via consulta por chave (consChNFe) nesta ronda. */
+  completosPorChave?: number
+  /** Documentos ainda em resumo ao fim da ronda (pendentes de completude). */
+  pendingCienciaCount?: number
   documentsChecked: number
   checkedCount: number
   verifiedXmlCount: number
@@ -100,6 +126,11 @@ export interface DfeWorkerStatus {
   state: 'idle' | 'running' | 'monitoring' | 'throttled'
   lastSweepAt: string | null
   nextSweepAt: string | null
+  /** Última consulta SEFAZ concluída (qualquer CNPJ) e próxima janela permitida. */
+  lastConsultationAt: string | null
+  nextConsultationAt: string | null
+  /** CNPJs atualmente dentro do intervalo mínimo/backoff SEFAZ. */
+  companiesInCooldown: number
   intervalMs: number
   sefazCooldownMs: number
   sweepCount: number
@@ -119,6 +150,8 @@ export interface DfeWorkerStatus {
   documentsCollected: number
   repairedCount: number
   totalRepairs: number
+  /** PDFs regerados com o layout atual (acumulado das rondas). */
+  pdfsRegenerated: number
   anti656Protected: boolean
   lastMessage: string | null
   summaryText: string
@@ -145,6 +178,7 @@ interface WorkerRuntimeState {
   companiesSynced: number
   companiesSkippedCooldown: number
   documentsCollected: number
+  pdfsRegenerated: number
   totalRepairs: number
   lastSweepResult: DfeIntegritySweepResult | null
   deps: DfeIntegrityWorkerDeps | null
@@ -171,6 +205,7 @@ const runtimeState: WorkerRuntimeState = {
   companiesSynced: 0,
   companiesSkippedCooldown: 0,
   documentsCollected: 0,
+  pdfsRegenerated: 0,
   totalRepairs: 0,
   lastSweepResult: null,
   deps: null,
@@ -287,30 +322,6 @@ export function buildCanonicalResNFeXml(doc: {
   return lines.join('\n')
 }
 
-function resolveValidCompanyTransport(
-  db: AppDatabase,
-  vault: unknown,
-  companyId: string,
-  nowMs: number,
-): { fetchImpl: typeof fetch; certificateId: string } | undefined {
-  try {
-    const certs = listCertificatesForClient(db, companyId)
-    const hasValidCert = (certs ?? []).some((c) => {
-      if (!c?.id) return false
-      if (c.status === 'expired') return false
-      if (c.validTo) {
-        const expMs = Date.parse(c.validTo)
-        if (Number.isFinite(expMs) && expMs <= nowMs) return false
-      }
-      return true
-    })
-    if (!hasValidCert) return undefined
-  } catch {
-    return undefined
-  }
-  return resolveDfeTransport(db, vault, companyId)
-}
-
 function buildSummaryText(state: WorkerRuntimeState): string {
   if (!state.active) {
     return `Bot Inativo · ${state.documentsChecked} notas verificadas · ${state.totalRepairs} reparos automáticos`
@@ -330,6 +341,12 @@ function emptySweepResult(nowMs: number, message = 'Varredura ignorada'): DfeInt
     durationMs: 0,
     orphanLocksHealed: 0,
     expiredBackoffsCleared: 0,
+    errorLocksCleared: 0,
+    clientFoldersArchived: 0,
+    ownershipRepaired: 0,
+    pdfsRegenerated: 0,
+    completosPorChave: 0,
+    pendingCienciaCount: 0,
     documentsChecked: 0,
     checkedCount: 0,
     verifiedXmlCount: 0,
@@ -386,7 +403,7 @@ export async function runDfeIntegritySweep(
     const db = deps.db
     const sefazCooldownMs = deps.sefazCooldownMs ?? SEFAZ_MIN_POLL_COOLDOWN_MS
     const orphanLockTtlMs = deps.orphanLockTtlMs ?? ORPHAN_LOCK_TTL_MS
-    const ambiente = deps.ambiente ?? 'homologacao'
+    const ambiente = deps.ambiente ?? 'producao'
     const rootPath =
       deps.rootPath ??
       settings.filesRoot?.path ??
@@ -394,15 +411,22 @@ export async function runDfeIntegritySweep(
 
     let orphanLocksHealed = 0
     let expiredBackoffsCleared = 0
+    let errorLocksCleared = 0
+    let clientFoldersArchived = 0
+    let ownershipRepaired = 0
+    const movedOutCompanies = new Set<string>()
     let documentsChecked = 0
     let verifiedXmlCount = 0
     let xmlRepaired = 0
     let metadataBackfilled = 0
     let cienciaManifested = 0
     let companiesSynced = 0
+    let consultasSessaoAutoSync = 0
     let companiesSkippedCooldown = 0
     let documentsCollected = 0
     let eventsCollected = 0
+    let pdfsRegenerated = 0
+    let completosPorChave = 0
     const errors: string[] = []
 
     try {
@@ -476,6 +500,23 @@ export async function runDfeIntegritySweep(
               .run()
             expiredBackoffsCleared += 1
           }
+        } else if (nsuRow.status === 'error') {
+          // Reconciliação: erro anterior não pode bloquear a coleta para sempre.
+          // Volta para 'idle' para a próxima ronda tentar novamente (com NSU preservado).
+          db.update(dfeNsuControl)
+            .set({
+              status: 'idle',
+              lastError: 'Reconciliado pelo worker (retry na próxima ronda)',
+              updatedAt: currentIso,
+            })
+            .where(
+              and(
+                eq(dfeNsuControl.companyId, nsuRow.companyId),
+                eq(dfeNsuControl.cnpj, nsuRow.cnpj),
+              ),
+            )
+            .run()
+          errorLocksCleared += 1
         }
       }
 
@@ -505,81 +546,116 @@ export async function runDfeIntegritySweep(
 
         for (const company of activePjCompanies) {
           if (isStopped()) break
-          const cnpj = onlyDigits(company.document)
-          const transport = deps.resolveTransport
-            ? deps.resolveTransport(company.id)
-            : resolveValidCompanyTransport(db, deps.vault, company.id, nowFn())
-          if (!transport) continue
+          const companyCnpj = onlyDigits(company.document)
+          // Resolve TODOS os e-CNPJ (certificados) desta empresa.
+          let transports: Array<{ fetchImpl: typeof fetch; certificateId: string; cnpj: string }>
+          try {
+            transports = deps.resolveTransport
+              ? [deps.resolveTransport(company.id)].filter(Boolean).map((t) => ({
+                  fetchImpl: (t as { fetchImpl: typeof fetch }).fetchImpl,
+                  certificateId: (t as { certificateId?: string }).certificateId ?? 'injected',
+                  cnpj: companyCnpj,
+                }))
+              : await resolveDfeTransportsAsync(db, deps.vault, company.id, nowFn())
+          } catch (err) {
+            // Isolamento: falha de resolução de UMA empresa nunca para as demais.
+            const msg = err instanceof Error ? err.message : String(err)
+            errors.push(`transports:${company.id}:${msg.slice(0, 160)}`)
+            continue
+          }
+          if (transports.length === 0) {
+            // Visibilidade: empresa sem e-CNPJ válido no cofre não pode sumir em silêncio.
+            errors.push(`no-certificate:${company.id}`)
+            continue
+          }
 
-          const ctrl = nsuRepo.get(db, company.id, cnpj)
-          const pollNowMs = nowFn()
+          for (const transport of transports) {
+            if (isStopped()) break
+            // Pacing entre consultas SEFAZ: rajada rápida em vários CNPJs
+            // dispara cStat 656 (consumo indevido) em parte das empresas.
+            if ((deps.sefazPacingMs ?? 2000) > 0) {
+              await new Promise((resolve) => setTimeout(resolve, deps.sefazPacingMs ?? 2000))
+            }
 
-          if (ctrl) {
-            if (ctrl.status === 'running') {
-              continue
-            }
-            const backoffMs = ctrl.backoffUntil ? Date.parse(ctrl.backoffUntil) : 0
-            if (ctrl.backoffUntil && Number.isFinite(backoffMs) && backoffMs > pollNowMs) {
-              companiesSkippedCooldown += 1
-              continue
-            }
-            const lastSyncMs = ctrl.lastSyncAt ? Date.parse(ctrl.lastSyncAt) : 0
-            if (
-              ctrl.lastSyncAt &&
-              Number.isFinite(lastSyncMs) &&
-              pollNowMs - lastSyncMs < sefazCooldownMs
-            ) {
-              companiesSkippedCooldown += 1
-              continue
-            }
-            if (ctrl.lastError && ctrl.lastError.includes('656')) {
-              const errUpdatedMs = Date.parse(ctrl.updatedAt)
-              if (Number.isFinite(errUpdatedMs) && pollNowMs - errUpdatedMs < sefazCooldownMs) {
+            if (isStopped()) break
+            const transportCnpj = transport.cnpj || companyCnpj
+            const ctrl = nsuRepo.get(db, company.id, transportCnpj)
+            const pollNowMs = nowFn()
+
+            if (ctrl) {
+              if (ctrl.status === 'running') {
+                continue
+              }
+              const backoffMs = ctrl.backoffUntil ? Date.parse(ctrl.backoffUntil) : 0
+              if (ctrl.backoffUntil && Number.isFinite(backoffMs) && backoffMs > pollNowMs) {
                 companiesSkippedCooldown += 1
                 continue
               }
+              const lastSyncMs = ctrl.lastSyncAt ? Date.parse(ctrl.lastSyncAt) : 0
+              if (
+                ctrl.lastSyncAt &&
+                Number.isFinite(lastSyncMs) &&
+                pollNowMs - lastSyncMs < sefazCooldownMs
+              ) {
+                companiesSkippedCooldown += 1
+                continue
+              }
+              if (ctrl.lastError && ctrl.lastError.includes('656')) {
+                const errUpdatedMs = Date.parse(ctrl.updatedAt)
+                if (Number.isFinite(errUpdatedMs) && pollNowMs - errUpdatedMs < sefazCooldownMs) {
+                  companiesSkippedCooldown += 1
+                  continue
+                }
+              }
             }
-          }
 
-          try {
-            deps.broadcast?.(IPC.events.dfeProgress, {
-              stage: 'fetching',
-              companyId: company.id,
-              companyName: company.name,
-              cnpj,
-              message: `Worker Bot: consultando distribuição DF-e para ${company.name}...`,
-            })
-
-            const syncRes = await syncCompany(
-              db,
-              company.id,
-              cnpj,
-              ambiente,
-              transport.fetchImpl,
-              rootPath,
-              { now: () => nowFn() },
-            )
-
-            if (isStopped()) break
-
-            if (syncRes.cStat === '656') {
-              // Reforça cooldown mínimo de 60 minutos em caso de cStat 656
-              const cooldownUntilIso = new Date(nowFn() + sefazCooldownMs).toISOString()
-              nsuRepo.upsert(db, company.id, cnpj, {
-                status: 'backoff',
-                lastError: '656 consumo indevido',
-                lastSyncAt: new Date(nowFn()).toISOString(),
-                backoffUntil: cooldownUntilIso,
-              })
+            // Limite anti-656 por sessão (~20 consultas reais): o excedente fica
+            // para a próxima ronda (boot/diária/manual), sem martelar a SEFAZ.
+            if (consultasSessaoAutoSync >= 19) {
               companiesSkippedCooldown += 1
-            } else if (!syncRes.erro) {
-              companiesSynced += 1
-              documentsCollected += syncRes.qtdDocumentos
-              eventsCollected += syncRes.qtdEventos
+              continue
             }
-          } catch (err) {
-            const msg = err instanceof Error ? err.message : String(err)
-            errors.push(`sync:${company.id}:${msg.slice(0, 160)}`)
+            consultasSessaoAutoSync += 1
+
+            try {
+              deps.broadcast?.(IPC.events.dfeProgress, {
+                stage: 'fetching',
+                companyId: company.id,
+                companyName: company.name,
+                cnpj: transportCnpj,
+                message: `Worker Bot: consultando distribuição DF-e para ${company.name}...`,
+              })
+
+              const syncRes = await syncCompany(
+                db,
+                company.id,
+                transportCnpj,
+                ambiente,
+                transport.fetchImpl,
+                rootPath,
+                { now: () => nowFn() },
+              )
+
+              if (isStopped()) break
+
+              if (syncRes.cStat === '656') {
+                const cooldownUntilIso = new Date(nowFn() + sefazCooldownMs).toISOString()
+                nsuRepo.upsert(db, company.id, transportCnpj, {
+                  status: 'backoff',
+                  lastError: '656 consumo indevido',
+                  lastSyncAt: new Date(nowFn()).toISOString(),
+                  backoffUntil: cooldownUntilIso,
+                })
+                companiesSkippedCooldown += 1
+              } else if (!syncRes.erro) {
+                companiesSynced += 1
+                documentsCollected += syncRes.qtdDocumentos
+                eventsCollected += syncRes.qtdEventos
+              }
+            } catch (err) {
+              const msg = err instanceof Error ? err.message : String(err)
+              errors.push(`sync:${company.id}:${msg.slice(0, 160)}`)
+            }
           }
         }
       }
@@ -588,11 +664,73 @@ export async function runDfeIntegritySweep(
       // 1C & 1D. Verificação de Integridade de XML no Disco + Autorreparo + Backfill
       // -----------------------------------------------------------------------
       if (!isStopped()) {
+        const companyIdByCnpj = new Map<string, string>()
+        for (const c of clientRows) {
+          const d = onlyDigits(c.document)
+          if (d.length === 14) companyIdByCnpj.set(d, c.id)
+        }
         const docRows = db.select().from(dfeDocuments).all()
 
         for (const row of docRows) {
           if (isStopped()) break
           documentsChecked += 1
+
+          // Reconciliação de propriedade: se a empresa arquivada não é nenhum dos
+          // polos (emitente/destinatário/tomador), o documento foi coletado com o
+          // certificado/CNPJ de outra empresa — move para a empresa correta.
+          let effectiveCompanyId = row.companyId
+          let ownershipChanged = false
+          {
+            const emitD = onlyDigits(row.emitenteCnpj)
+            const destD = onlyDigits(row.destinatarioCnpj)
+            const tomD = onlyDigits(row.tomadorCnpj)
+            const currentCnpj = onlyDigits(companyMap.get(row.companyId)?.document)
+            const involved =
+              !!currentCnpj &&
+              (emitD === currentCnpj || destD === currentCnpj || tomD === currentCnpj)
+            if (!involved && (emitD || destD)) {
+              const targetId =
+                (emitD ? companyIdByCnpj.get(emitD) : undefined) ??
+                (destD ? companyIdByCnpj.get(destD) : undefined)
+              if (targetId && targetId !== row.companyId) {
+                const dup = db
+                  .select({ id: dfeDocuments.id })
+                  .from(dfeDocuments)
+                  .where(
+                    and(
+                      eq(dfeDocuments.companyId, targetId),
+                      eq(dfeDocuments.chaveAcesso, row.chaveAcesso),
+                    ),
+                  )
+                  .get()
+                if (dup) {
+                  db.delete(dfeDocuments).where(eq(dfeDocuments.id, row.id)).run()
+                  ownershipRepaired += 1
+                  movedOutCompanies.add(row.companyId)
+                  if (row.xmlPath) {
+                    const dupFull = path.isAbsolute(row.xmlPath)
+                      ? row.xmlPath
+                      : path.join(rootPath, row.xmlPath)
+                    await fs.unlink(dupFull).catch(() => undefined)
+                  }
+                  continue
+                }
+                db.update(dfeDocuments)
+                  .set({ companyId: targetId, updatedAt: currentIso })
+                  .where(eq(dfeDocuments.id, row.id))
+                  .run()
+                effectiveCompanyId = targetId
+                ownershipChanged = true
+                movedOutCompanies.add(row.companyId)
+                ownershipRepaired += 1
+                logger.warn('dfe.worker.ownership_repaired', {
+                  documentId: row.id,
+                  fromCompanyId: row.companyId,
+                  toCompanyId: targetId,
+                })
+              }
+            }
+          }
 
           const canonicalRelPath = path.join('dfe', row.companyId, `${row.chaveAcesso}.xml`)
           const targetRelPath = row.xmlPath || canonicalRelPath
@@ -633,47 +771,66 @@ export async function runDfeIntegritySweep(
           let repairedThisDoc = false
 
           if (!isXmlIntact) {
-            try {
-              const reconstructedXml = buildCanonicalResNFeXml(row)
-              // Se existir um arquivo corrompido no destino, remove antes de saveRawXml
-              // pois saveRawXml preserva arquivos existentes não-vazios.
-              const canonicalFull = path.join(rootPath, canonicalRelPath)
-              await fs.unlink(fullPath).catch(() => undefined)
-              if (canonicalFull !== fullPath) {
-                await fs.unlink(canonicalFull).catch(() => undefined)
-              }
-
-              const stored = await saveRawXml(
-                rootPath,
-                row.companyId,
-                row.chaveAcesso,
-                reconstructedXml,
-              )
-              diskXml = reconstructedXml
-              diskHash = stored.hash
-              currentXmlPath = stored.relativePath
-              currentXmlHash = stored.hash
-              repairedThisDoc = true
-              xmlRepaired += 1
+            // Se o disco tem um XML parseável (mesmo que o hash divirja), NÃO sobrescrever
+            // com um resNFe sintético — isso degradaria XML completo (B9/B1).
+            if (diskXml !== null && isParseableXml) {
+              currentXmlPath = currentXmlPath || canonicalRelPath
+              currentXmlHash = diskHash ?? currentXmlHash
               verifiedXmlCount += 1
-
+            } else {
               try {
-                appendAuditEvent(db, {
-                  type: 'dfe.worker.xml_repaired',
-                  entity: 'dfe_document',
-                  entityId: row.id,
-                  metadata: {
-                    companyId: row.companyId,
-                    xmlHash: stored.hash,
-                    reason: diskXml === null ? 'missing_on_disk' : 'hash_mismatch_or_corrupted',
+                const reconstructedXml = buildCanonicalResNFeXml(row)
+                const canonicalFull = path.join(rootPath, canonicalRelPath)
+                await fs.unlink(fullPath).catch(() => undefined)
+                if (canonicalFull !== fullPath) {
+                  await fs.unlink(canonicalFull).catch(() => undefined)
+                }
+
+                const repairedModelo = modeloFromChave(row.chaveAcesso) || row.modelo
+                const repairedNumero = row.numero ?? numeroFromChave(row.chaveAcesso)
+                const repairedFolder = resolveClientFolder(db, effectiveCompanyId)
+                const stored = await saveRawXml(
+                  rootPath,
+                  row.companyId,
+                  row.chaveAcesso,
+                  reconstructedXml,
+                  {
+                    subDir: buildDfeSubDir(
+                      repairedFolder,
+                      repairedModelo,
+                      row.dataEmissao,
+                      repairedNumero,
+                      'XML',
+                    ),
+                    fileName: buildDfeFileName(repairedNumero, 'xml'),
                   },
-                })
-              } catch {
-                // Auditoria não bloqueia autorreparo
+                )
+                diskXml = reconstructedXml
+                diskHash = stored.hash
+                currentXmlPath = stored.relativePath
+                currentXmlHash = stored.hash
+                repairedThisDoc = true
+                xmlRepaired += 1
+                verifiedXmlCount += 1
+
+                try {
+                  appendAuditEvent(db, {
+                    type: 'dfe.worker.xml_repaired',
+                    entity: 'dfe_document',
+                    entityId: row.id,
+                    metadata: {
+                      companyId: row.companyId,
+                      xmlHash: stored.hash,
+                      reason: 'missing_or_corrupted_on_disk',
+                    },
+                  })
+                } catch {
+                  // Auditoria não bloqueia autorreparo
+                }
+              } catch (err) {
+                const msg = err instanceof Error ? err.message : String(err)
+                errors.push(`xml-repair:${row.id}:${msg.slice(0, 160)}`)
               }
-            } catch (err) {
-              const msg = err instanceof Error ? err.message : String(err)
-              errors.push(`xml-repair:${row.id}:${msg.slice(0, 160)}`)
             }
           } else {
             verifiedXmlCount += 1
@@ -682,10 +839,81 @@ export async function runDfeIntegritySweep(
           }
 
           // -------------------------------------------------------------------
+          // 1D0. Arquivamento na pasta estruturada do cliente (migração de legados)
+          //      <CLIENTE>\DEPARTAMENTOS\FISCAL\NF <modelo>\<AAAA>\<competência>\XML|PDF\NF N°<número>
+          // -------------------------------------------------------------------
+          if (diskXml !== null && (isParseableXml || repairedThisDoc) && !isStopped()) {
+            try {
+              const migModelo = modeloFromChave(row.chaveAcesso) || row.modelo
+              const migNumero = row.numero ?? numeroFromChave(row.chaveAcesso)
+              const migFolder = resolveClientFolder(db, effectiveCompanyId)
+              const migXmlSubDir = buildDfeSubDir(
+                migFolder,
+                migModelo,
+                row.dataEmissao,
+                migNumero,
+                'XML',
+              )
+              const desiredRelPath = path.join(migXmlSubDir, buildDfeFileName(migNumero, 'xml'))
+              const desiredFullPath = path.join(rootPath, desiredRelPath)
+              const currentFullPath = currentXmlPath
+                ? path.isAbsolute(currentXmlPath)
+                  ? currentXmlPath
+                  : path.join(rootPath, currentXmlPath)
+                : null
+              if (currentFullPath !== desiredFullPath) {
+                await fs.mkdir(path.join(rootPath, migXmlSubDir), { recursive: true })
+                await fs.writeFile(desiredFullPath, diskXml, 'utf8')
+                if (ownershipChanged && currentFullPath) {
+                  // Remove a cópia na pasta da empresa errada (atribuição corrigida).
+                  await fs.unlink(currentFullPath).catch(() => undefined)
+                }
+                currentXmlPath = desiredRelPath
+                currentXmlHash = createHash('sha256').update(diskXml).digest('hex')
+                clientFoldersArchived += 1
+              }
+              // PDF irmão: gera se ausente E regera quando o layout arquivado
+              // não é o atual (Producer diverge do marcador DFE_PDF_LAYOUT_PRODUCER,
+              // ex.: PDFs gerados antes da NT 2026.010). Best-effort por documento.
+              const pdfSubDir = buildDfeSubDir(
+                migFolder,
+                migModelo,
+                row.dataEmissao,
+                migNumero,
+                'PDF',
+              )
+              const pdfFullPath = path.join(rootPath, pdfSubDir, buildDfeFileName(migNumero, 'pdf'))
+              let pdfExists = false
+              let pdfOutdated = false
+              try {
+                const existingPdf = await fs.readFile(pdfFullPath)
+                pdfExists = true
+                pdfOutdated = !(await pdfLayoutIsCurrent(existingPdf))
+              } catch {
+                pdfExists = false
+              }
+              if (!pdfExists || pdfOutdated) {
+                const pdfBytes = await generateDfePdf(
+                  row as unknown as Parameters<typeof generateDfePdf>[0],
+                  diskXml,
+                )
+                await fs.mkdir(path.join(rootPath, pdfSubDir), { recursive: true })
+                await fs.writeFile(pdfFullPath, Buffer.from(pdfBytes))
+                if (pdfOutdated) pdfsRegenerated += 1
+              }
+            } catch (err) {
+              const msg = err instanceof Error ? err.message : String(err)
+              errors.push(`archive:${row.id}:${msg.slice(0, 160)}`)
+            }
+          }
+
+          // -------------------------------------------------------------------
           // 1D. Backfill Inteligente de Metadados (CFOP, Destinatário, Tomador, Número, Série)
           // -------------------------------------------------------------------
           const company = companyMap.get(row.companyId)
           const needsMetadataBackfill =
+            !row.modelo ||
+            modeloFromChave(row.chaveAcesso) !== row.modelo ||
             !row.cfop ||
             !row.destinatarioCnpj ||
             !row.destinatarioNome ||
@@ -710,6 +938,7 @@ export async function runDfeIntegritySweep(
           let nextValorTotal = row.valorTotal
           let nextDataEmissao = row.dataEmissao
           let nextStatus = row.status
+          let nextModelo = row.modelo
 
           if (needsMetadataBackfill || repairedThisDoc) {
             const parsed = diskXml
@@ -726,6 +955,8 @@ export async function runDfeIntegritySweep(
                 rawObj = null
               }
             }
+
+            nextModelo = modeloFromChave(row.chaveAcesso) || nextModelo
 
             nextEmitenteCnpj =
               nextEmitenteCnpj ||
@@ -794,6 +1025,7 @@ export async function runDfeIntegritySweep(
           }
 
           const metadataChanged =
+            nextModelo !== row.modelo ||
             nextEmitenteCnpj !== row.emitenteCnpj ||
             nextEmitenteNome !== row.emitenteNome ||
             nextDestinatarioCnpj !== row.destinatarioCnpj ||
@@ -811,6 +1043,7 @@ export async function runDfeIntegritySweep(
 
           if ((metadataChanged || pathOrHashChanged || repairedThisDoc) && !isStopped()) {
             const updatePatch: Partial<DfeDocumentRow> = {
+              modelo: nextModelo,
               emitenteCnpj: nextEmitenteCnpj,
               emitenteNome: nextEmitenteNome,
               destinatarioCnpj: nextDestinatarioCnpj,
@@ -836,8 +1069,42 @@ export async function runDfeIntegritySweep(
         }
       }
 
+      // Empresas que perderam todos os documentos na reconciliação de propriedade
+      // tiveram o NSU avançado pela consulta de OUTRA empresa — zera para recoletar
+      // corretamente (primeira coleta) na próxima ronda/manual.
+      for (const cid of movedOutCompanies) {
+        try {
+          const remaining = db
+            .select({ id: dfeDocuments.id })
+            .from(dfeDocuments)
+            .where(eq(dfeDocuments.companyId, cid))
+            .all().length
+          if (remaining === 0) {
+            const rows = db
+              .select()
+              .from(dfeNsuControl)
+              .where(eq(dfeNsuControl.companyId, cid))
+              .all()
+            for (const r of rows) {
+              nsuRepo.upsert(db, cid, r.cnpj, {
+                ultNsu: '000000000000000',
+                status: 'idle',
+                backoffUntil: null,
+                lastError: 'NSU resetado: documentos migrados para a empresa correta',
+              })
+            }
+          }
+        } catch {
+          // Reconciliação não deve bloquear a ronda
+        }
+      }
+
       // -----------------------------------------------------------------------
-      // 1E. Manifestação Automática de Ciência da Operação (210210)
+      // 1E. Manifestação Automática de Ciência da Operação (210210) +
+      //     COMPLETUDE OBRIGATÓRIA: recoleta pós-ciência e, para os resumos
+      //     que permanecerem (ex.: ciência fora do prazo de 10 dias), baixa
+      //     do XML completo pela chave (consChNFe, NF-e/NFC-e). Resumo é
+      //     transitório — nunca o estado final arquivado/exibido.
       // -----------------------------------------------------------------------
       if (deps.enableAutoCiencia !== false && !isStopped()) {
         const resumoRows = db
@@ -847,23 +1114,122 @@ export async function runDfeIntegritySweep(
           .all()
 
         const companiesWithResumo = new Set(resumoRows.map((r) => r.companyId))
+        const pacingMs = deps.sefazPacingMs ?? 2000
+        // teto de consultas por chave por empresa/ronda (anti-656): o excedente
+        // é drenado nas rondas seguintes (~65 min, janela SEFAZ por CNPJ).
+        const MAX_POR_CHAVE_POR_EMPRESA = 20
         for (const companyId of companiesWithResumo) {
           if (isStopped()) break
           const company = companyMap.get(companyId)
           const cnpj = onlyDigits(company?.document)
           if (cnpj.length !== 14) continue
 
-          const transport = deps.resolveTransport
-            ? deps.resolveTransport(companyId)
-            : resolveValidCompanyTransport(db, deps.vault, companyId, nowFn())
-          if (!transport) continue
+          type CienciaT = {
+            fetchImpl: typeof fetch
+            cnpj?: string
+            pfx?: Buffer
+            passphrase?: string
+          }
+          let transportsC: CienciaT[] = []
+          if (deps.resolveTransport) {
+            const t = deps.resolveTransport(companyId)
+            if (t) transportsC = [t]
+          } else {
+            transportsC = await resolveDfeTransportsAsync(db, deps.vault, companyId, nowFn())
+          }
+          if (transportsC.length === 0) continue
+          const transport = transportsC[0]!
 
           try {
-            const count = await processarCiencia(db, companyId, cnpj, ambiente, transport.fetchImpl)
+            const count = await processarCiencia(
+              db,
+              companyId,
+              transport.cnpj || cnpj,
+              ambiente,
+              transport,
+            )
             cienciaManifested += count
+
+            if (count > 0 && !isStopped()) {
+              // Recoleta imediata: a distribuição passa a entregar o XML
+              // completo das notas recém-manifestadas (1 rodada por e-CNPJ).
+              for (const t of transportsC) {
+                if (isStopped()) break
+                try {
+                  const again = await syncCompany(
+                    db,
+                    companyId,
+                    t.cnpj || cnpj,
+                    ambiente,
+                    t.fetchImpl,
+                    rootPath,
+                    { now: () => nowFn() },
+                  )
+                  documentsCollected += again.qtdDocumentos
+                  eventsCollected += again.qtdEventos
+                } catch {
+                  // rodada extra não bloqueia a ronda
+                }
+              }
+              cienciaManifested += await processarCiencia(
+                db,
+                companyId,
+                transport.cnpj || cnpj,
+                ambiente,
+                transport,
+              )
+            }
           } catch (err) {
             const msg = err instanceof Error ? err.message : String(err)
             errors.push(`ciencia:${companyId}:${msg.slice(0, 160)}`)
+          }
+
+          // Fallback por chave para os resumos remanescentes (NF-e/NFC-e):
+          // ciência só libera o completo por 10 dias; fora disso (ou se a
+          // recoleta não entregou), consChNFe baixa o XML completo autorizado.
+          if (isStopped()) break
+          const remaining = db
+            .select()
+            .from(dfeDocuments)
+            .where(eq(dfeDocuments.companyId, companyId))
+            .all()
+            .filter(
+              (r) =>
+                (r.status === 'RESUMO' || r.status === 'AGUARDANDO_CIENCIA') &&
+                ['55', '65'].includes(modeloFromChave(r.chaveAcesso) || r.modelo || ''),
+            )
+          let porChaveDone = 0
+          for (const doc of remaining) {
+            if (isStopped() || porChaveDone >= MAX_POR_CHAVE_POR_EMPRESA) break
+            // Proteção anti-656: se a última consulta ativou backoff, para.
+            const ctrlNow = nsuRepo.get(db, companyId, transport.cnpj || cnpj)
+            if (ctrlNow?.backoffUntil) {
+              const untilMs = Date.parse(ctrlNow.backoffUntil)
+              if (Number.isFinite(untilMs) && untilMs > nowFn()) break
+            }
+            if (pacingMs > 0) {
+              await new Promise((resolve) => setTimeout(resolve, pacingMs))
+            }
+            if (isStopped()) break
+            try {
+              const saved = await fetchCompleteXmlByChave(
+                db,
+                companyId,
+                transport.cnpj || cnpj,
+                doc.chaveAcesso,
+                ambiente,
+                transport.fetchImpl,
+                rootPath,
+              )
+              porChaveDone += 1
+              if (saved) {
+                completosPorChave += 1
+                documentsCollected += 1
+              }
+            } catch (err) {
+              const msg = err instanceof Error ? err.message : String(err)
+              errors.push(`completude-por-chave:${doc.id}:${msg.slice(0, 160)}`)
+            }
           }
         }
       }
@@ -878,7 +1244,7 @@ export async function runDfeIntegritySweep(
 
       const finishedMs = nowFn()
       const finishedIso = new Date(finishedMs).toISOString()
-      const totalRepairs = orphanLocksHealed + xmlRepaired + metadataBackfilled
+      const totalRepairs = orphanLocksHealed + xmlRepaired + metadataBackfilled + pdfsRegenerated
 
       runtimeState.lastSweepAt = finishedIso
       runtimeState.sweepCount += 1
@@ -894,9 +1260,13 @@ export async function runDfeIntegritySweep(
       runtimeState.companiesSynced += companiesSynced
       runtimeState.companiesSkippedCooldown = companiesSkippedCooldown
       runtimeState.documentsCollected += documentsCollected
+      runtimeState.pdfsRegenerated += pdfsRegenerated
       runtimeState.totalRepairs += totalRepairs
 
-      const summaryMessage = `${verifiedXmlCount} XML(s) íntegro(s) no disco · ${totalRepairs} autorreparo(s) · Proteção anti-656 SEFAZ ativa.`
+      if (errors.length > 0) {
+        logger.warn('dfe.worker.sweep_errors', { errors: errors.slice(0, 20) })
+      }
+      const summaryMessage = `${verifiedXmlCount} XML(s) íntegro(s) no disco · ${totalRepairs} autorreparo(s)${pdfsRegenerated > 0 ? ` (incl. ${pdfsRegenerated} PDF(s) regerado(s) no layout atual)` : ''} · Proteção anti-656 SEFAZ ativa.${errors.length > 0 ? ` · ${errors.length} erro(s) na ronda (ver log)` : ''}`
 
       const result: DfeIntegritySweepResult = {
         ok: true,
@@ -905,6 +1275,12 @@ export async function runDfeIntegritySweep(
         durationMs: Math.max(0, finishedMs - startedMs),
         orphanLocksHealed,
         expiredBackoffsCleared,
+        errorLocksCleared,
+        clientFoldersArchived,
+        ownershipRepaired,
+        pdfsRegenerated,
+        completosPorChave,
+        pendingCienciaCount: pendingResumoAfter,
         documentsChecked,
         checkedCount: documentsChecked,
         verifiedXmlCount,
@@ -927,7 +1303,11 @@ export async function runDfeIntegritySweep(
 
       if (
         !isStopped() &&
-        (totalRepairs > 0 || documentsCollected > 0 || eventsCollected > 0 || cienciaManifested > 0)
+        (totalRepairs > 0 ||
+          documentsCollected > 0 ||
+          eventsCollected > 0 ||
+          cienciaManifested > 0 ||
+          completosPorChave > 0)
       ) {
         deps.broadcast?.(IPC.events.dfeProgress, {
           stage: 'completed',
@@ -939,6 +1319,8 @@ export async function runDfeIntegritySweep(
           repairedCount: totalRepairs,
           documentsCollected,
           cienciaManifested,
+          pdfsRegenerated,
+          completosPorChave,
         })
       }
 
@@ -962,6 +1344,9 @@ export function getDfeWorkerStatus(db?: AppDatabase): DfeWorkerStatus {
   let totalDocuments = runtimeState.totalDocuments
   let pendingCienciaCount = runtimeState.pendingCienciaCount
   let hasActiveBackoff = runtimeState.companiesSkippedCooldown > 0
+  let lastConsultationAt: string | null = null
+  let nextConsultationAt: string | null = runtimeState.nextSweepAt
+  let companiesInCooldown = 0
 
   if (targetDb) {
     try {
@@ -981,6 +1366,47 @@ export function getDfeWorkerStatus(db?: AppDatabase): DfeWorkerStatus {
         }
         return false
       })
+
+      // Última consulta SEFAZ + próxima janela permitida (intervalo de 1h por CNPJ
+      // e backoffs 656 ativos) — base para a contagem regressiva na UI.
+      let maxLastSyncMs = 0
+      let nextAllowedMs: number | null = null
+      const cooldownMs = runtimeState.sefazCooldownMs || SEFAZ_MIN_POLL_COOLDOWN_MS
+      for (const r of nsuRows) {
+        const lastSyncMs = r.lastSyncAt ? Date.parse(r.lastSyncAt) : NaN
+        if (Number.isFinite(lastSyncMs)) {
+          if (lastSyncMs > maxLastSyncMs) maxLastSyncMs = lastSyncMs
+          const allowedAt = lastSyncMs + cooldownMs
+          if (allowedAt > nowMs && (nextAllowedMs === null || allowedAt < nextAllowedMs)) {
+            nextAllowedMs = allowedAt
+          }
+        }
+        if (r.status === 'backoff' && r.backoffUntil) {
+          const until = Date.parse(r.backoffUntil)
+          if (
+            Number.isFinite(until) &&
+            until > nowMs &&
+            (nextAllowedMs === null || until < nextAllowedMs)
+          ) {
+            nextAllowedMs = until
+          }
+        }
+      }
+      if (maxLastSyncMs > 0) lastConsultationAt = new Date(maxLastSyncMs).toISOString()
+      companiesInCooldown = nsuRows.filter((r) => {
+        if (r.status === 'backoff' && r.backoffUntil) {
+          const until = Date.parse(r.backoffUntil)
+          if (Number.isFinite(until) && until > nowMs) return true
+        }
+        if (r.lastSyncAt) {
+          const lastSyncMs = Date.parse(r.lastSyncAt)
+          if (Number.isFinite(lastSyncMs) && nowMs - lastSyncMs < cooldownMs) return true
+        }
+        return false
+      }).length
+      if (nextAllowedMs !== null) {
+        nextConsultationAt = new Date(nextAllowedMs).toISOString()
+      }
     } catch {
       // Banco pode já ter sido fechado durante shutdown
     }
@@ -1002,6 +1428,9 @@ export function getDfeWorkerStatus(db?: AppDatabase): DfeWorkerStatus {
     state,
     lastSweepAt: runtimeState.lastSweepAt,
     nextSweepAt: runtimeState.nextSweepAt,
+    lastConsultationAt,
+    nextConsultationAt,
+    companiesInCooldown,
     intervalMs: runtimeState.intervalMs,
     sefazCooldownMs: runtimeState.sefazCooldownMs,
     sweepCount: runtimeState.sweepCount,
@@ -1021,6 +1450,7 @@ export function getDfeWorkerStatus(db?: AppDatabase): DfeWorkerStatus {
     documentsCollected: runtimeState.documentsCollected,
     repairedCount: runtimeState.totalRepairs,
     totalRepairs: runtimeState.totalRepairs,
+    pdfsRegenerated: runtimeState.pdfsRegenerated,
     anti656Protected: true,
     lastMessage: summaryText,
     summaryText,
@@ -1067,42 +1497,116 @@ export function startDfeIntegrityWorker(deps: DfeIntegrityWorkerDeps): () => voi
   }
 
   let stopped = false
-  const intervalMs = deps.intervalMs ?? DEFAULT_DFE_WORKER_INTERVAL_MS
   const sefazCooldownMs = deps.sefazCooldownMs ?? SEFAZ_MIN_POLL_COOLDOWN_MS
   const nowFn = deps.now ?? (() => Date.now())
+  const useDaily = deps.dailyMode ?? deps.intervalMs === undefined
+
+  const runAtHour = Math.max(0, Math.min(23, deps.runAtHour ?? 18))
+  const runAtMinute = Math.max(0, Math.min(59, deps.runAtMinute ?? 0))
+
+  function msUntilNextRun(): number {
+    const now = new Date(nowFn())
+    const target = new Date(now)
+    target.setHours(runAtHour, runAtMinute, 0, 0)
+    if (target.getTime() <= now.getTime()) {
+      target.setDate(target.getDate() + 1)
+    }
+    return Math.max(1000, target.getTime() - now.getTime())
+  }
+
+  const intervalMs = useDaily
+    ? msUntilNextRun()
+    : (deps.intervalMs ?? DEFAULT_DFE_WORKER_INTERVAL_MS)
 
   runtimeState.active = true
-  runtimeState.intervalMs = intervalMs
+  runtimeState.intervalMs = useDaily ? 24 * 60 * 60 * 1000 : intervalMs
   runtimeState.sefazCooldownMs = sefazCooldownMs
   runtimeState.deps = deps
   runtimeState.nextSweepAt = new Date(nowFn() + intervalMs).toISOString()
 
+  let timer: ReturnType<typeof setTimeout> | ReturnType<typeof setInterval> | null = null
+
+  const scheduleNext = (delayMs?: number) => {
+    if (stopped) return
+    if (timer) {
+      clearTimeout(timer as ReturnType<typeof setTimeout>)
+      clearInterval(timer as ReturnType<typeof setInterval>)
+      timer = null
+    }
+    if (useDaily) {
+      const delay = delayMs ?? msUntilNextRun()
+      runtimeState.nextSweepAt = new Date(nowFn() + delay).toISOString()
+      timer = setTimeout(() => {
+        void tick()
+      }, delay)
+    } else {
+      runtimeState.nextSweepAt = new Date(nowFn() + intervalMs).toISOString()
+      timer = setInterval(() => {
+        void tick()
+      }, intervalMs)
+    }
+  }
+
+  const FOLLOW_UP_MS = 65 * 60_000
+  const needsFollowUp = (r: DfeIntegritySweepResult | undefined): boolean =>
+    !!r &&
+    (r.companiesSkippedCooldown > 0 ||
+      r.documentsCollected > 0 ||
+      r.cienciaManifested > 0 ||
+      (r.pendingCienciaCount ?? 0) > 0)
+
   const tick = async () => {
     if (stopped) return
+    let sweepResult: DfeIntegritySweepResult | undefined
     try {
-      await runDfeIntegritySweep(deps, () => stopped)
+      sweepResult = await runDfeIntegritySweep(deps, () => stopped)
     } catch (error) {
       logger.warn('dfe.worker.sweep_failed', {
         message: error instanceof Error ? error.message : String(error),
       })
     } finally {
       if (!stopped) {
-        runtimeState.nextSweepAt = new Date(nowFn() + intervalMs).toISOString()
+        if (useDaily) {
+          // Reativo: havendo cooldown/coleta/ciência, reagenda follow-up em ~65min
+          // (janela SEFAZ por CNPJ) em vez de esperar o próximo dia às 18h.
+          scheduleNext(
+            needsFollowUp(sweepResult)
+              ? Math.min(FOLLOW_UP_MS, msUntilNextRun())
+              : msUntilNextRun(),
+          )
+        } else {
+          runtimeState.nextSweepAt = new Date(nowFn() + intervalMs).toISOString()
+        }
       }
     }
   }
 
-  const timer = setInterval(() => {
-    void tick()
-  }, intervalMs)
+  // Ronda inicial (catch-up no boot): coleta completa respeitando o cooldown
+  // anti-656 de 60 min por CNPJ — recupera dias perdidos (app fechado na
+  // janela diária) sem martelar a SEFAZ. A coleta agendada diária segue às 18h.
+  void (async () => {
+    if (stopped) return
+    try {
+      const bootResult = await runDfeIntegritySweep(deps, () => stopped)
+      if (!stopped && useDaily && needsFollowUp(bootResult)) {
+        scheduleNext(Math.min(FOLLOW_UP_MS, msUntilNextRun()))
+      }
+    } catch (error) {
+      logger.warn('dfe.worker.sweep_failed', {
+        message: error instanceof Error ? error.message : String(error),
+      })
+    }
+  })()
 
-  // Executa a primeira ronda de autorreparo e verificação em background
-  void tick()
+  scheduleNext()
 
   const stop = () => {
     if (stopped) return
     stopped = true
-    clearInterval(timer)
+    if (timer) {
+      clearTimeout(timer as ReturnType<typeof setTimeout>)
+      clearInterval(timer as ReturnType<typeof setInterval>)
+    }
     runtimeState.active = false
     runtimeState.running = false
     runtimeState.nextSweepAt = null

@@ -1,16 +1,20 @@
 import path from 'node:path'
+import fs from 'node:fs/promises'
 import os from 'node:os'
-import { consultarDistribuicao } from './dfe-distribuicao-client'
+import { consultarDistribuicao, consultarPorChave } from './dfe-distribuicao-client'
 import { parseResNFe, parseProcNFe, parseEvento } from './dfe-parser'
-import { saveRawXml } from './dfe-storage'
-import { resolveDfeTransport } from './dfe-transport'
+import { saveRawXml, isCompleteDfeXml } from './dfe-storage'
+import { resolveDfeTransportsAsync, type DfeTransport } from './dfe-transport'
 import { processarCiencia } from './dfe-manifestacao-job'
 import * as nsuRepo from './repositories/dfe-nsu-control'
 import * as docRepo from './repositories/dfe-documents'
 import * as eventRepo from './repositories/dfe-events'
 import * as logRepo from './repositories/dfe-sync-logs'
 import type { AppDatabase } from '../db/database'
-import { clients } from '../db/schema'
+import { eq } from 'drizzle-orm'
+import { clients, clientFolders } from '../db/schema'
+import { CLIENT_FOLDER_NAMES } from '../../../shared/client-folders'
+import { sanitizeFileName } from '../files/storage'
 
 export interface SyncResult {
   cStat: string
@@ -39,6 +43,7 @@ export interface DfeProgressEvent {
   currentCnpj: string
   processedCompanies: number
   totalCompanies: number
+  currentCompanyIndex?: number
   cStat?: string
   message: string
 }
@@ -75,6 +80,8 @@ export interface SyncAllOptions {
   companyDelayMs?: number
   onProgress?: (event: DfeProgressEvent) => void
   onCompanyChanged?: (companyId: string) => void
+  /** Test seam / vault-wide: resolve todos os transports por empresa. */
+  resolveTransports?: (companyId: string) => DfeTransport[] | Promise<DfeTransport[]>
 }
 
 const RUNNING_LOCKS = new Set<string>()
@@ -96,6 +103,48 @@ function nowMs(now: SyncOptions['now']): number {
   if (typeof now === 'function') return (now as () => number)()
   if (typeof now === 'number') return now
   return Date.now()
+}
+
+export function resolveClientFolder(db: AppDatabase, companyId: string): string {
+  try {
+    const row = db.select().from(clientFolders).where(eq(clientFolders.clientId, companyId)).get()
+    if (row?.relativePath) return row.relativePath
+  } catch {
+    /* ignore */
+  }
+  try {
+    const client = db.select().from(clients).where(eq(clients.id, companyId)).get()
+    if (client?.name) return sanitizeFileName(client.name)
+  } catch {
+    /* ignore */
+  }
+  return companyId
+}
+
+export function buildDfeSubDir(
+  clientFolder: string,
+  modelo: string,
+  dataEmissao: string | null,
+  numero: string | null,
+  ext: 'PDF' | 'XML',
+): string {
+  const year = (dataEmissao ?? new Date().toISOString()).slice(0, 4)
+  const competencia = (dataEmissao ?? new Date().toISOString()).slice(0, 7)
+  const modeloLabel = `NF ${modelo || '55'}`
+  return [
+    clientFolder,
+    'DEPARTAMENTOS',
+    CLIENT_FOLDER_NAMES.fiscal,
+    modeloLabel,
+    year,
+    competencia,
+    ext,
+  ].join('\\\\')
+}
+
+export function buildDfeFileName(numero: string | null, ext: 'pdf' | 'xml'): string {
+  const num = (numero ?? '0').replace(/\\D/g, '') || '0'
+  return `NF N°${num}.${ext}`
 }
 
 export async function syncCompany(
@@ -124,16 +173,29 @@ export async function syncCompany(
   }
   RUNNING_LOCKS.add(key)
   try {
-    // Yield to allow callers to adjust status (e.g. clear backoff) before checks.
     await Promise.resolve()
     const started = now()
-    const ctrl = nsuRepo.get(db, companyId, cnpj) ?? nsuRepo.upsert(db, companyId, cnpj, {})
+    // Garante a linha de controle antes de tentar o claim atômico.
+    if (!nsuRepo.get(db, companyId, cnpj)) {
+      nsuRepo.upsert(db, companyId, cnpj, { status: 'idle' })
+    }
+    const ctrl = nsuRepo.get(db, companyId, cnpj)!
     if (ctrl.status === 'running') {
-      return {
-        cStat: '999',
-        qtdDocumentos: 0,
-        qtdEventos: 0,
-        erro: 'sync already running for this cnpj',
+      // Cura lock preso se estiver velho (TTL 10 min) — antes de desistir.
+      const updatedMs = Date.parse(ctrl.updatedAt)
+      const ttl = 10 * 60 * 1000
+      if (!Number.isFinite(updatedMs) || now() - updatedMs >= ttl) {
+        nsuRepo.upsert(db, companyId, cnpj, {
+          status: 'idle',
+          lastError: 'lock orfao curado no syncCompany',
+        })
+      } else {
+        return {
+          cStat: '999',
+          qtdDocumentos: 0,
+          qtdEventos: 0,
+          erro: 'sync already running for this cnpj',
+        }
       }
     }
     if (ctrl.status === 'backoff') {
@@ -150,6 +212,7 @@ export async function syncCompany(
     let maxNsu = ctrl.maxNsu
     let qtdDocs = 0
     let qtdEv = 0
+    let failedDocs = 0
     let lastCStat = ''
     let lastRaw: string | undefined
     let erro: string | undefined
@@ -208,6 +271,24 @@ export async function syncCompany(
           return { cStat: res.cStat, qtdDocumentos: qtdDocs, qtdEventos: qtdEv, raw: lastRaw }
         }
 
+        if (res.cStat !== '138' && res.documentos.length === 0) {
+          // Rejeição da SEFAZ (ex.: 472 certificado divergente) NÃO é sucesso:
+          // não avança o NSU, registra o erro e permite retry na próxima ronda.
+          const msg = `SEFAZ rejeitou a consulta (cStat ${res.cStat || 'sem-cStat'}): ${res.xMotivo || 'sem detalhe'}`
+          nsuRepo.upsert(db, companyId, cnpj, { lastError: msg, status: 'error' })
+          logRepo.create(db, {
+            companyId,
+            ultNsuInicio: ultInicio,
+            ultNsuFim: ultNsu,
+            qtdDocumentos: qtdDocs,
+            qtdEventos: qtdEv,
+            cstat: res.cStat,
+            erro: msg,
+            duracaoMs: now() - started,
+          })
+          return { cStat: res.cStat, qtdDocumentos: qtdDocs, qtdEventos: qtdEv, erro: msg }
+        }
+
         if (res.documentos.length > 0) {
           options?.onBatchLocated?.(res.documentos.length, res.cStat)
         }
@@ -216,10 +297,95 @@ export async function syncCompany(
         for (const d of res.documentos) {
           try {
             const nsuDoc = d.nsu
-            if (/^(?:resNFe|resCTe|resMDFe)/i.test(d.schema)) {
+            // Classificação robusta: schema do docZip OU conteúdo do XML.
+            // Schema vazio/desconhecido NÃO pode descartar o documento em silêncio.
+            const isEventSchema =
+              /evento/i.test(d.schema) || /<(?:\w+:)?(?:procEvento|resEvento)\b/i.test(d.xml)
+            const isProcSchema =
+              /^(?:procNFe|nfeProc|procCTe|cteProc|procCTeOS|cteOSProc|procMDFe|mdfeProc)/i.test(
+                d.schema,
+              ) || isCompleteDfeXml(d.xml)
+            const isResumoSchema = /^(?:resNFe|resNFCe|resCTe|resCTeOS|resMDFe)/i.test(d.schema)
+            if (
+              !isEventSchema &&
+              (isResumoSchema || (!isProcSchema && parseResNFe(d.xml) !== null))
+            ) {
               const parsed = parseResNFe(d.xml)
               if (parsed) {
-                const stored = await saveRawXml(rootPath, companyId, parsed.chaveAcesso, d.xml)
+                // Guarda de atribuição: resumo recebido não traz <dest> no XML
+                // (aceito pela confiança na consulta por CNPJ do certificado);
+                // com destinatário presente, emitente/destinatário/tomador precisa
+                // ser o CNPJ consultado — senão é vazamento de outro contribuinte.
+                const consultedDigits = cnpj.replace(/\D/g, '')
+                const emitD = (parsed.emitenteCnpj ?? '').replace(/\D/g, '')
+                const destD = (parsed.destinatarioCnpj ?? '').replace(/\D/g, '')
+                const tomD = (parsed.tomadorCnpj ?? '').replace(/\D/g, '')
+                if (
+                  destD &&
+                  emitD !== consultedDigits &&
+                  destD !== consultedDigits &&
+                  tomD !== consultedDigits
+                ) {
+                  throw new Error('documento sem vinculo com o CNPJ consultado (resumo)')
+                }
+                const clientFolder = resolveClientFolder(db, companyId)
+                const xmlSubDir = buildDfeSubDir(
+                  clientFolder,
+                  parsed.modelo,
+                  parsed.dataEmissao,
+                  parsed.numero,
+                  'XML',
+                )
+                const xmlFileName = buildDfeFileName(parsed.numero, 'xml')
+                const stored = await saveRawXml(rootPath, companyId, parsed.chaveAcesso, d.xml, {
+                  subDir: xmlSubDir,
+                  fileName: xmlFileName,
+                })
+                // Salva o PDF (DANFE) na pasta PDF, best-effort
+                try {
+                  const { generateDfePdf } = await import('./dfe-pdf')
+                  const pdfBytes = await generateDfePdf(
+                    {
+                      id: '',
+                      companyId,
+                      chaveAcesso: parsed.chaveAcesso,
+                      modelo: parsed.modelo,
+                      tipo: parsed.tipo,
+                      nsu: nsuDoc,
+                      status: parsed.status,
+                      emitenteCnpj: parsed.emitenteCnpj,
+                      emitenteNome: parsed.emitenteNome,
+                      destinatarioCnpj: parsed.destinatarioCnpj,
+                      destinatarioNome: parsed.destinatarioNome,
+                      tomadorCnpj: parsed.tomadorCnpj,
+                      tomadorNome: parsed.tomadorNome,
+                      cfop: parsed.cfop,
+                      numero: parsed.numero,
+                      serie: parsed.serie,
+                      valorTotal: parsed.valorTotal,
+                      dataEmissao: parsed.dataEmissao,
+                      xmlPath: stored.relativePath,
+                      xmlHash: stored.hash,
+                      rawResumoJson: JSON.stringify(parsed.raw),
+                      createdAt: new Date().toISOString(),
+                      updatedAt: new Date().toISOString(),
+                    } as any,
+                    d.xml,
+                  )
+                  const pdfSubDir = buildDfeSubDir(
+                    clientFolder,
+                    parsed.modelo,
+                    parsed.dataEmissao,
+                    parsed.numero,
+                    'PDF',
+                  )
+                  const pdfFileName = buildDfeFileName(parsed.numero, 'pdf')
+                  const pdfDir = path.join(rootPath, pdfSubDir)
+                  await fs.mkdir(pdfDir, { recursive: true })
+                  await fs.writeFile(path.join(pdfDir, pdfFileName), Buffer.from(pdfBytes))
+                } catch {
+                  // PDF best-effort; nao bloqueia a coleta
+                }
                 const savedDoc = docRepo.upsert(db, {
                   companyId,
                   chaveAcesso: parsed.chaveAcesso,
@@ -245,16 +411,82 @@ export async function syncCompany(
                 qtdDocs++
                 options?.onDocumentSaved?.(savedDoc)
               }
-            } else if (
-              /^(?:procNFe|nfeProc|procCTe|cteProc|procCTeOS|cteOSProc|procMDFe|mdfeProc)/i.test(
-                d.schema,
-              )
-            ) {
+            } else if (!isEventSchema && isProcSchema) {
               const parsed = parseProcNFe(d.xml)
               if (parsed) {
+                // Guarda de atribuição (completo): algum dos polos precisa ser o
+                // CNPJ consultado; senão o documento é de outro contribuinte e
+                // NÃO pode ser arquivado na empresa consultada.
+                const consultedDigits = cnpj.replace(/\D/g, '')
+                const emitD = (parsed.emitenteCnpj ?? '').replace(/\D/g, '')
+                const destD = (parsed.destinatarioCnpj ?? '').replace(/\D/g, '')
+                const tomD = (parsed.tomadorCnpj ?? '').replace(/\D/g, '')
+                if (
+                  emitD !== consultedDigits &&
+                  destD !== consultedDigits &&
+                  tomD !== consultedDigits
+                ) {
+                  throw new Error('documento sem vinculo com o CNPJ consultado (completo)')
+                }
+                const clientFolder2 = resolveClientFolder(db, companyId)
+                const xmlSubDir2 = buildDfeSubDir(
+                  clientFolder2,
+                  parsed.modelo,
+                  parsed.dataEmissao,
+                  parsed.numero,
+                  'XML',
+                )
+                const xmlFileName2 = buildDfeFileName(parsed.numero, 'xml')
                 const stored = await saveRawXml(rootPath, companyId, parsed.chaveAcesso, d.xml, {
                   overwriteIfComplete: true,
+                  subDir: xmlSubDir2,
+                  fileName: xmlFileName2,
                 })
+                // Salva o PDF (DANFE) na pasta PDF, best-effort
+                try {
+                  const { generateDfePdf } = await import('./dfe-pdf')
+                  const pdfBytes = await generateDfePdf(
+                    {
+                      id: '',
+                      companyId,
+                      chaveAcesso: parsed.chaveAcesso,
+                      modelo: parsed.modelo,
+                      tipo: parsed.tipo,
+                      nsu: nsuDoc,
+                      status: parsed.status === 'CANCELADO' ? 'CANCELADO' : 'COMPLETO',
+                      emitenteCnpj: parsed.emitenteCnpj,
+                      emitenteNome: parsed.emitenteNome,
+                      destinatarioCnpj: parsed.destinatarioCnpj,
+                      destinatarioNome: parsed.destinatarioNome,
+                      tomadorCnpj: parsed.tomadorCnpj,
+                      tomadorNome: parsed.tomadorNome,
+                      cfop: parsed.cfop,
+                      numero: parsed.numero,
+                      serie: parsed.serie,
+                      valorTotal: parsed.valorTotal,
+                      dataEmissao: parsed.dataEmissao,
+                      xmlPath: stored.relativePath,
+                      xmlHash: stored.hash,
+                      rawResumoJson: null,
+                      createdAt: new Date().toISOString(),
+                      updatedAt: new Date().toISOString(),
+                    } as any,
+                    d.xml,
+                  )
+                  const pdfSubDir = buildDfeSubDir(
+                    clientFolder2,
+                    parsed.modelo,
+                    parsed.dataEmissao,
+                    parsed.numero,
+                    'PDF',
+                  )
+                  const pdfFileName = buildDfeFileName(parsed.numero, 'pdf')
+                  const pdfDir = path.join(rootPath, pdfSubDir)
+                  await fs.mkdir(pdfDir, { recursive: true })
+                  await fs.writeFile(path.join(pdfDir, pdfFileName), Buffer.from(pdfBytes))
+                } catch {
+                  // PDF best-effort; nao bloqueia a coleta
+                }
                 const existing = docRepo.getByChave(db, companyId, parsed.chaveAcesso)
                 const savedDoc = docRepo.upsert(db, {
                   companyId,
@@ -281,7 +513,7 @@ export async function syncCompany(
                 qtdDocs++
                 options?.onDocumentSaved?.(savedDoc)
               }
-            } else if (/^(?:resEvento|procEvento)/i.test(d.schema)) {
+            } else if (isEventSchema) {
               const ev = parseEvento(d.xml)
               if (ev) {
                 const safeEvName = `${ev.chaveAcesso}-ev-${ev.tpEvento}-${(nsuDoc || '1').replace(/\D/g, '') || '1'}`
@@ -298,36 +530,57 @@ export async function syncCompany(
                 })
                 qtdEv++
               }
+            } else {
+              // Documento não classificável (schema/XML desconhecidos):
+              // conta como falha para NÃO avançar o NSU e permitir reconciliação/retry.
+              failedDocs++
             }
           } catch {
-            // erro em um doc não para o lote
+            // erro em um doc não para o lote; conta para não avançar NSU
+            failedDocs++
           }
         }
 
-        // avançar NSU apenas após processar lote
-        ultNsu = res.ultNsu || ultNsu
-        maxNsu = res.maxNsu || maxNsu
-        nsuRepo.upsert(db, companyId, cnpj, {
-          ultNsu,
-          maxNsu,
-        })
-
-        // controle de requisição: pequeno intervalo para não sobrecarregar SEFAZ
-        await sleep(intervalMs)
-        // continuar se recebeu 50 docs
-        if (res.documentos.length < 50) {
+        // avançar NSU apenas após processar lote com sucesso (B8).
+        if (failedDocs > 0) {
+          // Mantém o NSU inicial para reprocessar o lote; não avançar.
+          nsuRepo.upsert(db, companyId, cnpj, {
+            lastError: `${failedDocs} documento(s) falharam; NSU mantido para retry`,
+            status: 'error',
+          })
           loop = false
+        } else {
+          ultNsu = res.ultNsu || ultNsu
+          maxNsu = res.maxNsu || maxNsu
+          nsuRepo.upsert(db, companyId, cnpj, {
+            ultNsu,
+            maxNsu,
+          })
+
+          // controle de requisição: pequeno intervalo para não sobrecarregar SEFAZ
+          await sleep(intervalMs)
+          // continuar se recebeu 50 docs
+          if (res.documentos.length < 50) {
+            loop = false
+          }
         }
       }
 
-      nsuRepo.upsert(db, companyId, cnpj, {
-        ultNsu,
-        maxNsu,
-        lastSyncAt: new Date(now()).toISOString(),
-        lastError: null,
-        status: 'idle',
-        backoffUntil: null,
-      })
+      if (failedDocs > 0) {
+        nsuRepo.upsert(db, companyId, cnpj, {
+          lastError: `${failedDocs} documento(s) falharam; NSU mantido para retry`,
+          status: 'error',
+        })
+      } else {
+        nsuRepo.upsert(db, companyId, cnpj, {
+          ultNsu,
+          maxNsu,
+          lastSyncAt: new Date(now()).toISOString(),
+          lastError: null,
+          status: 'idle',
+          backoffUntil: null,
+        })
+      }
       logRepo.create(db, {
         companyId,
         ultNsuInicio: ultInicio,
@@ -367,6 +620,122 @@ export async function syncCompany(
   }
 }
 
+/**
+ * Baixa o XML COMPLETO de um documento pela chave (consChNFe) e o arquiva na
+ * pasta estruturada do cliente (XML + PDF). Usado para notas ainda em resumo
+ * (ex.: ciência fora do prazo de 10 dias, onde a distribuição só entrega resumo).
+ * Retorna true se salvou/atualizou um documento completo.
+ */
+export async function fetchCompleteXmlByChave(
+  db: AppDatabase,
+  companyId: string,
+  cnpj: string,
+  chaveAcesso: string,
+  ambiente: 'producao' | 'homologacao',
+  fetchImpl: typeof fetch,
+  rootPath: string,
+): Promise<boolean> {
+  const res = await consultarPorChave(
+    URLS[ambiente],
+    cnpj,
+    chaveAcesso,
+    fetchImpl,
+    ambiente === 'producao' ? '1' : '2',
+  )
+  if (res.cStat === '656') {
+    // Consumo indevido também na consulta por chave: backoff de 1h por CNPJ
+    // (o worker interrompe o laço de completude ao ver o backoff ativo).
+    try {
+      nsuRepo.upsert(db, companyId, cnpj, {
+        lastError: '656 consumo indevido (consulta por chave)',
+        status: 'backoff',
+        backoffUntil: new Date(Date.now() + 60 * 60_000).toISOString(),
+      })
+    } catch {
+      // proteção anti-656 não deve bloquear o retorno
+    }
+    return false
+  }
+  if (res.documentos.length === 0) return false
+  const consulted = cnpj.replace(/\D/g, '')
+  let saved = false
+  for (const d of res.documentos) {
+    try {
+      const parsed = parseProcNFe(d.xml)
+      if (!parsed) continue
+      const emitD = (parsed.emitenteCnpj ?? '').replace(/\D/g, '')
+      const destD = (parsed.destinatarioCnpj ?? '').replace(/\D/g, '')
+      const tomD = (parsed.tomadorCnpj ?? '').replace(/\D/g, '')
+      if (emitD !== consulted && destD !== consulted && tomD !== consulted) continue
+      const clientFolder = resolveClientFolder(db, companyId)
+      const xmlSubDir = buildDfeSubDir(
+        clientFolder,
+        parsed.modelo,
+        parsed.dataEmissao,
+        parsed.numero,
+        'XML',
+      )
+      const xmlFileName = buildDfeFileName(parsed.numero, 'xml')
+      const stored = await saveRawXml(rootPath, companyId, parsed.chaveAcesso, d.xml, {
+        overwriteIfComplete: true,
+        subDir: xmlSubDir,
+        fileName: xmlFileName,
+      })
+      const existing = docRepo.getByChave(db, companyId, parsed.chaveAcesso)
+      const savedDoc = docRepo.upsert(db, {
+        companyId,
+        chaveAcesso: parsed.chaveAcesso,
+        modelo: parsed.modelo,
+        tipo: parsed.tipo,
+        nsu: d.nsu || existing?.nsu || null,
+        status:
+          parsed.status === 'CANCELADO'
+            ? 'CANCELADO'
+            : parsed.status === 'DENEGADO'
+              ? 'DENEGADO'
+              : 'COMPLETO',
+        emitenteCnpj: parsed.emitenteCnpj,
+        emitenteNome: parsed.emitenteNome,
+        destinatarioCnpj: parsed.destinatarioCnpj,
+        destinatarioNome: parsed.destinatarioNome,
+        tomadorCnpj: parsed.tomadorCnpj,
+        tomadorNome: parsed.tomadorNome,
+        cfop: parsed.cfop,
+        numero: parsed.numero,
+        serie: parsed.serie,
+        valorTotal: parsed.valorTotal,
+        dataEmissao: parsed.dataEmissao,
+        xmlPath: stored.relativePath,
+        xmlHash: stored.hash,
+        rawResumoJson: existing?.rawResumoJson ?? JSON.stringify(parsed.raw),
+      })
+      try {
+        const { generateDfePdf } = await import('./dfe-pdf')
+        const pdfBytes = await generateDfePdf(savedDoc, d.xml)
+        const pdfSubDir = buildDfeSubDir(
+          clientFolder,
+          parsed.modelo,
+          parsed.dataEmissao,
+          parsed.numero,
+          'PDF',
+        )
+        const pdfDir = path.join(rootPath, pdfSubDir)
+        await fs.mkdir(pdfDir, { recursive: true })
+        await fs.writeFile(
+          path.join(pdfDir, buildDfeFileName(parsed.numero, 'pdf')),
+          Buffer.from(pdfBytes),
+        )
+      } catch {
+        // PDF é regenerado pelo worker se faltar
+      }
+      saved = true
+    } catch {
+      continue
+    }
+  }
+  return saved
+}
+
 export async function syncAllCompanies(
   db: AppDatabase,
   vault: unknown,
@@ -377,8 +746,8 @@ export async function syncAllCompanies(
   const now = () => nowMs(options?.now)
   const ambiente = options?.ambiente ?? 'producao'
   const rootPath = options?.rootPath ?? path.join(os.homedir(), 'AurumBit', 'dfe-storage')
-  const intervalMs = options?.intervalMs ?? 800
-  const companyDelayMs = options?.companyDelayMs ?? 300
+  const intervalMs = options?.intervalMs ?? 1000
+  const companyDelayMs = options?.companyDelayMs ?? 2000
 
   const allClients = db
     .select()
@@ -393,21 +762,44 @@ export async function syncAllCompanies(
       return c.type === 'PJ' || digits.length === 14
     })
 
-  // Resolve transporte para cada empresa PJ ativa
-  const evaluated = allClients.map((client) => {
+  // Resolve TODOS os transportes (certificados e-CNPJ) de cada empresa PJ ativa.
+  // NUNCA descartar empresas sem certificado resolvido: elas continuam no lote e
+  // são reportadas com status 'no_certificate' (causa do "só um cliente consultado"
+  // era justamente filtrar as empresas sem certificado quando havia ao menos uma).
+  const resolveTransports =
+    options?.resolveTransports ??
+    ((cid: string) => resolveDfeTransportsAsync(db, vault, cid, now()))
+  const evaluated: Array<{
+    client: (typeof allClients)[number]
+    cnpj: string
+    transports: DfeTransport[]
+  }> = []
+  for (const client of allClients) {
     const cnpj = (client.document ?? '').replace(/\D/g, '')
-    const transport = options?.fetchImpl
-      ? { fetchImpl: options.fetchImpl, certificateId: 'injected' }
-      : resolveDfeTransport(db, vault, client.id)
-    return { client, cnpj, transport }
-  })
+    let transports: DfeTransport[] = []
+    if (cnpj.length === 14) {
+      if (options?.fetchImpl) {
+        transports = [{ fetchImpl: options.fetchImpl, certificateId: 'injected', cnpj }]
+      } else {
+        try {
+          transports = await resolveTransports(client.id)
+        } catch {
+          transports = []
+        }
+      }
+    }
+    evaluated.push({ client, cnpj, transports })
+  }
 
-  // Se houver empresas com certificado e-CNPJ válido no cofre, foca a varredura nelas
-  const withCert = evaluated.filter((item) => Boolean(item.transport) && item.cnpj.length === 14)
-  const targets =
-    withCert.length > 0 ? withCert : evaluated.filter((item) => item.cnpj.length === 14)
+  // Inclui SEMPRE todas as empresas PJ ativas com CNPJ de 14 dígitos, mesmo as
+  // que não possuem certificado resolvido no cofre.
+  const targets = evaluated.filter((item) => item.cnpj.length === 14)
 
   const totalCompanies = targets.length
+  // Limite anti-consumo-indevido da SEFAZ: ~20 consultas por sessão.
+  // Excedente fica para a próxima ronda/manual (sem martelar a SEFAZ).
+  const MAX_CONSULTAS_SESSAO = 19
+  let consultasSessao = 0
   let processedCompanies = 0
   let locatedCount = 0
   let savedCount = 0
@@ -438,110 +830,260 @@ export async function syncAllCompanies(
   }
 
   for (let idx = 0; idx < targets.length; idx++) {
-    const { client, cnpj, transport } = targets[idx]!
+    const { client, cnpj, transports } = targets[idx]!
+    const consultationCnpjs = transports.length > 0 ? transports.map((t) => t.cnpj) : [cnpj]
+    const primaryCnpj = consultationCnpjs[0] ?? cnpj
 
-    // 1. Verifica cooldown / backoff (cStat 656) antes de qualquer chamada à SEFAZ
-    const ctrl = nsuRepo.get(db, client.id, cnpj)
-    if (ctrl?.status === 'backoff' && ctrl.backoffUntil) {
-      const until = Date.parse(ctrl.backoffUntil)
-      if (Number.isFinite(until) && until > now()) {
-        throttledCount++
-        processedCompanies++
-        const remainingMin = Math.max(1, Math.ceil((until - now()) / 60_000))
-        options?.onProgress?.({
-          phase: 'throttled',
-          locatedCount,
-          savedCount,
-          currentCompanyId: client.id,
-          currentCompanyName: client.name,
-          currentCnpj: cnpj,
-          processedCompanies,
-          totalCompanies,
-          cStat: '656',
-          message: `${client.name}: em cooldown SEFAZ (cStat 656 — aguarde ~${remainingMin} min).`,
-        })
-        results.push({
-          companyId: client.id,
-          companyName: client.name,
-          cnpj,
-          cStat: '656',
-          qtdDocumentos: 0,
-          qtdEventos: 0,
-          status: 'throttled',
-          erro: 'backoff',
-        })
+    let companySaved = 0
+    let companyEvents = 0
+    let companyThrottled = false
+    let companyHadError = false
+    let companyLastError: string | undefined
+    let companyCStat = ''
+    let companyNoCert = transports.length === 0
+    let anyCompleted = false
+    let anyTransportUsed = false
+
+    // Consulta TODOS os e-CNPJ (certificados) desta empresa — emitidos e recebidos.
+    for (let ti = 0; ti < transports.length; ti++) {
+      const transport = transports[ti]!
+      const transportCnpj = transport.cnpj
+      const ctrl = nsuRepo.get(db, client.id, transportCnpj)
+      if (ctrl?.status === 'backoff' && ctrl.backoffUntil) {
+        const until = Date.parse(ctrl.backoffUntil)
+        if (Number.isFinite(until) && until > now()) {
+          companyThrottled = true
+          companyCStat = '656'
+          companyLastError = 'backoff'
+          continue
+        }
+      }
+      // Intervalo mínimo de 1h por CNPJ (NT 2014.002): consultar de novo dentro
+      // da janela gera cStat 656. Courtesia SEFAZ — exceto em testes (fetch injetado).
+      if (!options?.fetchImpl && ctrl?.lastSyncAt) {
+        const lastSyncMs = Date.parse(ctrl.lastSyncAt)
+        if (Number.isFinite(lastSyncMs) && now() - lastSyncMs < 60 * 60_000) {
+          companyThrottled = true
+          companyCStat = ''
+          companyLastError = 'cooldown-1h (intervalo mínimo SEFAZ entre consultas ao mesmo CNPJ)'
+          continue
+        }
+      }
+
+      if (!options?.fetchImpl && consultasSessao >= MAX_CONSULTAS_SESSAO) {
+        companyThrottled = true
+        companyCStat = ''
+        companyLastError =
+          'session-limit (máx. 19 consultas por sessão SEFAZ — restante na próxima ronda)'
         continue
+      }
+      consultasSessao++
+
+      options?.onProgress?.({
+        phase: 'locating',
+        locatedCount,
+        savedCount,
+        currentCompanyId: client.id,
+        currentCompanyName: client.name,
+        currentCnpj: transportCnpj,
+        currentCompanyIndex: idx + 1,
+        processedCompanies,
+        totalCompanies,
+        message: `Consultando SEFAZ (${idx + 1}/${totalCompanies}) · e-CNPJ ${transportCnpj}: ${client.name}...`,
+      })
+
+      const res = await syncCompany(
+        db,
+        client.id,
+        transportCnpj,
+        ambiente,
+        transport.fetchImpl,
+        rootPath,
+        {
+          sleep,
+          now,
+          intervalMs,
+          onBatchLocated: (batchCount, cStat) => {
+            locatedCount += batchCount
+            options?.onProgress?.({
+              phase: 'locating',
+              locatedCount,
+              savedCount,
+              currentCompanyId: client.id,
+              currentCompanyName: client.name,
+              currentCnpj: transportCnpj,
+              currentCompanyIndex: idx + 1,
+              processedCompanies,
+              totalCompanies,
+              cStat,
+              message: `Localizando notas: ${locatedCount} localizada(s) (${client.name})...`,
+            })
+          },
+          onDocumentSaved: () => {
+            savedCount++
+            companySaved++
+            if (locatedCount < savedCount) locatedCount = savedCount
+            options?.onProgress?.({
+              phase: 'saving',
+              locatedCount,
+              savedCount,
+              currentCompanyId: client.id,
+              currentCompanyName: client.name,
+              currentCnpj: transportCnpj,
+              currentCompanyIndex: idx + 1,
+              processedCompanies,
+              totalCompanies,
+              message: `Localizando notas: ${locatedCount} | Salvando: ${savedCount} nota(s)...`,
+            })
+            options?.onCompanyChanged?.(client.id)
+          },
+        },
+      )
+
+      companyEvents += res.qtdEventos
+
+      if (res.cStat === '656' || res.erro === '656' || res.erro === 'backoff') {
+        companyThrottled = true
+        companyCStat = '656'
+        companyLastError = res.erro
+      } else if (res.erro) {
+        companyHadError = true
+        companyCStat = res.cStat
+        companyLastError = res.erro
+      } else {
+        anyCompleted = true
+        companyCStat = res.cStat
+        anyTransportUsed = true
       }
     }
 
-    if (!transport) {
-      processedCompanies++
+    if (transports.length === 0) {
+      companyNoCert = true
+    }
+
+    // Ciência automática quando houve documentos coletados — por transporte:
+    // cada rodada filtra os RESUMO restantes, então filiais cujos resumos
+    // foram rejeitados com o certificado da matriz são tentadas com o
+    // certificado do próprio CNPJ na rodada seguinte.
+    if (anyTransportUsed && companySaved > 0) {
+      if (transports.length > 0) {
+        let cienciaCount = 0
+        for (const cienciaTransport of transports) {
+          try {
+            cienciaCount += await processarCiencia(
+              db,
+              client.id,
+              cienciaTransport.cnpj,
+              ambiente,
+              cienciaTransport,
+            )
+          } catch {
+            // Ciência automática não deve bloquear o lote
+          }
+        }
+        if (cienciaCount > 0) {
+          // Completude obrigatória: recoleta imediata busca os XMLs completos
+          // das notas recém-manifestadas (1 rodada extra por empresa).
+          for (const t of transports) {
+            try {
+              const again = await syncCompany(
+                db,
+                client.id,
+                t.cnpj,
+                ambiente,
+                t.fetchImpl,
+                rootPath,
+                {
+                  sleep,
+                  now,
+                  intervalMs,
+                },
+              )
+              companySaved += again.qtdDocumentos
+              savedCount += again.qtdDocumentos
+              companyEvents += again.qtdEventos
+              if (again.qtdDocumentos > 0) options?.onCompanyChanged?.(client.id)
+            } catch {
+              // rodada extra não bloqueia o lote
+            }
+          }
+          for (const t of transports) {
+            try {
+              await processarCiencia(db, client.id, t.cnpj, ambiente, t)
+            } catch {
+              // idem
+            }
+          }
+        }
+      }
+    }
+
+    // Completude obrigatória (fallback): resumos remanescentes de NF-e/NFC-e
+    // (ciência fora do prazo de 10 dias etc.) são completados pela chave
+    // (consChNFe), respeitando o orçamento anti-656 da sessão. O transporte
+    // usado é o do CNPJ do polo da nota (matriz/filial), não só o primeiro.
+    if (transports.length > 0) {
+      const budget = options?.fetchImpl ? 20 : Math.max(0, MAX_CONSULTAS_SESSAO - consultasSessao)
+      if (budget > 0) {
+        const remaining = docRepo
+          .listAllOrFiltered(db, { companyId: client.id })
+          .filter(
+            (d) =>
+              (d.status === 'RESUMO' || d.status === 'AGUARDANDO_CIENCIA') &&
+              (d.modelo === '55' || d.modelo === '65'),
+          )
+          .slice(0, Math.min(20, budget))
+        for (const doc of remaining) {
+          if (companyDelayMs > 0) await sleep(companyDelayMs)
+          consultasSessao++
+          const poles = new Set(
+            [doc.emitenteCnpj, doc.destinatarioCnpj, doc.tomadorCnpj]
+              .map((v) => (v ?? '').replace(/\D/g, ''))
+              .filter(Boolean),
+          )
+          const porChaveTransport =
+            transports.find((t) => poles.has((t.cnpj ?? '').replace(/\D/g, ''))) ?? transports[0]!
+          try {
+            const saved = await fetchCompleteXmlByChave(
+              db,
+              client.id,
+              porChaveTransport.cnpj,
+              doc.chaveAcesso,
+              ambiente,
+              porChaveTransport.fetchImpl,
+              rootPath,
+            )
+            if (saved) {
+              companySaved++
+              savedCount++
+              options?.onCompanyChanged?.(client.id)
+            }
+          } catch {
+            // por-chave é best-effort por documento; worker retenta
+          }
+        }
+      }
+    }
+    if (companySaved > 0) options?.onCompanyChanged?.(client.id)
+
+    processedCompanies++
+    eventosCount += companyEvents
+    locatedCount += 0 // já acumulado
+    // garantir locatedCount >= savedCount
+    if (locatedCount < savedCount) locatedCount = savedCount
+
+    if (companyNoCert) {
       results.push({
         companyId: client.id,
         companyName: client.name,
-        cnpj,
+        cnpj: primaryCnpj,
         cStat: '',
         qtdDocumentos: 0,
         qtdEventos: 0,
         status: 'no_certificate',
         erro: 'Certificado A1 (e-CNPJ) nao disponivel no cofre para esta empresa',
       })
-      continue
-    }
-
-    options?.onProgress?.({
-      phase: 'locating',
-      locatedCount,
-      savedCount,
-      currentCompanyId: client.id,
-      currentCompanyName: client.name,
-      currentCnpj: cnpj,
-      processedCompanies,
-      totalCompanies,
-      message: `Consultando SEFAZ (${idx + 1}/${totalCompanies}): ${client.name}...`,
-    })
-
-    const res = await syncCompany(db, client.id, cnpj, ambiente, transport.fetchImpl, rootPath, {
-      sleep,
-      now,
-      intervalMs,
-      onBatchLocated: (batchCount, cStat) => {
-        locatedCount += batchCount
-        options?.onProgress?.({
-          phase: 'locating',
-          locatedCount,
-          savedCount,
-          currentCompanyId: client.id,
-          currentCompanyName: client.name,
-          currentCnpj: cnpj,
-          processedCompanies,
-          totalCompanies,
-          cStat,
-          message: `Localizando notas: ${locatedCount} localizada(s) (${client.name})...`,
-        })
-      },
-      onDocumentSaved: () => {
-        savedCount++
-        if (locatedCount < savedCount) locatedCount = savedCount
-        options?.onProgress?.({
-          phase: 'saving',
-          locatedCount,
-          savedCount,
-          currentCompanyId: client.id,
-          currentCompanyName: client.name,
-          currentCnpj: cnpj,
-          processedCompanies,
-          totalCompanies,
-          message: `Localizando notas: ${locatedCount} | Salvando: ${savedCount} nota(s)...`,
-        })
-        options?.onCompanyChanged?.(client.id)
-      },
-    })
-
-    processedCompanies++
-    eventosCount += res.qtdEventos
-
-    if (res.cStat === '656' || res.erro === '656' || res.erro === 'backoff') {
+    } else if (companyThrottled && !anyCompleted) {
       throttledCount++
       options?.onProgress?.({
         phase: 'throttled',
@@ -549,7 +1091,8 @@ export async function syncAllCompanies(
         savedCount,
         currentCompanyId: client.id,
         currentCompanyName: client.name,
-        currentCnpj: cnpj,
+        currentCnpj: primaryCnpj,
+        currentCompanyIndex: idx + 1,
         processedCompanies,
         totalCompanies,
         cStat: '656',
@@ -558,41 +1101,32 @@ export async function syncAllCompanies(
       results.push({
         companyId: client.id,
         companyName: client.name,
-        cnpj,
-        cStat: '656',
-        qtdDocumentos: res.qtdDocumentos,
-        qtdEventos: res.qtdEventos,
+        cnpj: primaryCnpj,
+        cStat: companyCStat || '656',
+        qtdDocumentos: companySaved,
+        qtdEventos: companyEvents,
         status: 'throttled',
-        erro: res.erro,
+        erro: companyLastError,
       })
-    } else if (res.erro) {
+    } else if (companyHadError && !anyCompleted) {
       results.push({
         companyId: client.id,
         companyName: client.name,
-        cnpj,
-        cStat: res.cStat,
-        qtdDocumentos: res.qtdDocumentos,
-        qtdEventos: res.qtdEventos,
+        cnpj: primaryCnpj,
+        cStat: companyCStat,
+        qtdDocumentos: companySaved,
+        qtdEventos: companyEvents,
         status: 'error',
-        erro: res.erro,
+        erro: companyLastError,
       })
     } else {
-      // Processar ciência automática para novos resumos coletados
-      if (res.qtdDocumentos > 0) {
-        try {
-          await processarCiencia(db, client.id, cnpj, ambiente, transport.fetchImpl)
-        } catch {
-          // Ciência automática não deve bloquear o lote
-        }
-        options?.onCompanyChanged?.(client.id)
-      }
       results.push({
         companyId: client.id,
         companyName: client.name,
-        cnpj,
-        cStat: res.cStat,
-        qtdDocumentos: res.qtdDocumentos,
-        qtdEventos: res.qtdEventos,
+        cnpj: primaryCnpj,
+        cStat: companyCStat || '138',
+        qtdDocumentos: companySaved,
+        qtdEventos: companyEvents,
         status: 'completed',
       })
     }

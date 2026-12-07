@@ -21,7 +21,9 @@
  *   como estão (nunca mascarados como sucesso).
  */
 
+import { readFileSync } from 'node:fs'
 import { Agent, request as httpsRequest } from 'node:https'
+import * as tlsModule from 'node:tls'
 import type { RequestOptions } from 'node:https'
 
 export interface MtlsTransportOptions {
@@ -83,9 +85,41 @@ export function createMtlsFetch(opts: MtlsTransportOptions): typeof fetch {
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new TypeError('timeoutMs invalido')
 
+  // Inclui CAs do sistema (ex.: raízes ICP-Brasil instaladas no Windows):
+  // endpoints SEFAZ podem encadear para raiz não presente no bundle Mozilla,
+  // o que sem isto falha com "unable to get local issuer certificate".
+  // ATENÇÃO: informar `ca` explícito no Agent faz o Node IGNORAR as CA extras
+  // de NODE_EXTRA_CA_CERTS — por isso o arquivo extra é lido e incluído aqui.
+  let systemCa: string[] | undefined
+  try {
+    const getCACertificates = (
+      tlsModule as unknown as {
+        getCACertificates?: (t: 'bundled' | 'system') => string[]
+      }
+    ).getCACertificates
+    if (!getCACertificates) throw new Error('getCACertificates indisponível')
+    const getCerts = getCACertificates.bind(undefined)
+    const bundled = getCerts('bundled')
+    const system = getCerts('system')
+    const extraCerts: string[] = []
+    const extraCaPath = process.env.NODE_EXTRA_CA_CERTS
+    if (extraCaPath) {
+      try {
+        const extraPem = readFileSync(extraCaPath, 'utf8').trim()
+        if (extraPem) extraCerts.push(extraPem)
+      } catch {
+        // arquivo extra ilegível não deve derrubar o transporte
+      }
+    }
+    systemCa = [...new Set([...bundled, ...system, ...extraCerts])]
+  } catch {
+    systemCa = undefined
+  }
+
   const agent = new Agent({
     pfx: opts.pfx,
     passphrase: opts.passphrase,
+    ...(systemCa && systemCa.length > 0 ? { ca: systemCa } : {}),
     rejectUnauthorized: true,
     minVersion: 'TLSv1.2',
     keepAlive: true,

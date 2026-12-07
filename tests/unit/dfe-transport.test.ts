@@ -75,8 +75,8 @@ describe('DF-e transport — isolamento de erro de certificado', () => {
   it('isola erro em um certificado e usa o proximo valido', () => {
     const { db, close, clientId } = setup()
     try {
-      seedCert(db, 'cert-bad', clientId, '11111111000100')
-      seedCert(db, 'cert-good', clientId, '22222222000100')
+      seedCert(db, 'cert-bad', clientId, '11222333000181')
+      seedCert(db, 'cert-good', clientId, '11222333000200')
       const vault = {
         openPfx: (id: string) => {
           if (id === 'cert-bad') throw new Error('falha ao abrir PFX')
@@ -127,7 +127,7 @@ describe('DF-e transport — isolamento de erro de certificado', () => {
           clientId,
           label: 'nopfx',
           holderName: 'nopfx',
-          document: '33333333000100',
+          document: '11222333000300',
           documentType: 'CNPJ',
           subjectDn: 'CN=x',
           issuerDn: 'CN=ac',
@@ -144,7 +144,7 @@ describe('DF-e transport — isolamento de erro de certificado', () => {
           updatedAt: now,
         })
         .run()
-      seedCert(db, 'cert-good', clientId, '44444444000100')
+      seedCert(db, 'cert-good', clientId, '11222333000200')
       const vault = {
         openPfx: () => Buffer.from('pfx'),
         openPfxPassword: () => 'senha',

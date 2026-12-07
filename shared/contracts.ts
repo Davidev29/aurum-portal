@@ -384,6 +384,7 @@ export const IPC = {
   dfe: {
     documents: {
       list: 'dfe:documents:list',
+      counts: 'dfe:documents:counts',
       get: 'dfe:documents:get',
       xml: 'dfe:documents:xml',
       pdf: 'dfe:documents:pdf',
@@ -2456,6 +2457,7 @@ export interface AurumBitPortalApi {
             },
         modelo?: string,
       ): Promise<unknown[]>
+      counts(companyId?: string | null): Promise<unknown>
       get(id: string): Promise<unknown>
       xml(id: string): Promise<{
         id: string

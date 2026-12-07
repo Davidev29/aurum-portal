@@ -345,6 +345,7 @@ const api: AurumBitPortalApi = {
         typeof companyId === 'object' && companyId !== null
           ? call('dfe:documents:list', companyId)
           : call('dfe:documents:list', { companyId, modelo }),
+      counts: (companyId) => call('dfe:documents:counts', { companyId }),
       get: (id) => call('dfe:documents:get', { id }),
       xml: (id) => call('dfe:documents:xml', { id }),
       pdf: (id) => call('dfe:documents:pdf', { id }),
