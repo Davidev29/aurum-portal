@@ -1,0 +1,165 @@
+import * as React from 'react'
+import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query'
+import * as dfeApi from './dfe-api'
+
+export const dfeQueryKeys = {
+  all: ['dfe'] as const,
+  documents: (companyId: string, modelo?: string, scopeKey?: string) =>
+    ['dfe', 'documents', companyId || 'all', modelo ?? 'all', scopeKey ?? 'default'] as const,
+  document: (id: string) => ['dfe', 'document', id] as const,
+  documentXml: (id: string) => ['dfe', 'documentXml', id] as const,
+  documentPdf: (id: string) => ['dfe', 'documentPdf', id] as const,
+  nsu: (companyId: string, cnpj: string) => ['dfe', 'nsu', companyId, cnpj] as const,
+  workerStatus: ['dfe', 'workerStatus'] as const,
+}
+
+export function useDfeDocuments(
+  companyId: string | null | undefined,
+  modelo?: string,
+  enabled = true,
+  allCompanyIds?: string[],
+) {
+  const normalizedCompany = companyId && companyId !== 'all' ? companyId : 'all'
+  const scopeKey =
+    normalizedCompany === 'all' && Array.isArray(allCompanyIds)
+      ? allCompanyIds.slice().sort().join(',')
+      : 'single'
+
+  return useQuery({
+    queryKey: dfeQueryKeys.documents(normalizedCompany, modelo, scopeKey),
+    queryFn: () => dfeApi.dfeDocumentsList(normalizedCompany, modelo, allCompanyIds),
+    enabled,
+    staleTime: 30_000,
+    gcTime: 5 * 60_000,
+    placeholderData: keepPreviousData,
+  })
+}
+
+export function useDfeDocument(id: string | null, enabled = true) {
+  return useQuery({
+    queryKey: dfeQueryKeys.document(id ?? ''),
+    queryFn: () => dfeApi.dfeDocumentGet(id as string),
+    enabled: enabled && Boolean(id),
+  })
+}
+
+export function useDfeDocumentXml(id: string | null, enabled = true) {
+  return useQuery({
+    queryKey: dfeQueryKeys.documentXml(id ?? ''),
+    queryFn: () => dfeApi.dfeDocumentXml(id as string),
+    enabled: enabled && Boolean(id),
+  })
+}
+
+export function useDfeDocumentPdf(id: string | null, enabled = true) {
+  return useQuery({
+    queryKey: dfeQueryKeys.documentPdf(id ?? ''),
+    queryFn: () => dfeApi.dfeDocumentPdf(id as string),
+    enabled: enabled && Boolean(id),
+  })
+}
+
+export function useDfeManifestar() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (input: {
+      documentId: string
+      tipo: 'CIENCIA' | 'CONFIRMACAO' | 'DESCONHECIMENTO' | 'OPERACAO_NAO_REALIZADA'
+    }) => dfeApi.dfeManifestar(input),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['dfe', 'documents'] })
+      void qc.invalidateQueries({ queryKey: dfeQueryKeys.workerStatus })
+    },
+  })
+}
+
+export function useDfeSync() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (input: {
+      companyId: string
+      cnpj: string
+      ambiente?: 'producao' | 'homologacao'
+    }) => dfeApi.dfeSync(input),
+    onSuccess: (_data, vars) => {
+      void qc.invalidateQueries({ queryKey: ['dfe', 'documents'] })
+      void qc.invalidateQueries({ queryKey: ['dfe', 'nsu', vars.companyId] })
+      void qc.invalidateQueries({ queryKey: dfeQueryKeys.workerStatus })
+    },
+  })
+}
+
+export function useDfeSyncAll() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (input?: {
+      ambiente?: 'producao' | 'homologacao'
+      companies?: Array<{ id: string; name: string; document: string }>
+      onProgress?: (ev: dfeApi.DfeProgressEvent) => void
+    }) =>
+      dfeApi.dfeSyncAll({
+        ...input,
+        onProgress: (ev) => {
+          input?.onProgress?.(ev)
+          if (ev.stage === 'saving' || ev.stage === 'completed') {
+            void qc.invalidateQueries({ queryKey: ['dfe', 'documents'] })
+          }
+        },
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['dfe'] })
+    },
+  })
+}
+
+export function useDfeWorkerStatus(enabled = true) {
+  return useQuery({
+    queryKey: dfeQueryKeys.workerStatus,
+    queryFn: () => dfeApi.dfeWorkerStatus(),
+    enabled,
+    refetchInterval: 30_000,
+    staleTime: 15_000,
+  })
+}
+
+export function useDfeWorkerRunSweep() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => dfeApi.dfeWorkerRunSweep(),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['dfe'] })
+    },
+  })
+}
+
+/**
+ * Inscreve a Central de Notas Fiscais nos eventos `onDfeChanged` e `onDfeProgress`
+ * para atualizar a tabela em tempo real conforme os documentos são salvos no disco.
+ */
+export function useDfeRealtimeBridge(onProgress?: (ev: dfeApi.DfeProgressEvent) => void) {
+  const qc = useQueryClient()
+  const progressRef = React.useRef(onProgress)
+  progressRef.current = onProgress
+
+  React.useEffect(() => {
+    return dfeApi.subscribeDfeEvents({
+      onChanged: () => {
+        void qc.invalidateQueries({ queryKey: ['dfe'] })
+      },
+      onProgress: (ev) => {
+        const normalized: dfeApi.DfeProgressEvent = {
+          ...ev,
+          stage: ev.stage ?? ev.phase,
+          companyId: ev.companyId ?? ev.currentCompanyId,
+          companyName: ev.companyName ?? ev.currentCompanyName,
+          cnpj: ev.cnpj ?? ev.currentCnpj,
+          currentCompanyIndex: ev.currentCompanyIndex ?? ev.processedCompanies,
+        }
+        progressRef.current?.(normalized)
+        if (normalized.stage === 'saving' || normalized.stage === 'completed') {
+          void qc.invalidateQueries({ queryKey: ['dfe', 'documents'] })
+        }
+      },
+    })
+  }, [qc])
+}

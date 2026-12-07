@@ -1132,6 +1132,107 @@ export const nfseCollectedNotes = sqliteTable(
   ],
 )
 
+export const dfeNsuControl = sqliteTable(
+  'dfe_nsu_control',
+  {
+    companyId: text('company_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    cnpj: text('cnpj').notNull(),
+    ultNsu: text('ult_nsu').notNull().default('000000000000000'),
+    maxNsu: text('max_nsu').notNull().default('000000000000000'),
+    lastSyncAt: text('last_sync_at'),
+    lastError: text('last_error'),
+    status: text('status').notNull().default('idle'),
+    backoffUntil: text('backoff_until'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.companyId, table.cnpj] }),
+    index('dfe_nsu_control_company_idx').on(table.companyId),
+  ],
+)
+
+export const dfeDocuments = sqliteTable(
+  'dfe_documents',
+  {
+    id: text('id').primaryKey(),
+    companyId: text('company_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    chaveAcesso: text('chave_acesso').notNull(),
+    modelo: text('modelo').notNull(),
+    tipo: text('tipo').notNull(),
+    nsu: text('nsu'),
+    status: text('status').notNull().default('RESUMO'),
+    emitenteCnpj: text('emitente_cnpj'),
+    emitenteNome: text('emitente_nome'),
+    destinatarioCnpj: text('destinatario_cnpj'),
+    destinatarioNome: text('destinatario_nome'),
+    tomadorCnpj: text('tomador_cnpj'),
+    tomadorNome: text('tomador_nome'),
+    cfop: text('cfop'),
+    numero: text('numero'),
+    serie: text('serie'),
+    valorTotal: text('valor_total'),
+    dataEmissao: text('data_emissao'),
+    xmlPath: text('xml_path'),
+    xmlHash: text('xml_hash'),
+    rawResumoJson: text('raw_resumo_json'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('dfe_documents_company_chave_unique').on(table.companyId, table.chaveAcesso),
+    index('dfe_documents_company_modelo_idx').on(table.companyId, table.modelo),
+    index('dfe_documents_status_idx').on(table.status),
+    index('dfe_documents_data_emissao_idx').on(table.dataEmissao),
+    index('dfe_documents_emitente_cnpj_idx').on(table.emitenteCnpj),
+    index('dfe_documents_destinatario_cnpj_idx').on(table.destinatarioCnpj),
+  ],
+)
+
+export const dfeEvents = sqliteTable(
+  'dfe_events',
+  {
+    id: text('id').primaryKey(),
+    dfeDocumentId: text('dfe_document_id').references(() => dfeDocuments.id, {
+      onDelete: 'set null',
+    }),
+    chaveAcesso: text('chave_acesso').notNull(),
+    tpEvento: text('tp_evento').notNull(),
+    descricaoEvento: text('descricao_evento'),
+    nsu: text('nsu'),
+    xmlPath: text('xml_path'),
+    dataEvento: text('data_evento'),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    index('dfe_events_chave_idx').on(table.chaveAcesso),
+    index('dfe_events_doc_idx').on(table.dfeDocumentId),
+  ],
+)
+
+export const dfeSyncLogs = sqliteTable(
+  'dfe_sync_logs',
+  {
+    id: text('id').primaryKey(),
+    companyId: text('company_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    ultNsuInicio: text('ult_nsu_inicio'),
+    ultNsuFim: text('ult_nsu_fim'),
+    qtdDocumentos: integer('qtd_documentos').notNull().default(0),
+    qtdEventos: integer('qtd_eventos').notNull().default(0),
+    cstat: text('cstat'),
+    erro: text('erro'),
+    duracaoMs: integer('duracao_ms'),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [index('dfe_sync_logs_company_idx').on(table.companyId)],
+)
+
 export const nfseTaxSettings = sqliteTable(
   'nfse_tax_settings',
   {
@@ -1273,3 +1374,12 @@ export type NfseTaxSettingsRow = typeof nfseTaxSettings.$inferSelect
 export type NewNfseTaxSettingsRow = typeof nfseTaxSettings.$inferInsert
 export type NfseCollectedNoteRow = typeof nfseCollectedNotes.$inferSelect
 export type NewNfseCollectedNoteRow = typeof nfseCollectedNotes.$inferInsert
+
+export type DfeNsuControlRow = typeof dfeNsuControl.$inferSelect
+export type NewDfeNsuControlRow = typeof dfeNsuControl.$inferInsert
+export type DfeDocumentRow = typeof dfeDocuments.$inferSelect
+export type NewDfeDocumentRow = typeof dfeDocuments.$inferInsert
+export type DfeEventRow = typeof dfeEvents.$inferSelect
+export type NewDfeEventRow = typeof dfeEvents.$inferInsert
+export type DfeSyncLogRow = typeof dfeSyncLogs.$inferSelect
+export type NewDfeSyncLogRow = typeof dfeSyncLogs.$inferInsert

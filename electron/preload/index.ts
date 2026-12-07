@@ -46,6 +46,8 @@ const events: AurumBitPortalEvents = {
   onMandatesChanged: (callback) => subscribe('mandates:changed', callback),
   onNfseProgress: (callback) => subscribe('nfse:progress', callback),
   onNfseChanged: (callback) => subscribe('nfse:changed', callback),
+  onDfeProgress: (callback) => subscribe('dfe:progress', callback),
+  onDfeChanged: (callback) => subscribe('dfe:changed', callback),
 }
 
 const api: AurumBitPortalApi = {
@@ -336,6 +338,23 @@ const api: AurumBitPortalApi = {
       save: (input) => call('nfse:taxSettings:save', input),
     },
     windowOpen: (clientId, view) => call('nfse:window:open', { clientId, view }),
+  },
+  dfe: {
+    documents: {
+      list: (companyId, modelo) =>
+        typeof companyId === 'object' && companyId !== null
+          ? call('dfe:documents:list', companyId)
+          : call('dfe:documents:list', { companyId, modelo }),
+      get: (id) => call('dfe:documents:get', { id }),
+      xml: (id) => call('dfe:documents:xml', { id }),
+      pdf: (id) => call('dfe:documents:pdf', { id }),
+    },
+    manifestar: (input) => call('dfe:documents:manifestar', input),
+    sync: (input) => call('dfe:sync:run', input),
+    syncAll: (input) => call('dfe:sync:all', input),
+    nsu: (companyId, cnpj) => call('dfe:nsu:get', { companyId, cnpj }),
+    workerStatus: () => call('dfe:worker:status'),
+    workerRunSweep: () => call('dfe:worker:runSweep'),
   },
   app: {
     info: () => call('app:info'),

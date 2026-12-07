@@ -674,6 +674,7 @@ export interface AppSettings {
   /** Módulo habilitado por padrão (decisão do dono, 28/nov/2026). */
   filesModuleEnabled: boolean
   nfseModuleEnabled: boolean
+  dfeModuleEnabled: boolean
   /** Transporte mTLS real da NFS-e com o PFX do cofre (spike F0+2, default false). */
   nfseRealTransportEnabled: boolean
   /**

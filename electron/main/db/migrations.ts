@@ -1064,4 +1064,91 @@ CREATE INDEX IF NOT EXISTS nfse_collected_notes_direcao_idx
   ON nfse_collected_notes(client_id, direcao);
 `,
   },
+  {
+    version: 31,
+    name: 'dfe_module_tables',
+    sql: `
+CREATE TABLE IF NOT EXISTS dfe_nsu_control (
+  company_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  cnpj TEXT NOT NULL,
+  ult_nsu TEXT NOT NULL DEFAULT '000000000000000',
+  max_nsu TEXT NOT NULL DEFAULT '000000000000000',
+  last_sync_at TEXT,
+  last_error TEXT,
+  status TEXT NOT NULL DEFAULT 'idle',
+  backoff_until TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (company_id, cnpj)
+);
+CREATE INDEX IF NOT EXISTS dfe_nsu_control_company_idx ON dfe_nsu_control(company_id);
+
+CREATE TABLE IF NOT EXISTS dfe_documents (
+  id TEXT PRIMARY KEY NOT NULL,
+  company_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  chave_acesso TEXT NOT NULL,
+  modelo TEXT NOT NULL,
+  tipo TEXT NOT NULL,
+  nsu TEXT,
+  status TEXT NOT NULL DEFAULT 'RESUMO',
+  emitente_cnpj TEXT,
+  emitente_nome TEXT,
+  valor_total TEXT,
+  data_emissao TEXT,
+  xml_path TEXT,
+  xml_hash TEXT,
+  raw_resumo_json TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS dfe_documents_company_chave_unique ON dfe_documents(company_id, chave_acesso);
+CREATE INDEX IF NOT EXISTS dfe_documents_company_modelo_idx ON dfe_documents(company_id, modelo);
+CREATE INDEX IF NOT EXISTS dfe_documents_status_idx ON dfe_documents(status);
+
+CREATE TABLE IF NOT EXISTS dfe_events (
+  id TEXT PRIMARY KEY NOT NULL,
+  dfe_document_id TEXT REFERENCES dfe_documents(id) ON DELETE SET NULL,
+  chave_acesso TEXT NOT NULL,
+  tp_evento TEXT NOT NULL,
+  descricao_evento TEXT,
+  nsu TEXT,
+  xml_path TEXT,
+  data_evento TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS dfe_events_chave_idx ON dfe_events(chave_acesso);
+CREATE INDEX IF NOT EXISTS dfe_events_doc_idx ON dfe_events(dfe_document_id);
+
+CREATE TABLE IF NOT EXISTS dfe_sync_logs (
+  id TEXT PRIMARY KEY NOT NULL,
+  company_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  ult_nsu_inicio TEXT,
+  ult_nsu_fim TEXT,
+  qtd_documentos INTEGER NOT NULL DEFAULT 0,
+  qtd_eventos INTEGER NOT NULL DEFAULT 0,
+  cstat TEXT,
+  erro TEXT,
+  duracao_ms INTEGER,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS dfe_sync_logs_company_idx ON dfe_sync_logs(company_id);
+`,
+  },
+  {
+    version: 32,
+    name: 'dfe_documents_extended_columns',
+    sql: `
+ALTER TABLE dfe_documents ADD COLUMN destinatario_cnpj TEXT;
+ALTER TABLE dfe_documents ADD COLUMN destinatario_nome TEXT;
+ALTER TABLE dfe_documents ADD COLUMN tomador_cnpj TEXT;
+ALTER TABLE dfe_documents ADD COLUMN tomador_nome TEXT;
+ALTER TABLE dfe_documents ADD COLUMN cfop TEXT;
+ALTER TABLE dfe_documents ADD COLUMN numero TEXT;
+ALTER TABLE dfe_documents ADD COLUMN serie TEXT;
+
+CREATE INDEX IF NOT EXISTS dfe_documents_data_emissao_idx ON dfe_documents(data_emissao);
+CREATE INDEX IF NOT EXISTS dfe_documents_emitente_cnpj_idx ON dfe_documents(emitente_cnpj);
+CREATE INDEX IF NOT EXISTS dfe_documents_destinatario_cnpj_idx ON dfe_documents(destinatario_cnpj);
+`,
+  },
 ]

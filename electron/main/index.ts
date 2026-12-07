@@ -34,6 +34,7 @@ import { createFilesContainer, type FilesContainer } from './files/container'
 import { startPurgeScheduler } from './files/purge'
 import { startObligationReminderScheduler } from './notifications/obligations-scheduler'
 import { startNfseStatusWorker } from './nfse/application/status-worker'
+import { startDfeIntegrityWorker } from './dfe/dfe-integrity-worker'
 import { logger, initLogger } from './logger'
 import { redactUrl } from './security/redaction'
 
@@ -130,6 +131,7 @@ if (!singleInstance) {
   let askingToClose = false
   let stopObligationReminders: (() => void) | null = null
   let stopNfseStatusWorkerFn: (() => void) | null = null
+  let stopDfeIntegrityWorkerFn: (() => void) | null = null
   let stopDocumentWatcherFn: (() => void) | null = null
   let stopPurgeSchedulerFn: (() => void) | null = null
   let filesContainer: FilesContainer | null = null
@@ -227,6 +229,8 @@ if (!singleInstance) {
     stopObligationReminders = null
     stopNfseStatusWorkerFn?.()
     stopNfseStatusWorkerFn = null
+    stopDfeIntegrityWorkerFn?.()
+    stopDfeIntegrityWorkerFn = null
     // Watcher, retenção e workers param ANTES do banco — nenhum evento pós-close.
     stopDocumentWatcherFn?.()
     stopDocumentWatcherFn = null
@@ -457,6 +461,15 @@ if (!singleInstance) {
           // O worker resolve o certificado por nota (cliente -> certificado válido),
           // com fallback para o certificado global informado aqui.
           certificateId: null,
+        })
+      }
+      if (getSettings(db).dfeModuleEnabled !== false) {
+        stopDfeIntegrityWorkerFn = startDfeIntegrityWorker({
+          db,
+          getSettings: () => getSettings(db),
+          isVaultUnlocked: () => true,
+          broadcast,
+          vault,
         })
       }
 

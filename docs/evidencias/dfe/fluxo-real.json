@@ -1,0 +1,36 @@
+{
+  "executedAt": "2026-12-07T01:43:53.249Z",
+  "ambiente": "producao",
+  "cnpj": "20426311000124",
+  "fluxo": {
+    "primeiraConsulta": {
+      "cStat": "656",
+      "qtdDocumentos": 0,
+      "qtdEventos": 0,
+      "erro": "656"
+    },
+    "segundaConsultaMesmoLote": {
+      "cStat": "138",
+      "qtdDocumentos": 0,
+      "qtdEventos": 0,
+      "erro": null
+    }
+  },
+  "nsu": {
+    "ultNsuInicial": "000000000000000",
+    "ultNsuAposPrimeira": "000000000000000",
+    "ultNsuAposSegunda": "000000000000000"
+  },
+  "persistencia": {
+    "documentosAposPrimeira": 0,
+    "documentosAposSegunda": 0,
+    "duplicatas": 0,
+    "status": [],
+    "modelos": []
+  },
+  "storage": {
+    "xmlGravado": false,
+    "hashConfere": false
+  },
+  "amostra": null
+}

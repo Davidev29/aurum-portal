@@ -381,6 +381,20 @@ export const IPC = {
     status: 'nfse:status',
     verificarStatus: 'nfse:verificarStatus',
   },
+  dfe: {
+    documents: {
+      list: 'dfe:documents:list',
+      get: 'dfe:documents:get',
+      xml: 'dfe:documents:xml',
+      pdf: 'dfe:documents:pdf',
+    },
+    manifestar: 'dfe:documents:manifestar',
+    sync: 'dfe:sync:run',
+    syncAll: 'dfe:sync:all',
+    nsu: 'dfe:nsu:get',
+    workerStatus: 'dfe:worker:status',
+    workerRunSweep: 'dfe:worker:runSweep',
+  },
   jobs: {
     submit: 'jobs:submit',
     commit: 'jobs:commit',
@@ -426,6 +440,8 @@ export const IPC = {
     filesProgress: 'files:progress',
     nfseChanged: 'nfse:changed',
     nfseProgress: 'nfse:progress',
+    dfeChanged: 'dfe:changed',
+    dfeProgress: 'dfe:progress',
     /** Progresso da semeadura da arquitetura de pastas por cliente. */
     filesFoldersProgress: 'files:foldersProgress',
     templatesChanged: 'templates:changed',
@@ -1938,6 +1954,8 @@ export interface AurumBitPortalEvents {
   onMandatesChanged?(callback: () => void): () => void
   onNfseProgress?(callback: (progress: unknown) => void): () => void
   onNfseChanged?(callback: () => void): () => void
+  onDfeProgress?(callback: (progress: unknown) => void): () => void
+  onDfeChanged?(callback: (payload?: unknown) => void): () => void
 }
 
 export interface AurumBitPortalApi {
@@ -2421,6 +2439,66 @@ export interface AurumBitPortalApi {
       save(input: unknown): Promise<unknown>
     }
     windowOpen(clientId: string, view?: 'painel' | 'emitir'): Promise<{ opened: true }>
+  }
+  dfe?: {
+    documents: {
+      list(
+        companyId?:
+          | string
+          | {
+              companyId?: string | null
+              modelo?: string | null
+              status?: string | null
+              cfop?: string | null
+              search?: string | null
+              fromDate?: string | null
+              toDate?: string | null
+            },
+        modelo?: string,
+      ): Promise<unknown[]>
+      get(id: string): Promise<unknown>
+      xml(id: string): Promise<{
+        id: string
+        chaveAcesso: string
+        fileName: string
+        mime: string
+        xml: string
+        bytesBase64: string
+      }>
+      pdf(id: string): Promise<{
+        id: string
+        chaveAcesso: string
+        fileName: string
+        mime: string
+        bytesBase64: string
+      }>
+    }
+    manifestar(input: {
+      documentId: string
+      tipo: 'CONFIRMACAO' | 'DESCONHECIMENTO' | 'OPERACAO_NAO_REALIZADA' | 'CIENCIA'
+    }): Promise<unknown>
+    sync(input: { companyId: string; cnpj: string; ambiente?: 'producao' | 'homologacao' }): Promise<unknown>
+    syncAll(input?: { companyId?: string; ambiente?: 'producao' | 'homologacao' }): Promise<{
+      totalCompanies: number
+      processedCompanies: number
+      locatedCount: number
+      savedCount: number
+      eventosCount: number
+      throttledCount: number
+      results: Array<{
+        companyId: string
+        companyName: string
+        cnpj: string
+        cStat: string
+        qtdDocumentos: number
+        qtdEventos: number
+        status: 'completed' | 'throttled' | 'no_certificate' | 'error'
+        erro?: string
+      }>
+    }>
+    nsu(companyId: string, cnpj: string): Promise<unknown>
+    workerStatus?(): Promise<unknown>
+    workerRunSweep?(): Promise<unknown>
   }
   app: {
     info(): Promise<AppInfo>

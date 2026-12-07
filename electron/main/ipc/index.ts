@@ -219,6 +219,7 @@ import {
 } from '../generated-artifacts/service'
 import { assertFilesPathRevealed, registerFilesHandlers } from '../files/handlers'
 import { registerNfseHandlers, type NfseHandle } from '../nfse/handlers'
+import { registerDfeHandlers, type DfeHandle } from '../dfe/dfe-handlers'
 import { createClientFoldersService } from '../files/client-folders'
 import { assertExplorerPathRevealed, createExplorerService } from '../files/explorer'
 import type { FilesHandle } from '../files/handlers'
@@ -2009,6 +2010,25 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       vault,
       openNfseWindow,
     })
+    // M��dulo DF-e (isolado): handlers registrados sempre; guard por flag/cofre.
+    {
+      const dfeHandle: DfeHandle = <TInput, TResult>(
+        channel: string,
+        schema: ZodType<TInput> | null,
+        fn: (input: TInput, event: IpcMainInvokeEvent) => TResult | Promise<TResult>,
+      ): void => {
+        handle(channel, schema, (input, event) => fn(input, event))
+      }
+      registerDfeHandlers({
+        handle: dfeHandle as any,
+        db,
+        getSettings: () => getSettings(db),
+        isVaultUnlocked: vaultUnlockedNow,
+        audit: (type, entity, entityId, metadata) => audit(type, entity, entityId, metadata),
+        vault,
+        broadcast,
+      })
+    }
   }
 }
 
