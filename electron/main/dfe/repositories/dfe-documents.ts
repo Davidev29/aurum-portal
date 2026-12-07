@@ -1,9 +1,56 @@
 import { eq, and } from 'drizzle-orm'
 import { randomUUID } from 'node:crypto'
 import type { AppDatabase } from '../../db/database'
-import { clients, dfeDocuments } from '../../db/schema'
+import { clients, dfeDocuments, dfeNsuControl } from '../../db/schema'
 import type { DfeDocumentRow, NewDfeDocumentRow } from '../../db/schema'
-import { emitenteCnpjFromChave, numeroFromChave, serieFromChave } from '../dfe-parser'
+import {
+  emitenteCnpjFromChave,
+  modeloFromChave,
+  numeroFromChave,
+  serieFromChave,
+} from '../dfe-parser'
+import {
+  compareDfeChronoDesc,
+  extractEmissionYmd,
+  matchesDfeDirecao,
+  resolveDfeDirecao,
+  type DfeDirecao,
+  type DfeDirecaoFiltro,
+} from '../dfe-direcao'
+
+const KNOWN_MODELOS = new Set(['55', '65', '57', '67', '58'])
+
+/**
+ * Normaliza um filtro de modelo para o código de 2 dígitos da SEFAZ.
+ * Aceita '55', 'nfe', 'NF-e', 'nfce', 'cte', 'cte-os', 'mdfe', etc.
+ * Retorna null para "todos" (undefined/null/'all'/'todos'/vazio).
+ */
+export function normalizeModeloCode(input: string | null | undefined): string | null {
+  if (!input) return null
+  const raw = input
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '')
+  if (!raw || raw === 'all' || raw === 'todos') return null
+  const aliases: Record<string, string> = {
+    '55': '55',
+    nfe: '55',
+    nfe55: '55',
+    '65': '65',
+    nfce: '65',
+    nfce65: '65',
+    '57': '57',
+    cte: '57',
+    cte57: '57',
+    '67': '67',
+    cteos: '67',
+    cteos67: '67',
+    '58': '58',
+    mdfe: '58',
+    mdfe58: '58',
+  }
+  return aliases[raw] ?? null
+}
 
 export interface DfeDocument {
   id: string
@@ -26,6 +73,11 @@ export interface DfeDocument {
   serie: string | null
   valorTotal: string | null
   dataEmissao: string | null
+  /**
+   * Direção calculada no enriquecimento: cliente destinatário → ENTRADA,
+   * cliente emitente → SAIDA, ambos os polos clientes → AMBAS.
+   */
+  direcao?: DfeDirecao
   xmlPath: string | null
   xmlHash: string | null
   rawResumoJson: string | null
@@ -41,7 +93,19 @@ export interface DfeDocumentsFilter {
   search?: string | null
   fromDate?: string | null
   toDate?: string | null
+  /** ENTRADA (cliente destinatário) | SAIDA (cliente emitente) | ALL. */
+  direcao?: string | null
+  /** Exclui resumos transitórios (RESUMO/AGUARDANDO_CIENCIA) da listagem pública. */
+  somenteCompletos?: boolean
 }
+
+export function normalizeDirecaoFiltro(input: string | null | undefined): DfeDirecaoFiltro {
+  const raw = (input ?? '').trim().toUpperCase()
+  if (raw === 'ENTRADA' || raw === 'SAIDA') return raw
+  return 'ALL'
+}
+
+export const RESUMO_STATUSES = new Set(['RESUMO', 'AGUARDANDO_CIENCIA'])
 
 interface CompanyBasic {
   id: string
@@ -81,7 +145,50 @@ function onlyDigits(v: string | null | undefined): string {
   return (v ?? '').replace(/\D/g, '')
 }
 
-function enrichDocument(doc: DfeDocument, company?: CompanyBasic | null): DfeDocument {
+interface DirecaoContext {
+  /** Todos os CNPJ/CPF de clientes cadastrados (universo da regra de direção). */
+  registered: Set<string>
+  /** CNPJ/CPF vinculados a cada empresa (cadastro + certificados/NSU: matriz/filiais). */
+  byCompany: Map<string, Set<string>>
+}
+
+function loadDirecaoContext(db: AppDatabase): DirecaoContext {
+  const registered = new Set<string>()
+  const byCompany = new Map<string, Set<string>>()
+  const addTo = (companyId: string | null, digits: string) => {
+    if (!digits) return
+    registered.add(digits)
+    if (companyId) {
+      const set = byCompany.get(companyId) ?? new Set<string>()
+      set.add(digits)
+      byCompany.set(companyId, set)
+    }
+  }
+  try {
+    for (const r of db.select({ id: clients.id, document: clients.document }).from(clients).all()) {
+      addTo(r.id, onlyDigits(r.document))
+    }
+  } catch {
+    // fallback silencioso: direção cai para a inferência pela empresa do registro
+  }
+  try {
+    for (const r of db
+      .select({ companyId: dfeNsuControl.companyId, cnpj: dfeNsuControl.cnpj })
+      .from(dfeNsuControl)
+      .all()) {
+      addTo(r.companyId, onlyDigits(r.cnpj))
+    }
+  } catch {
+    // idem
+  }
+  return { registered, byCompany }
+}
+
+function enrichDocument(
+  doc: DfeDocument,
+  company?: CompanyBasic | null,
+  direcaoCtx?: DirecaoContext,
+): DfeDocument {
   let rawObj: Record<string, unknown> | null = null
   if (doc.rawResumoJson) {
     try {
@@ -110,16 +217,36 @@ function enrichDocument(doc: DfeDocument, company?: CompanyBasic | null): DfeDoc
   const companyName = company?.name ?? null
   const emitDigits = onlyDigits(emitenteCnpj)
 
+  // Direção pela regra do negócio: cliente destinatário → ENTRADA,
+  // cliente emitente → SAIDA, ambos → AMBAS. O conjunto inclui todos os
+  // clientes cadastrados e os CNPJ vinculados à empresa (matriz/filiais).
+  const companyCnpjs = direcaoCtx?.byCompany.get(doc.companyId)
+  const resolvedDirecao = resolveDfeDirecao(
+    {
+      chaveAcesso: doc.chaveAcesso,
+      emitenteCnpj,
+      destinatarioCnpj,
+      tomadorCnpj,
+      companyCnpj,
+    },
+    direcaoCtx?.registered,
+    companyCnpjs,
+  )
+
   if (companyCnpj && companyName) {
-    // Na distribuição DF-e da SEFAZ contra o CNPJ da empresa, se o emitente
-    // for terceiro (emitente != empresa), a empresa consultada é a destinatária/interessada.
-    if (!destinatarioCnpj && (!emitDigits || emitDigits !== companyCnpj)) {
+    // Resumo sem <dest>: a parte interessada é a empresa consultada — exceto
+    // quando o emitente é a própria empresa (matriz/filial), caso de SAÍDA.
+    if (!destinatarioCnpj && resolvedDirecao.entradaInferida) {
       destinatarioCnpj = companyCnpj
       destinatarioNome = destinatarioNome ?? companyName
     } else if (onlyDigits(destinatarioCnpj) === companyCnpj && !destinatarioNome) {
       destinatarioNome = companyName
     }
-    if (emitDigits === companyCnpj && !emitenteNome) {
+    if (
+      !emitenteNome &&
+      emitDigits &&
+      (companyCnpjs?.has(emitDigits) || emitDigits === companyCnpj)
+    ) {
       emitenteNome = companyName
     }
   }
@@ -131,11 +258,18 @@ function enrichDocument(doc: DfeDocument, company?: CompanyBasic | null): DfeDoc
     tomadorNome = destinatarioNome ?? companyName ?? emitenteNome ?? null
   }
 
+  // Modelo derivado da chave de acesso (posições 21–22) quando o gravado está
+  // vazio/divergente — garante que as abas por modelo encontrem o documento.
+  const derivedModelo = modeloFromChave(doc.chaveAcesso)
+  const modelo = derivedModelo && KNOWN_MODELOS.has(derivedModelo) ? derivedModelo : doc.modelo
+
   return {
     ...doc,
+    modelo,
     companyName,
     companyCnpj,
-    emitenteCnpj,
+    direcao: resolvedDirecao.direcao,
+    emitenteCnpj: resolvedDirecao.emitenteCnpj || emitenteCnpj,
     emitenteNome,
     destinatarioCnpj,
     destinatarioNome,
@@ -180,62 +314,76 @@ export function listByCompanyAndModelo(
   db: AppDatabase,
   companyId: string,
   modelo?: string,
+  filter: DfeDocumentsFilter = {},
 ): DfeDocument[] {
   if (!companyId || companyId === 'all') {
-    return listAllOrFiltered(db, { modelo })
+    return listAllOrFiltered(db, { ...filter, modelo: modelo ?? filter.modelo })
   }
-  const hasModelo = Boolean(modelo && modelo !== 'all')
-  const rows = db
-    .select()
-    .from(dfeDocuments)
-    .where(
-      hasModelo
-        ? and(eq(dfeDocuments.companyId, companyId), eq(dfeDocuments.modelo, modelo as string))
-        : eq(dfeDocuments.companyId, companyId),
-    )
-    .all()
+  const modeloCode = normalizeModeloCode(modelo ?? filter.modelo)
+  const direcaoFiltro = normalizeDirecaoFiltro(filter.direcao)
+  const rows = db.select().from(dfeDocuments).where(eq(dfeDocuments.companyId, companyId)).all()
   const company = loadSingleCompany(db, companyId)
+  const direcaoCtx = loadDirecaoContext(db)
   return rows
-    .map((r) => enrichDocument(map(r), company))
-    .sort((a, b) => (b.dataEmissao ?? b.createdAt).localeCompare(a.dataEmissao ?? a.createdAt))
+    .map((r) => enrichDocument(map(r), company, direcaoCtx))
+    .filter((d) => {
+      if (filter.somenteCompletos && RESUMO_STATUSES.has(d.status)) return false
+      if (modeloCode && d.modelo !== modeloCode) return false
+      if (!matchesDfeDirecao(d.direcao ?? 'INDETERMINADA', direcaoFiltro)) return false
+      return true
+    })
+    .sort(compareDfeChronoDesc)
 }
 
 export function listAllOrFiltered(db: AppDatabase, filter: DfeDocumentsFilter = {}): DfeDocument[] {
   const companyId = filter.companyId && filter.companyId !== 'all' ? filter.companyId.trim() : null
-  const modelo = filter.modelo && filter.modelo !== 'all' ? filter.modelo.trim() : null
+  const modelo = normalizeModeloCode(filter.modelo)
   const status = filter.status && filter.status !== 'all' ? filter.status.trim() : null
   const cfop = filter.cfop?.trim() || null
   const search = filter.search?.trim().toLowerCase() || null
   const fromDate = filter.fromDate?.trim().slice(0, 10) || null
   const toDate = filter.toDate?.trim().slice(0, 10) || null
 
+  // Filtra por modelo DEPOIS do enriquecimento (modelo derivado da chave):
+  // registros antigos com modelo vazio/divergente continuam encontráveis pelas abas.
   const rows = companyId
-    ? modelo
-      ? db
-          .select()
-          .from(dfeDocuments)
-          .where(and(eq(dfeDocuments.companyId, companyId), eq(dfeDocuments.modelo, modelo)))
-          .all()
-      : db.select().from(dfeDocuments).where(eq(dfeDocuments.companyId, companyId)).all()
-    : modelo
-      ? db.select().from(dfeDocuments).where(eq(dfeDocuments.modelo, modelo)).all()
-      : db.select().from(dfeDocuments).all()
+    ? db.select().from(dfeDocuments).where(eq(dfeDocuments.companyId, companyId)).all()
+    : db.select().from(dfeDocuments).all()
 
   const companyMap = loadCompanyMap(db)
+  const direcaoCtx = loadDirecaoContext(db)
+  const direcaoFiltro = normalizeDirecaoFiltro(filter.direcao)
   const enriched = rows.map((row) =>
-    enrichDocument(map(row), companyMap.get(row.companyId) ?? null),
+    enrichDocument(map(row), companyMap.get(row.companyId) ?? null, direcaoCtx),
   )
 
   return enriched
     .filter((doc) => {
+      if (filter.somenteCompletos && RESUMO_STATUSES.has(doc.status)) return false
+      if (modelo && doc.modelo !== modelo) return false
       if (status && doc.status !== status) return false
       if (cfop && (doc.cfop ?? '') !== cfop) return false
+      if (!matchesDfeDirecao(doc.direcao ?? 'INDETERMINADA', direcaoFiltro)) return false
       if (fromDate || toDate) {
-        const docDate = (doc.dataEmissao ?? doc.createdAt ?? '').slice(0, 10)
+        const docDate =
+          extractEmissionYmd(doc.dataEmissao) ?? extractEmissionYmd(doc.createdAt) ?? ''
         if (fromDate && docDate < fromDate) return false
         if (toDate && docDate > toDate) return false
       }
       if (!search) return true
+      // Busca por CNPJ digitado com ou sem máscara (ex.: 11.222.333/0001-81)
+      const searchDigits = search.replace(/\D/g, '')
+      if (searchDigits.length >= 4) {
+        const cnpjFields = [
+          doc.emitenteCnpj,
+          doc.destinatarioCnpj,
+          doc.tomadorCnpj,
+          doc.companyCnpj,
+        ]
+          .map((v) => (v ?? '').replace(/\D/g, ''))
+          .filter(Boolean)
+        if (cnpjFields.some((d) => d.includes(searchDigits))) return true
+      }
       const haystack = [
         doc.chaveAcesso,
         doc.numero ?? '',
@@ -256,7 +404,29 @@ export function listAllOrFiltered(db: AppDatabase, filter: DfeDocumentsFilter = 
         .toLowerCase()
       return haystack.includes(search)
     })
-    .sort((a, b) => (b.dataEmissao ?? b.createdAt).localeCompare(a.dataEmissao ?? a.createdAt))
+    .sort(compareDfeChronoDesc)
+}
+
+/** Contadores por modelo (derivado da chave) para as abas — feedback imediato. */
+export function countByModelo(
+  db: AppDatabase,
+  companyId?: string | null,
+): Array<{ modelo: string; total: number }> {
+  const scope = companyId && companyId !== 'all' ? companyId.trim() : null
+  const rows = scope
+    ? db.select().from(dfeDocuments).where(eq(dfeDocuments.companyId, scope)).all()
+    : db.select().from(dfeDocuments).all()
+  const counts = new Map<string, number>()
+  for (const row of rows) {
+    // Contadores refletem exatamente o que a listagem exibe — incluindo
+    // resumos (status sinalizado na linha), para a aba não subcontar notas
+    // recém-coletadas ainda em completude.
+    const modelo = modeloFromChave(row.chaveAcesso) || row.modelo || '??'
+    counts.set(modelo, (counts.get(modelo) ?? 0) + 1)
+  }
+  return [...counts.entries()]
+    .map(([modelo, total]) => ({ modelo, total }))
+    .sort((x, y) => x.modelo.localeCompare(y.modelo))
 }
 
 export function getByChave(
@@ -270,13 +440,13 @@ export function getByChave(
     .where(and(eq(dfeDocuments.companyId, companyId), eq(dfeDocuments.chaveAcesso, chaveAcesso)))
     .get()
   if (!row) return null
-  return enrichDocument(map(row), loadSingleCompany(db, companyId))
+  return enrichDocument(map(row), loadSingleCompany(db, companyId), loadDirecaoContext(db))
 }
 
 export function getById(db: AppDatabase, id: string): DfeDocument | null {
   const row = db.select().from(dfeDocuments).where(eq(dfeDocuments.id, id)).get()
   if (!row) return null
-  return enrichDocument(map(row), loadSingleCompany(db, row.companyId))
+  return enrichDocument(map(row), loadSingleCompany(db, row.companyId), loadDirecaoContext(db))
 }
 
 export function upsert(
@@ -300,7 +470,10 @@ export function upsert(
       modelo: input.modelo,
       tipo: input.tipo,
       nsu: input.nsu ?? existing?.nsu ?? null,
-      status: input.status ?? existing?.status ?? 'RESUMO',
+      status:
+        existing?.status === 'COMPLETO' && input.status === 'RESUMO'
+          ? 'COMPLETO'
+          : (input.status ?? existing?.status ?? 'RESUMO'),
       emitenteCnpj: input.emitenteCnpj ?? existing?.emitenteCnpj ?? null,
       emitenteNome: input.emitenteNome ?? existing?.emitenteNome ?? null,
       destinatarioCnpj: input.destinatarioCnpj ?? existing?.destinatarioCnpj ?? null,

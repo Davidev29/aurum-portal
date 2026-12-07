@@ -15,6 +15,7 @@ export interface DfeResumo {
   serie: string | null
   valorTotal: string | null
   dataEmissao: string | null
+  tpNF: string | null
   status: string
   raw: Record<string, unknown>
 }
@@ -195,8 +196,9 @@ function extractChave(doc: Document): string | null {
   return null
 }
 
+const DENEGADO_CODES = new Set(['2'])
+
 const CANCEL_CODES = new Set([
-  '2',
   '3',
   '7',
   '101',
@@ -259,6 +261,7 @@ function extractCommonFields(doc: Document, ch: string) {
     serie,
     valorTotal: valor,
     dataEmissao: dhEmi,
+    tpNF: getText(doc, ['tpNF']) ?? null,
     cSit,
     cStat,
     natOp,
@@ -274,7 +277,8 @@ export function parseResNFe(xml: string): DfeResumo | null {
     if (!ch) return null
     const fields = extractCommonFields(doc, ch)
     let status = 'RESUMO'
-    if (fields.cSit && CANCEL_CODES.has(fields.cSit.trim().toUpperCase())) status = 'CANCELADO'
+    if (fields.cSit && DENEGADO_CODES.has(fields.cSit.trim().toUpperCase())) status = 'DENEGADO'
+    else if (fields.cSit && CANCEL_CODES.has(fields.cSit.trim().toUpperCase())) status = 'CANCELADO'
     return {
       chaveAcesso: ch,
       modelo: fields.modelo,
@@ -290,6 +294,7 @@ export function parseResNFe(xml: string): DfeResumo | null {
       serie: fields.serie,
       valorTotal: fields.valorTotal,
       dataEmissao: fields.dataEmissao,
+      tpNF: fields.tpNF,
       status,
       raw: {
         chNFe: ch,
@@ -306,6 +311,7 @@ export function parseResNFe(xml: string): DfeResumo | null {
         nProt: fields.nProt,
         dhEmi: fields.dataEmissao,
         vNF: fields.valorTotal,
+        tpNF: fields.tpNF,
         cSit: fields.cSit,
       },
     }
@@ -327,9 +333,10 @@ export function parseProcNFe(xml: string): DfeResumo | null {
     if (res?.status === 'CANCELADO') canceled = true
     if (cStat && CANCEL_CODES.has(cStat.trim())) canceled = true
     if (cSit && CANCEL_CODES.has(cSit.trim().toUpperCase())) canceled = true
+    const denegado = DENEGADO_CODES.has((cSit ?? '').trim().toUpperCase())
 
     if (res) {
-      res.status = canceled ? 'CANCELADO' : 'COMPLETO'
+      res.status = denegado ? 'DENEGADO' : canceled ? 'CANCELADO' : 'COMPLETO'
       return res
     }
 
@@ -352,6 +359,7 @@ export function parseProcNFe(xml: string): DfeResumo | null {
       serie: fields.serie,
       valorTotal: fields.valorTotal,
       dataEmissao: fields.dataEmissao,
+      tpNF: fields.tpNF,
       status: canceled ? 'CANCELADO' : 'COMPLETO',
       raw: {
         chNFe: ch,

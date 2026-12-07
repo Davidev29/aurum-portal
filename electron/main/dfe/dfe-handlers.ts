@@ -13,8 +13,8 @@ import * as nsuRepo from './repositories/dfe-nsu-control'
 import { syncCompany, syncAllCompanies } from './dfe-sync'
 import { enviarManifestacao } from './dfe-manifestacao-client'
 import { processarCiencia } from './dfe-manifestacao-job'
-import { resolveDfeTransport } from './dfe-transport'
-import { readStoredXml, saveRawXml } from './dfe-storage'
+import { resolveDfeTransportsAsync } from './dfe-transport'
+import { readStoredXml } from './dfe-storage'
 import { generateDfePdf, reconstructDfeXml } from './dfe-pdf'
 import { getDfeWorkerStatus, runDfeIntegritySweepNow } from './dfe-integrity-worker'
 
@@ -64,14 +64,11 @@ async function ensureDocumentXml(
   const existing = await readStoredXml(rootPath, doc.companyId, doc.chaveAcesso, doc.xmlPath)
   if (existing) return existing
 
-  const reconstructed = reconstructDfeXml(doc)
-  try {
-    const stored = await saveRawXml(rootPath, doc.companyId, doc.chaveAcesso, reconstructed)
-    docRepo.updateStatus(db, doc.id, doc.status, stored.relativePath, stored.hash)
-  } catch {
-    // Auto-reparo em disco é best-effort; retorna XML reconstruído mesmo se pasta falhar
-  }
-  return reconstructed
+  // Nunca persistir XML sintético/reconstruído como se fosse o original da SEFAZ:
+  // isso mascarava como 'completo' e bloqueava a substituição pelo XML real
+  // (ver saveRawXml com overwriteIfComplete). Retorna apenas em memória para
+  // visualização/PDF; o acervo real é gravado pelo sync/worker.
+  return reconstructDfeXml(doc)
 }
 
 export function registerDfeHandlers(deps: DfeHandlerDeps): void {
@@ -88,11 +85,25 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
         search: z.string().optional().nullable(),
         fromDate: z.string().optional().nullable(),
         toDate: z.string().optional().nullable(),
+        direcao: z.enum(['ENTRADA', 'SAIDA', 'ALL']).optional().nullable(),
+        somenteCompletos: z.boolean().optional(),
       })
       .optional(),
     async (input) => {
       assertEnabled(deps)
-      return docRepo.listAllOrFiltered(db, input ?? {})
+      // Listagem inclui resumos recém-coletados (sinalizados na UI pelo
+      // status) — escondê-los fazia notas de hoje sumirem da Central até a
+      // completude. Somente quem chama pode pedir somenteCompletos explícito.
+      return docRepo.listAllOrFiltered(db, { ...(input ?? {}) })
+    },
+  )
+
+  handle(
+    IPC.dfe.documents.counts,
+    z.object({ companyId: z.string().optional().nullable() }).optional(),
+    async (input) => {
+      assertEnabled(deps)
+      return docRepo.countByModelo(db, input?.companyId ?? null)
     },
   )
 
@@ -138,6 +149,7 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
     z.object({
       documentId: z.string().min(1),
       tipo: z.enum(['CIENCIA', 'CONFIRMACAO', 'DESCONHECIMENTO', 'OPERACAO_NAO_REALIZADA']),
+      ambiente: z.enum(['producao', 'homologacao']).optional(),
     }),
     async (input) => {
       assertEnabled(deps)
@@ -153,23 +165,33 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
         OPERACAO_NAO_REALIZADA: '210240',
       }
       const tpEvento = tpMap[input.tipo] ?? input.tipo
-      const transport = resolveDfeTransport(db, deps.vault, doc.companyId)
-      if (!transport) throw new AppError('UNAVAILABLE', 'Certificado A1 nao disponivel')
-      const ambiente =
-        (input as { ambiente?: 'producao' | 'homologacao' }).ambiente ?? 'homologacao'
+      const ambiente = (input as { ambiente?: 'producao' | 'homologacao' }).ambiente ?? 'producao'
       const url =
         ambiente === 'producao'
           ? 'https://www.nfe.fazenda.gov.br/NFeRecepcaoEvento4/NFeRecepcaoEvento4.asmx'
           : 'https://hom1.nfe.fazenda.gov.br/NFeRecepcaoEvento4/NFeRecepcaoEvento4.asmx'
       const { getClient } = await import('../db/repositories/clients')
       const client = getClient(db, doc.companyId)
-      const cnpj = (client?.document ?? '').replace(/\D/g, '')
+      const clientCnpj = (client?.document ?? '').replace(/\D/g, '')
+      // Manifestar com o certificado do CNPJ titular da empresa (não um filial aleatório).
+      const allTransports = await resolveDfeTransportsAsync(db, deps.vault, doc.companyId)
+      const transport = allTransports.find((t) => t.cnpj === clientCnpj) ?? allTransports[0]
+      if (!transport) throw new AppError('UNAVAILABLE', 'Certificado A1 nao disponivel')
+      const cnpj = transport.cnpj || clientCnpj
       const resp = await enviarManifestacao(
         url,
-        { cnpj, chaveAcesso: doc.chaveAcesso, tpEvento },
+        {
+          cnpj,
+          chaveAcesso: doc.chaveAcesso,
+          tpEvento,
+          tpAmb: ambiente === 'producao' ? '1' : '2',
+        },
         transport.fetchImpl,
+        transport.pfx?.length && transport.passphrase
+          ? { pfx: transport.pfx, passphrase: transport.passphrase }
+          : undefined,
       )
-      if (resp.cStat && !['135', '136', ''].includes(resp.cStat)) {
+      if (resp.cStat && !['135', '136', '128', ''].includes(resp.cStat)) {
         throw new AppError('UNAVAILABLE', `Manifestacao rejeitada: ${resp.xMotivo || resp.cStat}`)
       }
       const { create } = await import('./repositories/dfe-events')
@@ -211,59 +233,145 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
     async (input) => {
       assertEnabled(deps)
       const ambiente = input.ambiente ?? 'producao'
-      const transport = resolveDfeTransport(db, deps.vault, input.companyId)
-      if (!transport) {
+      const transports = await resolveDfeTransportsAsync(db, deps.vault, input.companyId)
+      if (transports.length === 0) {
         throw new AppError('UNAVAILABLE', 'Certificado A1 nao disponivel para a empresa')
       }
-      const fetchImpl = transport.fetchImpl
+      // Primeira consulta desta empresa (nenhum documento no sistema):
+      // volta o NSU a zero para baixar os últimos documentos disponíveis
+      // (janela de ~3 meses do Ambiente Nacional). Com documentos existentes,
+      // o sync segue incremental a partir do último NSU salvo, sem reprocessar.
+      const existingDocs = docRepo.listAllOrFiltered(db, { companyId: input.companyId })
+      if (existingDocs.length === 0) {
+        for (const t of transports) {
+          nsuRepo.upsert(db, input.companyId, t.cnpj, { ultNsu: '000000000000000' })
+        }
+      }
       const rootPath = getRootPath(deps)
       let located = 0
       let saved = 0
-      const result = await syncCompany(
-        db,
-        input.companyId,
-        input.cnpj,
-        ambiente,
-        fetchImpl,
-        rootPath,
-        {
-          onBatchLocated: (count, cStat) => {
-            located += count
-            deps.broadcast?.(IPC.events.dfeProgress, {
-              phase: 'locating',
-              locatedCount: located,
-              savedCount: saved,
-              currentCompanyId: input.companyId,
-              currentCompanyName: '',
-              currentCnpj: input.cnpj,
-              processedCompanies: 0,
-              totalCompanies: 1,
-              cStat,
-              message: `Localizando notas: ${located} localizada(s)...`,
-            })
+      let aggregatedDocs = 0
+      let aggregatedEvents = 0
+      let aggregatedCStat = ''
+      let aggregatedErro: string | undefined
+      // Um sync por CNPJ de certificado (matriz/filial) — nunca só o primeiro.
+      for (const transport of transports) {
+        const fetchImpl = transport.fetchImpl
+        const transportCnpj = transport.cnpj || input.cnpj
+        const result = await syncCompany(
+          db,
+          input.companyId,
+          transportCnpj,
+          ambiente,
+          fetchImpl,
+          rootPath,
+          {
+            onBatchLocated: (count, cStat) => {
+              located += count
+              deps.broadcast?.(IPC.events.dfeProgress, {
+                phase: 'locating',
+                locatedCount: located,
+                savedCount: saved,
+                currentCompanyId: input.companyId,
+                currentCompanyName: '',
+                currentCnpj: transportCnpj,
+                processedCompanies: 0,
+                totalCompanies: 1,
+                cStat,
+                message: `Localizando notas: ${located} localizada(s)...`,
+              })
+            },
+            onDocumentSaved: () => {
+              saved++
+              deps.broadcast?.(IPC.events.dfeProgress, {
+                phase: 'saving',
+                locatedCount: Math.max(located, saved),
+                savedCount: saved,
+                currentCompanyId: input.companyId,
+                currentCompanyName: '',
+                currentCnpj: transportCnpj,
+                processedCompanies: 0,
+                totalCompanies: 1,
+                message: `Localizando notas: ${Math.max(located, saved)} | Salvando: ${saved} nota(s)...`,
+              })
+              deps.broadcast?.(IPC.events.dfeChanged, { companyId: input.companyId })
+            },
           },
-          onDocumentSaved: () => {
-            saved++
-            deps.broadcast?.(IPC.events.dfeProgress, {
-              phase: 'saving',
-              locatedCount: Math.max(located, saved),
-              savedCount: saved,
-              currentCompanyId: input.companyId,
-              currentCompanyName: '',
-              currentCnpj: input.cnpj,
-              processedCompanies: 0,
-              totalCompanies: 1,
-              message: `Localizando notas: ${Math.max(located, saved)} | Salvando: ${saved} nota(s)...`,
-            })
-            deps.broadcast?.(IPC.events.dfeChanged, { companyId: input.companyId })
-          },
-        },
-      )
-      // processar ciência automática para novos resumos
-      try {
-        await processarCiencia(db, input.companyId, input.cnpj, ambiente, fetchImpl)
-      } catch {
-        // não travar
+        )
+        aggregatedDocs += result.qtdDocumentos
+        aggregatedEvents += result.qtdEventos
+        aggregatedCStat = result.cStat || aggregatedCStat
+        if (result.erro && !aggregatedErro) aggregatedErro = result.erro
+        // processar ciência automática para novos resumos deste CNPJ
+        let cienciaCount = 0
+        try {
+          cienciaCount = await processarCiencia(
+            db,
+            input.companyId,
+            transportCnpj,
+            ambiente,
+            transport,
+          )
+        } catch {
+          // não travar
+        }
+        if (cienciaCount > 0) {
+          // Completude: recoleta imediata dos XMLs completos pós-ciência.
+          try {
+            const again = await syncCompany(
+              db,
+              input.companyId,
+              transportCnpj,
+              ambiente,
+              transport.fetchImpl,
+              rootPath,
+            )
+            aggregatedDocs += again.qtdDocumentos
+            aggregatedEvents += again.qtdEventos
+            await processarCiencia(db, input.companyId, transportCnpj, ambiente, transport)
+          } catch {
+            // não travar
+          }
+        }
+        // Completude (fallback por chave): NF-e/NFC-e ainda em resumo após
+        // ciência+recoleta (ex.: fora do prazo de 10 dias) — baixa o XML
+        // completo pela chave. Limitado e espaçado (anti-656); o worker
+        // continua drenando o restante nas rondas seguintes.
+        try {
+          const { fetchCompleteXmlByChave } = await import('./dfe-sync')
+          const remaining = docRepo
+            .listAllOrFiltered(db, { companyId: input.companyId })
+            .filter(
+              (d) =>
+                (d.status === 'RESUMO' || d.status === 'AGUARDANDO_CIENCIA') &&
+                (d.modelo === '55' || d.modelo === '65'),
+            )
+            .slice(0, 20)
+          for (const doc of remaining) {
+            await new Promise((resolve) => setTimeout(resolve, 2000))
+            const saved = await fetchCompleteXmlByChave(
+              db,
+              input.companyId,
+              transportCnpj,
+              doc.chaveAcesso,
+              ambiente,
+              transport.fetchImpl,
+              rootPath,
+            )
+            if (saved) {
+              aggregatedDocs += 1
+              deps.broadcast?.(IPC.events.dfeChanged, { companyId: input.companyId })
+            }
+          }
+        } catch {
+          // não travar: worker retenta a completude nas próximas rondas
+        }
+      } // fim for transports
+      const result = {
+        cStat: aggregatedCStat || '137',
+        qtdDocumentos: aggregatedDocs,
+        qtdEventos: aggregatedEvents,
+        erro: aggregatedErro,
       }
       deps.broadcast?.(IPC.events.dfeChanged, { companyId: input.companyId })
       try {

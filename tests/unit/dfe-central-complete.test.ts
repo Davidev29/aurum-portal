@@ -7,7 +7,12 @@ import { createDatabase } from '../../electron/main/db/database'
 import { createClient } from '../../electron/main/db/repositories/clients'
 import { dfeDocuments } from '../../electron/main/db/schema'
 import { parseProcNFe, parseResNFe } from '../../electron/main/dfe/dfe-parser'
-import { generateDfePdf, reconstructDfeXml } from '../../electron/main/dfe/dfe-pdf'
+import {
+  DFE_PDF_LAYOUT_PRODUCER,
+  generateDfePdf,
+  pdfLayoutIsCurrent,
+  reconstructDfeXml,
+} from '../../electron/main/dfe/dfe-pdf'
 import { syncAllCompanies, type DfeProgressEvent } from '../../electron/main/dfe/dfe-sync'
 import * as docRepo from '../../electron/main/dfe/repositories/dfe-documents'
 import * as nsuRepo from '../../electron/main/dfe/repositories/dfe-nsu-control'
@@ -356,7 +361,10 @@ describe('Central de Documentos Fiscais (DF-e) — Suite Completa de Ponta a Pon
       expect(reconstructedResumoXml).toContain(`<chNFe>${CHAVE_NFE_RESUMO}</chNFe>`)
       expect(reconstructedResumoXml).toContain('<xNome>FORNECEDOR RESUMO LTDA</xNome>')
 
-      // 3b. Reconstrução de XML para status COMPLETO
+      // 3b. Reconstrução para status COMPLETO: NUNCA fabrica um procNFe (isso
+      // mascarava resumo/sintético como completo e bloqueava o XML real da
+      // SEFAZ). A reconstrução em memória é sempre o resumo honesto; o XML
+      // completo real vem do disco/coleta (ciência+recoleta ou por chave).
       const savedCompleto = docRepo.upsert(db, {
         companyId: client.id,
         chaveAcesso: CHAVE_NFE_PROC,
@@ -374,9 +382,11 @@ describe('Central de Documentos Fiscais (DF-e) — Suite Completa de Ponta a Pon
         dataEmissao: '2026-11-20T10:30:00-03:00',
       })
       const reconstructedCompletoXml = reconstructDfeXml(savedCompleto)
-      expect(reconstructedCompletoXml).toContain('<nfeProc')
-      expect(reconstructedCompletoXml).toContain(`Id="NFe${CHAVE_NFE_PROC}"`)
-      expect(reconstructedCompletoXml).toContain('<CFOP>5102</CFOP>')
+      expect(reconstructedCompletoXml).toContain('<resNFe')
+      expect(reconstructedCompletoXml).not.toContain('<nfeProc')
+      expect(reconstructedCompletoXml).toContain(`<chNFe>${CHAVE_NFE_PROC}</chNFe>`)
+      expect(reconstructedCompletoXml).toContain('<xNome>DISTRIBUIDORA NACIONAL S/A</xNome>')
+      expect(reconstructedCompletoXml).toContain('<vNF>9000.00</vNF>')
 
       // 3c. Geração de PDF DANFE real com header %PDF-1. válido (tanto via XML completo quanto via reconstrução)
       const pdfFromFullXml = await generateDfePdf(savedCompleto, SAMPLE_NFE_PROC_XML)
@@ -388,6 +398,13 @@ describe('Central de Documentos Fiscais (DF-e) — Suite Completa de Ponta a Pon
       const headerResumo = Buffer.from(pdfFromReconstructed.subarray(0, 7)).toString('utf8')
       expect(headerResumo).toBe('%PDF-1.')
       expect(pdfFromReconstructed.byteLength).toBeGreaterThan(1500)
+
+      // 3d. Marcador de versão do layout (NT 2026.010): PDFs novos nascem com
+      // o Producer atual — é ele que o worker usa para regerar os arquivados.
+      expect(DFE_PDF_LAYOUT_PRODUCER).toContain('NT 2026.010')
+      expect(await pdfLayoutIsCurrent(pdfFromFullXml)).toBe(true)
+      expect(await pdfLayoutIsCurrent(pdfFromReconstructed)).toBe(true)
+      expect(await pdfLayoutIsCurrent(new TextEncoder().encode('%PDF-1.4 nao-e-pdf'))).toBe(false)
     } finally {
       close()
     }
