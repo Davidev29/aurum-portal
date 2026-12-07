@@ -31,6 +31,27 @@ export function DfeWorkerStatusBar({
   const { data: status } = useDfeWorkerStatus(true)
   const sweepMutation = useDfeWorkerRunSweep()
 
+  const [nowTick, setNowTick] = React.useState(() => Date.now())
+  React.useEffect(() => {
+    const timer = setInterval(() => setNowTick(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [])
+
+  const formatClock = (iso: string | null | undefined): string =>
+    iso ? new Date(iso).toLocaleTimeString('pt-BR') : '—'
+  const formatCountdown = (ms: number): string => {
+    const totalSeconds = Math.max(0, Math.floor(ms / 1000))
+    const hours = Math.floor(totalSeconds / 3600)
+    const minutes = Math.floor((totalSeconds % 3600) / 60)
+    const seconds = totalSeconds % 60
+    const mm = String(minutes).padStart(2, '0')
+    const ss = String(seconds).padStart(2, '0')
+    return hours > 0 ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`
+  }
+  const nextConsultationMs = status?.nextConsultationAt
+    ? Date.parse(status.nextConsultationAt) - nowTick
+    : NaN
+
   const handleRunSweep = async () => {
     const toastId = toast.loading(
       'Worker Bot DF-e: verificando integridade SHA-256 dos XMLs no disco e pendências de ciência...',
@@ -102,6 +123,17 @@ export function DfeWorkerStatusBar({
                 Monitorando integridade de XML/SHA-256 no disco, autorreparo de notas, ciência
                 automática (210210) e janela de requisições SEFAZ.
                 {status?.lastSweepAt ? ` · Última verificação: ${timeAgo(status.lastSweepAt)}` : ''}
+                {status?.lastConsultationAt
+                  ? ` · Última consulta SEFAZ: ${formatClock(status.lastConsultationAt)} (${timeAgo(status.lastConsultationAt)})`
+                  : ''}
+                {status?.nextConsultationAt &&
+                Number.isFinite(nextConsultationMs) &&
+                nextConsultationMs > 0
+                  ? ` · Próxima consulta permitida em ${formatCountdown(nextConsultationMs)} (às ${formatClock(status.nextConsultationAt)})`
+                  : ''}
+                {(status?.companiesInCooldown ?? 0) > 0
+                  ? ` · ${status?.companiesInCooldown} CNPJ(s) em intervalo/backoff SEFAZ`
+                  : ''}
               </>
             )}
           </p>

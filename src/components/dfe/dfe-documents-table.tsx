@@ -12,7 +12,9 @@ import {
   Download,
   Eye,
   FileCode2,
+  FileText,
   Filter,
+  MousePointerClick,
   RotateCcw,
   Search,
   Sparkles,
@@ -32,7 +34,23 @@ import {
 import { ScreenSkeleton } from '@/components/ui/primitives'
 import { useClients } from '@/lib/queries'
 import { useDfeDocuments } from '@/lib/dfe-queries'
-import { dfeDocumentXml, type DfeDocumentItem } from '@/lib/dfe-api'
+import {
+  dfeDocumentPdf,
+  dfeDocumentXml,
+  extractDfeEmissionYmd,
+  matchesDfeDirecao,
+  resolveDfeDirecao,
+  sortDfeDocumentsDesc,
+  type DfeDocumentItem,
+} from '@/lib/dfe-api'
+import {
+  DfeCombobox,
+  matchesSelectedParty,
+  partyOptionId,
+  type DfeComboboxOption,
+} from './dfe-combobox'
+import { DfeFilterSelect } from './dfe-filter-select'
+import { DfeRowContextMenu, type DfeRowContextMenuState } from './dfe-row-context-menu'
 import {
   DfePdfPreviewDialog,
   formatCnpjFull,
@@ -57,6 +75,8 @@ export interface DfeDocumentsTableProps {
   onTotalCountChange?: (count: number) => void
   /** Callback opcional para acionar sincronização manual SEFAZ quando a lista estiver vazia */
   onRequestManualSync?: () => void
+  /** Total do acervo (todos os modelos) — melhora a mensagem de lista vazia */
+  acervoTotalCount?: number
 }
 
 function getIsoDateOffset(daysOffset: number): string {
@@ -66,16 +86,6 @@ function getIsoDateOffset(daysOffset: number): string {
   const month = String(d.getMonth() + 1).padStart(2, '0')
   const day = String(d.getDate()).padStart(2, '0')
   return `${year}-${month}-${day}`
-}
-
-function extractDateYmd(isoOrDate: string | null | undefined): string | null {
-  if (!isoOrDate) return null
-  const trimmed = isoOrDate.trim()
-  const match = trimmed.match(/^(\d{4}-\d{2}-\d{2})/)
-  if (match?.[1]) return match[1]
-  const parsed = new Date(trimmed)
-  if (Number.isNaN(parsed.getTime())) return null
-  return parsed.toISOString().slice(0, 10)
 }
 
 function normalizeSearchText(value: string | null | undefined): string {
@@ -124,8 +134,11 @@ export function DfeDocumentsTable({
   hideFiltersBar = false,
   onTotalCountChange,
   onRequestManualSync,
+  acervoTotalCount,
 }: DfeDocumentsTableProps) {
-  const { data: clients } = useClients()
+  // Universo COMPLETO de clientes cadastrados (inclui sócios/PF) — é contra
+  // ele que entrada/saída e as buscas de contraparte são resolvidas.
+  const { data: clients } = useClients({ includePartners: true })
 
   const allCompanyIds = React.useMemo(() => (clients ?? []).map((c) => c.id), [clients])
 
@@ -146,16 +159,19 @@ export function DfeDocumentsTable({
     return map
   }, [clients])
 
-  const defaultDateFrom = React.useMemo(() => getIsoDateOffset(-30), [])
+  const defaultDateFrom = React.useMemo(() => getIsoDateOffset(-90), [])
   const defaultDateTo = React.useMemo(() => getIsoDateOffset(0), [])
 
   // Estados dos filtros digitáveis
   const [destinatarioFilter, setDestinatarioFilter] = React.useState('')
   const [emissorFilter, setEmissorFilter] = React.useState('')
+  const [directionFilter, setDirectionFilter] = React.useState<'all' | 'ENTRADA' | 'SAIDA'>('all')
   const [extraSearchFilter, setExtraSearchFilter] = React.useState('')
   const [dateFrom, setDateFrom] = React.useState<string>(defaultDateFrom)
   const [dateTo, setDateTo] = React.useState<string>(defaultDateTo)
-  const [datePreset, setDatePreset] = React.useState<'30d' | 'all' | 'custom'>('30d')
+  const [datePreset, setDatePreset] = React.useState<'today' | '30d' | '90d' | 'all' | 'custom'>(
+    '90d',
+  )
 
   // Estado de seleção em lote e paginação
   const [selectedIds, setSelectedIds] = React.useState<Set<string>>(() => new Set())
@@ -163,10 +179,12 @@ export function DfeDocumentsTable({
   const [pageSize, setPageSize] = React.useState(15)
   const [copiedId, setCopiedId] = React.useState<string | null>(null)
   const [downloadingXmlId, setDownloadingXmlId] = React.useState<string | null>(null)
+  const [downloadingPdfId, setDownloadingPdfId] = React.useState<string | null>(null)
   const [batchDownloading, setBatchDownloading] = React.useState(false)
   const [previewDoc, setPreviewDoc] = React.useState<DfeResolvedRow | null>(null)
+  const [contextMenu, setContextMenu] = React.useState<DfeRowContextMenuState | null>(null)
 
-  const { data, isLoading, isError, error, refetch } = useDfeDocuments(
+  const { data, isLoading, isFetching, isError, error, refetch } = useDfeDocuments(
     companyId,
     modelo,
     enabled,
@@ -182,56 +200,72 @@ export function DfeDocumentsTable({
     onTotalCountChange?.(rawRows.length)
   }, [rawRows.length, onTotalCountChange])
 
-  // Enriquecimento semântico de Tomador, Destinatário, Emissor e CFOP para cada documento
+  // Enriquecimento semântico de Tomador, Destinatário, Emissor e CFOP.
+  // Direção pela regra do negócio contra TODOS os clientes cadastrados:
+  // cliente destinatário → ENTRADA, cliente emitente → SAIDA, ambos → AMBAS.
+  // A direção do backend (que conhece matriz/filiais) tem precedência; a
+  // resolução local é o fallback para preloads antigos.
+  const registeredCnpjs = React.useMemo(() => [...clientsByCnpj.keys()], [clientsByCnpj])
+
   const resolvedRows = React.useMemo<DfeResolvedRow[]>(() => {
     return rawRows.map((doc) => {
       const ownerClient = clientsById.get(doc.companyId)
-      const ownerCnpj = (ownerClient?.document ?? '').replace(/\D+/g, '')
-      const ownerName = ownerClient?.name ?? 'Empresa Cadastrada'
+      const ownerCnpj = (ownerClient?.document ?? doc.companyCnpj ?? '').replace(/\D+/g, '')
+      const ownerName = ownerClient?.name ?? doc.companyName ?? 'Empresa Cadastrada'
 
-      const cleanEmitCnpj = (doc.emitenteCnpj ?? '').replace(/\D+/g, '')
-      const emitMatchClient = cleanEmitCnpj ? clientsByCnpj.get(cleanEmitCnpj) : undefined
-      const resolvedEmitenteCnpj = cleanEmitCnpj || ownerCnpj || ''
+      const local = resolveDfeDirecao(
+        {
+          chaveAcesso: doc.chaveAcesso,
+          emitenteCnpj: doc.emitenteCnpj,
+          destinatarioCnpj: doc.destinatarioCnpj,
+          tomadorCnpj: doc.tomadorCnpj,
+          companyCnpj: ownerCnpj,
+        },
+        registeredCnpjs,
+        [ownerCnpj],
+      )
+      const backendDirection =
+        doc.direcao === 'ENTRADA' ||
+        doc.direcao === 'SAIDA' ||
+        doc.direcao === 'AMBAS' ||
+        doc.direcao === 'INDETERMINADA'
+          ? doc.direcao
+          : null
+      const resolvedDirection = backendDirection ?? local.direcao
+
+      const resolvedEmitenteCnpj = local.emitenteCnpj
+      const emitMatchClient = resolvedEmitenteCnpj
+        ? clientsByCnpj.get(resolvedEmitenteCnpj)
+        : undefined
       const resolvedEmitenteNome =
         doc.emitenteNome ||
         emitMatchClient?.name ||
-        (cleanEmitCnpj && cleanEmitCnpj === ownerCnpj ? ownerName : 'Emitente Fiscal SEFAZ')
-
-      const isSaida = Boolean(ownerCnpj && cleanEmitCnpj && ownerCnpj === cleanEmitCnpj)
-      const resolvedDirection: 'ENTRADA' | 'SAIDA' = isSaida ? 'SAIDA' : 'ENTRADA'
+        (resolvedEmitenteCnpj && resolvedEmitenteCnpj === ownerCnpj ? ownerName : '—')
 
       const cleanDestCnpj = (doc.destinatarioCnpj ?? '').replace(/\D+/g, '')
       const destMatchClient = cleanDestCnpj ? clientsByCnpj.get(cleanDestCnpj) : undefined
-
-      const resolvedDestinatarioCnpj = cleanDestCnpj || (!isSaida && ownerCnpj ? ownerCnpj : '')
+      const resolvedDestinatarioCnpj = cleanDestCnpj || (local.entradaInferida ? ownerCnpj : '')
       const resolvedDestinatarioNome =
         doc.destinatarioNome ||
         destMatchClient?.name ||
-        (!isSaida && ownerName ? ownerName : 'Destinatário da Operação')
+        (local.entradaInferida && ownerName ? ownerName : '—')
 
       const cleanTomadorCnpj = (doc.tomadorCnpj ?? '').replace(/\D+/g, '')
       const tomadorMatchClient = cleanTomadorCnpj ? clientsByCnpj.get(cleanTomadorCnpj) : undefined
 
-      const resolvedTomadorCnpj =
-        cleanTomadorCnpj || resolvedDestinatarioCnpj || ownerCnpj || resolvedEmitenteCnpj
+      const resolvedTomadorCnpj = cleanTomadorCnpj || resolvedDestinatarioCnpj
       const resolvedTomadorNome =
-        doc.tomadorNome || tomadorMatchClient?.name || resolvedDestinatarioNome || ownerName
+        doc.tomadorNome || tomadorMatchClient?.name || resolvedDestinatarioNome
       const resolvedTomadorRole: 'Tomador' | 'Adquirente' | 'Destinatário' =
         doc.modelo === '57' ? 'Tomador' : 'Adquirente'
 
-      const resolvedCfop =
-        doc.cfop && doc.cfop.trim()
-          ? doc.cfop.trim()
-          : doc.modelo === '57'
-            ? '5353'
-            : doc.status === 'RESUMO'
-              ? '—'
-              : isSaida
-                ? '5102'
-                : '1102'
+      // Sem CFOP no documento, exibimos '—' (nunca inventar 5102/1102/5353).
+      const resolvedCfop = doc.cfop && doc.cfop.trim() ? doc.cfop.trim() : '—'
 
       return {
         ...doc,
+        resolvedEmpresaCnpj: ownerCnpj,
+        resolvedEmpresaNome: ownerName,
         resolvedTomadorCnpj,
         resolvedTomadorNome,
         resolvedTomadorRole,
@@ -243,61 +277,65 @@ export function DfeDocumentsTable({
         resolvedDirection,
       }
     })
-  }, [rawRows, clientsById, clientsByCnpj])
+  }, [rawRows, clientsById, clientsByCnpj, registeredCnpjs])
 
-  // Sugestões para autocomplete (datalist) nos inputs digitáveis de Destinatário e Emissor
-  const destinatarioSuggestions = React.useMemo(() => {
-    const map = new Map<string, string>()
-    for (const c of clients ?? []) {
-      const fmt = formatCnpjFull(c.document)
-      map.set(`${fmt} - ${c.name}`, `${fmt} - ${c.name}`)
-    }
-    for (const r of resolvedRows) {
-      if (r.resolvedDestinatarioCnpj || r.resolvedDestinatarioNome) {
-        const fmt = formatCnpjFull(r.resolvedDestinatarioCnpj)
-        const label =
-          fmt !== '—' ? `${fmt} - ${r.resolvedDestinatarioNome}` : r.resolvedDestinatarioNome
-        map.set(label, label)
-      }
-    }
-    return Array.from(map.values()).slice(0, 40)
-  }, [clients, resolvedRows])
+  // Opções dos comboboxes de contraparte: TODOS os clientes cadastrados
+  // (sem corte) + contrapartes distintas presentes nos documentos carregados.
+  const partyOptions = React.useMemo(
+    () =>
+      (pole: 'destinatario' | 'emitente'): DfeComboboxOption[] => {
+        const map = new Map<string, DfeComboboxOption>()
+        for (const c of clients ?? []) {
+          const id = partyOptionId(c.document, c.name)
+          if (id && !map.has(id)) map.set(id, { id, name: c.name, document: c.document })
+        }
+        for (const r of resolvedRows) {
+          const cnpj = pole === 'destinatario' ? r.resolvedDestinatarioCnpj : r.resolvedEmitenteCnpj
+          const name = pole === 'destinatario' ? r.resolvedDestinatarioNome : r.resolvedEmitenteNome
+          if (!cnpj && (!name || name === '—')) continue
+          const id = partyOptionId(cnpj || null, name)
+          if (id && !map.has(id)) {
+            map.set(id, {
+              id,
+              name: name && name !== '—' ? name : 'Contraparte sem razão social',
+              document: cnpj || null,
+            })
+          }
+        }
+        return [...map.values()].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
+      },
+    [clients, resolvedRows],
+  )
+  const destinatarioOptions = React.useMemo(() => partyOptions('destinatario'), [partyOptions])
+  const emissorOptions = React.useMemo(() => partyOptions('emitente'), [partyOptions])
 
-  const emissorSuggestions = React.useMemo(() => {
-    const map = new Map<string, string>()
-    for (const r of resolvedRows) {
-      if (r.resolvedEmitenteCnpj || r.resolvedEmitenteNome) {
-        const fmt = formatCnpjFull(r.resolvedEmitenteCnpj)
-        const label = fmt !== '—' ? `${fmt} - ${r.resolvedEmitenteNome}` : r.resolvedEmitenteNome
-        map.set(label, label)
-      }
-    }
-    for (const c of clients ?? []) {
-      const fmt = formatCnpjFull(c.document)
-      map.set(`${fmt} - ${c.name}`, `${fmt} - ${c.name}`)
-    }
-    return Array.from(map.values()).slice(0, 40)
-  }, [clients, resolvedRows])
-
-  // Aplicação dos filtros em tempo real
+  // Aplicação dos filtros em tempo real — sempre em ordem cronológica
+  // decrescente (hoje primeiro), com dias fiscais em America/Sao_Paulo.
   const filteredRows = React.useMemo(() => {
-    return resolvedRows.filter((row) => {
-      // 1) Filtro de CNPJ / Razão Social Destinatário (Notas de Entrada)
+    const rows = resolvedRows.filter((row) => {
+      // 0) Direção: ENTRADA = cliente é destinatário; SAIDA = cliente emitente.
+      const dirFiltro =
+        directionFilter === 'ENTRADA' || directionFilter === 'SAIDA' ? directionFilter : 'ALL'
+      if (!matchesDfeDirecao(row.resolvedDirection, dirFiltro)) {
+        return false
+      }
+      // 1) Contraparte destinatário/tomador selecionada no combobox.
       if (
-        destinatarioFilter.trim() &&
-        !matchesCnpjOrNameFilter(
+        destinatarioFilter &&
+        !matchesSelectedParty(
           destinatarioFilter,
           row.resolvedDestinatarioCnpj,
           row.resolvedDestinatarioNome,
-        )
+        ) &&
+        !matchesSelectedParty(destinatarioFilter, row.resolvedTomadorCnpj, row.resolvedTomadorNome)
       ) {
         return false
       }
 
-      // 2) Filtro de CNPJ / Razão Social Emissor (Notas de Saída)
+      // 2) Contraparte emissor selecionada no combobox.
       if (
-        emissorFilter.trim() &&
-        !matchesCnpjOrNameFilter(emissorFilter, row.resolvedEmitenteCnpj, row.resolvedEmitenteNome)
+        emissorFilter &&
+        !matchesSelectedParty(emissorFilter, row.resolvedEmitenteCnpj, row.resolvedEmitenteNome)
       ) {
         return false
       }
@@ -319,45 +357,39 @@ export function DfeDocumentsTable({
         }
       }
 
-      // 4) Filtro de datas (Data Início e Data Fim)
+      // 4) Filtro de datas — dia fiscal (emissão; coleta como fallback).
       if (datePreset !== 'all' && (dateFrom || dateTo)) {
-        const emissaoYmd = extractDateYmd(row.dataEmissao)
-        const createdYmd = extractDateYmd(row.createdAt || row.updatedAt)
-
-        if (datePreset === '30d') {
-          // Na visão inicial dos últimos 30 dias, exibe todo documento emitido OU localizado nos últimos 30 dias
-          const emissaoInWindow =
-            emissaoYmd !== null &&
-            (!dateFrom || emissaoYmd >= dateFrom) &&
-            (!dateTo || emissaoYmd <= dateTo)
-          const localizedInWindow =
-            createdYmd !== null &&
-            (!dateFrom || createdYmd >= dateFrom) &&
-            (!dateTo || createdYmd <= dateTo)
-          if (!emissaoInWindow && !localizedInWindow && (emissaoYmd || createdYmd)) {
-            return false
-          }
-        } else {
-          // Filtro manual estrito por data de emissão (com fallback para data de coleta se sem emissão)
-          const targetYmd = emissaoYmd ?? createdYmd
-          if (targetYmd) {
-            if (dateFrom && targetYmd < dateFrom) return false
-            if (dateTo && targetYmd > dateTo) return false
-          }
+        const targetYmd =
+          extractDfeEmissionYmd(row.dataEmissao) ??
+          extractDfeEmissionYmd(row.createdAt) ??
+          extractDfeEmissionYmd(row.updatedAt)
+        if (targetYmd) {
+          if (dateFrom && targetYmd < dateFrom) return false
+          if (dateTo && targetYmd > dateTo) return false
         }
       }
 
       return true
     })
+    return sortDfeDocumentsDesc(rows)
   }, [
     resolvedRows,
     destinatarioFilter,
     emissorFilter,
+    directionFilter,
     extraSearchFilter,
     dateFrom,
     dateTo,
     datePreset,
   ])
+
+  const directionCounts = React.useMemo(
+    () => ({
+      entrada: resolvedRows.filter((r) => matchesDfeDirecao(r.resolvedDirection, 'ENTRADA')).length,
+      saida: resolvedRows.filter((r) => matchesDfeDirecao(r.resolvedDirection, 'SAIDA')).length,
+    }),
+    [resolvedRows],
+  )
 
   // Resetar para página 1 sempre que qualquer filtro mudar
   React.useEffect(() => {
@@ -365,6 +397,7 @@ export function DfeDocumentsTable({
   }, [
     destinatarioFilter,
     emissorFilter,
+    directionFilter,
     extraSearchFilter,
     dateFrom,
     dateTo,
@@ -425,10 +458,11 @@ export function DfeDocumentsTable({
   const handleResetFilters = () => {
     setDestinatarioFilter('')
     setEmissorFilter('')
+    setDirectionFilter('all')
     setExtraSearchFilter('')
     setDateFrom(defaultDateFrom)
     setDateTo(defaultDateTo)
-    setDatePreset('30d')
+    setDatePreset('90d')
     setPage(1)
   }
 
@@ -442,8 +476,77 @@ export function DfeDocumentsTable({
   const handleSetLast30Days = () => {
     setDateFrom(defaultDateFrom)
     setDateTo(defaultDateTo)
-    setDatePreset('30d')
+    setDatePreset('90d')
     setPage(1)
+  }
+
+  const handleSetToday = () => {
+    const today = getIsoDateOffset(0)
+    setDateFrom(today)
+    setDateTo(today)
+    setDatePreset('today')
+    setPage(1)
+  }
+
+  const isInteractiveTarget = (target: EventTarget | null): boolean =>
+    target instanceof HTMLElement &&
+    Boolean(target.closest('button, a, input, select, textarea, [role="menu"]'))
+
+  // Clique ESQUERDO na linha: seleciona/desseleciona (checkbox segue valendo).
+  const handleRowClick = (event: React.MouseEvent, row: DfeResolvedRow) => {
+    if (isInteractiveTarget(event.target)) return
+    handleToggleRow(row.id)
+  }
+
+  // Clique DIREITO na linha: menu de ações (visualizar/baixar PDF/XML/copiar).
+  const handleRowContextMenu = (event: React.MouseEvent, row: DfeResolvedRow) => {
+    if (isInteractiveTarget(event.target)) return
+    event.preventDefault()
+    setSelectedIds((prev) => {
+      if (prev.has(row.id)) return prev
+      const next = new Set(prev)
+      next.add(row.id)
+      return next
+    })
+    setContextMenu({ x: event.clientX, y: event.clientY, row })
+  }
+
+  const handleRowDoubleClick = (event: React.MouseEvent, row: DfeResolvedRow) => {
+    if (isInteractiveTarget(event.target)) return
+    setPreviewDoc(row)
+  }
+
+  const handleDownloadSinglePdf = async (row: DfeResolvedRow) => {
+    setDownloadingPdfId(row.id)
+    try {
+      const res = await dfeDocumentPdf(row.id)
+      if (!res.pdfBase64) {
+        toast.warning('PDF ainda não disponível para este documento', {
+          description:
+            row.status === 'RESUMO' || row.status === 'AGUARDANDO_CIENCIA'
+              ? 'XML completo pendente de coleta — a Central exibe o resumo enquanto a completude é concluída.'
+              : 'O backend não retornou o PDF (DANFE). Tente novamente em instantes.',
+        })
+        return
+      }
+      const binary = window.atob(res.pdfBase64.replace(/^data:application\/pdf;base64,/, ''))
+      const bytes = new Uint8Array(binary.length)
+      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i)
+      const blob = new Blob([bytes], { type: 'application/pdf' })
+      const url = URL.createObjectURL(blob)
+      const a = window.document.createElement('a')
+      a.href = url
+      a.download = res.filename || `DANFE-${row.chaveAcesso}.pdf`
+      window.document.body.appendChild(a)
+      a.click()
+      a.remove()
+      URL.revokeObjectURL(url)
+      toast.success(`PDF salvo: ${res.filename || `DANFE-${row.chaveAcesso.slice(-8)}.pdf`}`)
+    } catch (err) {
+      toast.error((err as Error)?.message ?? 'Falha ao obter o PDF do documento.')
+    } finally {
+      setDownloadingPdfId(null)
+    }
   }
 
   const handleCopyChave = async (id: string, chave: string) => {
@@ -472,7 +575,13 @@ export function DfeDocumentsTable({
       a.click()
       a.remove()
       URL.revokeObjectURL(url)
-      toast.success(`XML salvo: ${res.filename || `DFe-${row.chaveAcesso.slice(-8)}.xml`}`)
+      if (row.status === 'RESUMO' || row.status === 'AGUARDANDO_CIENCIA') {
+        toast.warning('XML completo ainda pendente de coleta', {
+          description: 'Foi baixado o resumo distribuído pela SEFAZ para esta chave.',
+        })
+      } else {
+        toast.success(`XML salvo: ${res.filename || `DFe-${row.chaveAcesso.slice(-8)}.xml`}`)
+      }
     } catch (err) {
       toast.error((err as Error)?.message ?? 'Falha ao obter o XML do documento.')
     } finally {
@@ -514,10 +623,11 @@ export function DfeDocumentsTable({
   }
 
   const hasActiveCustomFilter =
-    Boolean(destinatarioFilter.trim()) ||
-    Boolean(emissorFilter.trim()) ||
+    Boolean(destinatarioFilter) ||
+    Boolean(emissorFilter) ||
     Boolean(extraSearchFilter.trim()) ||
-    datePreset !== '30d'
+    directionFilter !== 'all' ||
+    datePreset !== '90d'
 
   if (isLoading) {
     return <ScreenSkeleton variant="table" />
@@ -550,24 +660,34 @@ export function DfeDocumentsTable({
               <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--pv-text)]">
                 Filtros de Pesquisa Fiscal
               </h2>
-              <Badge variant={datePreset === '30d' ? 'default' : 'secondary'}>
-                {datePreset === '30d'
-                  ? 'Visão padrão: Últimos 30 dias'
-                  : datePreset === 'all'
-                    ? 'Período: Todo o acervo'
-                    : 'Período personalizado'}
+              <Badge variant={datePreset === '90d' ? 'default' : 'secondary'}>
+                {datePreset === '90d'
+                  ? 'Visão padrão: Últimos 90 dias'
+                  : datePreset === 'today'
+                    ? 'Período: Hoje'
+                    : datePreset === 'all'
+                      ? 'Período: Todo o acervo'
+                      : 'Período personalizado'}
               </Badge>
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
               <Button
                 size="sm"
-                variant={datePreset === '30d' ? 'soft' : 'ghost'}
-                onClick={handleSetLast30Days}
+                variant={datePreset === 'today' ? 'soft' : 'ghost'}
+                onClick={handleSetToday}
                 className="h-8 px-2.5 text-xs"
               >
                 <Calendar className="h-3.5 w-3.5" />
-                Últimos 30 dias
+                Hoje
+              </Button>
+              <Button
+                size="sm"
+                variant={datePreset === '90d' ? 'soft' : 'ghost'}
+                onClick={handleSetLast30Days}
+                className="h-8 px-2.5 text-xs"
+              >
+                Últimos 90 dias
               </Button>
               <Button
                 size="sm"
@@ -592,56 +712,42 @@ export function DfeDocumentsTable({
           </div>
 
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-12">
-            {/* Filtro 1: CNPJ Destinatário (Notas de Entrada) */}
+            {/* Filtro 1: Destinatário (Notas de Entrada) — combobox com TODOS os clientes */}
             <div className="lg:col-span-4">
-              <label
-                htmlFor="filter-cnpj-destinatario"
+              <span
+                id="filter-destinatario-label"
                 className="mb-1.5 block text-xs font-semibold text-[var(--pv-text)]"
               >
-                CNPJ Destinatário (Notas de Entrada)
-              </label>
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--pv-faint)]" />
-                <Input
-                  id="filter-cnpj-destinatario"
-                  list="dfe-destinatarios-datalist"
-                  value={destinatarioFilter}
-                  onChange={(e) => setDestinatarioFilter(e.target.value)}
-                  placeholder="Digite o CNPJ ou Razão Social do Destinatário..."
-                  className="pl-9 text-xs"
-                />
-                <datalist id="dfe-destinatarios-datalist">
-                  {destinatarioSuggestions.map((item) => (
-                    <option key={item} value={item} />
-                  ))}
-                </datalist>
-              </div>
+                Destinatário (Notas de Entrada)
+              </span>
+              <DfeCombobox
+                ariaLabel="Filtrar por destinatário"
+                options={destinatarioOptions}
+                value={destinatarioFilter}
+                onChange={setDestinatarioFilter}
+                allLabel="Todos os destinatários"
+                searchPlaceholder="Buscar cliente ou CNPJ/CPF..."
+                hint={`${destinatarioOptions.length} clientes/contrapartes`}
+              />
             </div>
 
-            {/* Filtro 2: CNPJ Emissor (Notas de Saída) */}
+            {/* Filtro 2: Emissor (Notas de Saída) — combobox com TODOS os clientes */}
             <div className="lg:col-span-4">
-              <label
-                htmlFor="filter-cnpj-emissor"
+              <span
+                id="filter-emissor-label"
                 className="mb-1.5 block text-xs font-semibold text-[var(--pv-text)]"
               >
-                CNPJ Emissor (Notas de Saída)
-              </label>
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--pv-faint)]" />
-                <Input
-                  id="filter-cnpj-emissor"
-                  list="dfe-emissores-datalist"
-                  value={emissorFilter}
-                  onChange={(e) => setEmissorFilter(e.target.value)}
-                  placeholder="Digite o CNPJ ou Razão Social do Emissor..."
-                  className="pl-9 text-xs"
-                />
-                <datalist id="dfe-emissores-datalist">
-                  {emissorSuggestions.map((item) => (
-                    <option key={item} value={item} />
-                  ))}
-                </datalist>
-              </div>
+                Emissor (Notas de Saída)
+              </span>
+              <DfeCombobox
+                ariaLabel="Filtrar por emissor"
+                options={emissorOptions}
+                value={emissorFilter}
+                onChange={setEmissorFilter}
+                allLabel="Todos os emissores"
+                searchPlaceholder="Buscar cliente ou CNPJ/CPF..."
+                hint={`${emissorOptions.length} clientes/contrapartes`}
+              />
             </div>
 
             {/* Filtro 3: Data Início */}
@@ -687,6 +793,21 @@ export function DfeDocumentsTable({
 
           {/* Linha complementar: busca rápida por CFOP, Chave 44 dígitos ou Tomador */}
           <div className="mt-3 flex flex-col justify-between gap-2 border-t border-[var(--pv-border)] pt-3 sm:flex-row sm:items-center">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-semibold text-[var(--pv-text)]">Direção:</span>
+              <DfeFilterSelect
+                ariaLabel="Filtrar por direção (entrada ou saída)"
+                menuLabel="Cliente como destinatário = entrada · emitente = saída"
+                value={directionFilter}
+                onChange={(v) => setDirectionFilter(v as 'all' | 'ENTRADA' | 'SAIDA')}
+                options={[
+                  { value: 'all', label: 'Todas', hint: String(resolvedRows.length) },
+                  { value: 'ENTRADA', label: 'Entrada', hint: String(directionCounts.entrada) },
+                  { value: 'SAIDA', label: 'Saída', hint: String(directionCounts.saida) },
+                ]}
+                className="min-w-36"
+              />
+            </div>
             <div className="relative flex-1 max-w-md">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--pv-faint)]" />
               <Input
@@ -699,6 +820,11 @@ export function DfeDocumentsTable({
             </div>
 
             <div className="flex flex-wrap items-center gap-3 text-xs text-[var(--pv-muted)]">
+              {isFetching && (
+                <Badge variant="secondary" className="animate-pulse">
+                  Atualizando…
+                </Badge>
+              )}
               <span>
                 Localizados:{' '}
                 <strong className="font-semibold text-[var(--pv-text)]">
@@ -764,12 +890,33 @@ export function DfeDocumentsTable({
         </div>
       )}
 
-      {/* TABELA PAGINÁVEL DE DOCUMENTOS FISCAIS */}
+      {/* Dica de interação: esquerdo seleciona · direito abre ações · duplo clique visualiza */}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-[var(--pv-faint)]">
+        <span className="inline-flex items-center gap-1.5">
+          <MousePointerClick className="h-3.5 w-3.5" aria-hidden />
+          Clique na linha para selecionar
+        </span>
+        <span>Botão direito: visualizar · baixar PDF/XML · copiar chave</span>
+        <span>Duplo clique: visualizar o documento</span>
+      </div>
+
+      {/* TABELA PAGINÁVEL — table-fixed: preenche a largura sem scroll horizontal;
+          textos longos truncam com reticências (título completo no hover). */}
       <div className="overflow-hidden rounded-xl border border-[var(--pv-border)] bg-[var(--pv-panel)] shadow-sm">
-        <Table>
+        <Table scroll={false} className="w-full table-fixed">
+          <colgroup>
+            <col style={{ width: '3.5%' }} />
+            <col style={{ width: '15%' }} />
+            <col style={{ width: '19%' }} />
+            <col style={{ width: '19%' }} />
+            <col style={{ width: '11%' }} />
+            <col style={{ width: '6%' }} />
+            <col style={{ width: '17%' }} />
+            <col style={{ width: '9.5%' }} />
+          </colgroup>
           <TableHeader className="bg-[var(--pv-panel-2)]">
             <TableRow>
-              <TableHead className="w-11 px-3 text-center">
+              <TableHead className="px-2 text-center">
                 <input
                   type="checkbox"
                   aria-label="Selecionar todas as notas desta página"
@@ -781,42 +928,50 @@ export function DfeDocumentsTable({
                   className="h-4 w-4 cursor-pointer rounded border-[var(--pv-border-strong)] accent-[var(--pv-accent-solid)]"
                 />
               </TableHead>
-              <TableHead className="min-w-[210px]">CNPJ TOMADOR - Razão social</TableHead>
-              <TableHead className="min-w-[220px]">CNPJ DESTINATÁRIO - Razão social</TableHead>
-              <TableHead className="min-w-[125px] text-right">VALOR</TableHead>
-              <TableHead className="w-[90px] text-center">CFOP</TableHead>
-              <TableHead className="min-w-[270px]">CHAVE DE ACESSO</TableHead>
-              <TableHead className="w-[150px] text-right">AÇÕES</TableHead>
+              <TableHead className="px-2">EMPRESA CONSULTADA</TableHead>
+              <TableHead className="px-2">EMITENTE</TableHead>
+              <TableHead className="px-2">DESTINATÁRIO</TableHead>
+              <TableHead className="px-2 text-right">VALOR</TableHead>
+              <TableHead className="px-2 text-center">CFOP</TableHead>
+              <TableHead className="px-2">CHAVE DE ACESSO</TableHead>
+              <TableHead className="px-2 text-right">AÇÕES</TableHead>
             </TableRow>
           </TableHeader>
 
           <TableBody>
             {paginatedRows.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={7} className="py-12 text-center">
+                <TableCell colSpan={8} className="py-12 text-center">
                   <div className="mx-auto flex max-w-md flex-col items-center justify-center gap-2">
                     <p className="text-sm font-semibold text-[var(--pv-text)]">
                       {resolvedRows.length === 0
-                        ? 'Nenhum documento fiscal localizado nos últimos 30 dias'
-                        : 'Nenhum documento corresponde aos filtros informados'}
+                        ? acervoTotalCount && acervoTotalCount > 0
+                          ? `Nenhum documento deste modelo no acervo — há ${acervoTotalCount} documento(s) de outros modelos/empresas`
+                          : 'Nenhum documento fiscal localizado nos últimos 90 dias'
+                        : `Nenhum documento corresponde aos filtros (${resolvedRows.length} neste modelo, 0 visíveis)`}
                     </p>
                     <p className="text-xs text-[var(--pv-muted)]">
                       {resolvedRows.length === 0
-                        ? 'Clique em "Consultar todos os e-CNPJ (SEFAZ)" no topo da página para buscar e salvar automaticamente os XMLs de todas as empresas com certificado digital.'
-                        : 'Experimente limpar os filtros digitados ou selecionar "Todo o período" para visualizar notas anteriores.'}
+                        ? acervoTotalCount && acervoTotalCount > 0
+                          ? 'A coleta roda para todos os modelos e empresas. Clique em "Consultar todos os e-CNPJ (SEFAZ)" para coletar documentos deste modelo, ou limpe os filtros e exiba todo o período.'
+                          : 'Clique em "Consultar todos os e-CNPJ (SEFAZ)" no topo da página para buscar e salvar automaticamente os XMLs de todas as empresas com certificado digital.'
+                        : 'Este modelo tem documentos, mas nenhum no período/filtros atuais. Limpe os filtros digitados ou selecione "Todo o período" para visualizar notas anteriores.'}
                     </p>
                     <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
                       {hasActiveCustomFilter && (
                         <Button size="sm" variant="secondary" onClick={handleResetFilters}>
                           <RotateCcw className="h-3.5 w-3.5" />
-                          Restaurar últimos 30 dias
+                          Restaurar últimos 90 dias
                         </Button>
                       )}
-                      {resolvedRows.length > 0 && datePreset === '30d' && (
-                        <Button size="sm" variant="secondary" onClick={handleSetAllPeriod}>
-                          Exibir todo o período ({resolvedRows.length})
-                        </Button>
-                      )}
+                      {resolvedRows.length > 0 &&
+                        (datePreset === '90d' ||
+                          datePreset === '30d' ||
+                          datePreset === 'today') && (
+                          <Button size="sm" variant="secondary" onClick={handleSetAllPeriod}>
+                            Exibir todo o período ({resolvedRows.length})
+                          </Button>
+                        )}
                       {onRequestManualSync && (
                         <Button size="sm" onClick={onRequestManualSync}>
                           <Sparkles className="h-3.5 w-3.5" />
@@ -834,17 +989,31 @@ export function DfeDocumentsTable({
                   ? new Date(row.dataEmissao).toLocaleDateString('pt-BR')
                   : '—'
 
+                const isResumo = row.status === 'RESUMO' || row.status === 'AGUARDANDO_CIENCIA'
+                const directionBadge =
+                  row.resolvedDirection === 'SAIDA'
+                    ? { variant: 'teal' as const, label: 'Saída' }
+                    : row.resolvedDirection === 'ENTRADA'
+                      ? { variant: 'info' as const, label: 'Entrada' }
+                      : row.resolvedDirection === 'AMBAS'
+                        ? { variant: 'secondary' as const, label: 'Entrada/Saída' }
+                        : { variant: 'outline' as const, label: 'Indefinida' }
+
                 return (
                   <TableRow
                     key={row.id}
+                    data-doc-id={row.id}
+                    onClick={(event) => handleRowClick(event, row)}
+                    onContextMenu={(event) => handleRowContextMenu(event, row)}
+                    onDoubleClick={(event) => handleRowDoubleClick(event, row)}
                     className={
                       isSelected
-                        ? 'bg-[color-mix(in_srgb,var(--pv-accent-soft)_45%,transparent)]'
-                        : undefined
+                        ? 'cursor-pointer bg-[color-mix(in_srgb,var(--pv-accent-soft)_45%,transparent)]'
+                        : 'cursor-pointer'
                     }
                   >
                     {/* 1. Checkbox de seleção */}
-                    <TableCell className="w-11 px-3 text-center">
+                    <TableCell className="px-2 text-center">
                       <input
                         type="checkbox"
                         aria-label={`Selecionar documento ${row.chaveAcesso}`}
@@ -854,66 +1023,81 @@ export function DfeDocumentsTable({
                       />
                     </TableCell>
 
-                    {/* 2. CNPJ TOMADOR - Razão social */}
-                    <TableCell>
-                      <div className="flex flex-col gap-0.5">
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-mono text-xs font-bold text-[var(--pv-text)]">
-                            {formatCnpjFull(row.resolvedTomadorCnpj)}
-                          </span>
-                          <Badge variant="secondary" className="px-1.5 py-0 text-[10px]">
-                            {row.resolvedTomadorRole}
-                          </Badge>
-                        </div>
+                    {/* 1b. EMPRESA CONSULTADA (classificação pelo cliente/CNPJ da coleta) */}
+                    <TableCell className="min-w-0 px-2">
+                      <div className="flex min-w-0 flex-col gap-0.5">
                         <span
-                          className="max-w-[230px] truncate text-xs font-medium text-[var(--pv-muted)]"
-                          title={row.resolvedTomadorNome}
+                          className="block truncate text-xs font-semibold text-[var(--pv-text)]"
+                          title={row.resolvedEmpresaNome}
                         >
-                          {row.resolvedTomadorNome}
+                          {row.resolvedEmpresaNome}
+                        </span>
+                        <span className="block truncate font-mono text-[11px] text-[var(--pv-muted)]">
+                          {formatCnpjFull(row.resolvedEmpresaCnpj)}
                         </span>
                       </div>
                     </TableCell>
 
-                    {/* 3. CNPJ DESTINATÁRIO - Razão social (+ Emissor claro na linha) */}
-                    <TableCell>
-                      <div className="flex flex-col gap-0.5">
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-mono text-xs font-bold text-[var(--pv-text)]">
-                            {formatCnpjFull(row.resolvedDestinatarioCnpj)}
+                    {/* 2. CNPJ EMITENTE - Razão social (quem emitiu a nota) */}
+                    <TableCell className="min-w-0 px-2">
+                      <div className="flex min-w-0 flex-col gap-0.5">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span className="truncate font-mono text-xs font-bold text-[var(--pv-text)]">
+                            {formatCnpjFull(row.resolvedEmitenteCnpj)}
                           </span>
                           <Badge
-                            variant={row.resolvedDirection === 'ENTRADA' ? 'info' : 'teal'}
-                            className="px-1.5 py-0 text-[10px]"
+                            variant={directionBadge.variant}
+                            className="shrink-0 px-1.5 py-0 text-[10px]"
                           >
-                            {row.resolvedDirection === 'ENTRADA' ? 'Entrada' : 'Saída'}
+                            {directionBadge.label}
                           </Badge>
                         </div>
                         <span
-                          className="max-w-[240px] truncate text-xs font-medium text-[var(--pv-text)]"
-                          title={row.resolvedDestinatarioNome}
+                          className="block truncate text-xs font-medium text-[var(--pv-muted)]"
+                          title={row.resolvedEmitenteNome}
                         >
-                          {row.resolvedDestinatarioNome}
-                        </span>
-                        <span
-                          className="max-w-[240px] truncate text-[11px] text-[var(--pv-faint)]"
-                          title={`Emissor: ${formatCnpjFull(row.resolvedEmitenteCnpj)} - ${row.resolvedEmitenteNome}`}
-                        >
-                          Emissor: {formatCnpjFull(row.resolvedEmitenteCnpj)} ·{' '}
                           {row.resolvedEmitenteNome}
                         </span>
                       </div>
                     </TableCell>
 
+                    {/* 3. CNPJ DESTINATÁRIO - Razão social (para quem a nota foi emitida) */}
+                    <TableCell className="min-w-0 px-2">
+                      <div className="flex min-w-0 flex-col gap-0.5">
+                        <span className="block truncate font-mono text-xs font-bold text-[var(--pv-text)]">
+                          {formatCnpjFull(row.resolvedDestinatarioCnpj)}
+                        </span>
+                        <span
+                          className="block truncate text-xs font-medium text-[var(--pv-text)]"
+                          title={row.resolvedDestinatarioNome}
+                        >
+                          {row.resolvedDestinatarioNome}
+                        </span>
+                        {row.resolvedTomadorCnpj &&
+                          row.resolvedTomadorCnpj !== row.resolvedDestinatarioCnpj && (
+                            <span
+                              className="block truncate text-[11px] text-[var(--pv-faint)]"
+                              title={`Tomador: ${formatCnpjFull(row.resolvedTomadorCnpj)} - ${row.resolvedTomadorNome}`}
+                            >
+                              Tomador: {formatCnpjFull(row.resolvedTomadorCnpj)} ·{' '}
+                              {row.resolvedTomadorNome}
+                            </span>
+                          )}
+                      </div>
+                    </TableCell>
+
                     {/* 4. VALOR */}
-                    <TableCell className="text-right">
-                      <span className="font-mono text-xs font-bold tabular-nums text-[var(--pv-text)]">
+                    <TableCell className="min-w-0 px-2 text-right">
+                      <span className="block truncate font-mono text-xs font-bold tabular-nums text-[var(--pv-text)]">
                         {formatCurrencyBrl(row.valorTotal)}
                       </span>
-                      <div className="text-[11px] text-[var(--pv-faint)]">{emissaoDate}</div>
+                      <div className="truncate text-[11px] text-[var(--pv-faint)]">
+                        {emissaoDate}
+                      </div>
                     </TableCell>
 
                     {/* 5. CFOP */}
-                    <TableCell className="text-center">
+                    <TableCell className="px-2 text-center">
                       <Badge
                         variant={row.resolvedCfop === '—' ? 'outline' : 'secondary'}
                         className="font-mono text-xs"
@@ -922,12 +1106,12 @@ export function DfeDocumentsTable({
                       </Badge>
                     </TableCell>
 
-                    {/* 6. CHAVE DE ACESSO */}
-                    <TableCell>
-                      <div className="flex flex-col gap-1">
-                        <div className="flex items-center gap-1.5">
+                    {/* 6. CHAVE DE ACESSO (truncada com reticências; completa no título/cópia) */}
+                    <TableCell className="min-w-0 px-2">
+                      <div className="flex min-w-0 flex-col gap-1">
+                        <div className="flex min-w-0 items-center gap-1">
                           <code
-                            className="font-mono text-[11px] font-semibold tracking-tight text-[var(--pv-text)]"
+                            className="min-w-0 flex-1 truncate font-mono text-[11px] font-semibold tracking-tight text-[var(--pv-text)]"
                             title={row.chaveAcesso}
                           >
                             {row.chaveAcesso}
@@ -937,7 +1121,7 @@ export function DfeDocumentsTable({
                             onClick={() => handleCopyChave(row.id, row.chaveAcesso)}
                             title="Copiar chave de acesso (44 dígitos)"
                             aria-label={`Copiar chave de acesso ${row.chaveAcesso}`}
-                            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--pv-muted)] hover:bg-[var(--pv-panel-2)] hover:text-[var(--pv-text)]"
+                            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--pv-muted)] hover:bg-[var(--pv-panel-2)] hover:text-[var(--pv-text)]"
                           >
                             {copiedId === row.id ? (
                               <Check className="h-3.5 w-3.5 text-[var(--pv-success)]" />
@@ -946,40 +1130,59 @@ export function DfeDocumentsTable({
                             )}
                           </button>
                         </div>
-                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--pv-faint)]">
-                          <span>{modeloLabel(row.modelo)}</span>
-                          <span>·</span>
-                          <span>NSU {row.nsu ?? '—'}</span>
-                          <span>·</span>
-                          <span className="font-medium text-[var(--pv-muted)]">{row.status}</span>
+                        <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-[var(--pv-faint)]">
+                          <span className="truncate">{modeloLabel(row.modelo)}</span>
+                          <span aria-hidden>·</span>
+                          <span className="truncate">NSU {row.nsu ?? '—'}</span>
+                          <span aria-hidden>·</span>
+                          {isResumo ? (
+                            <Badge
+                              variant="warning"
+                              className="shrink-0 px-1.5 py-0 text-[10px]"
+                              title="Resumo SEFAZ: XML completo em coleta"
+                            >
+                              Resumo
+                            </Badge>
+                          ) : (
+                            <span className="truncate font-medium text-[var(--pv-muted)]">
+                              {row.status}
+                            </span>
+                          )}
                         </div>
                       </div>
                     </TableCell>
 
-                    {/* 7. AÇÕES: Olhinho (Visualizar PDF no sistema) + Botão XML */}
-                    <TableCell className="text-right">
-                      <div className="inline-flex items-center justify-end gap-1.5">
+                    {/* 7. AÇÕES: visualizar · baixar PDF · baixar XML (menu completo no botão direito) */}
+                    <TableCell className="min-w-0 px-2">
+                      <div className="flex items-center justify-end gap-1">
                         <Button
                           size="icon-sm"
                           variant="secondary"
                           onClick={() => setPreviewDoc(row)}
-                          title="Visualizar PDF (DANFE) no sistema"
-                          aria-label={`Visualizar PDF da nota ${row.chaveAcesso}`}
+                          title="Visualizar documento (PDF/DANFE)"
+                          aria-label={`Visualizar documento ${row.chaveAcesso}`}
                         >
                           <Eye className="h-4 w-4 text-[var(--pv-accent)]" />
                         </Button>
-
                         <Button
-                          size="sm"
+                          size="icon-sm"
+                          variant="secondary"
+                          disabled={downloadingPdfId === row.id}
+                          onClick={() => handleDownloadSinglePdf(row)}
+                          title="Baixar PDF (DANFE)"
+                          aria-label={`Baixar PDF da nota ${row.chaveAcesso}`}
+                        >
+                          <FileText className="h-4 w-4 text-[var(--pv-accent)]" />
+                        </Button>
+                        <Button
+                          size="icon-sm"
                           variant="secondary"
                           disabled={downloadingXmlId === row.id}
                           onClick={() => handleDownloadSingleXml(row)}
                           title="Baixar arquivo XML da nota fiscal"
                           aria-label={`Baixar XML da nota ${row.chaveAcesso}`}
-                          className="h-9 px-2.5 text-xs font-semibold"
                         >
-                          <FileCode2 className="h-3.5 w-3.5 text-[var(--pv-accent)]" />
-                          XML
+                          <FileCode2 className="h-4 w-4 text-[var(--pv-accent)]" />
                         </Button>
                       </div>
                     </TableCell>
@@ -1008,24 +1211,22 @@ export function DfeDocumentsTable({
             </span>
 
             <div className="flex items-center gap-1.5">
-              <label htmlFor="dfe-page-size" className="text-[var(--pv-muted)]">
-                Itens por página:
-              </label>
-              <select
-                id="dfe-page-size"
-                value={pageSize}
-                onChange={(e) => {
-                  setPageSize(Number(e.target.value))
+              <span className="text-[var(--pv-muted)]">Itens por página:</span>
+              <DfeFilterSelect
+                ariaLabel="Itens por página"
+                menuLabel="Itens por página"
+                value={String(pageSize)}
+                onChange={(v) => {
+                  setPageSize(Number(v))
                   setPage(1)
                 }}
-                className="h-7 rounded-md border border-[var(--pv-border-strong)] bg-[var(--pv-panel)] px-2 text-xs font-semibold text-[var(--pv-text)]"
-              >
-                <option value={10}>10</option>
-                <option value={15}>15</option>
-                <option value={25}>25</option>
-                <option value={50}>50</option>
-                <option value={100}>100</option>
-              </select>
+                options={[10, 15, 25, 50, 100].map((n) => ({
+                  value: String(n),
+                  label: String(n),
+                }))}
+                align="end"
+                className="h-8 min-w-16"
+              />
             </div>
           </div>
 
@@ -1086,6 +1287,18 @@ export function DfeDocumentsTable({
           if (!open) setPreviewDoc(null)
         }}
         document={previewDoc}
+      />
+
+      {/* MENU DE AÇÕES DA LINHA (BOTÃO DIREITO) */}
+      <DfeRowContextMenu
+        state={contextMenu}
+        onClose={() => setContextMenu(null)}
+        onView={(row) => setPreviewDoc(row)}
+        onDownloadPdf={(row) => void handleDownloadSinglePdf(row)}
+        onDownloadXml={(row) => void handleDownloadSingleXml(row)}
+        onCopyChave={(row) => void handleCopyChave(row.id, row.chaveAcesso)}
+        busyPdfId={downloadingPdfId}
+        busyXmlId={downloadingXmlId}
       />
     </div>
   )

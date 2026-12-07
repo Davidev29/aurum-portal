@@ -1,4 +1,6 @@
 import { aurumBitPortal } from './api'
+import type { DfeDirecao } from '@shared/dfe-direcao'
+import { dedupeDfeDocumentsByChave, sortDfeDocumentsDesc } from '@shared/dfe-direcao'
 
 export interface DfeDocumentItem {
   id: string
@@ -8,6 +10,8 @@ export interface DfeDocumentItem {
   tipo: string
   nsu: string | null
   status: string
+  /** Direção calculada no backend (cliente destinatário=ENTRADA, emitente=SAIDA). */
+  direcao?: DfeDirecao | null
   emitenteCnpj: string | null
   emitenteNome: string | null
   destinatarioCnpj?: string | null
@@ -15,8 +19,11 @@ export interface DfeDocumentItem {
   tomadorCnpj?: string | null
   tomadorNome?: string | null
   cfop?: string | null
+  numero?: string | null
   numeroNota?: string | null
   serie?: string | null
+  companyName?: string | null
+  companyCnpj?: string | null
   naturezaOperacao?: string | null
   valorTotal: string | null
   dataEmissao: string | null
@@ -51,6 +58,9 @@ export interface DfeWorkerStatus {
   state: 'idle' | 'running' | 'monitoring' | 'throttled'
   lastSweepAt: string | null
   nextSweepAt?: string | null
+  lastConsultationAt?: string | null
+  nextConsultationAt?: string | null
+  companiesInCooldown?: number
   totalDocuments?: number
   verifiedXmlCount?: number
   repairedCount?: number
@@ -129,6 +139,50 @@ export function dfeApi(): ExtendedDfeApi {
  * Extrai metadados determinísticos da chave de acesso de 44 dígitos (padrão SEFAZ)
  * e do rawResumoJson quando presentes.
  */
+const KNOWN_MODELO_CODES = new Set(['55', '65', '57', '67', '58'])
+
+/** Normaliza alias de modelo ('nfe', 'NF-e', '55'…) para código SEFAZ de 2 dígitos. */
+export function normalizeDfeModelo(input: string | null | undefined): string | undefined {
+  if (!input) return undefined
+  const raw = input
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '')
+  if (!raw || raw === 'all' || raw === 'todos') return undefined
+  const aliases: Record<string, string> = {
+    '55': '55',
+    nfe: '55',
+    nfe55: '55',
+    '65': '65',
+    nfce: '65',
+    nfce65: '65',
+    '57': '57',
+    cte: '57',
+    cte57: '57',
+    '67': '67',
+    cteos: '67',
+    cteos67: '67',
+    '58': '58',
+    mdfe: '58',
+    mdfe58: '58',
+  }
+  return aliases[raw]
+}
+
+// Lógica pura de direção/cronologia vive em shared/dfe-direcao.ts (fonte única).
+export {
+  dedupeDfeDocumentsByChave,
+  emitenteCnpjFromChaveDigits,
+  extractDfeEmissionYmd,
+  extractEmissionYmd,
+  matchesDfeDirecao,
+  normalizeDfeSearchText,
+  onlyDfeDigits,
+  resolveDfeDirecao,
+  sortDfeDocumentsDesc,
+} from '@shared/dfe-direcao'
+export type { DfeDirecaoInput, ResolvedDfeDirecao } from '@shared/dfe-direcao'
+
 export function enrichDfeDocument(raw: DfeDocumentItem): DfeDocumentItem {
   const doc = { ...raw }
   const digits = (doc.chaveAcesso ?? '').replace(/\D+/g, '')
@@ -138,10 +192,15 @@ export function enrichDfeDocument(raw: DfeDocumentItem): DfeDocumentItem {
     const serieFromKey = String(Number(digits.slice(22, 25)) || digits.slice(22, 25))
     const numFromKey = String(Number(digits.slice(25, 34)) || digits.slice(25, 34))
     if (!doc.emitenteCnpj && cnpjFromKey) doc.emitenteCnpj = cnpjFromKey
-    if (!doc.modelo && modFromKey) doc.modelo = modFromKey
+    // Modelo sempre derivado da chave quando conhecida — abas não podem depender
+    // apenas do campo gravado (registros antigos podem ter modelo vazio).
+    if (modFromKey && KNOWN_MODELO_CODES.has(modFromKey)) doc.modelo = modFromKey
+    else if (!doc.modelo && modFromKey) doc.modelo = modFromKey
     if (!doc.serie) doc.serie = serieFromKey
     if (!doc.numeroNota) doc.numeroNota = numFromKey
   }
+  if (!doc.numeroNota && doc.numero) doc.numeroNota = doc.numero
+  if (!doc.numero && doc.numeroNota) doc.numero = doc.numeroNota
 
   if (doc.rawResumoJson) {
     try {
@@ -193,12 +252,16 @@ export async function dfeDocumentsList(
   allCompanyIds?: string[],
 ): Promise<DfeDocumentItem[]> {
   const api = dfeApi()
-  const normalizedModelo = modelo && modelo !== 'all' && modelo !== 'todos' ? modelo : undefined
+  const normalizedModelo = normalizeDfeModelo(modelo)
   const isAllCompanies = !companyId || companyId === 'all'
 
   if (!isAllCompanies) {
     const list = (await api.documents.list(companyId, normalizedModelo)) as DfeDocumentItem[]
-    return (Array.isArray(list) ? list : []).map(enrichDfeDocument)
+    return sortDfeDocumentsDesc(
+      (Array.isArray(list) ? list : [])
+        .map(enrichDfeDocument)
+        .filter((d) => !normalizedModelo || d.modelo === normalizedModelo),
+    )
   }
 
   const collected = new Map<string, DfeDocumentItem>()
@@ -239,11 +302,32 @@ export async function dfeDocumentsList(
     }
   }
 
-  return Array.from(collected.values()).sort((a, b) => {
-    const dateA = a.dataEmissao || a.createdAt || ''
-    const dateB = b.dataEmissao || b.createdAt || ''
-    return dateB.localeCompare(dateA)
-  })
+  return sortDfeDocumentsDesc(
+    dedupeDfeDocumentsByChave(
+      Array.from(collected.values()).filter(
+        (d) => !normalizedModelo || d.modelo === normalizedModelo,
+      ),
+    ),
+  )
+}
+
+export async function dfeDocumentsCounts(
+  companyId?: string | null,
+): Promise<Array<{ modelo: string; total: number }>> {
+  const api = dfeApi()
+  const countsApi = (api.documents as { counts?: (cid?: string | null) => Promise<unknown> }).counts
+  if (typeof countsApi === 'function') {
+    const raw = (await countsApi(companyId ?? 'all')) as Array<{
+      modelo: string
+      total: number
+    }>
+    if (Array.isArray(raw)) return raw
+  }
+  // Fallback: deriva dos documentos listados (modelo derivado da chave no enrich).
+  const docs = await dfeDocumentsList(companyId ?? 'all', undefined)
+  const counts = new Map<string, number>()
+  for (const d of docs) counts.set(d.modelo, (counts.get(d.modelo) ?? 0) + 1)
+  return [...counts.entries()].map(([modelo, total]) => ({ modelo, total }))
 }
 
 export const dfeDocumentGet = async (id: string): Promise<DfeDocumentItem | null> => {
@@ -409,7 +493,7 @@ export async function dfeSyncAll(input?: {
   onProgress?: (ev: DfeProgressEvent) => void
 }): Promise<DfeSyncAllResult> {
   const api = dfeApi()
-  const ambiente = input?.ambiente ?? 'homologacao'
+  const ambiente = input?.ambiente ?? 'producao'
   const onProgress = input?.onProgress
 
   // Escuta eventos nativos do Main se disponíveis
@@ -588,6 +672,12 @@ export async function dfeWorkerStatus(): Promise<DfeWorkerStatus> {
           lastSweepAt:
             typeof raw.lastSweepAt === 'string' ? raw.lastSweepAt : new Date().toISOString(),
           nextSweepAt: typeof raw.nextSweepAt === 'string' ? raw.nextSweepAt : null,
+          lastConsultationAt:
+            typeof raw.lastConsultationAt === 'string' ? raw.lastConsultationAt : null,
+          nextConsultationAt:
+            typeof raw.nextConsultationAt === 'string' ? raw.nextConsultationAt : null,
+          companiesInCooldown:
+            typeof raw.companiesInCooldown === 'number' ? raw.companiesInCooldown : 0,
           totalDocuments: typeof raw.totalDocuments === 'number' ? raw.totalDocuments : undefined,
           verifiedXmlCount:
             typeof raw.verifiedXmlCount === 'number' ? raw.verifiedXmlCount : undefined,

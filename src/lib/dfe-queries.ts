@@ -35,6 +35,17 @@ export function useDfeDocuments(
   })
 }
 
+export function useDfeCounts(companyId?: string | null, enabled = true) {
+  const normalized = companyId && companyId !== 'all' ? companyId : 'all'
+  return useQuery({
+    queryKey: ['dfe', 'counts', normalized] as const,
+    queryFn: () => dfeApi.dfeDocumentsCounts(normalized),
+    enabled,
+    staleTime: 15_000,
+    refetchInterval: 30_000,
+  })
+}
+
 export function useDfeDocument(id: string | null, enabled = true) {
   return useQuery({
     queryKey: dfeQueryKeys.document(id ?? ''),

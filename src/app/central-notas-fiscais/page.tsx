@@ -23,9 +23,10 @@ import { ScreenSkeleton } from '@/components/ui/primitives'
 import { ErrorBoundary } from '@/components/error-boundary'
 import { DfeWorkerStatusBar } from '@/components/dfe/dfe-worker-status-bar'
 import { DfeDocumentsTable } from '@/components/dfe/dfe-documents-table'
+import { DfeCombobox } from '@/components/dfe/dfe-combobox'
 import { aurumBitPortal } from '@/lib/api'
 import type { DfeProgressEvent } from '@/lib/dfe-api'
-import { useDfeRealtimeBridge, useDfeSyncAll } from '@/lib/dfe-queries'
+import { useDfeCounts, useDfeRealtimeBridge, useDfeSync, useDfeSyncAll } from '@/lib/dfe-queries'
 import { setSearchParams, useSearchParam } from '@/lib/hooks'
 import { useClients, useSettings } from '@/lib/queries'
 import { formatDocumentMasked } from '@/lib/utils'
@@ -46,12 +47,17 @@ const AbaMDFe = dynamic(() => import('@/components/dfe/aba-mdfe').then((m) => m.
   ssr: false,
   loading: () => <ScreenSkeleton variant="table" />,
 })
+const AbaCTeOS = dynamic(() => import('@/components/dfe/aba-cte-os').then((m) => m.AbaCTeOS), {
+  ssr: false,
+  loading: () => <ScreenSkeleton variant="table" />,
+})
 
 const TIPOS = [
   { value: 'todos', label: 'Todos os documentos', modelo: undefined, Component: null },
   { value: 'nfe', label: 'NF-e (55)', modelo: '55', Component: AbaNFe },
   { value: 'nfce', label: 'NFC-e (65)', modelo: '65', Component: AbaNFCe },
   { value: 'cte', label: 'CT-e (57)', modelo: '57', Component: AbaCTe },
+  { value: 'cte-os', label: 'CT-e OS (67)', modelo: '67', Component: AbaCTeOS },
   { value: 'mdfe', label: 'MDF-e (58)', modelo: '58', Component: AbaMDFe },
 ] as const
 
@@ -92,7 +98,7 @@ function formatProgressiveCounterSteps(count: number): string {
 export default function CentralNotasFiscaisPage() {
   const clientId = useSearchParam('clientId') ?? ''
   const tipo = parseTipo(useSearchParam('tipo'))
-  const { data: clients } = useClients()
+  const { data: clients } = useClients({ includePartners: true })
   const { data: settings } = useSettings()
   const dfeAvailable = useDfePreloadAvailable()
 
@@ -101,6 +107,17 @@ export default function CentralNotasFiscaisPage() {
   const [progressStepsLog, setProgressStepsLog] = React.useState<string[]>([])
 
   const syncAllMutation = useDfeSyncAll()
+  const singleSyncMutation = useDfeSync()
+  const { data: countsData } = useDfeCounts(clientId || 'all')
+  const countsByModelo = React.useMemo(() => {
+    const map = new Map<string, number>()
+    for (const c of countsData ?? []) map.set(c.modelo, c.total)
+    return map
+  }, [countsData])
+  const acervoTotalCount = React.useMemo(
+    () => [...countsByModelo.values()].reduce((acc, n) => acc + n, 0),
+    [countsByModelo],
+  )
 
   useDfeRealtimeBridge((ev) => {
     setLiveProgress(ev)
@@ -131,7 +148,7 @@ export default function CentralNotasFiscaisPage() {
 
     try {
       const result = await syncAllMutation.mutateAsync({
-        ambiente: 'homologacao',
+        ambiente: 'producao',
         companies: companyList,
         onProgress: (ev) => {
           setLiveProgress(ev)
@@ -160,13 +177,23 @@ export default function CentralNotasFiscaisPage() {
       })
 
       setLiveProgress(null)
-      toast.success('Consulta SEFAZ concluída e XMLs salvos no disco', {
-        id: toastId,
-        description: `${result.totalCompanies} e-CNPJ consultado(s) · ${result.totalLocated} documento(s) localizado(s) · ${result.totalSaved} XML(s) gravado(s) com hash SHA-256${
-          result.throttledCount > 0 ? ` · ${result.throttledCount} em proteção anti-656` : ''
-        }.`,
-        duration: 6000,
-      })
+      const resultsWithStatus = (result.results ?? []) as Array<{ status?: string }>
+      const noCertCount = resultsWithStatus.filter((r) => r.status === 'no_certificate').length
+      const errorCount = resultsWithStatus.filter((r) => r.status === 'error').length
+      const summary = `${result.totalCompanies} e-CNPJ consultado(s) · ${result.totalLocated} documento(s) localizado(s) · ${result.totalSaved} XML(s) gravado(s) com hash SHA-256`
+      if (noCertCount > 0 || errorCount > 0) {
+        toast.warning('Consulta concluída com pendências', {
+          id: toastId,
+          description: `${summary} · ${noCertCount} sem certificado válido (PFX no cofre ou chave exportável na loja do Windows) · ${errorCount} com erro${result.throttledCount > 0 ? ` · ${result.throttledCount} em proteção anti-656` : ''}. Verifique a aba Certificados dessas empresas.`,
+          duration: 9000,
+        })
+      } else {
+        toast.success('Consulta SEFAZ concluída e XMLs salvos no disco', {
+          id: toastId,
+          description: `${summary}${result.throttledCount > 0 ? ` · ${result.throttledCount} em proteção anti-656` : ''}.`,
+          duration: 6000,
+        })
+      }
     } catch (err) {
       setLiveProgress(null)
       toast.error('Falha durante a consulta manual SEFAZ', {
@@ -175,6 +202,47 @@ export default function CentralNotasFiscaisPage() {
       })
     }
   }, [clients, syncAllMutation])
+
+  const handleManualSyncCompany = React.useCallback(async () => {
+    if (!selectedClient) return
+    const cnpj = (selectedClient.document ?? '').replace(/\D+/g, '')
+    if (cnpj.length !== 14) {
+      toast.error('Empresa sem CNPJ válido para consulta na SEFAZ.')
+      return
+    }
+    const toastId = toast.loading(`Consultando ${selectedClient.name} na SEFAZ...`, {
+      description:
+        'Primeira coleta: últimos 3 meses disponíveis. Depois: incremental pelo último NSU salvo.',
+    })
+    try {
+      const result = (await singleSyncMutation.mutateAsync({
+        companyId: selectedClient.id,
+        cnpj,
+        ambiente: 'producao',
+      })) as { qtdDocumentos?: number; qtdEventos?: number; erro?: string } | undefined
+      if (result?.erro === 'backoff') {
+        toast.warning('SEFAZ em intervalo obrigatório (cStat 656)', {
+          id: toastId,
+          description:
+            'A Receita limita consultas ao mesmo CNPJ. Aguarde até 1 hora e clique novamente — o NSU continua de onde parou.',
+          duration: 9000,
+        })
+      } else if (result?.erro) {
+        toast.error('Falha na consulta desta empresa', { id: toastId, description: result.erro })
+      } else {
+        toast.success('Consulta da empresa concluída', {
+          id: toastId,
+          description: `${result?.qtdDocumentos ?? 0} documento(s) novo(s) coletado(s) para ${selectedClient.name}.`,
+          duration: 6000,
+        })
+      }
+    } catch (err) {
+      toast.error('Falha na consulta desta empresa', {
+        id: toastId,
+        description: (err as Error)?.message ?? 'Verifique o certificado e-CNPJ da empresa.',
+      })
+    }
+  }, [selectedClient, singleSyncMutation])
 
   const activeTab = TIPOS.find((item) => item.value === tipo) ?? TIPOS[0]
   const ActiveTabComponent = activeTab.Component
@@ -186,7 +254,7 @@ export default function CentralNotasFiscaisPage() {
       description={
         selectedClient
           ? `Escopo filtrado: ${selectedClient.name} · ${formatDocumentMasked(selectedClient.document)} · acervo DF-e`
-          : 'Acervo unificado dos últimos 30 dias · todas as empresas e certificados e-CNPJ cadastrados.'
+          : 'Acervo unificado dos últimos 90 dias · todas as empresas e certificados e-CNPJ cadastrados.'
       }
       icon={<Inbox className="h-5 w-5" />}
       actions={
@@ -322,33 +390,60 @@ export default function CentralNotasFiscaisPage() {
                 }
               >
                 {item.label}
+                {item.modelo
+                  ? countsData !== undefined && (
+                      <span
+                        className={`ml-1.5 rounded-full bg-black/25 px-1.5 py-0 text-[10px] font-bold tabular-nums ${
+                          (countsByModelo.get(item.modelo) ?? 0) === 0 ? 'opacity-50' : ''
+                        }`}
+                      >
+                        {countsByModelo.get(item.modelo) ?? 0}
+                      </span>
+                    )
+                  : acervoTotalCount > 0 && (
+                      <span className="ml-1.5 rounded-full bg-black/25 px-1.5 py-0 text-[10px] font-bold tabular-nums">
+                        {acervoTotalCount}
+                      </span>
+                    )}
               </button>
             ))}
           </div>
 
           <div className="flex items-center gap-2">
-            <label
-              htmlFor="dfe-company-scope"
-              className="text-xs font-semibold text-[var(--pv-muted)]"
-            >
-              Escopo:
-            </label>
-            <select
-              id="dfe-company-scope"
-              value={clientId || 'all'}
-              onChange={(e) => {
-                const val = e.target.value
-                setSearchParams({ clientId: val === 'all' ? null : val }, 'replace')
-              }}
-              className="h-8 max-w-[260px] truncate rounded-lg border border-[var(--pv-border-strong)] bg-[var(--pv-panel)] px-2.5 text-xs font-semibold text-[var(--pv-text)]"
-            >
-              <option value="all">Todas as empresas (Últimos 30 dias)</option>
-              {(clients ?? []).map((client) => (
-                <option key={client.id} value={client.id}>
-                  {client.name} ({formatDocumentMasked(client.document)})
-                </option>
-              ))}
-            </select>
+            <span className="shrink-0 text-xs font-semibold text-[var(--pv-muted)]">Empresa:</span>
+            <div className="w-64 max-w-[70vw]">
+              <DfeCombobox
+                ariaLabel="Escopo de empresa da Central de notas fiscais"
+                options={(clients ?? []).map((client) => ({
+                  id: client.id,
+                  name: client.name,
+                  document: client.document,
+                }))}
+                value={clientId}
+                onChange={(id) => setSearchParams({ clientId: id ? id : null }, 'replace')}
+                allLabel="Todas as empresas (últimos 90 dias)"
+                searchPlaceholder="Buscar empresa ou CNPJ..."
+                hint={`${(clients ?? []).length} clientes cadastrados`}
+                align="end"
+              />
+            </div>
+
+            {selectedClient && (
+              <Button
+                size="sm"
+                variant="default"
+                disabled={singleSyncMutation.isPending || syncAllMutation.isPending}
+                onClick={handleManualSyncCompany}
+                title="Consulta apenas esta empresa: últimos 3 meses na primeira coleta; depois incremental pelo último NSU salvo"
+              >
+                {singleSyncMutation.isPending ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="h-3.5 w-3.5" />
+                )}
+                Consultar empresa
+              </Button>
+            )}
 
             <Badge variant="outline" className="hidden gap-1 sm:inline-flex">
               <ShieldCheck className="h-3 w-3 text-[var(--pv-success)]" />
@@ -366,6 +461,7 @@ export default function CentralNotasFiscaisPage() {
               isActive
               onTotalCountChange={setTotalDocsCount}
               onRequestManualSync={handleManualSyncAll}
+              acervoTotalCount={acervoTotalCount}
             />
           ) : (
             <DfeDocumentsTable
@@ -375,6 +471,7 @@ export default function CentralNotasFiscaisPage() {
               enabled
               onTotalCountChange={setTotalDocsCount}
               onRequestManualSync={handleManualSyncAll}
+              acervoTotalCount={acervoTotalCount}
             />
           )}
         </ErrorBoundary>

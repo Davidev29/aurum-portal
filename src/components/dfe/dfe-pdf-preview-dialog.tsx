@@ -17,6 +17,8 @@ import { useDfeDocumentPdf, useDfeDocumentXml } from '@/lib/dfe-queries'
 import type { DfeDocumentItem } from '@/lib/dfe-api'
 
 export interface DfeResolvedRow extends DfeDocumentItem {
+  resolvedEmpresaCnpj: string
+  resolvedEmpresaNome: string
   resolvedTomadorCnpj: string
   resolvedTomadorNome: string
   resolvedTomadorRole: 'Tomador' | 'Adquirente' | 'Destinatário'
@@ -25,7 +27,33 @@ export interface DfeResolvedRow extends DfeDocumentItem {
   resolvedEmitenteCnpj: string
   resolvedEmitenteNome: string
   resolvedCfop: string
-  resolvedDirection: 'ENTRADA' | 'SAIDA'
+  resolvedDirection: 'ENTRADA' | 'SAIDA' | 'AMBAS' | 'INDETERMINADA'
+}
+
+export function dfeDirectionLabel(direction: DfeResolvedRow['resolvedDirection']): string {
+  switch (direction) {
+    case 'ENTRADA':
+      return 'Nota de Entrada'
+    case 'SAIDA':
+      return 'Nota de Saída'
+    case 'AMBAS':
+      return 'Entrada/Saída (entre clientes)'
+    default:
+      return 'Direção não identificada'
+  }
+}
+
+export function dfeDirectionBadgeVariant(
+  direction: DfeResolvedRow['resolvedDirection'],
+): 'info' | 'teal' | 'secondary' {
+  switch (direction) {
+    case 'ENTRADA':
+      return 'info'
+    case 'SAIDA':
+      return 'teal'
+    default:
+      return 'secondary'
+  }
 }
 
 interface DfePdfPreviewDialogProps {
@@ -80,6 +108,8 @@ export function modeloLabel(modelo: string | null | undefined): string {
       return 'NFC-e (65)'
     case '57':
       return 'CT-e (57)'
+    case '67':
+      return 'CT-e OS (67)'
     case '58':
       return 'MDF-e (58)'
     default:
@@ -246,7 +276,7 @@ function buildDanfeHtmlDocument(doc: DfeResolvedRow, xmlContent?: string | null)
       <div class="cell danfe-center">
         <div class="danfe-title">DANFE</div>
         <div class="danfe-sub">Documento Auxiliar da<br/>${esc(modeloLabel(doc.modelo))}</div>
-        <div style="font-size:11px;font-weight:700;">${doc.resolvedDirection === 'ENTRADA' ? '0 - ENTRADA' : '1 - SAÍDA'}</div>
+        <div style="font-size:11px;font-weight:700;">${doc.resolvedDirection === 'ENTRADA' ? '0 - ENTRADA' : doc.resolvedDirection === 'SAIDA' ? '1 - SAÍDA' : doc.resolvedDirection === 'AMBAS' ? 'ENTRADA/SAÍDA' : '—'}</div>
         <div style="font-size:11px;font-weight:700;margin-top:4px;">Nº ${esc(numero)} · Série ${esc(serie)}</div>
       </div>
       <div class="cell">
@@ -419,8 +449,8 @@ export function DfePdfPreviewDialog({
         <DialogHeader>
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant="default">{modeloLabel(doc.modelo)}</Badge>
-            <Badge variant={doc.resolvedDirection === 'ENTRADA' ? 'info' : 'teal'}>
-              {doc.resolvedDirection === 'ENTRADA' ? 'Nota de Entrada' : 'Nota de Saída'}
+            <Badge variant={dfeDirectionBadgeVariant(doc.resolvedDirection)}>
+              {dfeDirectionLabel(doc.resolvedDirection)}
             </Badge>
             <Badge variant={doc.status === 'CANCELADO' ? 'danger' : 'success'}>{doc.status}</Badge>
             {doc.resolvedCfop !== '—' && <Badge variant="secondary">CFOP {doc.resolvedCfop}</Badge>}
