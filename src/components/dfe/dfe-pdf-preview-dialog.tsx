@@ -445,7 +445,7 @@ export function DfePdfPreviewDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-5xl">
+      <DialogContent className="flex max-h-[92vh] max-w-5xl flex-col gap-4 overflow-hidden">
         <DialogHeader>
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant="default">{modeloLabel(doc.modelo)}</Badge>
@@ -542,10 +542,10 @@ export function DfePdfPreviewDialog({
         </div>
 
         {/* Área do Visualizador */}
-        <div className="min-h-[380px] overflow-hidden rounded-xl border border-[var(--pv-border-strong)] bg-[var(--pv-panel-2)]">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-[var(--pv-border-strong)] bg-[var(--pv-panel-2)]">
           {activeMode === 'pdf' ? (
             pdfLoading ? (
-              <div className="flex h-[54vh] items-center justify-center text-sm text-[var(--pv-muted)]">
+              <div className="flex min-h-[240px] flex-1 items-center justify-center text-sm text-[var(--pv-muted)]">
                 Carregando visualização DANFE...
               </div>
             ) : pdfBlobUrl ? (
@@ -553,22 +553,22 @@ export function DfePdfPreviewDialog({
                 ref={iframeRef}
                 src={pdfBlobUrl}
                 title={`DANFE ${doc.chaveAcesso}`}
-                className="h-[54vh] w-full border-0 bg-white"
+                className="min-h-[240px] w-full flex-1 border-0 bg-white"
               />
             ) : (
               <iframe
                 ref={iframeRef}
                 srcDoc={danfeSrcDoc}
                 title={`DANFE ${doc.chaveAcesso}`}
-                className="h-[54vh] w-full border-0 bg-white"
+                className="min-h-[240px] w-full flex-1 border-0 bg-white"
               />
             )
           ) : xmlLoading ? (
-            <div className="flex h-[54vh] items-center justify-center text-sm text-[var(--pv-muted)]">
+            <div className="flex min-h-[240px] flex-1 items-center justify-center text-sm text-[var(--pv-muted)]">
               Carregando estrutura XML do disco...
             </div>
           ) : (
-            <pre className="pv-scroll h-[54vh] overflow-auto p-4 font-mono text-xs leading-relaxed text-[var(--pv-text)]">
+            <pre className="pv-scroll min-h-[240px] flex-1 overflow-auto p-4 font-mono text-xs leading-relaxed text-[var(--pv-text)]">
               {xmlData?.xml || 'XML não localizado para este registro.'}
             </pre>
           )}

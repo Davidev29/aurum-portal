@@ -445,8 +445,11 @@ export default function CentralNotasFiscaisPage() {
               </Button>
             )}
 
-            <Badge variant="outline" className="hidden gap-1 sm:inline-flex">
-              <ShieldCheck className="h-3 w-3 text-[var(--pv-success)]" />
+            <Badge
+              variant="outline"
+              className="hidden shrink-0 gap-1 whitespace-nowrap sm:inline-flex"
+            >
+              <ShieldCheck className="h-3 w-3 shrink-0 text-[var(--pv-success)]" />
               mTLS e-CNPJ
             </Badge>
           </div>

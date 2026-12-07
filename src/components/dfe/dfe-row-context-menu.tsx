@@ -24,7 +24,7 @@ export interface DfeRowContextMenuProps {
 }
 
 const MENU_W = 272
-const MENU_H = 212
+const MENU_H = 330
 
 function directionLabel(row: DfeResolvedRow): string {
   switch (row.resolvedDirection) {

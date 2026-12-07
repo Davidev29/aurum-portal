@@ -79,11 +79,11 @@ export function DfeWorkerStatusBar({
     <div
       role="region"
       aria-label="Status do Worker Bot de Coleta e Integridade DF-e"
-      className="mb-4 flex flex-col justify-between gap-3 rounded-xl border border-[var(--pv-border)] bg-[var(--pv-panel)] px-4 py-3 shadow-sm lg:flex-row lg:items-center"
+      className="mb-4 flex flex-col justify-between gap-2.5 rounded-xl border border-[var(--pv-border)] bg-[var(--pv-panel)] px-4 py-2.5 shadow-sm lg:flex-row lg:items-center"
     >
       <div className="flex flex-wrap items-center gap-3">
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--pv-accent-soft-border)] bg-[var(--pv-accent-soft)] text-[var(--pv-accent)]">
-          <Bot className="h-5 w-5" />
+        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--pv-accent-soft-border)] bg-[var(--pv-accent-soft)] text-[var(--pv-accent)]">
+          <Bot className="h-4 w-4" />
         </div>
 
         <div className="min-w-0 flex-1">
@@ -115,24 +115,29 @@ export function DfeWorkerStatusBar({
             </Badge>
           </div>
 
-          <p className="mt-1 text-xs text-[var(--pv-muted)]">
+          <p
+            className="mt-0.5 truncate text-[11px] leading-snug text-[var(--pv-faint)]"
+            title={
+              liveProgress?.message ??
+              'Integridade SHA-256, autorreparo de notas e coleta contínua com proteção anti-656 da SEFAZ.'
+            }
+          >
             {liveProgress?.message ? (
-              <span className="font-semibold text-[var(--pv-accent)]">{liveProgress.message}</span>
+              <span className="font-medium text-[var(--pv-accent)]">{liveProgress.message}</span>
             ) : (
               <>
-                Monitorando integridade de XML/SHA-256 no disco, autorreparo de notas, ciência
-                automática (210210) e janela de requisições SEFAZ.
-                {status?.lastSweepAt ? ` · Última verificação: ${timeAgo(status.lastSweepAt)}` : ''}
+                Integridade SHA-256 e coleta contínua (anti-656).
+                {status?.lastSweepAt ? ` Verificação ${timeAgo(status.lastSweepAt)}.` : ''}
                 {status?.lastConsultationAt
-                  ? ` · Última consulta SEFAZ: ${formatClock(status.lastConsultationAt)} (${timeAgo(status.lastConsultationAt)})`
+                  ? ` Última consulta SEFAZ ${formatClock(status.lastConsultationAt)} (${timeAgo(status.lastConsultationAt)}).`
                   : ''}
                 {status?.nextConsultationAt &&
                 Number.isFinite(nextConsultationMs) &&
                 nextConsultationMs > 0
-                  ? ` · Próxima consulta permitida em ${formatCountdown(nextConsultationMs)} (às ${formatClock(status.nextConsultationAt)})`
+                  ? ` Próxima em ${formatCountdown(nextConsultationMs)}.`
                   : ''}
                 {(status?.companiesInCooldown ?? 0) > 0
-                  ? ` · ${status?.companiesInCooldown} CNPJ(s) em intervalo/backoff SEFAZ`
+                  ? ` ${status?.companiesInCooldown} CNPJ(s) em cooldown.`
                   : ''}
               </>
             )}

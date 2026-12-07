@@ -73,12 +73,7 @@ export function DfeFilterSelect({
         {menuLabel ? <DropdownMenuLabel>{menuLabel}</DropdownMenuLabel> : null}
         <DropdownMenuRadioGroup value={value} onValueChange={(next) => onChange(next)}>
           {options.map((option) => (
-            <DropdownMenuRadioItem
-              key={option.value}
-              value={option.value}
-              className="text-xs"
-              onSelect={(event) => event.preventDefault()}
-            >
+            <DropdownMenuRadioItem key={option.value} value={option.value} className="text-xs">
               <span className="flex min-w-0 flex-1 items-center justify-between gap-3">
                 <span className="truncate">{option.label}</span>
                 {option.hint ? (
