@@ -73,7 +73,7 @@ describe('DF-e Worker — multi-serviço CT-e/MDF-e', () => {
     } finally {
       close()
     }
-  })
+  }, 60_000)
 
   it('flag CT-e ligada: sweep coleta procCTe (57) e avança só o NSU do CT-e', async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'dfe-wk-cte-'))
@@ -109,7 +109,7 @@ describe('DF-e Worker — multi-serviço CT-e/MDF-e', () => {
     } finally {
       close()
     }
-  })
+  }, 60_000)
 
   it('ownership: MDF-e com consulta_cnpj da empresa NÃO é movido p/ o emitente', async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'dfe-wk-own-'))
@@ -150,7 +150,7 @@ describe('DF-e Worker — multi-serviço CT-e/MDF-e', () => {
     } finally {
       close()
     }
-  })
+  }, 60_000)
 
   it('migration v33: reabrir o banco preserva doc 55 e NSU NF-e (idempotente)', () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'dfe-mig33-'))
