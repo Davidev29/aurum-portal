@@ -1,0 +1,45 @@
+{
+  "executedAt": "2026-12-07T11:09:36.684Z",
+  "ambiente": "homologacao",
+  "simulado": true,
+  "cnpj": "20426311000124",
+  "fluxo": {
+    "primeiraConsulta": {
+      "cStat": "138",
+      "qtdDocumentos": 1,
+      "qtdEventos": 0,
+      "erro": null
+    },
+    "segundaConsultaMesmoLote": {
+      "cStat": "138",
+      "qtdDocumentos": 1,
+      "qtdEventos": 0,
+      "erro": null
+    }
+  },
+  "nsu": {
+    "ultNsuInicial": "000000000000000",
+    "ultNsuAposPrimeira": "000000000000001",
+    "ultNsuAposSegunda": "000000000000001"
+  },
+  "persistencia": {
+    "documentosAposPrimeira": 1,
+    "documentosAposSegunda": 1,
+    "duplicatas": 0,
+    "status": ["RESUMO"],
+    "modelos": ["55"]
+  },
+  "storage": {
+    "xmlGravado": true,
+    "hashConfere": true
+  },
+  "amostra": {
+    "chave": "352001...000019",
+    "modelo": "55",
+    "tipo": "NF-e",
+    "status": "RESUMO",
+    "emitente": "EMITENTE EXEMPLO",
+    "valor": "123.45",
+    "dataEmissao": "2026-01-15T10:00:00-03:00"
+  }
+}
