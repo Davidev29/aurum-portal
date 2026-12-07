@@ -144,11 +144,10 @@ describe('NFS-e — golden XSD (DPS v1.01) por cenário', () => {
     it.skipIf(!validator)(
       `DPS válido contra XSD: ${c.nome}`,
       async () => {
-        const xml = buildDpsXml(baseInput(c.overrides) as any)
+        const xml = buildDpsXml(baseInput(c.overrides) as Parameters<typeof buildDpsXml>[0])
         const v = validator!
         const result = await v(xml, { ambiente: 'homologacao', schemaName: 'dps' })
         if (!result.ok) {
-          // eslint-disable-next-line no-console
           console.error('XSD FAIL', c.nome, JSON.stringify(result.issues))
         }
         expect(result.ok).toBe(true)

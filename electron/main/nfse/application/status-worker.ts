@@ -92,7 +92,7 @@ export function startNfseStatusWorker(deps: NfseStatusWorkerDeps): () => void {
         if (!certId) {
           try {
             const certs = listCertificatesForClient(deps.db, note.clientId)
-            const valid = certs.find((c: any) => c.status !== 'expired') ?? certs[0]
+            const valid = certs.find((c) => c.status !== 'expired') ?? certs[0]
             certId = valid?.id ?? null
           } catch {
             certId = null

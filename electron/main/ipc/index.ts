@@ -2020,7 +2020,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         handle(channel, schema, (input, event) => fn(input, event))
       }
       registerDfeHandlers({
-        handle: dfeHandle as any,
+        handle: dfeHandle,
         db,
         getSettings: () => getSettings(db),
         isVaultUnlocked: vaultUnlockedNow,

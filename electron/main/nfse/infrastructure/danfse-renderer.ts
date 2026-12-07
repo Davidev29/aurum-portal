@@ -25,7 +25,9 @@ function fallbackPdf(input: Record<string, unknown>): Promise<Buffer> {
     y -= 20
     const note = (input.note ?? {}) as Record<string, unknown>
     const xml = typeof input.xml === 'string' ? input.xml : ''
-    const chave = String((input as any).chaveAcesso ?? note.chaveAcesso ?? '').trim()
+    const chave = String(
+      (input as { chaveAcesso?: unknown }).chaveAcesso ?? note.chaveAcesso ?? '',
+    ).trim()
     const lines = [
       `Chave de acesso: ${chave || '—'}`,
       `DPS: ${note.dpsId ?? '—'}`,
