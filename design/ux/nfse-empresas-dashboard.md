@@ -64,7 +64,7 @@ A janela separada não usa o shell do sistema. Ela carrega `NfseEmitterShell`:
 - Abas (`role="tablist"`):
   1. **Saídas (emitidas)**: tabela DPS, chave mascarada, competência, situação
      (`NfseStateBadge`), ações XML / PDF (download do acervo) + Reemitir.
-  2. **Entradas (tomadas)**: tabela número, emitente, competência, situação,
+  2. **Central de notas**: tabela número, emitente, competência, situação, direção,
      origem (`SEFIN (API)` / `Importado`), chave; ações XML / PDF (download
      do acervo) + Remover do índice; CTAs Buscar na SEFIN + Importar.
   3. **Perfis de serviço**: contador + link para `/nfse/perfis`.

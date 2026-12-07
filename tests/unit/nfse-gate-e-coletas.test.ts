@@ -617,8 +617,8 @@ describe('Direção fiscal das notas coletadas (ADN)', () => {
       const saida = out.tomadas.find((t) => t.chaveAcesso === chaveSaida)
       expect(entrada?.direcao).toBe('entrada')
       expect(saida?.direcao).toBe('saida')
-      expect(entrada?.xmlRelativePath).toContain('Entradas')
-      expect(saida?.xmlRelativePath).toContain('Saidas')
+      expect(entrada?.xmlRelativePath).toContain('ENTRADA')
+      expect(saida?.xmlRelativePath).toContain('SAIDA')
       expect(entrada?.pdfOrigem).toBe('oficial')
       expect(saida?.pdfOrigem).toBe('oficial')
     } finally {
@@ -643,7 +643,7 @@ describe('Direção fiscal das notas coletadas (ADN)', () => {
         numero: '303',
         competencia: '2026-11',
         direcao: 'entrada',
-        xmlRelativePath: `Empresa Realocação\\DEPARTAMENTOS\\FISCAL\\NFS-e\\Entradas\\2026\\11.2026\\NFS-E N° 303.xml`,
+        xmlRelativePath: `Empresa Realocação\\DEPARTAMENTOS\\FISCAL\\NFS-e\\2026\\11.2026\\ENTRADA\\NFS-E N° 303.xml`,
       })
       expect(existente.direcao).toBe('entrada')
 
@@ -674,7 +674,7 @@ describe('Direção fiscal das notas coletadas (ADN)', () => {
       )
       const atualizado = coletasRepo.getByChave(db, cliente.id, chave)
       expect(atualizado?.direcao).toBe('saida')
-      expect(atualizado?.xmlRelativePath).toContain('Saidas')
+      expect(atualizado?.xmlRelativePath).toContain('SAIDA')
     } finally {
       close()
     }

@@ -9,16 +9,16 @@ Toda NFS-e do acervo canônico carrega uma **direção**:
 
 | Direção | Significado | Quem é o cliente | Segmento no disco |
 |---|---|---|---|
-| `saidas` | NFS-e **prestada/emitida** | prestador (emissor) | `.../NFS-e/Saidas/` |
-| `entradas` | NFS-e **tomada/recebida** | tomador | `.../NFS-e/Entradas/` |
+| `saidas` | NFS-e **prestada/emitida** | prestador (emissor) | `.../NFS-e/<AAAA>/<COMP>/SAIDA/` |
+| `entradas` | NFS-e **tomada/recebida** | tomador | `.../NFS-e/<AAAA>/<COMP>/ENTRADA/` |
 
 Layout completo:
 
 ```text
-<Cliente>\DEPARTAMENTOS\FISCAL\NFS-e\Entradas\<AAAA>\<MM.AAAA>\NFS-E N° <numero>.xml
-<Cliente>\DEPARTAMENTOS\FISCAL\NFS-e\Entradas\<AAAA>\<MM.AAAA>\NFS-E N° <numero>.pdf
-<Cliente>\DEPARTAMENTOS\FISCAL\NFS-e\Saidas\<AAAA>\<MM.AAAA>\NFS-E N° <numero>.xml
-<Cliente>\DEPARTAMENTOS\FISCAL\NFS-e\Saidas\<AAAA>\<MM.AAAA>\NFS-E N° <numero>.pdf
+<Cliente>\DEPARTAMENTOS\FISCAL\NFS-e\<AAAA>\<MM.AAAA>\ENTRADA\NFS-E N° <numero>.xml
+<Cliente>\DEPARTAMENTOS\FISCAL\NFS-e\<AAAA>\<MM.AAAA>\ENTRADA\NFS-E N° <numero>.pdf
+<Cliente>\DEPARTAMENTOS\FISCAL\NFS-e\<AAAA>\<MM.AAAA>\SAIDA\NFS-E N° <numero>.xml
+<Cliente>\DEPARTAMENTOS\FISCAL\NFS-e\<AAAA>\<MM.AAAA>\SAIDA\NFS-E N° <numero>.pdf
 ```
 
 - Disco usa `Saidas` (sem acento, ASCII-safe); rótulos de UI usam `Saídas`.
@@ -83,7 +83,7 @@ Download reutiliza `files.explorer.download({ relativePath })` — o
 
 ## 5. UI — painel da empresa
 
-- Abas: **Saídas (emitidas)** e **Entradas (tomadas)** (shell do emissor
+- Abas: **Saídas (emitidas)** e **Central de notas** (shell do emissor
   acompanha os mesmos rótulos).
 - Barra de ações: **Buscar tomadas na SEFIN** (automático, mês corrente) +
   **Importar nota tomada (Entradas)**.

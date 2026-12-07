@@ -52,8 +52,8 @@ describe('NFS-e Entradas x Saídas — acervo separado', () => {
       extension: 'xml',
       direcao: 'saidas',
     })
-    expect(entrada).toContain('Entradas')
-    expect(saida).toContain('Saidas')
+    expect(entrada).toContain('ENTRADA')
+    expect(saida).toContain('SAIDA')
     expect(entrada).not.toBe(saida)
     expect(parseNfseDirecaoFromPath(entrada)).toBe('entradas')
     expect(parseNfseDirecaoFromPath(saida)).toBe('saidas')
@@ -119,8 +119,8 @@ describe('Bloco de tomadas — buscar + PDF/XML nas Entradas', () => {
       const [row] = coletasRepo.listByClient(db, cli.id)
       expect(row?.origem).toBe('api')
       // Par disponível: XML do portal + PDF auxiliar gerado localmente.
-      expect(row?.xmlRelativePath).toContain('Entradas')
-      expect(row?.pdfRelativePath).toContain('Entradas')
+      expect(row?.xmlRelativePath).toContain('ENTRADA')
+      expect(row?.pdfRelativePath).toContain('ENTRADA')
       expect(row?.xmlRelativePath).toContain('11.2026')
     } finally {
       close()
@@ -140,9 +140,9 @@ describe('Bloco de tomadas — buscar + PDF/XML nas Entradas', () => {
         bytes: Buffer.from(xml, 'utf8'),
       })
       expect(created.situacao).toBe('coletada')
-      expect(created.xmlRelativePath).toContain('Entradas')
+      expect(created.xmlRelativePath).toContain('ENTRADA')
       // Fecha o par: PDF auxiliar mesmo quando só o XML foi importado.
-      expect(created.pdfRelativePath).toContain('Entradas')
+      expect(created.pdfRelativePath).toContain('ENTRADA')
     } finally {
       close()
     }

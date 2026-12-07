@@ -15,7 +15,7 @@
 8. **Numeração nunca retrocede:** `sincronizarComPortal` usa `Math.max(local, portal)`. Protegido por `nfse-emissao-integridade.test.ts`.
 9. **Lease de certificado:** 1 emissão por (certificado, cliente) por vez; segundo cliente é bloqueado (throws CONFLICT). Protegido por `nfse-concurrency.test.ts`.
 10. **Duplo clique não processa duas vezes:** `jobs.acquire` retorna null na segunda chamada. Protegido por `nfse-concurrency.test.ts`.
-11. **Acervo canônico:** XML e PDF separados em `Entradas`/`Saidas`, nunca sobrescreve (`writeUniqueFile`), hash SHA-256 persistido. Protegido por `nfse-tomadas.test.ts`.
+11. **Acervo canônico:** XML e PDF classificados em `ENTRADA`/`SAIDA` no layout `<AAAA>/<MM.AAAA>/<ENTRADA|SAIDA>/` (central de notas), nunca sobrescreve (`writeUniqueFile`), hash SHA-256 persistido. Compatibilidade com layout legado `Entradas/`/`Saidas/` mantida em `parseNfseDirecaoFromPath`. Protegido por `nfse-tomadas.test.ts` e `nfse-canonical-acervo-guardrail.test.ts`.
 12. **Tomador não identificado usa `<cNaoNIF>`** (não `<indNaoIdentificado>`). Protegido por `nfse-xsd-golden.test.ts`.
 13. **Obra (cTribNac 07.x) exige `cObra` ou `end` (choice, não ambos) + `xBairro`.** Protegido por `nfse-xsd-golden.test.ts`.
 14. **CNPJ alfanumérico preserva letras** (não usar `.replace(/\D/g)` no documento). Protegido por correção em `emitir/page.tsx`.

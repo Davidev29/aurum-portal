@@ -116,7 +116,7 @@ const NAV_GROUPS: Array<{ section: string; items: EmitterNavItem[] }> = [
       { view: 'overview', label: 'Visão geral', icon: LayoutDashboard },
       { view: 'emitir', label: 'Emitir NFS-e', icon: FilePlus2 },
       { view: 'notas', label: 'Saídas (emitidas)', icon: Receipt },
-      { view: 'coletas', label: 'Entradas (tomadas)', icon: Inbox },
+      { view: 'coletas', label: 'Central de notas', icon: Inbox },
     ],
   },
   {

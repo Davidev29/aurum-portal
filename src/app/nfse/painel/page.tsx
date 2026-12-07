@@ -124,7 +124,7 @@ interface DashboardData {
 const TABS = [
   { id: 'overview', label: 'Visão geral' },
   { id: 'notas', label: 'Saídas (emitidas)' },
-  { id: 'coletas', label: 'Entradas (tomadas)' },
+  { id: 'coletas', label: 'Central de notas' },
   { id: 'perfis', label: 'Perfis de serviço' },
   { id: 'tomadores', label: 'Tomadores' },
   { id: 'relatorios', label: 'Relatórios' },
@@ -245,7 +245,7 @@ export default function NfseEmpresaDashboardPage() {
       const result = await importar.mutateAsync(clientId)
       if ((result as { canceled?: boolean })?.canceled) return
       toast.success(
-        'Documento fiscal importado e arquivado em Entradas (com PDF+XML quando possível).',
+        'Documento fiscal importado e arquivado na central de notas (Entradas/Saídas conforme classificação, com PDF+XML quando possível).',
       )
     } catch (caught) {
       toast.error(errorMessage(caught))
@@ -549,9 +549,9 @@ export default function NfseEmpresaDashboardPage() {
             <StatCard label="Pendentes" value={resumo?.pendentes ?? 0} />
             <StatCard label="Falhas" value={resumo?.falhas ?? 0} />
             <StatCard
-              label="Entradas (tomadas)"
-              value={coletasEntrada || resumo?.coletas || 0}
-              hint={`${coletasSaida} saída(s) da distribuição`}
+              label="Central de notas"
+              value={todasColetas.length || resumo?.coletas || 0}
+              hint={`${coletasEntrada} entrada(s) · ${coletasSaida} saída(s)`}
             />
           </div>
         </>
@@ -700,8 +700,14 @@ export default function NfseEmpresaDashboardPage() {
         coletaRows.length === 0 ? (
           <EmptyState
             icon={<FileText className="h-6 w-6" />}
-            title="Nenhuma entrada encontrada"
-            description="Busque as tomadas no ADN Contribuintes por NSU (API oficial) ou importe o XML/PDF. O par PDF+XML é arquivado em DEPARTAMENTOS/FISCAL/NFS-e/Entradas."
+            title={
+              todasColetas.length === 0
+                ? 'Nenhuma nota na central'
+                : coletaFiltro === 'entrada'
+                  ? 'Nenhuma nota de entrada neste filtro'
+                  : 'Nenhuma nota de saída neste filtro'
+            }
+            description="Busque documentos fiscais no ADN Contribuintes por NSU (API oficial) ou importe XML/PDF. Cada nota é classificada como entrada ou saída e o par PDF+XML é arquivado em DEPARTAMENTOS/FISCAL/NFS-e/{Entradas|Saidas}."
             action={
               <div className="flex flex-wrap items-center justify-center gap-2">
                 <Button onClick={() => void buscarNaSefin()}>
@@ -719,7 +725,8 @@ export default function NfseEmpresaDashboardPage() {
           <div className="overflow-hidden rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)]">
             <div className="flex flex-wrap items-center gap-2 border-b border-[var(--pv-border)] bg-[var(--pv-panel-2)] px-4 py-2">
               <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--pv-muted)]">
-                Distribuição ADN · classificadas por direção · PDF + XML no acervo
+                Central de notas · documentos fiscais coletados (ADN/importação) · PDF + XML no
+                acervo
               </p>
               <div className="flex flex-wrap items-center gap-1">
                 {(
@@ -1024,8 +1031,8 @@ export default function NfseEmpresaDashboardPage() {
           <div className="truncate text-sm font-semibold">{client?.name}</div>
           <div className="truncate text-xs text-[var(--pv-muted)]">
             {client ? formatDocumentMasked(client.document) : ''} · Saídas em
-            DEPARTAMENTOS/FISCAL/NFS-e/Saidas · Entradas (tomadas) em
-            DEPARTAMENTOS/FISCAL/NFS-e/Entradas
+            DEPARTAMENTOS/FISCAL/NFS-e/Saidas · Entradas em DEPARTAMENTOS/FISCAL/NFS-e/Entradas
+            (central de notas)
           </div>
         </div>
         <NfseStateBadge state="emitida" label="Acervo canônico" />

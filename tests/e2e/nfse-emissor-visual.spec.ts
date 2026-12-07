@@ -225,7 +225,7 @@ test.describe('NFS-e emissor — fluxo visual', () => {
       { label: 'Visão geral', expectedText: 'Emitir agora' },
       { label: 'Emitir NFS-e', expectedText: 'Passo 1 de 4' },
       { label: 'Saídas (emitidas)', expectedText: 'Nenhuma saída emitida' },
-      { label: 'Entradas (tomadas)', expectedText: 'Nenhuma entrada encontrada' },
+      { label: 'Central de notas', expectedText: 'Nenhuma nota na central' },
       { label: 'Tomadores', expectedText: 'Tomadores desta empresa' },
       { label: 'Perfis de serviço', expectedText: 'Perfis de serviço desta empresa' },
       { label: 'Relatórios', expectedText: 'Exportação em lote' },

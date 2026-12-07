@@ -11,8 +11,8 @@ import { CLIENT_FOLDER_NAMES } from '../../../../shared/client-folders'
 export type NfseDirecao = 'entradas' | 'saidas'
 
 export const NFSE_DIRECAO_FOLDER: Record<NfseDirecao, string> = {
-  entradas: 'Entradas',
-  saidas: 'Saidas',
+  entradas: 'ENTRADA',
+  saidas: 'SAIDA',
 } as const
 
 /** Rótulo de exibição (com acento) — o disco usa `NFSE_DIRECAO_FOLDER` (ASCII-safe). */
@@ -46,24 +46,25 @@ export function buildNfseRelativePath(input: CanonicalNfsePathInput): string {
     `NFS-E N° ${input.numero}.${input.extension.replace(/^\./, '')}`,
   )
   return assertSafeRelativePath(
-    `${client}\\${CLIENT_FOLDER_NAMES.departamentos}\\FISCAL\\NFS-e\\${segmento}\\${year}\\${competence}\\${fileName}`,
+    `${client}\\${CLIENT_FOLDER_NAMES.departamentos}\\FISCAL\\NFS-e\\${year}\\${competence}\\${segmento}\\${fileName}`,
   )
 }
 
 /**
  * Detecta a direção a partir de um `relativePath` do acervo.
- * Retorna `null` para o layout legado (sem `Entradas/`/`Saidas/`).
+ * Retorna `null` para o layout legado (sem `ENTRADA/`/`SAIDA/` nem `Entradas/`/`Saidas/`).
  */
 export function parseNfseDirecaoFromPath(
   relativePath: string | null | undefined,
 ): NfseDirecao | null {
   if (!relativePath) return null
   const normalized = relativePath.replace(/\//g, '\\').toLowerCase()
-  if (normalized.includes('\\entradas\\')) return 'entradas'
+  if (normalized.includes('\\entrada\\') || normalized.includes('\\entradas\\')) return 'entradas'
   if (
+    normalized.includes('\\saida\\') ||
     normalized.includes('\\saidas\\') ||
-    normalized.includes('\\saídas\\') ||
-    normalized.includes('\\saida\\')
+    normalized.includes('\\saída\\') ||
+    normalized.includes('\\saídas\\')
   )
     return 'saidas'
   return null
