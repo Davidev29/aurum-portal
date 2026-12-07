@@ -64,6 +64,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   filesModuleEnabled: true,
   nfseModuleEnabled: true,
   dfeModuleEnabled: true,
+  // Distribuição CT-e/MDF-e (Ambientes Nacionais próprios): NATIVA — ligada
+  // por padrão junto ao módulo DF-e (plugin: ligou o módulo, coletou CT-e e
+  // MDF-e). Os toggles em Configurações são apenas kill-switch opcional.
+  dfeCteEnabled: true,
+  dfeMdfeEnabled: true,
   // Transporte mTLS real da NFS-e (Fase 0+2): desligado por padrão; ligado, o
   // adapter usa o PFX do cofre em vez de responder simulado.
   nfseRealTransportEnabled: false,
@@ -199,6 +204,8 @@ export const appSettingsSchema = z.object({
   filesModuleEnabled: z.boolean(),
   nfseModuleEnabled: z.boolean(),
   dfeModuleEnabled: z.boolean(),
+  dfeCteEnabled: z.boolean(),
+  dfeMdfeEnabled: z.boolean(),
   nfseRealTransportEnabled: z.boolean(),
   nfseProductionEnabled: z.boolean(),
   filesMaxBytes: z.number().int().min(1024).max(FILES_MAX_BYTES),

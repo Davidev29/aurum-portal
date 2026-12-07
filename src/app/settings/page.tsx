@@ -874,6 +874,20 @@ export default function SettingsPage() {
             />
 
             <ToggleRow
+              title="Distribuição de CT-e no Worker DF-e"
+              description="Coleta de CT-e (57) e CT-e OS (67) pelo Ambiente Nacional do CT-e, com NSU próprio. Ligado por padrão junto ao módulo DF-e — desligue apenas para pausar este serviço."
+              checked={draft.dfeCteEnabled}
+              onCheckedChange={(checked) => patch('dfeCteEnabled', checked)}
+            />
+
+            <ToggleRow
+              title="Distribuição de MDF-e no Worker DF-e"
+              description="Coleta de MDF-e (58) pelo Ambiente Nacional (SVRS), com NSU próprio. Ligado por padrão junto ao módulo DF-e — desligue apenas para pausar este serviço."
+              checked={draft.dfeMdfeEnabled}
+              onCheckedChange={(checked) => patch('dfeMdfeEnabled', checked)}
+            />
+
+            <ToggleRow
               title="Padrão global de protocolo direto"
               description="Usado quando o par cliente/obligação não tem configuração própria; pode ser sobrescrito no painel de documentos."
               checked={draft.autoProtocolEnabledDefault}

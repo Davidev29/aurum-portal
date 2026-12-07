@@ -1,7 +1,7 @@
 import { eq, and } from 'drizzle-orm'
 import { randomUUID } from 'node:crypto'
 import type { AppDatabase } from '../../db/database'
-import { clients, dfeDocuments, dfeNsuControl } from '../../db/schema'
+import { clients, dfeDocuments, dfeNsuControl, dfeServiceNsuControl } from '../../db/schema'
 import type { DfeDocumentRow, NewDfeDocumentRow } from '../../db/schema'
 import {
   emitenteCnpjFromChave,
@@ -18,7 +18,7 @@ import {
   type DfeDirecaoFiltro,
 } from '../dfe-direcao'
 
-const KNOWN_MODELOS = new Set(['55', '65', '57', '67', '58'])
+const KNOWN_MODELOS = new Set(['55', '65', '57', '67', '58', '64'])
 
 /**
  * Normaliza um filtro de modelo para o código de 2 dígitos da SEFAZ.
@@ -71,6 +71,15 @@ export interface DfeDocument {
   cfop: string | null
   numero: string | null
   serie: string | null
+  /** Polos extras do CT-e (57/67); NULL na NF-e/MDF-e. */
+  remetenteCnpj?: string | null
+  remetenteNome?: string | null
+  expedidorCnpj?: string | null
+  expedidorNome?: string | null
+  recebedorCnpj?: string | null
+  recebedorNome?: string | null
+  /** CNPJ consultado na distribuição que trouxe o documento (MDF-e autXML). */
+  consultaCnpj?: string | null
   valorTotal: string | null
   dataEmissao: string | null
   /**
@@ -131,6 +140,13 @@ function map(row: DfeDocumentRow): DfeDocument {
     cfop: row.cfop ?? null,
     numero: row.numero ?? null,
     serie: row.serie ?? null,
+    remetenteCnpj: row.remetenteCnpj ?? null,
+    remetenteNome: row.remetenteNome ?? null,
+    expedidorCnpj: row.expedidorCnpj ?? null,
+    expedidorNome: row.expedidorNome ?? null,
+    recebedorCnpj: row.recebedorCnpj ?? null,
+    recebedorNome: row.recebedorNome ?? null,
+    consultaCnpj: row.consultaCnpj ?? null,
     valorTotal: row.valorTotal,
     dataEmissao: row.dataEmissao,
     xmlPath: row.xmlPath,
@@ -181,6 +197,16 @@ function loadDirecaoContext(db: AppDatabase): DirecaoContext {
   } catch {
     // idem
   }
+  try {
+    for (const r of db
+      .select({ companyId: dfeServiceNsuControl.companyId, cnpj: dfeServiceNsuControl.cnpj })
+      .from(dfeServiceNsuControl)
+      .all()) {
+      addTo(r.companyId, onlyDigits(r.cnpj))
+    }
+  } catch {
+    // tabela de serviço ainda não migrada — direção cai para as demais fontes
+  }
   return { registered, byCompany }
 }
 
@@ -210,6 +236,13 @@ function enrichDocument(
   let tomadorCnpj = doc.tomadorCnpj ?? pickStr(rawObj?.tomadorCnpj)
   let tomadorNome = doc.tomadorNome ?? pickStr(rawObj?.tomadorNome)
   const cfop = doc.cfop ?? pickStr(rawObj?.cfop)
+  const remetenteCnpj = doc.remetenteCnpj ?? pickStr(rawObj?.remetenteCnpj)
+  const remetenteNome = doc.remetenteNome ?? pickStr(rawObj?.remetenteNome)
+  const expedidorCnpj = doc.expedidorCnpj ?? pickStr(rawObj?.expedidorCnpj)
+  const expedidorNome = doc.expedidorNome ?? pickStr(rawObj?.expedidorNome)
+  const recebedorCnpj = doc.recebedorCnpj ?? pickStr(rawObj?.recebedorCnpj)
+  const recebedorNome = doc.recebedorNome ?? pickStr(rawObj?.recebedorNome)
+  const consultaCnpj = doc.consultaCnpj ?? pickStr(rawObj?.consultaCnpj)
   const numero = doc.numero ?? pickStr(rawObj?.numero) ?? numeroFromChave(doc.chaveAcesso)
   const serie = doc.serie ?? pickStr(rawObj?.serie) ?? serieFromChave(doc.chaveAcesso)
 
@@ -276,6 +309,13 @@ function enrichDocument(
     tomadorCnpj,
     tomadorNome,
     cfop,
+    remetenteCnpj,
+    remetenteNome,
+    expedidorCnpj,
+    expedidorNome,
+    recebedorCnpj,
+    recebedorNome,
+    consultaCnpj,
     numero,
     serie,
   }
@@ -481,6 +521,14 @@ export function upsert(
       tomadorCnpj: input.tomadorCnpj ?? existing?.tomadorCnpj ?? null,
       tomadorNome: input.tomadorNome ?? existing?.tomadorNome ?? null,
       cfop: input.cfop ?? existing?.cfop ?? null,
+      remetenteCnpj: input.remetenteCnpj ?? existing?.remetenteCnpj ?? null,
+      remetenteNome: input.remetenteNome ?? existing?.remetenteNome ?? null,
+      expedidorCnpj: input.expedidorCnpj ?? existing?.expedidorCnpj ?? null,
+      expedidorNome: input.expedidorNome ?? existing?.expedidorNome ?? null,
+      recebedorCnpj: input.recebedorCnpj ?? existing?.recebedorCnpj ?? null,
+      recebedorNome: input.recebedorNome ?? existing?.recebedorNome ?? null,
+      // Proveniência: o primeiro consulta_cnpj não-nulo vence (nunca sobrescrever).
+      consultaCnpj: existing?.consultaCnpj ?? input.consultaCnpj ?? null,
       numero: input.numero ?? existing?.numero ?? null,
       serie: input.serie ?? existing?.serie ?? null,
       valorTotal: input.valorTotal ?? existing?.valorTotal ?? null,
@@ -508,6 +556,13 @@ export function upsert(
         tomadorCnpj: draft.tomadorCnpj,
         tomadorNome: draft.tomadorNome,
         cfop: draft.cfop,
+        remetenteCnpj: draft.remetenteCnpj ?? null,
+        remetenteNome: draft.remetenteNome ?? null,
+        expedidorCnpj: draft.expedidorCnpj ?? null,
+        expedidorNome: draft.expedidorNome ?? null,
+        recebedorCnpj: draft.recebedorCnpj ?? null,
+        recebedorNome: draft.recebedorNome ?? null,
+        consultaCnpj: draft.consultaCnpj ?? null,
         numero: draft.numero,
         serie: draft.serie,
         valorTotal: draft.valorTotal,
@@ -539,6 +594,13 @@ export function upsert(
     tomadorCnpj: draft.tomadorCnpj,
     tomadorNome: draft.tomadorNome,
     cfop: draft.cfop,
+    remetenteCnpj: draft.remetenteCnpj ?? null,
+    remetenteNome: draft.remetenteNome ?? null,
+    expedidorCnpj: draft.expedidorCnpj ?? null,
+    expedidorNome: draft.expedidorNome ?? null,
+    recebedorCnpj: draft.recebedorCnpj ?? null,
+    recebedorNome: draft.recebedorNome ?? null,
+    consultaCnpj: draft.consultaCnpj ?? null,
     numero: draft.numero,
     serie: draft.serie,
     valorTotal: draft.valorTotal,

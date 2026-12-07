@@ -49,6 +49,9 @@ export function isCompleteDfeXml(xml: string): boolean {
       'mdfeproc',
       'procmdfe',
       'mdfe',
+      'gtvproc',
+      'procgtve',
+      'gtve',
     ])
     if (completeRoots.has(root)) return true
     // fallback defensivo: raiz com prefixo (ex.: nfe:nfeProc) — xmldom preenche localName

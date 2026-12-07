@@ -6,7 +6,13 @@ import { and, eq, sql } from 'drizzle-orm'
 import { IPC } from '../../../shared/contracts'
 import type { AppSettings } from '../../../shared/types'
 import type { AppDatabase } from '../db/database'
-import { clients, dfeDocuments, dfeNsuControl, type DfeDocumentRow } from '../db/schema'
+import {
+  clients,
+  dfeDocuments,
+  dfeNsuControl,
+  dfeServiceNsuControl,
+  type DfeDocumentRow,
+} from '../db/schema'
 import { appendAuditEvent } from '../db/repositories/audit'
 import { logger } from '../logger'
 import {
@@ -25,6 +31,8 @@ import {
   resolveClientFolder,
   syncCompany,
 } from './dfe-sync'
+import { syncServiceCompany } from './dfe-sync-servico'
+import { isCstatConsumoIndevido } from './dfe-servico-distribuicao'
 import { generateDfePdf, pdfLayoutIsCurrent } from './dfe-pdf'
 import { processarCiencia } from './dfe-manifestacao-job'
 import {
@@ -34,6 +42,7 @@ import {
 } from './dfe-transport'
 import * as eventRepo from './repositories/dfe-events'
 import * as nsuRepo from './repositories/dfe-nsu-control'
+import * as serviceNsuRepo from './repositories/dfe-service-nsu-control'
 
 /** Intervalo padrão entre varreduras locais do Worker Bot (60s). */
 export const DEFAULT_DFE_WORKER_INTERVAL_MS = 60_000
@@ -58,6 +67,13 @@ const EXTENDED_DFE_COLUMNS = [
   'tomador_nome',
   'numero',
   'serie',
+  'remetente_cnpj',
+  'remetente_nome',
+  'expedidor_cnpj',
+  'expedidor_nome',
+  'recebedor_cnpj',
+  'recebedor_nome',
+  'consulta_cnpj',
 ] as const
 
 export interface DfeIntegrityWorkerDeps {
@@ -119,6 +135,11 @@ export interface DfeIntegritySweepResult {
   throttledCompanies: number
   documentsCollected: number
   eventsCollected: number
+  /** Coletados nesta ronda pelos serviços de distribuição CT-e/MDF-e. */
+  documentsCollectedCte?: number
+  documentsCollectedMdfe?: number
+  eventsCollectedCte?: number
+  eventsCollectedMdfe?: number
   repairedCount: number
   totalRepairs: number
   message: string
@@ -426,10 +447,14 @@ export async function runDfeIntegritySweep(
     let metadataBackfilled = 0
     let cienciaManifested = 0
     let companiesSynced = 0
-    let consultasSessaoAutoSync = 0
+    const consultasPorServico = new Map<string, number>()
     let companiesSkippedCooldown = 0
     let documentsCollected = 0
     let eventsCollected = 0
+    let documentsCollectedCte = 0
+    let documentsCollectedMdfe = 0
+    let eventsCollectedCte = 0
+    let eventsCollectedMdfe = 0
     let pdfsRegenerated = 0
     let completosPorChave = 0
     const errors: string[] = []
@@ -557,6 +582,80 @@ export async function runDfeIntegritySweep(
         }
       }
 
+      // 1A (serviços CT-e/MDF-e): mesmo healing sobre dfe_service_nsu_control —
+      // nunca toca nas linhas da NF-e nem mistura cursores entre serviços.
+      try {
+        const svcRows = serviceNsuRepo.listAll(db)
+        for (const svcRow of svcRows) {
+          if (isStopped()) break
+          const svcWhere = and(
+            eq(dfeServiceNsuControl.companyId, svcRow.companyId),
+            eq(dfeServiceNsuControl.cnpj, svcRow.cnpj),
+            eq(dfeServiceNsuControl.service, svcRow.service),
+            eq(dfeServiceNsuControl.ambiente, svcRow.ambiente),
+          )
+          const validCertCnpjs = new Set(
+            listDfeCertificateCandidates(db, svcRow.companyId, currentMs)
+              .map((c) => certificateCnpjOf(c))
+              .filter((d) => d.length === 14),
+          )
+          const companyRow = db
+            .select({ document: clients.document })
+            .from(clients)
+            .where(eq(clients.id, svcRow.companyId))
+            .get()
+          const companyDocDigits = onlyDigits(companyRow?.document)
+          const isOwnedCnpj =
+            svcRow.cnpj === companyDocDigits ||
+            (companyDocDigits.length === 14 &&
+              svcRow.cnpj.slice(0, 8) === companyDocDigits.slice(0, 8)) ||
+            validCertCnpjs.has(svcRow.cnpj)
+          if (!isOwnedCnpj && validCertCnpjs.size > 0) {
+            db.delete(dfeServiceNsuControl).where(svcWhere).run()
+            continue
+          }
+          if (svcRow.status === 'running') {
+            const updatedMs = Date.parse(svcRow.updatedAt)
+            if (!Number.isFinite(updatedMs) || currentMs - updatedMs >= orphanLockTtlMs) {
+              db.update(dfeServiceNsuControl)
+                .set({
+                  status: 'idle',
+                  lastError: 'Lock orfao destravado automaticamente pelo worker',
+                  updatedAt: currentIso,
+                })
+                .where(svcWhere)
+                .run()
+              orphanLocksHealed += 1
+            }
+          } else if (svcRow.status === 'backoff') {
+            const backoffUntilMs = svcRow.backoffUntil ? Date.parse(svcRow.backoffUntil) : 0
+            if (
+              !svcRow.backoffUntil ||
+              !Number.isFinite(backoffUntilMs) ||
+              backoffUntilMs <= currentMs
+            ) {
+              db.update(dfeServiceNsuControl)
+                .set({ status: 'idle', backoffUntil: null, updatedAt: currentIso })
+                .where(svcWhere)
+                .run()
+              expiredBackoffsCleared += 1
+            }
+          } else if (svcRow.status === 'error') {
+            db.update(dfeServiceNsuControl)
+              .set({
+                status: 'idle',
+                lastError: 'Reconciliado pelo worker (retry na próxima ronda)',
+                updatedAt: currentIso,
+              })
+              .where(svcWhere)
+              .run()
+            errorLocksCleared += 1
+          }
+        }
+      } catch {
+        // Banco pré-v33 (sem a tabela de serviço): healing da NF-e já ocorreu.
+      }
+
       // Mapa de empresas cadastradas para enriquecimento e coleta
       const clientRows = db.select().from(clients).all()
       const companyMap = new Map<
@@ -589,8 +688,23 @@ export async function runDfeIntegritySweep(
         // 2) empresas que nunca sincronizaram (sem linha em dfe_nsu_control);
         // 3) empresas com lastSyncAt mais antigo.
         const nsuSnapshot = db.select().from(dfeNsuControl).all()
-        const nsuByCompany = new Map<string, typeof nsuSnapshot>()
-        for (const r of nsuSnapshot) {
+        const serviceSnapshot: Array<{
+          companyId: string
+          ultNsu: string
+          maxNsu: string
+          lastSyncAt: string | null
+        }> = (() => {
+          try {
+            return serviceNsuRepo.listAll(db)
+          } catch {
+            return []
+          }
+        })()
+        const nsuByCompany = new Map<
+          string,
+          Array<(typeof nsuSnapshot)[number] | (typeof serviceSnapshot)[number]>
+        >()
+        for (const r of [...nsuSnapshot, ...serviceSnapshot]) {
           const list = nsuByCompany.get(r.companyId) ?? []
           list.push(r)
           nsuByCompany.set(r.companyId, list)
@@ -639,96 +753,149 @@ export async function runDfeIntegritySweep(
             continue
           }
 
+          // Serviços habilitados nesta ronda: NF-e sempre; CT-e/MDF-e só com
+          // flag explícita. Orçamento de consultas é POR serviço (19/sessão
+          // cada Ambiente Nacional), serializado pelo pacing existente.
+          const servicosSweep: Array<'nfe' | 'cte' | 'mdfe'> = [
+            'nfe',
+            ...(settings.dfeCteEnabled === true ? (['cte'] as const) : []),
+            ...(settings.dfeMdfeEnabled === true ? (['mdfe'] as const) : []),
+          ]
           for (const transport of transports) {
             if (isStopped()) break
             const transportCnpj = transport.cnpj || companyCnpj
-            const ctrl = nsuRepo.get(db, company.id, transportCnpj)
-            const pollNowMs = nowFn()
+            for (const servicoSweep of servicosSweep) {
+              if (isStopped()) break
+              const ctrl =
+                servicoSweep === 'nfe'
+                  ? nsuRepo.get(db, company.id, transportCnpj)
+                  : serviceNsuRepo.get(db, company.id, transportCnpj, servicoSweep, ambiente)
+              const pollNowMs = nowFn()
 
-            if (ctrl) {
-              if (ctrl.status === 'running') {
-                continue
-              }
-              const backoffMs = ctrl.backoffUntil ? Date.parse(ctrl.backoffUntil) : 0
-              if (ctrl.backoffUntil && Number.isFinite(backoffMs) && backoffMs > pollNowMs) {
-                companiesSkippedCooldown += 1
-                continue
-              }
-              const hasPendingBatches =
-                Boolean(ctrl.maxNsu) &&
-                ctrl.maxNsu !== '000000000000000' &&
-                ctrl.ultNsu < ctrl.maxNsu
-              const lastSyncMs = ctrl.lastSyncAt ? Date.parse(ctrl.lastSyncAt) : 0
-              if (
-                !hasPendingBatches &&
-                ctrl.lastSyncAt &&
-                Number.isFinite(lastSyncMs) &&
-                pollNowMs - lastSyncMs < sefazCooldownMs
-              ) {
-                companiesSkippedCooldown += 1
-                continue
-              }
-              if (!hasPendingBatches && ctrl.lastError && ctrl.lastError.includes('656')) {
-                const errUpdatedMs = Date.parse(ctrl.updatedAt)
-                if (Number.isFinite(errUpdatedMs) && pollNowMs - errUpdatedMs < sefazCooldownMs) {
+              if (ctrl) {
+                if (ctrl.status === 'running') {
+                  continue
+                }
+                const backoffMs = ctrl.backoffUntil ? Date.parse(ctrl.backoffUntil) : 0
+                if (ctrl.backoffUntil && Number.isFinite(backoffMs) && backoffMs > pollNowMs) {
                   companiesSkippedCooldown += 1
                   continue
                 }
+                const hasPendingBatches =
+                  Boolean(ctrl.maxNsu) &&
+                  ctrl.maxNsu !== '000000000000000' &&
+                  ctrl.ultNsu < ctrl.maxNsu
+                const lastSyncMs = ctrl.lastSyncAt ? Date.parse(ctrl.lastSyncAt) : 0
+                if (
+                  !hasPendingBatches &&
+                  ctrl.lastSyncAt &&
+                  Number.isFinite(lastSyncMs) &&
+                  pollNowMs - lastSyncMs < sefazCooldownMs
+                ) {
+                  companiesSkippedCooldown += 1
+                  continue
+                }
+                if (!hasPendingBatches && ctrl.lastError && ctrl.lastError.includes('656')) {
+                  const errUpdatedMs = Date.parse(ctrl.updatedAt)
+                  if (Number.isFinite(errUpdatedMs) && pollNowMs - errUpdatedMs < sefazCooldownMs) {
+                    companiesSkippedCooldown += 1
+                    continue
+                  }
+                }
               }
-            }
 
-            // Limite anti-656 por sessão (~20 consultas reais): o excedente fica
-            // para a próxima ronda, sem martelar a SEFAZ.
-            if (consultasSessaoAutoSync >= 19) {
-              companiesSkippedCooldown += 1
-              continue
-            }
-            consultasSessaoAutoSync += 1
+              // Limite anti-656 por sessão POR SERVIÇO (~20 consultas reais):
+              // o excedente fica para a próxima ronda, sem martelar a SEFAZ.
+              const consultasServico = consultasPorServico.get(servicoSweep) ?? 0
+              if (consultasServico >= 19) {
+                companiesSkippedCooldown += 1
+                continue
+              }
+              consultasPorServico.set(servicoSweep, consultasServico + 1)
 
-            // Pacing entre consultas SEFAZ (somente antes de disparar consulta real).
-            if ((deps.sefazPacingMs ?? 2000) > 0) {
-              await new Promise((resolve) => setTimeout(resolve, deps.sefazPacingMs ?? 2000))
-            }
-            if (isStopped()) break
-
-            try {
-              deps.broadcast?.(IPC.events.dfeProgress, {
-                stage: 'fetching',
-                companyId: company.id,
-                companyName: company.name,
-                cnpj: transportCnpj,
-                message: `Worker Bot: consultando distribuição DF-e para ${company.name}...`,
-              })
-
-              const syncRes = await syncCompany(
-                db,
-                company.id,
-                transportCnpj,
-                ambiente,
-                transport.fetchImpl,
-                rootPath,
-                { now: () => nowFn() },
-              )
-
+              // Pacing entre consultas SEFAZ (somente antes de disparar consulta real).
+              if ((deps.sefazPacingMs ?? 2000) > 0) {
+                await new Promise((resolve) => setTimeout(resolve, deps.sefazPacingMs ?? 2000))
+              }
               if (isStopped()) break
 
-              if (syncRes.cStat === '656') {
-                const cooldownUntilIso = new Date(nowFn() + sefazCooldownMs).toISOString()
-                nsuRepo.upsert(db, company.id, transportCnpj, {
-                  status: 'backoff',
-                  lastError: '656 consumo indevido',
-                  lastSyncAt: new Date(nowFn()).toISOString(),
-                  backoffUntil: cooldownUntilIso,
+              try {
+                deps.broadcast?.(IPC.events.dfeProgress, {
+                  stage: 'fetching',
+                  companyId: company.id,
+                  companyName: company.name,
+                  cnpj: transportCnpj,
+                  service: servicoSweep,
+                  message: `Worker Bot: consultando distribuição DF-e${servicoSweep === 'nfe' ? '' : ` (${servicoSweep.toUpperCase()})`} para ${company.name}...`,
                 })
-                companiesSkippedCooldown += 1
-              } else if (!syncRes.erro) {
-                companiesSynced += 1
-                documentsCollected += syncRes.qtdDocumentos
-                eventsCollected += syncRes.qtdEventos
+
+                const syncRes =
+                  servicoSweep === 'nfe'
+                    ? await syncCompany(
+                        db,
+                        company.id,
+                        transportCnpj,
+                        ambiente,
+                        transport.fetchImpl,
+                        rootPath,
+                        {
+                          now: () => nowFn(),
+                        },
+                      )
+                    : await syncServiceCompany(
+                        db,
+                        company.id,
+                        transportCnpj,
+                        servicoSweep,
+                        ambiente,
+                        transport.fetchImpl,
+                        rootPath,
+                        {
+                          now: () => nowFn(),
+                          cUF: (company as { uf?: string }).uf,
+                        },
+                      )
+
+                if (isStopped()) break
+
+                const throttled =
+                  servicoSweep === 'nfe'
+                    ? syncRes.cStat === '656'
+                    : isCstatConsumoIndevido(servicoSweep, syncRes.cStat)
+                if (throttled) {
+                  const cooldownUntilIso = new Date(nowFn() + sefazCooldownMs).toISOString()
+                  if (servicoSweep === 'nfe') {
+                    nsuRepo.upsert(db, company.id, transportCnpj, {
+                      status: 'backoff',
+                      lastError: '656 consumo indevido',
+                      lastSyncAt: new Date(nowFn()).toISOString(),
+                      backoffUntil: cooldownUntilIso,
+                    })
+                  } else {
+                    serviceNsuRepo.upsert(db, company.id, transportCnpj, servicoSweep, ambiente, {
+                      status: 'backoff',
+                      lastError: `${syncRes.cStat} consumo indevido`,
+                      lastSyncAt: new Date(nowFn()).toISOString(),
+                      backoffUntil: cooldownUntilIso,
+                    })
+                  }
+                  companiesSkippedCooldown += 1
+                } else if (!syncRes.erro) {
+                  companiesSynced += 1
+                  documentsCollected += syncRes.qtdDocumentos
+                  eventsCollected += syncRes.qtdEventos
+                  if (servicoSweep === 'cte') {
+                    documentsCollectedCte += syncRes.qtdDocumentos
+                    eventsCollectedCte += syncRes.qtdEventos
+                  } else if (servicoSweep === 'mdfe') {
+                    documentsCollectedMdfe += syncRes.qtdDocumentos
+                    eventsCollectedMdfe += syncRes.qtdEventos
+                  }
+                }
+              } catch (err) {
+                const msg = err instanceof Error ? err.message : String(err)
+                errors.push(`sync:${company.id}:${msg.slice(0, 160)}`)
               }
-            } catch (err) {
-              const msg = err instanceof Error ? err.message : String(err)
-              errors.push(`sync:${company.id}:${msg.slice(0, 160)}`)
             }
           }
         }
@@ -743,6 +910,7 @@ export async function runDfeIntegritySweep(
           const d = onlyDigits(c.document)
           if (d.length === 14) companyIdByCnpj.set(d, c.id)
         }
+        const certCnpjsByCompanyCache = new Map<string, Set<string>>()
         const docRows = db.select().from(dfeDocuments).all()
 
         for (const row of docRows) {
@@ -758,10 +926,49 @@ export async function runDfeIntegritySweep(
             const emitD = onlyDigits(row.emitenteCnpj)
             const destD = onlyDigits(row.destinatarioCnpj)
             const tomD = onlyDigits(row.tomadorCnpj)
+            const remD = onlyDigits(row.remetenteCnpj)
+            const expedD = onlyDigits(row.expedidorCnpj)
+            const recebD = onlyDigits(row.recebedorCnpj)
             const currentCnpj = onlyDigits(companyMap.get(row.companyId)?.document)
+            // Proveniência da distribuição: se o CNPJ que consultou o documento
+            // pertence à empresa arquivada (cadastro ou certificado vinculado),
+            // o documento é dela por definição — nunca mover/apagar (MDF-e autXML).
+            const consultaD = onlyDigits(row.consultaCnpj)
+            let consultaEhEmpresa = false
+            if (consultaD) {
+              if (consultaD === currentCnpj) {
+                consultaEhEmpresa = true
+              } else {
+                let ownedCerts = certCnpjsByCompanyCache.get(row.companyId)
+                if (!ownedCerts) {
+                  ownedCerts = new Set(
+                    listDfeCertificateCandidates(db, row.companyId, nowFn())
+                      .map((c) => certificateCnpjOf(c))
+                      .filter((d) => d.length === 14),
+                  )
+                  certCnpjsByCompanyCache.set(row.companyId, ownedCerts)
+                }
+                consultaEhEmpresa = ownedCerts.has(consultaD)
+              }
+            }
+            // Legado CT-e/MDF-e sem proveniência: fail-closed (não mover).
+            const modeloRow = modeloFromChave(row.chaveAcesso) || row.modelo
+            const legadoProtegido =
+              (modeloRow === '57' ||
+                modeloRow === '67' ||
+                modeloRow === '58' ||
+                modeloRow === '64') &&
+              !consultaD
             const involved =
-              !!currentCnpj &&
-              (emitD === currentCnpj || destD === currentCnpj || tomD === currentCnpj)
+              legadoProtegido ||
+              consultaEhEmpresa ||
+              (!!currentCnpj &&
+                (emitD === currentCnpj ||
+                  destD === currentCnpj ||
+                  tomD === currentCnpj ||
+                  remD === currentCnpj ||
+                  expedD === currentCnpj ||
+                  recebD === currentCnpj))
             if (!involved && (emitD || destD)) {
               const targetId =
                 (emitD ? companyIdByCnpj.get(emitD) : undefined) ??
@@ -851,6 +1058,14 @@ export async function runDfeIntegritySweep(
               currentXmlPath = currentXmlPath || canonicalRelPath
               currentXmlHash = diskHash ?? currentXmlHash
               verifiedXmlCount += 1
+            } else if (
+              ['57', '67', '58', '64'].includes(
+                modeloFromChave(row.chaveAcesso) || row.modelo || '',
+              )
+            ) {
+              // CT-e/MDF-e: NUNCA fabricar resumo sintético estilo NF-e.
+              // A recuperação é pelo NSU (consNSU) sob demanda; registra p/ operador.
+              errors.push(`xml-missing-servico:${row.id}`)
             } else {
               try {
                 const reconstructedXml = buildCanonicalResNFeXml(row)
@@ -876,7 +1091,7 @@ export async function runDfeIntegritySweep(
                       repairedNumero,
                       'XML',
                     ),
-                    fileName: buildDfeFileName(repairedNumero, 'xml'),
+                    fileName: buildDfeFileName(repairedNumero, 'xml', repairedModelo),
                   },
                 )
                 diskXml = reconstructedXml
@@ -928,7 +1143,10 @@ export async function runDfeIntegritySweep(
                 migNumero,
                 'XML',
               )
-              const desiredRelPath = path.join(migXmlSubDir, buildDfeFileName(migNumero, 'xml'))
+              const desiredRelPath = path.join(
+                migXmlSubDir,
+                buildDfeFileName(migNumero, 'xml', migModelo),
+              )
               const desiredFullPath = path.join(rootPath, desiredRelPath)
               const currentFullPath = currentXmlPath
                 ? path.isAbsolute(currentXmlPath)
@@ -956,7 +1174,11 @@ export async function runDfeIntegritySweep(
                 migNumero,
                 'PDF',
               )
-              const pdfFullPath = path.join(rootPath, pdfSubDir, buildDfeFileName(migNumero, 'pdf'))
+              const pdfFullPath = path.join(
+                rootPath,
+                pdfSubDir,
+                buildDfeFileName(migNumero, 'pdf', migModelo),
+              )
               let pdfExists = false
               let pdfOutdated = false
               try {
@@ -1180,6 +1402,25 @@ export async function runDfeIntegritySweep(
                 lastError: 'NSU resetado: documentos migrados para a empresa correta',
               })
             }
+            try {
+              for (const r of serviceNsuRepo.listAll(db).filter((x) => x.companyId === cid)) {
+                serviceNsuRepo.upsert(
+                  db,
+                  cid,
+                  r.cnpj,
+                  r.service as 'cte' | 'mdfe',
+                  r.ambiente as 'producao' | 'homologacao',
+                  {
+                    ultNsu: '000000000000000',
+                    status: 'idle',
+                    backoffUntil: null,
+                    lastError: 'NSU resetado: documentos migrados para a empresa correta',
+                  },
+                )
+              }
+            } catch {
+              // tabela de serviço pré-v33 — reset da NF-e acima já ocorreu
+            }
           }
         } catch {
           // Reconciliação não deve bloquear a ronda
@@ -1199,10 +1440,16 @@ export async function runDfeIntegritySweep(
             id: dfeDocuments.id,
             companyId: dfeDocuments.companyId,
             status: dfeDocuments.status,
+            modelo: dfeDocuments.modelo,
+            chaveAcesso: dfeDocuments.chaveAcesso,
           })
           .from(dfeDocuments)
           .all()
-          .filter((r) => r.status === 'RESUMO' || r.status === 'AGUARDANDO_CIENCIA')
+          .filter(
+            (r) =>
+              (r.status === 'RESUMO' || r.status === 'AGUARDANDO_CIENCIA') &&
+              (modeloFromChave(r.chaveAcesso) === '55' || r.modelo === '55'),
+          )
 
         const companiesWithResumo = new Set(resumoRows.map((r) => r.companyId))
         const pacingMs = deps.sefazPacingMs ?? 2000
@@ -1370,10 +1617,19 @@ export async function runDfeIntegritySweep(
       const pendingResumoAfter = isStopped()
         ? 0
         : db
-            .select({ id: dfeDocuments.id, status: dfeDocuments.status })
+            .select({
+              id: dfeDocuments.id,
+              status: dfeDocuments.status,
+              modelo: dfeDocuments.modelo,
+              chaveAcesso: dfeDocuments.chaveAcesso,
+            })
             .from(dfeDocuments)
             .all()
-            .filter((d) => d.status === 'RESUMO' || d.status === 'AGUARDANDO_CIENCIA').length
+            .filter(
+              (d) =>
+                (d.status === 'RESUMO' || d.status === 'AGUARDANDO_CIENCIA') &&
+                (modeloFromChave(d.chaveAcesso) === '55' || d.modelo === '55'),
+            ).length
 
       const finishedMs = nowFn()
       const finishedIso = new Date(finishedMs).toISOString()
@@ -1399,7 +1655,7 @@ export async function runDfeIntegritySweep(
       if (errors.length > 0) {
         logger.warn('dfe.worker.sweep_errors', { errors: errors.slice(0, 20) })
       }
-      const summaryMessage = `${verifiedXmlCount} XML(s) íntegro(s) no disco · ${totalRepairs} autorreparo(s)${pdfsRegenerated > 0 ? ` (incl. ${pdfsRegenerated} PDF(s) regerado(s) no layout atual)` : ''} · Proteção anti-656 SEFAZ ativa.${errors.length > 0 ? ` · ${errors.length} erro(s) na ronda (ver log)` : ''}`
+      const summaryMessage = `${verifiedXmlCount} XML(s) íntegro(s) no disco · ${totalRepairs} autorreparo(s)${pdfsRegenerated > 0 ? ` (incl. ${pdfsRegenerated} PDF(s) regerado(s) no layout atual)` : ''} · Proteção anti-656 SEFAZ ativa.${documentsCollectedCte > 0 ? ` · CT-e: ${documentsCollectedCte} doc(s).` : ''}${documentsCollectedMdfe > 0 ? ` · MDF-e: ${documentsCollectedMdfe} doc(s).` : ''}${errors.length > 0 ? ` · ${errors.length} erro(s) na ronda (ver log)` : ''}`
 
       const result: DfeIntegritySweepResult = {
         ok: true,
@@ -1426,6 +1682,10 @@ export async function runDfeIntegritySweep(
         throttledCompanies: companiesSkippedCooldown,
         documentsCollected,
         eventsCollected,
+        documentsCollectedCte,
+        documentsCollectedMdfe,
+        eventsCollectedCte,
+        eventsCollectedMdfe,
         repairedCount: totalRepairs,
         totalRepairs,
         message: summaryMessage,
@@ -1484,15 +1744,37 @@ export function getDfeWorkerStatus(db?: AppDatabase): DfeWorkerStatus {
   if (targetDb) {
     try {
       const allDocs = targetDb
-        .select({ id: dfeDocuments.id, status: dfeDocuments.status })
+        .select({
+          id: dfeDocuments.id,
+          status: dfeDocuments.status,
+          modelo: dfeDocuments.modelo,
+          chaveAcesso: dfeDocuments.chaveAcesso,
+        })
         .from(dfeDocuments)
         .all()
       totalDocuments = allDocs.length
       pendingCienciaCount = allDocs.filter(
-        (d) => d.status === 'RESUMO' || d.status === 'AGUARDANDO_CIENCIA',
+        (d) =>
+          (d.status === 'RESUMO' || d.status === 'AGUARDANDO_CIENCIA') &&
+          (modeloFromChave(d.chaveAcesso) === '55' || d.modelo === '55'),
       ).length
 
-      const nsuRows = targetDb.select().from(dfeNsuControl).all()
+      const nsuRows: Array<{
+        companyId: string
+        cnpj: string
+        status: string
+        backoffUntil: string | null
+        lastSyncAt: string | null
+      }> = [
+        ...targetDb.select().from(dfeNsuControl).all(),
+        ...(() => {
+          try {
+            return serviceNsuRepo.listAll(targetDb)
+          } catch {
+            return []
+          }
+        })(),
+      ]
       const nowMs = runtimeState.deps?.now ? runtimeState.deps.now() : Date.now()
       hasActiveBackoff = nsuRows.some((r) => {
         if (r.status === 'backoff' && r.backoffUntil) {
@@ -1528,17 +1810,21 @@ export function getDfeWorkerStatus(db?: AppDatabase): DfeWorkerStatus {
         }
       }
       if (maxLastSyncMs > 0) lastConsultationAt = new Date(maxLastSyncMs).toISOString()
-      companiesInCooldown = nsuRows.filter((r) => {
-        if (r.status === 'backoff' && r.backoffUntil) {
-          const until = Date.parse(r.backoffUntil)
-          if (Number.isFinite(until) && until > nowMs) return true
-        }
-        if (r.lastSyncAt) {
-          const lastSyncMs = Date.parse(r.lastSyncAt)
-          if (Number.isFinite(lastSyncMs) && nowMs - lastSyncMs < cooldownMs) return true
-        }
-        return false
-      }).length
+      companiesInCooldown = new Set(
+        nsuRows
+          .filter((r) => {
+            if (r.status === 'backoff' && r.backoffUntil) {
+              const until = Date.parse(r.backoffUntil)
+              if (Number.isFinite(until) && until > nowMs) return true
+            }
+            if (r.lastSyncAt) {
+              const lastSyncMs = Date.parse(r.lastSyncAt)
+              if (Number.isFinite(lastSyncMs) && nowMs - lastSyncMs < cooldownMs) return true
+            }
+            return false
+          })
+          .map((r) => `${r.companyId}::${r.cnpj}`),
+      ).size
       if (nextAllowedMs !== null) {
         nextConsultationAt = new Date(nextAllowedMs).toISOString()
       }
@@ -1698,13 +1984,38 @@ export function startDfeIntegrityWorker(deps: DfeIntegrityWorkerDeps): () => voi
     let candidate = dailyDelay
 
     try {
-      const nsuRows = deps.db.select().from(dfeNsuControl).all()
+      const nsuRows: Array<{
+        companyId: string
+        ultNsu: string
+        maxNsu: string
+        status: string
+        backoffUntil: string | null
+        lastSyncAt: string | null
+      }> = [
+        ...deps.db.select().from(dfeNsuControl).all(),
+        ...(() => {
+          try {
+            return serviceNsuRepo.listAll(deps.db)
+          } catch {
+            return []
+          }
+        })(),
+      ]
       const pendingCompanyIds = new Set(
         deps.db
-          .select({ companyId: dfeDocuments.companyId, status: dfeDocuments.status })
+          .select({
+            companyId: dfeDocuments.companyId,
+            status: dfeDocuments.status,
+            modelo: dfeDocuments.modelo,
+            chaveAcesso: dfeDocuments.chaveAcesso,
+          })
           .from(dfeDocuments)
           .all()
-          .filter((d) => d.status === 'RESUMO' || d.status === 'AGUARDANDO_CIENCIA')
+          .filter(
+            (d) =>
+              (d.status === 'RESUMO' || d.status === 'AGUARDANDO_CIENCIA') &&
+              (modeloFromChave(d.chaveAcesso) === '55' || d.modelo === '55'),
+          )
           .map((d) => d.companyId),
       )
 

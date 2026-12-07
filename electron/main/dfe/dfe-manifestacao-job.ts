@@ -1,4 +1,5 @@
 import { enviarManifestacao } from './dfe-manifestacao-client'
+import { modeloFromChave } from './dfe-parser'
 import * as docRepo from './repositories/dfe-documents'
 import * as eventRepo from './repositories/dfe-events'
 import type { AppDatabase } from '../db/database'
@@ -28,7 +29,14 @@ export async function processarCiencia(
     transport.pfx?.length && transport.passphrase
       ? { pfx: transport.pfx, passphrase: transport.passphrase }
       : undefined
-  const docs = docRepo.listByCompanyAndModelo(db, companyId).filter((d) => d.status === 'RESUMO')
+  // Defesa em profundidade: ciência do destinatário (210210/210200) só existe
+  // para NF-e modelo 55. CT-e/MDF-e/NFC-e em RESUMO nunca são manifestados.
+  const docs = docRepo
+    .listByCompanyAndModelo(db, companyId)
+    .filter(
+      (d) =>
+        d.status === 'RESUMO' && (modeloFromChave(d.chaveAcesso) === '55' || d.modelo === '55'),
+    )
   let count = 0
   for (const d of docs) {
     try {

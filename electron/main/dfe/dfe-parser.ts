@@ -10,6 +10,18 @@ export interface DfeResumo {
   destinatarioNome: string | null
   tomadorCnpj: string | null
   tomadorNome: string | null
+  /** Polos do CT-e (57/67) — presentes somente quando o XML os traz. */
+  remetenteCnpj?: string | null
+  remetenteNome?: string | null
+  expedidorCnpj?: string | null
+  expedidorNome?: string | null
+  recebedorCnpj?: string | null
+  recebedorNome?: string | null
+  /** CNPJ/CPF do proprietário do veículo (prop) em MDF-e — quando presente. */
+  proprietarioCnpj?: string | null
+  proprietarioNome?: string | null
+  /** Terceiros autorizados ao XML (`<autXML>` repetido) — CT-e/MDF-e. */
+  autXmlCnpjs?: string[]
   cfop: string | null
   numero: string | null
   serie: string | null
@@ -25,6 +37,7 @@ const MODELO_TIPO: Record<string, string> = {
   '65': 'NFC-e',
   '57': 'CT-e',
   '67': 'CT-e OS',
+  '64': 'GTV-e',
   '58': 'MDF-e',
 }
 
@@ -212,10 +225,41 @@ const CANCEL_CODES = new Set([
   '302',
 ])
 
+/**
+ * Terceiros autorizados ao XML: elementos `<autXML>` repetidos (texto = CNPJ/CPF),
+ * buscados SOMENTE dentro do bloco de identificação do documento
+ * (`infNFe`/`infCTe`/`infCTeOS`/`infMDFe`) — um `autXML` fora dele não é
+ * evidência de vínculo (guarda de atribuição do sync por serviço).
+ */
+function extractAutXml(doc: Document): string[] {
+  const infBlocks = [
+    ...byLocalName(doc, 'infNFe'),
+    ...byLocalName(doc, 'infCTe'),
+    ...byLocalName(doc, 'infCTeOS'),
+    ...byLocalName(doc, 'infMDFe'),
+  ]
+  const scopes: Array<Document | Element> = infBlocks.length ? infBlocks : [doc]
+  const out: string[] = []
+  for (const scope of scopes) {
+    for (const block of byLocalName(scope, 'autXML')) {
+      const nested = getText(block, ['CNPJ', 'CPF'])
+      const val = (nested ?? block.textContent ?? '').replace(/\D/g, '')
+      if ((val.length === 14 || val.length === 11) && !out.includes(val)) out.push(val)
+    }
+    if (out.length) break
+  }
+  return out
+}
+
 function extractCommonFields(doc: Document, ch: string) {
   const modelo = modeloFromChave(ch)
   const emitBlock = extractPartyFromBlock(doc, ['emit'])
   const destBlock = extractPartyFromBlock(doc, ['dest'])
+  const remBlock = extractPartyFromBlock(doc, ['rem'])
+  const expedBlock = extractPartyFromBlock(doc, ['exped'])
+  const recebBlock = extractPartyFromBlock(doc, ['receb'])
+  const propBlock = extractPartyFromBlock(doc, ['prop'])
+  const autXmlCnpjs = extractAutXml(doc)
 
   const emitenteCnpj = emitBlock.cnpj ?? getText(doc, ['CNPJ', 'CPF']) ?? emitenteCnpjFromChave(ch)
   const emitenteNome = emitBlock.nome ?? getText(doc, ['xNome'])
@@ -256,6 +300,15 @@ function extractCommonFields(doc: Document, ch: string) {
     destinatarioNome,
     tomadorCnpj: tomador.cnpj,
     tomadorNome: tomador.nome,
+    remetenteCnpj: remBlock.cnpj,
+    remetenteNome: remBlock.nome,
+    expedidorCnpj: expedBlock.cnpj,
+    expedidorNome: expedBlock.nome,
+    recebedorCnpj: recebBlock.cnpj,
+    recebedorNome: recebBlock.nome,
+    proprietarioCnpj: propBlock.cnpj,
+    proprietarioNome: propBlock.nome,
+    autXmlCnpjs,
     cfop,
     numero,
     serie,
@@ -269,6 +322,31 @@ function extractCommonFields(doc: Document, ch: string) {
   }
 }
 
+/** Aplica campos opcionais (polos CT-e/autXML) só quando presentes no XML. */
+function withServicoPoles<T extends DfeResumo>(
+  res: T,
+  fields: ReturnType<typeof extractCommonFields>,
+): T {
+  if (fields.remetenteCnpj || fields.remetenteNome) {
+    res.remetenteCnpj = fields.remetenteCnpj
+    res.remetenteNome = fields.remetenteNome
+  }
+  if (fields.expedidorCnpj || fields.expedidorNome) {
+    res.expedidorCnpj = fields.expedidorCnpj
+    res.expedidorNome = fields.expedidorNome
+  }
+  if (fields.recebedorCnpj || fields.recebedorNome) {
+    res.recebedorCnpj = fields.recebedorCnpj
+    res.recebedorNome = fields.recebedorNome
+  }
+  if (fields.proprietarioCnpj || fields.proprietarioNome) {
+    res.proprietarioCnpj = fields.proprietarioCnpj
+    res.proprietarioNome = fields.proprietarioNome
+  }
+  if (fields.autXmlCnpjs.length) res.autXmlCnpjs = fields.autXmlCnpjs
+  return res
+}
+
 export function parseResNFe(xml: string): DfeResumo | null {
   try {
     const doc = parseDoc(xml)
@@ -279,27 +357,13 @@ export function parseResNFe(xml: string): DfeResumo | null {
     let status = 'RESUMO'
     if (fields.cSit && DENEGADO_CODES.has(fields.cSit.trim().toUpperCase())) status = 'DENEGADO'
     else if (fields.cSit && CANCEL_CODES.has(fields.cSit.trim().toUpperCase())) status = 'CANCELADO'
-    return {
-      chaveAcesso: ch,
-      modelo: fields.modelo,
-      tipo: fields.tipo,
-      emitenteCnpj: fields.emitenteCnpj,
-      emitenteNome: fields.emitenteNome,
-      destinatarioCnpj: fields.destinatarioCnpj,
-      destinatarioNome: fields.destinatarioNome,
-      tomadorCnpj: fields.tomadorCnpj,
-      tomadorNome: fields.tomadorNome,
-      cfop: fields.cfop,
-      numero: fields.numero,
-      serie: fields.serie,
-      valorTotal: fields.valorTotal,
-      dataEmissao: fields.dataEmissao,
-      tpNF: fields.tpNF,
-      status,
-      raw: {
-        chNFe: ch,
-        cnpj: fields.emitenteCnpj,
-        xNome: fields.emitenteNome,
+    return withServicoPoles(
+      {
+        chaveAcesso: ch,
+        modelo: fields.modelo,
+        tipo: fields.tipo,
+        emitenteCnpj: fields.emitenteCnpj,
+        emitenteNome: fields.emitenteNome,
         destinatarioCnpj: fields.destinatarioCnpj,
         destinatarioNome: fields.destinatarioNome,
         tomadorCnpj: fields.tomadorCnpj,
@@ -307,14 +371,39 @@ export function parseResNFe(xml: string): DfeResumo | null {
         cfop: fields.cfop,
         numero: fields.numero,
         serie: fields.serie,
-        natOp: fields.natOp,
-        nProt: fields.nProt,
-        dhEmi: fields.dataEmissao,
-        vNF: fields.valorTotal,
+        valorTotal: fields.valorTotal,
+        dataEmissao: fields.dataEmissao,
         tpNF: fields.tpNF,
-        cSit: fields.cSit,
+        status,
+        raw: {
+          chNFe: ch,
+          cnpj: fields.emitenteCnpj,
+          xNome: fields.emitenteNome,
+          destinatarioCnpj: fields.destinatarioCnpj,
+          destinatarioNome: fields.destinatarioNome,
+          tomadorCnpj: fields.tomadorCnpj,
+          tomadorNome: fields.tomadorNome,
+          ...(fields.remetenteCnpj ? { remetenteCnpj: fields.remetenteCnpj } : {}),
+          ...(fields.remetenteNome ? { remetenteNome: fields.remetenteNome } : {}),
+          ...(fields.expedidorCnpj ? { expedidorCnpj: fields.expedidorCnpj } : {}),
+          ...(fields.expedidorNome ? { expedidorNome: fields.expedidorNome } : {}),
+          ...(fields.recebedorCnpj ? { recebedorCnpj: fields.recebedorCnpj } : {}),
+          ...(fields.recebedorNome ? { recebedorNome: fields.recebedorNome } : {}),
+          ...(fields.proprietarioCnpj ? { proprietarioCnpj: fields.proprietarioCnpj } : {}),
+          ...(fields.autXmlCnpjs.length ? { autXmlCnpjs: fields.autXmlCnpjs } : {}),
+          cfop: fields.cfop,
+          numero: fields.numero,
+          serie: fields.serie,
+          natOp: fields.natOp,
+          nProt: fields.nProt,
+          dhEmi: fields.dataEmissao,
+          vNF: fields.valorTotal,
+          tpNF: fields.tpNF,
+          cSit: fields.cSit,
+        },
       },
-    }
+      fields,
+    )
   } catch {
     return null
   }
@@ -344,27 +433,13 @@ export function parseProcNFe(xml: string): DfeResumo | null {
     const ch = extractChave(doc)
     if (!ch) return null
     const fields = extractCommonFields(doc, ch)
-    return {
-      chaveAcesso: ch,
-      modelo: fields.modelo,
-      tipo: fields.tipo,
-      emitenteCnpj: fields.emitenteCnpj,
-      emitenteNome: fields.emitenteNome,
-      destinatarioCnpj: fields.destinatarioCnpj,
-      destinatarioNome: fields.destinatarioNome,
-      tomadorCnpj: fields.tomadorCnpj,
-      tomadorNome: fields.tomadorNome,
-      cfop: fields.cfop,
-      numero: fields.numero,
-      serie: fields.serie,
-      valorTotal: fields.valorTotal,
-      dataEmissao: fields.dataEmissao,
-      tpNF: fields.tpNF,
-      status: canceled ? 'CANCELADO' : 'COMPLETO',
-      raw: {
-        chNFe: ch,
-        cnpj: fields.emitenteCnpj,
-        xNome: fields.emitenteNome,
+    return withServicoPoles(
+      {
+        chaveAcesso: ch,
+        modelo: fields.modelo,
+        tipo: fields.tipo,
+        emitenteCnpj: fields.emitenteCnpj,
+        emitenteNome: fields.emitenteNome,
         destinatarioCnpj: fields.destinatarioCnpj,
         destinatarioNome: fields.destinatarioNome,
         tomadorCnpj: fields.tomadorCnpj,
@@ -372,17 +447,44 @@ export function parseProcNFe(xml: string): DfeResumo | null {
         cfop: fields.cfop,
         numero: fields.numero,
         serie: fields.serie,
-        natOp: fields.natOp,
-        nProt: fields.nProt,
-        dhEmi: fields.dataEmissao,
-        vNF: fields.valorTotal,
-        cStat,
-        cSit,
+        valorTotal: fields.valorTotal,
+        dataEmissao: fields.dataEmissao,
+        tpNF: fields.tpNF,
+        status: canceled ? 'CANCELADO' : 'COMPLETO',
+        raw: {
+          chNFe: ch,
+          cnpj: fields.emitenteCnpj,
+          xNome: fields.emitenteNome,
+          destinatarioCnpj: fields.destinatarioCnpj,
+          destinatarioNome: fields.destinatarioNome,
+          tomadorCnpj: fields.tomadorCnpj,
+          tomadorNome: fields.tomadorNome,
+          cfop: fields.cfop,
+          numero: fields.numero,
+          serie: fields.serie,
+          natOp: fields.natOp,
+          nProt: fields.nProt,
+          dhEmi: fields.dataEmissao,
+          vNF: fields.valorTotal,
+          cStat,
+          cSit,
+        },
       },
-    }
+      fields,
+    )
   } catch {
     return null
   }
+}
+
+/** Parser de CT-e/CT-e OS completos (mesma extração genérica do procNFe). */
+export function parseProcCTe(xml: string): DfeResumo | null {
+  return parseProcNFe(xml)
+}
+
+/** Parser de MDF-e completo (mesma extração genérica do procNFe). */
+export function parseProcMDFe(xml: string): DfeResumo | null {
+  return parseProcNFe(xml)
 }
 
 export function parseEvento(

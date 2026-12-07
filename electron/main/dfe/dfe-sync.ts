@@ -135,7 +135,17 @@ export function buildDfeSubDir(
 ): string {
   const year = (dataEmissao ?? new Date().toISOString()).slice(0, 4)
   const competencia = (dataEmissao ?? new Date().toISOString()).slice(0, 7)
-  const modeloLabel = `NF ${modelo || '55'}`
+  // NF-e/NFC-e mantêm o rótulo legado `NF <modelo>`; CT-e/MDF-e ganham o seu.
+  const modeloLabel =
+    modelo === '57'
+      ? 'CT-e 57'
+      : modelo === '67'
+        ? 'CT-e OS 67'
+        : modelo === '58'
+          ? 'MDF-e 58'
+          : modelo === '64'
+            ? 'GTV-e 64'
+            : `NF ${modelo || '55'}`
   return [
     clientFolder,
     'DEPARTAMENTOS',
@@ -147,9 +157,21 @@ export function buildDfeSubDir(
   ].join('\\\\')
 }
 
-export function buildDfeFileName(numero: string | null, ext: 'pdf' | 'xml'): string {
+export function buildDfeFileName(
+  numero: string | null,
+  ext: 'pdf' | 'xml',
+  modelo?: string,
+): string {
   const num = (numero ?? '0').replace(/\\D/g, '') || '0'
-  return `NF N°${num}.${ext}`
+  const prefix =
+    modelo === '57' || modelo === '67'
+      ? 'CT-e'
+      : modelo === '58'
+        ? 'MDF-e'
+        : modelo === '64'
+          ? 'GTV-e'
+          : 'NF'
+  return `${prefix} N°${num}.${ext}`
 }
 
 export async function syncCompany(
@@ -374,7 +396,7 @@ export async function syncCompany(
                       rawResumoJson: JSON.stringify(parsed.raw),
                       createdAt: new Date().toISOString(),
                       updatedAt: new Date().toISOString(),
-                    } as any,
+                    },
                     d.xml,
                   )
                   const pdfSubDir = buildDfeSubDir(
@@ -475,7 +497,7 @@ export async function syncCompany(
                       rawResumoJson: null,
                       createdAt: new Date().toISOString(),
                       updatedAt: new Date().toISOString(),
-                    } as any,
+                    },
                     d.xml,
                   )
                   const pdfSubDir = buildDfeSubDir(

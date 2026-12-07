@@ -345,6 +345,7 @@ export const dfeSync = (input: {
   companyId: string
   cnpj: string
   ambiente?: 'producao' | 'homologacao'
+  servico?: 'nfe' | 'cte' | 'mdfe'
 }) => dfeApi().sync(input)
 
 export const dfeNsuGet = (companyId: string, cnpj: string) => dfeApi().nsu(companyId, cnpj)
@@ -525,7 +526,11 @@ export async function dfeSyncAll(input?: {
               ? obj.locatedCount
               : typeof obj.qtdDocumentos === 'number'
                 ? obj.qtdDocumentos
-                : resultsArr.reduce((acc, r: any) => acc + (Number(r?.qtdDocumentos) || 0), 0)
+                : resultsArr.reduce(
+                    (acc: number, r: unknown) =>
+                      acc + (Number((r as { qtdDocumentos?: unknown })?.qtdDocumentos) || 0),
+                    0,
+                  )
         const totalSaved =
           typeof obj.totalSaved === 'number'
             ? obj.totalSaved

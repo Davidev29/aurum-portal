@@ -13,7 +13,10 @@ seguindo os padrões existentes:
 - A Central raiz é somente leitura (consulta/conferência/relatórios). O módulo NFS-e permanece isolado em `src/app/nfse/` (sem alterações).
 - Banco: migration v31 (`dfe_nsu_control`, `dfe_documents`, `dfe_events`, `dfe_sync_logs`)
 - IPC: canais `dfe:*` em `shared/contracts.ts` e preload
-- Settings: `dfeModuleEnabled` (default true)
+- Settings: `dfeModuleEnabled` (default true). CT-e (57/67) e MDF-e (58) são
+  coletados nativamente pelo Worker via `CTeDistribuicaoDFe`/`MDFeDistribuicaoDFe`
+  (NSU próprio por serviço); `dfeCteEnabled`/`dfeMdfeEnabled` nascem `true`
+  (kill-switch opcional por serviço em Configurações).
 
 A NFS-e via ADN permanece intocada. Com `dfeModuleEnabled=false`, a NFS-e
 continua funcionando 100% igual.

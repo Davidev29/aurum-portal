@@ -1151,4 +1151,37 @@ CREATE INDEX IF NOT EXISTS dfe_documents_emitente_cnpj_idx ON dfe_documents(emit
 CREATE INDEX IF NOT EXISTS dfe_documents_destinatario_cnpj_idx ON dfe_documents(destinatario_cnpj);
 `,
   },
+  {
+    // CT-e (57/67) e MDF-e (58) via distribuição nacional própria: controle de
+    // NSU por serviço em tabela nova (a da NF-e fica intocada), coluna de
+    // serviço nos logs e polos extras/proveniência em dfe_documents.
+    version: 33,
+    name: 'dfe_servico_nsu_cte_mdfe',
+    sql: `
+CREATE TABLE IF NOT EXISTS dfe_service_nsu_control (
+  company_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  cnpj TEXT NOT NULL,
+  service TEXT NOT NULL DEFAULT 'cte' CHECK (service IN ('cte', 'mdfe')),
+  ambiente TEXT NOT NULL DEFAULT 'producao' CHECK (ambiente IN ('producao', 'homologacao')),
+  ult_nsu TEXT NOT NULL DEFAULT '000000000000000',
+  max_nsu TEXT NOT NULL DEFAULT '000000000000000',
+  last_sync_at TEXT,
+  last_error TEXT,
+  status TEXT NOT NULL DEFAULT 'idle',
+  backoff_until TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (company_id, cnpj, service, ambiente)
+);
+CREATE INDEX IF NOT EXISTS dfe_service_nsu_control_company_idx ON dfe_service_nsu_control(company_id);
+ALTER TABLE dfe_sync_logs ADD COLUMN service TEXT NOT NULL DEFAULT 'nfe';
+ALTER TABLE dfe_documents ADD COLUMN remetente_cnpj TEXT;
+ALTER TABLE dfe_documents ADD COLUMN remetente_nome TEXT;
+ALTER TABLE dfe_documents ADD COLUMN expedidor_cnpj TEXT;
+ALTER TABLE dfe_documents ADD COLUMN expedidor_nome TEXT;
+ALTER TABLE dfe_documents ADD COLUMN recebedor_cnpj TEXT;
+ALTER TABLE dfe_documents ADD COLUMN recebedor_nome TEXT;
+ALTER TABLE dfe_documents ADD COLUMN consulta_cnpj TEXT;
+`,
+  },
 ]

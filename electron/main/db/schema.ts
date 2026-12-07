@@ -1154,6 +1154,35 @@ export const dfeNsuControl = sqliteTable(
   ],
 )
 
+/**
+ * Controle de NSU dos serviços de distribuição CT-e/MDF-e (Ambientes Nacionais
+ * próprios, com sequência independente da NF-e). A tabela da NF-e
+ * (`dfe_nsu_control`) permanece intocada — migração aditiva v33.
+ */
+export const dfeServiceNsuControl = sqliteTable(
+  'dfe_service_nsu_control',
+  {
+    companyId: text('company_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    cnpj: text('cnpj').notNull(),
+    service: text('service').notNull().default('cte'),
+    ambiente: text('ambiente').notNull().default('producao'),
+    ultNsu: text('ult_nsu').notNull().default('000000000000000'),
+    maxNsu: text('max_nsu').notNull().default('000000000000000'),
+    lastSyncAt: text('last_sync_at'),
+    lastError: text('last_error'),
+    status: text('status').notNull().default('idle'),
+    backoffUntil: text('backoff_until'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.companyId, table.cnpj, table.service, table.ambiente] }),
+    index('dfe_service_nsu_control_company_idx').on(table.companyId),
+  ],
+)
+
 export const dfeDocuments = sqliteTable(
   'dfe_documents',
   {
@@ -1175,6 +1204,16 @@ export const dfeDocuments = sqliteTable(
     cfop: text('cfop'),
     numero: text('numero'),
     serie: text('serie'),
+    // Polos extras do CT-e (57/67) — NULL na NF-e/MDF-e.
+    remetenteCnpj: text('remetente_cnpj'),
+    remetenteNome: text('remetente_nome'),
+    expedidorCnpj: text('expedidor_cnpj'),
+    expedidorNome: text('expedidor_nome'),
+    recebedorCnpj: text('recebedor_cnpj'),
+    recebedorNome: text('recebedor_nome'),
+    // CNPJ consultado na distribuição que trouxe o documento (proveniência;
+    // protege o MDF-e recebido como autXML da reconciliação de propriedade).
+    consultaCnpj: text('consulta_cnpj'),
     valorTotal: text('valor_total'),
     dataEmissao: text('data_emissao'),
     xmlPath: text('xml_path'),
@@ -1221,6 +1260,7 @@ export const dfeSyncLogs = sqliteTable(
     companyId: text('company_id')
       .notNull()
       .references(() => clients.id, { onDelete: 'cascade' }),
+    service: text('service').notNull().default('nfe'),
     ultNsuInicio: text('ult_nsu_inicio'),
     ultNsuFim: text('ult_nsu_fim'),
     qtdDocumentos: integer('qtd_documentos').notNull().default(0),
@@ -1377,6 +1417,8 @@ export type NewNfseCollectedNoteRow = typeof nfseCollectedNotes.$inferInsert
 
 export type DfeNsuControlRow = typeof dfeNsuControl.$inferSelect
 export type NewDfeNsuControlRow = typeof dfeNsuControl.$inferInsert
+export type DfeServiceNsuControlRow = typeof dfeServiceNsuControl.$inferSelect
+export type NewDfeServiceNsuControlRow = typeof dfeServiceNsuControl.$inferInsert
 export type DfeDocumentRow = typeof dfeDocuments.$inferSelect
 export type NewDfeDocumentRow = typeof dfeDocuments.$inferInsert
 export type DfeEventRow = typeof dfeEvents.$inferSelect

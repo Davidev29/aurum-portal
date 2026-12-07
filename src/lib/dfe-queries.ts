@@ -91,6 +91,7 @@ export function useDfeSync() {
       companyId: string
       cnpj: string
       ambiente?: 'producao' | 'homologacao'
+      servico?: 'nfe' | 'cte' | 'mdfe'
     }) => dfeApi.dfeSync(input),
     onSuccess: (_data, vars) => {
       void qc.invalidateQueries({ queryKey: ['dfe', 'documents'] })

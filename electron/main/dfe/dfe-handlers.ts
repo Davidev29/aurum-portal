@@ -11,6 +11,8 @@ import { AppError } from '../errors'
 import * as docRepo from './repositories/dfe-documents'
 import * as nsuRepo from './repositories/dfe-nsu-control'
 import { syncCompany, syncAllCompanies } from './dfe-sync'
+import { syncServiceCompany } from './dfe-sync-servico'
+import { ufCodigoIbge } from './dfe-servico-distribuicao'
 import { enviarManifestacao } from './dfe-manifestacao-client'
 import { processarCiencia } from './dfe-manifestacao-job'
 import { resolveDfeTransportsAsync } from './dfe-transport'
@@ -111,6 +113,61 @@ async function ensureDocumentXml(
       }
     } catch {
       // fallback gracioso para o XML já em disco ou resumo em memória
+    }
+  }
+
+  // CT-e/MDF-e sem arquivo completo em disco: recupera pelo NSU gravado
+  // (consNSU — único fallback oficial; consChCTe/consChMDFe não constam das NTs).
+  const servicoDoc =
+    doc.modelo === '58'
+      ? 'mdfe'
+      : doc.modelo === '57' || doc.modelo === '67' || doc.modelo === '64'
+        ? 'cte'
+        : null
+  if (vault && servicoDoc && doc.nsu && !(existing && isCompleteDfeXml(existing))) {
+    try {
+      const transports = await resolveDfeTransportsAsync(db, vault, doc.companyId)
+      if (transports.length > 0) {
+        const poles = new Set(
+          [
+            doc.emitenteCnpj,
+            doc.destinatarioCnpj,
+            doc.tomadorCnpj,
+            doc.remetenteCnpj,
+            doc.expedidorCnpj,
+            doc.recebedorCnpj,
+            doc.consultaCnpj,
+          ]
+            .map((v) => (v ?? '').replace(/\D/g, ''))
+            .filter(Boolean),
+        )
+        const chosen =
+          transports.find((t) => poles.has((t.cnpj ?? '').replace(/\D/g, ''))) ?? transports[0]!
+        const { fetchDocumentoServicoPorNsu } = await import('./dfe-sync-servico')
+        const saved = await fetchDocumentoServicoPorNsu(
+          db,
+          doc.companyId,
+          chosen.cnpj,
+          servicoDoc,
+          doc.nsu,
+          doc.chaveAcesso,
+          'producao',
+          chosen.fetchImpl,
+          rootPath,
+        )
+        if (saved) {
+          const refreshed = docRepo.getById(db, doc.id)
+          const completedXml = await readStoredXml(
+            rootPath,
+            doc.companyId,
+            doc.chaveAcesso,
+            refreshed?.xmlPath ?? doc.xmlPath,
+          )
+          if (completedXml) return completedXml
+        }
+      }
+    } catch {
+      // fallback gracioso abaixo
     }
   }
 
@@ -215,6 +272,10 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
       assertEnabled(deps)
       const doc = docRepo.getById(db, input.documentId)
       if (!doc) throw new AppError('NOT_FOUND', 'Documento nao encontrado')
+      // Manifestação do destinatário (210xxx) só existe para NF-e modelo 55.
+      if (doc.modelo !== '55') {
+        throw new AppError('FORBIDDEN', 'Manifestacao disponivel somente para NF-e (modelo 55)')
+      }
       if (doc.status === 'CANCELADO')
         throw new AppError('FORBIDDEN', 'Documento cancelado nao pode ser manifestado')
       if (doc.status === 'MANIFESTADO') throw new AppError('CONFLICT', 'Documento ja manifestado')
@@ -289,10 +350,19 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
       companyId: z.string().min(1),
       cnpj: z.string().min(1),
       ambiente: z.enum(['producao', 'homologacao']).optional(),
+      servico: z.enum(['nfe', 'cte', 'mdfe']).optional(),
     }),
     async (input) => {
       assertEnabled(deps)
       const ambiente = input.ambiente ?? 'producao'
+      const servico = input.servico ?? 'nfe'
+      const settingsNow = deps.getSettings()
+      if (servico === 'cte' && settingsNow.dfeCteEnabled !== true) {
+        throw new AppError('UNAVAILABLE', 'Distribuicao de CT-e desativada nas configuracoes')
+      }
+      if (servico === 'mdfe' && settingsNow.dfeMdfeEnabled !== true) {
+        throw new AppError('UNAVAILABLE', 'Distribuicao de MDF-e desativada nas configuracoes')
+      }
       const transports = await resolveDfeTransportsAsync(db, deps.vault, input.companyId)
       if (transports.length === 0) {
         throw new AppError('UNAVAILABLE', 'Certificado A1 nao disponivel para a empresa')
@@ -302,7 +372,9 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
       // (janela de ~3 meses do Ambiente Nacional). Com documentos existentes,
       // o sync segue incremental a partir do último NSU salvo, sem reprocessar.
       const existingDocs = docRepo.listAllOrFiltered(db, { companyId: input.companyId })
-      if (existingDocs.length === 0) {
+      // Reset de primeira consulta vale SOMENTE para a NF-e (serviço default):
+      // um sync de CT-e/MDF-e jamais pode zerar o cursor de outro serviço.
+      if (servico === 'nfe' && existingDocs.length === 0) {
         for (const t of transports) {
           nsuRepo.upsert(db, input.companyId, t.cnpj, { ultNsu: '000000000000000' })
         }
@@ -318,6 +390,58 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
       for (const transport of transports) {
         const fetchImpl = transport.fetchImpl
         const transportCnpj = transport.cnpj || input.cnpj
+        // CT-e/MDF-e: caminho próprio, sem ciência/completude da NF-e.
+        if (servico !== 'nfe') {
+          const { getClient } = await import('../db/repositories/clients')
+          const clientRow = getClient(db, input.companyId)
+          const resultSvc = await syncServiceCompany(
+            db,
+            input.companyId,
+            transportCnpj,
+            servico,
+            ambiente,
+            fetchImpl,
+            rootPath,
+            {
+              cUF: ufCodigoIbge((clientRow as { uf?: string } | null)?.uf),
+              onBatchLocated: (count, cStat) => {
+                located += count
+                deps.broadcast?.(IPC.events.dfeProgress, {
+                  phase: 'locating',
+                  locatedCount: located,
+                  savedCount: saved,
+                  currentCompanyId: input.companyId,
+                  currentCompanyName: '',
+                  currentCnpj: transportCnpj,
+                  processedCompanies: 0,
+                  totalCompanies: 1,
+                  cStat,
+                  message: `Localizando notas: ${located} localizada(s)...`,
+                })
+              },
+              onDocumentSaved: () => {
+                saved++
+                deps.broadcast?.(IPC.events.dfeProgress, {
+                  phase: 'saving',
+                  locatedCount: Math.max(located, saved),
+                  savedCount: saved,
+                  currentCompanyId: input.companyId,
+                  currentCompanyName: '',
+                  currentCnpj: transportCnpj,
+                  processedCompanies: 0,
+                  totalCompanies: 1,
+                  message: `Localizando notas: ${Math.max(located, saved)} | Salvando: ${saved} nota(s)...`,
+                })
+                deps.broadcast?.(IPC.events.dfeChanged, { companyId: input.companyId })
+              },
+            },
+          )
+          aggregatedDocs += resultSvc.qtdDocumentos
+          aggregatedEvents += resultSvc.qtdEventos
+          aggregatedCStat = resultSvc.cStat || aggregatedCStat
+          if (resultSvc.erro && !aggregatedErro) aggregatedErro = resultSvc.erro
+          continue
+        }
         const result = await syncCompany(
           db,
           input.companyId,

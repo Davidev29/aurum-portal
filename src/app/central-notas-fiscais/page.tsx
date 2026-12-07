@@ -406,143 +406,147 @@ export default function CentralNotasFiscaisPage() {
     }
   }, [applyProgressToTrackers, clients, pjClients, schedulePanelAutoDismiss, syncAllMutation])
 
-  const handleManualSyncCompany = React.useCallback(async () => {
-    if (!selectedClient) return
-    if (autoDismissTimerRef.current) {
-      window.clearTimeout(autoDismissTimerRef.current)
-    }
-
-    const cnpj = (selectedClient.document ?? '').replace(/\D+/g, '') || '00000000000000'
-    setCnpjTrackers([
-      {
-        companyId: selectedClient.id,
-        companyName: selectedClient.name,
-        cnpj,
-        state: 'consulting',
-        qtdDocumentos: 0,
-        qtdEventos: 0,
-        statusDetail: 'Autenticando mTLS e consultando lotes NSU na SEFAZ…',
-      },
-    ])
-    setSyncTotals({
-      totalCompanies: 1,
-      processedCompanies: 0,
-      totalLocated: 0,
-      totalSaved: 0,
-    })
-    setSyncPanelVisible(true)
-
-    const toastId = `dfe-sync-company-${selectedClient.id}`
-    toast.loading(`Consultando SEFAZ: ${selectedClient.name}`, {
-      id: toastId,
-      description: `CNPJ ${formatCnpjFull(cnpj)} · verificando novos documentos a partir do último NSU.`,
-    })
-
-    try {
-      const result = (await singleSyncMutation.mutateAsync({
-        companyId: selectedClient.id,
-        cnpj,
-        ambiente: 'producao',
-      })) as
-        { cStat?: string; qtdDocumentos?: number; qtdEventos?: number; erro?: string } | undefined
-
-      const qtdDocs = result?.qtdDocumentos ?? 0
-      const qtdEv = result?.qtdEventos ?? 0
-
-      if (result?.erro === 'backoff' || result?.cStat === '656') {
-        setCnpjTrackers([
-          {
-            companyId: selectedClient.id,
-            companyName: selectedClient.name,
-            cnpj,
-            state: 'throttled',
-            cStat: '656',
-            qtdDocumentos: qtdDocs,
-            qtdEventos: qtdEv,
-            statusDetail: 'Intervalo obrigatório da SEFAZ (cStat 656 · aguardar até 1h).',
-          },
-        ])
-        schedulePanelAutoDismiss(9000)
-        toast.warning('SEFAZ em intervalo obrigatório (cStat 656)', {
-          id: toastId,
-          description:
-            'A Receita Federal exige aguardar até 1 hora entre consultas ao mesmo CNPJ quando não há novos lotes. O NSU permanece salvo.',
-          duration: 7500,
-        })
-      } else if (result?.erro) {
-        setCnpjTrackers([
-          {
-            companyId: selectedClient.id,
-            companyName: selectedClient.name,
-            cnpj,
-            state: 'error',
-            cStat: result.cStat,
-            qtdDocumentos: qtdDocs,
-            qtdEventos: qtdEv,
-            statusDetail: result.erro,
-          },
-        ])
-        schedulePanelAutoDismiss(9000)
-        toast.error(`Falha ao consultar ${selectedClient.name}`, {
-          id: toastId,
-          description: result.erro,
-        })
-      } else {
-        setCnpjTrackers([
-          {
-            companyId: selectedClient.id,
-            companyName: selectedClient.name,
-            cnpj,
-            state: 'completed',
-            cStat: result?.cStat ?? '137',
-            qtdDocumentos: qtdDocs,
-            qtdEventos: qtdEv,
-          },
-        ])
-        setSyncTotals({
-          totalCompanies: 1,
-          processedCompanies: 1,
-          totalLocated: qtdDocs,
-          totalSaved: qtdDocs,
-        })
-        schedulePanelAutoDismiss(8000)
-        if (qtdDocs > 0) {
-          toast.success(`Novos documentos coletados para ${selectedClient.name}`, {
-            id: toastId,
-            description: `${qtdDocs} documento(s) fiscal(is) gravado(s) no disco com verificação SHA-256.`,
-            duration: 5500,
-          })
-        } else {
-          toast.info(`Acervo em dia para ${selectedClient.name}`, {
-            id: toastId,
-            description: `Nenhum novo documento distribuído pela SEFAZ desde o último NSU (cStat ${result?.cStat || '137'}).`,
-            duration: 5000,
-          })
-        }
+  const handleManualSyncCompany = React.useCallback(
+    async (servico: 'nfe' | 'cte' | 'mdfe' = 'nfe') => {
+      if (!selectedClient) return
+      if (autoDismissTimerRef.current) {
+        window.clearTimeout(autoDismissTimerRef.current)
       }
-    } catch (err) {
-      const msg = (err as Error)?.message ?? 'Verifique o certificado e-CNPJ da empresa no cofre.'
-      const isNoCert = /certificado|indispon/i.test(msg)
+
+      const cnpj = (selectedClient.document ?? '').replace(/\D+/g, '') || '00000000000000'
       setCnpjTrackers([
         {
           companyId: selectedClient.id,
           companyName: selectedClient.name,
           cnpj,
-          state: isNoCert ? 'no_certificate' : 'error',
+          state: 'consulting',
           qtdDocumentos: 0,
           qtdEventos: 0,
-          statusDetail: msg,
+          statusDetail: 'Autenticando mTLS e consultando lotes NSU na SEFAZ…',
         },
       ])
-      schedulePanelAutoDismiss(9000)
-      toast.error(`Não foi possível consultar ${selectedClient.name}`, {
-        id: toastId,
-        description: msg,
+      setSyncTotals({
+        totalCompanies: 1,
+        processedCompanies: 0,
+        totalLocated: 0,
+        totalSaved: 0,
       })
-    } finally {
-      setLiveProgress(null)
-    }
-  }, [schedulePanelAutoDismiss, selectedClient, singleSyncMutation])
+      setSyncPanelVisible(true)
+
+      const toastId = `dfe-sync-company-${selectedClient.id}`
+      toast.loading(`Consultando SEFAZ: ${selectedClient.name}`, {
+        id: toastId,
+        description: `CNPJ ${formatCnpjFull(cnpj)} · verificando novos documentos a partir do último NSU.`,
+      })
+
+      try {
+        const result = (await singleSyncMutation.mutateAsync({
+          companyId: selectedClient.id,
+          cnpj,
+          ambiente: 'producao',
+          servico,
+        })) as
+          { cStat?: string; qtdDocumentos?: number; qtdEventos?: number; erro?: string } | undefined
+
+        const qtdDocs = result?.qtdDocumentos ?? 0
+        const qtdEv = result?.qtdEventos ?? 0
+
+        if (result?.erro === 'backoff' || result?.cStat === '656' || result?.cStat === '678') {
+          setCnpjTrackers([
+            {
+              companyId: selectedClient.id,
+              companyName: selectedClient.name,
+              cnpj,
+              state: 'throttled',
+              cStat: '656',
+              qtdDocumentos: qtdDocs,
+              qtdEventos: qtdEv,
+              statusDetail: 'Intervalo obrigatório da SEFAZ (cStat 656 · aguardar até 1h).',
+            },
+          ])
+          schedulePanelAutoDismiss(9000)
+          toast.warning('SEFAZ em intervalo obrigatório (cStat 656)', {
+            id: toastId,
+            description:
+              'A Receita Federal exige aguardar até 1 hora entre consultas ao mesmo CNPJ quando não há novos lotes. O NSU permanece salvo.',
+            duration: 7500,
+          })
+        } else if (result?.erro) {
+          setCnpjTrackers([
+            {
+              companyId: selectedClient.id,
+              companyName: selectedClient.name,
+              cnpj,
+              state: 'error',
+              cStat: result.cStat,
+              qtdDocumentos: qtdDocs,
+              qtdEventos: qtdEv,
+              statusDetail: result.erro,
+            },
+          ])
+          schedulePanelAutoDismiss(9000)
+          toast.error(`Falha ao consultar ${selectedClient.name}`, {
+            id: toastId,
+            description: result.erro,
+          })
+        } else {
+          setCnpjTrackers([
+            {
+              companyId: selectedClient.id,
+              companyName: selectedClient.name,
+              cnpj,
+              state: 'completed',
+              cStat: result?.cStat ?? '137',
+              qtdDocumentos: qtdDocs,
+              qtdEventos: qtdEv,
+            },
+          ])
+          setSyncTotals({
+            totalCompanies: 1,
+            processedCompanies: 1,
+            totalLocated: qtdDocs,
+            totalSaved: qtdDocs,
+          })
+          schedulePanelAutoDismiss(8000)
+          if (qtdDocs > 0) {
+            toast.success(`Novos documentos coletados para ${selectedClient.name}`, {
+              id: toastId,
+              description: `${qtdDocs} documento(s) fiscal(is) gravado(s) no disco com verificação SHA-256.`,
+              duration: 5500,
+            })
+          } else {
+            toast.info(`Acervo em dia para ${selectedClient.name}`, {
+              id: toastId,
+              description: `Nenhum novo documento distribuído pela SEFAZ desde o último NSU (cStat ${result?.cStat || '137'}).`,
+              duration: 5000,
+            })
+          }
+        }
+      } catch (err) {
+        const msg = (err as Error)?.message ?? 'Verifique o certificado e-CNPJ da empresa no cofre.'
+        const isNoCert = /certificado|indispon/i.test(msg)
+        setCnpjTrackers([
+          {
+            companyId: selectedClient.id,
+            companyName: selectedClient.name,
+            cnpj,
+            state: isNoCert ? 'no_certificate' : 'error',
+            qtdDocumentos: 0,
+            qtdEventos: 0,
+            statusDetail: msg,
+          },
+        ])
+        schedulePanelAutoDismiss(9000)
+        toast.error(`Não foi possível consultar ${selectedClient.name}`, {
+          id: toastId,
+          description: msg,
+        })
+      } finally {
+        setLiveProgress(null)
+      }
+    },
+    [schedulePanelAutoDismiss, selectedClient, singleSyncMutation],
+  )
 
   const activeTab = TIPOS.find((item) => item.value === tipo) ?? TIPOS[0]
   const ActiveTabComponent = activeTab.Component
@@ -716,7 +720,7 @@ export default function CentralNotasFiscaisPage() {
                 size="sm"
                 variant="default"
                 disabled={isAnySyncRunning}
-                onClick={handleManualSyncCompany}
+                onClick={() => void handleManualSyncCompany()}
                 title="Consulta apenas esta empresa: últimos 3 meses na primeira coleta; depois incremental pelo último NSU salvo"
               >
                 {singleSyncMutation.isPending ? (
@@ -746,7 +750,13 @@ export default function CentralNotasFiscaisPage() {
               clientId={clientId || 'all'}
               isActive
               onTotalCountChange={setTotalDocsCount}
-              onRequestManualSync={handleManualSyncAll}
+              onRequestManualSync={
+                tipo === 'cte' || tipo === 'cte-os'
+                  ? () => void handleManualSyncCompany('cte')
+                  : tipo === 'mdfe'
+                    ? () => void handleManualSyncCompany('mdfe')
+                    : handleManualSyncAll
+              }
               acervoTotalCount={acervoTotalCount}
             />
           ) : (

@@ -675,6 +675,14 @@ export interface AppSettings {
   filesModuleEnabled: boolean
   nfseModuleEnabled: boolean
   dfeModuleEnabled: boolean
+  /**
+   * Distribuição nacional de CT-e (57/67) e MDF-e (58) no Worker DF-e.
+   * Nativa: ligada por padrão (default true) sempre que o módulo DF-e está
+   * ligado — ligou o módulo, coletou. `false` é apenas kill-switch opcional
+   * por serviço (rollback = desligar a flag do serviço).
+   */
+  dfeCteEnabled: boolean
+  dfeMdfeEnabled: boolean
   /** Transporte mTLS real da NFS-e com o PFX do cofre (spike F0+2, default false). */
   nfseRealTransportEnabled: boolean
   /**

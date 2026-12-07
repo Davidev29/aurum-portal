@@ -4,6 +4,8 @@ import { dfeSyncLogs } from '../../db/schema'
 
 export interface DfeSyncLogInput {
   companyId: string
+  /** Serviço de distribuição ('nfe' legado, 'cte', 'mdfe'). Default 'nfe'. */
+  service?: string
   ultNsuInicio?: string | null
   ultNsuFim?: string | null
   qtdDocumentos?: number
@@ -18,6 +20,7 @@ export function create(db: AppDatabase, input: DfeSyncLogInput): void {
     .values({
       id: randomUUID(),
       companyId: input.companyId,
+      service: input.service ?? 'nfe',
       ultNsuInicio: input.ultNsuInicio ?? null,
       ultNsuFim: input.ultNsuFim ?? null,
       qtdDocumentos: input.qtdDocumentos ?? 0,
