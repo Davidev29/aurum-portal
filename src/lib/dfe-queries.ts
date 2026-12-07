@@ -138,8 +138,11 @@ export function useDfeWorkerRunSweep() {
  */
 export function useDfeRealtimeBridge(onProgress?: (ev: dfeApi.DfeProgressEvent) => void) {
   const qc = useQueryClient()
-  const progressRef = React.useRef(onProgress)
-  progressRef.current = onProgress
+  const progressCallbackRef = React.useRef(onProgress)
+
+  React.useEffect(() => {
+    progressCallbackRef.current = onProgress
+  }, [onProgress])
 
   React.useEffect(() => {
     return dfeApi.subscribeDfeEvents({
@@ -155,7 +158,7 @@ export function useDfeRealtimeBridge(onProgress?: (ev: dfeApi.DfeProgressEvent) 
           cnpj: ev.cnpj ?? ev.currentCnpj,
           currentCompanyIndex: ev.currentCompanyIndex ?? ev.processedCompanies,
         }
-        progressRef.current?.(normalized)
+        progressCallbackRef.current?.(normalized)
         if (normalized.stage === 'saving' || normalized.stage === 'completed') {
           void qc.invalidateQueries({ queryKey: ['dfe', 'documents'] })
         }

@@ -4,6 +4,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import os from 'node:os'
 import { gzipSync } from 'node:zlib'
 import { createDatabase } from '../electron/main/db/database'
 import { createClient } from '../electron/main/db/repositories/clients'
@@ -38,7 +39,7 @@ function soapSimulado(): string {
 }
 
 async function main(): Promise<void> {
-  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'dfe-flow-'))
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dfe-flow-'))
   const { db, sqlite, close } = createDatabase(path.join(dir, 'flow.db'))
   const existing = sqlite.prepare('select id from clients where document = ?').get(cnpj) as
     { id: string } | undefined
@@ -75,7 +76,7 @@ async function main(): Promise<void> {
   const sample = docsAfterFirst[0]
   const xmlExists = sample?.xmlPath ? fs.existsSync(path.join(rootPath, sample.xmlPath)) : false
   const xmlHashOk = sample?.xmlPath
-    ? require('node:crypto')
+    ? (await import('node:crypto'))
         .createHash('sha256')
         .update(fs.readFileSync(path.join(rootPath, sample.xmlPath)))
         .digest('hex') === sample.xmlHash

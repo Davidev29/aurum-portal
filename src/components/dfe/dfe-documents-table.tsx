@@ -35,7 +35,6 @@ import { useDfeDocuments } from '@/lib/dfe-queries'
 import { dfeDocumentXml, type DfeDocumentItem } from '@/lib/dfe-api'
 import {
   DfePdfPreviewDialog,
-  formatChave44,
   formatCnpjFull,
   formatCurrencyBrl,
   modeloLabel,
