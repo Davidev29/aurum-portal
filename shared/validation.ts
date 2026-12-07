@@ -96,11 +96,24 @@ export function maskDocument(value: string): string {
 }
 
 export function findDocumentInText(value: string): { document: string; type: DocumentType } | null {
+  // ICP-Brasil padrão: CN=<TITULAR>:<CNPJ/CPF>. Prioriza o sufixo após ':'
+  // para que titulares MEI/Empresário Individual com CPF no nome
+  // (ex.: "CN=MARGARETH ROSE 01420864360:19630727000180") resolvam o CNPJ (14d).
+  const colonMatches = (value ?? '').match(/:\s*(\d[\d.\-/\s]{9,20}\d)/g) ?? []
+  for (const raw of colonMatches) {
+    const digits = onlyDigits(raw)
+    if (digits.length === 14 && isValidCNPJ(digits)) return { document: digits, type: 'CNPJ' }
+    if (digits.length === 11 && isValidCPF(digits)) return { document: digits, type: 'CPF' }
+  }
+
   const matches = (value ?? '').match(/\d[\d.\-/\s]{9,20}\d/g) ?? []
   for (const match of matches) {
     const digits = onlyDigits(match)
-    if (digits.length === 11 && isValidCPF(digits)) return { document: digits, type: 'CPF' }
     if (digits.length === 14 && isValidCNPJ(digits)) return { document: digits, type: 'CNPJ' }
+  }
+  for (const match of matches) {
+    const digits = onlyDigits(match)
+    if (digits.length === 11 && isValidCPF(digits)) return { document: digits, type: 'CPF' }
   }
   return null
 }

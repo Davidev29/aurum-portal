@@ -10,7 +10,7 @@ import type { VaultService } from '../vault/service'
 import type { AppDatabase } from '../db/database'
 import { clients } from '../db/schema'
 import { exportPfxFromWindowsStore } from '../certificates/windows-store'
-import { isValidDocument } from '../../../shared/validation'
+import { isValidCNPJ, isValidDocument } from '../../../shared/validation'
 
 export interface DfeTransport {
   fetchImpl: typeof fetch
@@ -40,22 +40,44 @@ export function onlyDfeDigits(value: string | null | undefined): string {
 /** Extrai um CNPJ válido (14 dígitos, DV conferido) de um subject DN, se houver. */
 export function cnpjFromSubjectDn(subjectDn: string | null | undefined): string | null {
   if (!subjectDn) return null
-  const normalized = subjectDn.replace(/[./-]/g, '')
+  // ICP-Brasil padrão: o CNPJ do titular fica em CN=<NOME>:<CNPJ> (14 dígitos).
+  // NUNCA retornar o CNPJ da Autoridade Certificadora em OU=<14 dígitos> (ex.:
+  // OU=44176499000168 da AC Solução Digital Múltipla) como se fosse o titular!
+  const cnMatch = subjectDn.match(/(?:^|,\s*)CN=([^,]+)/i)
+  if (cnMatch?.[1]) {
+    const cnNormalized = cnMatch[1].replace(/[./-]/g, '')
+    const cnCnpjs = cnNormalized.match(/\d{14}/g) ?? []
+    for (const m of cnCnpjs) {
+      if (isValidCNPJ(m)) return m
+    }
+    return null
+  }
+  const withoutOu = subjectDn.replace(/(?:^|,\s*)OU=[^,]*/gi, '')
+  const normalized = withoutOu.replace(/[./-]/g, '')
   const matches = normalized.match(/\d{14}/g) ?? []
   for (const m of matches) {
-    if (isValidDocument(m)) return m
+    if (isValidCNPJ(m)) return m
   }
-  return matches[0] ?? null
+  return null
 }
 
-/** CNPJ titular do certificado: campo document ou, em fallback, subject DN. */
+/**
+ * CNPJ titular do certificado:
+ * 1) Em certificados ICP-Brasil PJ cujo CN contém `<CPF>:<CNPJ>` (MEI/Empresário
+ *    Individual, ex.: `CN=MARGARETH ROSE 01420864360:19630727000180`), o campo
+ *    `document` pode ter capturado o CPF de 11 dígitos antes do CNPJ de 14 dígitos.
+ *    Por isso, sempre priorizamos um CNPJ válido de 14 dígitos no CN ou no document.
+ * 2) Nunca retornar um CPF (11 dígitos) como CNPJ de consulta DF-e.
+ */
 export function certificateCnpjOf(cert: {
   document?: string | null
   subjectDn?: string | null
 }): string {
   const fromDoc = onlyDfeDigits(cert.document)
-  if (fromDoc.length === 14) return fromDoc
-  return cnpjFromSubjectDn(cert.subjectDn) ?? fromDoc
+  if (fromDoc.length === 14 && isValidCNPJ(fromDoc)) return fromDoc
+  const fromSubject = cnpjFromSubjectDn(cert.subjectDn)
+  if (fromSubject && fromSubject.length === 14) return fromSubject
+  return fromDoc.length === 14 ? fromDoc : ''
 }
 
 function isUsableCertificate(cert: Certificate | undefined | null, nowMs: number): boolean {
@@ -110,25 +132,30 @@ export function listDfeCertificateCandidates(
 
   // Certificado vinculado de OUTRA raiz de CNPJ não pode ser usado nesta empresa:
   // gerava consulta rejeitada (cStat 472) e notas arquivadas no cliente errado.
-  // Aceita: mesmo CNPJ (14d) ou mesma raiz de 8 dígitos (matriz/filial).
-  if (clientCnpj.length === 14) {
-    certs = certs.filter((c) => {
-      const certCnpj = certificateCnpjOf(c)
-      return (
-        certCnpj === clientCnpj ||
-        (certCnpj.length === 14 && certCnpj.slice(0, 8) === clientCnpj.slice(0, 8))
-      )
-    })
-  }
+  // Aceita: mesmo CNPJ (14d), mesma raiz de 8 dígitos (matriz/filial), ou e-CNPJ
+  // cujo titular no CN tem 14 dígitos válidos quando o cliente foi cadastrado
+  // com o CPF do empresário/MEI (11d).
+  certs = certs.filter((c) => {
+    const certCnpj = certificateCnpjOf(c)
+    if (certCnpj.length !== 14) return false
+    if (clientCnpj.length === 14) {
+      return certCnpj === clientCnpj || certCnpj.slice(0, 8) === clientCnpj.slice(0, 8)
+    }
+    return true
+  })
 
   try {
     const cnpjDigits = clientCnpj
     if (cnpjDigits.length === 14) {
       const seenIds = new Set(certs.map((c) => c.id))
-      const allCnpjCerts = listCertificates(db, { documentType: 'CNPJ', status: 'all' }) ?? []
-      for (const cert of allCnpjCerts) {
+      const allCerts = listCertificates(db, { status: 'all' }) ?? []
+      for (const cert of allCerts) {
         if (seenIds.has(cert.id) || !isUsableCertificate(cert, nowMs)) continue
-        if (certificateCnpjOf(cert) === cnpjDigits) {
+        const certCnpj = certificateCnpjOf(cert)
+        if (
+          certCnpj.length === 14 &&
+          (certCnpj === cnpjDigits || certCnpj.slice(0, 8) === cnpjDigits.slice(0, 8))
+        ) {
           certs.push(cert)
           seenIds.add(cert.id)
         }

@@ -26,8 +26,27 @@ import {
   resolveClientFolder,
 } from '../../electron/main/dfe/dfe-sync'
 
+import forge from 'node-forge'
+
 const CHAVE_NFE_1 = '35260112345678000199550010000001231000001230'
 const CHAVE_NFE_2 = '35260198765432000188550020000004561000004565'
+
+function makeTestPfx(cnpj: string): { pfx: Buffer; password: string } {
+  const keys = forge.pki.rsa.generateKeyPair(2048)
+  const cert = forge.pki.createCertificate()
+  cert.publicKey = keys.publicKey
+  cert.serialNumber = '01'
+  cert.validity.notBefore = new Date(Date.now() - 86_400_000)
+  cert.validity.notAfter = new Date(Date.now() + 365 * 86_400_000)
+  const attrs = [{ name: 'commonName', value: `EMPRESA TESTE:${cnpj}` }]
+  cert.setSubject(attrs)
+  cert.setIssuer(attrs)
+  cert.sign(keys.privateKey, forge.md.sha256.create())
+  const password = 'test-password'
+  const p12Asn1 = forge.pkcs12.toPkcs12Asn1(keys.privateKey, [cert], password)
+  const p12Der = forge.asn1.toDer(p12Asn1).getBytes()
+  return { pfx: Buffer.from(p12Der, 'binary'), password }
+}
 
 const PROC_NFE_WITH_CFOP_XML = `<?xml version="1.0" encoding="UTF-8"?>
 <nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">
@@ -558,6 +577,147 @@ describe('DF-e Worker Bot de Coleta e Integridade', () => {
       expect(publicList[0]?.chaveAcesso).toBe(CHAVE_NFE_2)
       // Contadores por modelo espelham a listagem exibida (resumo incluso).
       expect(docRepo.countByModelo(db, client.id)).toEqual([{ modelo: '55', total: 2 }])
+
+      // Verificar assinatura real de evento (buildEventoXml + signEventoEnveloped + wrapEventoSoapEnvelope)
+      // e garantir que o XMLDSig permanece válido mesmo após extrair <evento> de dentro do SOAP!
+      const { pfx, password } = makeTestPfx('11222333000181')
+      const { buildEventoXml, signEventoEnveloped, wrapEventoSoapEnvelope } = await import(
+        '../../electron/main/dfe/dfe-manifestacao-client'
+      )
+      const eventoXml = buildEventoXml({
+        cnpj: '11222333000181',
+        chaveAcesso: CHAVE_NFE_2,
+        tpEvento: '210210',
+        tpAmb: '1',
+      })
+      const signedEvento = signEventoEnveloped(eventoXml, { pfx, passphrase: password })
+      const soapBody = wrapEventoSoapEnvelope(signedEvento)
+      const extractedEvento = soapBody.match(/<evento\b[\s\S]*?<\/evento>/)?.[0] ?? ''
+      expect(extractedEvento).toContain('<Signature')
+      const { pfxToPem } = await import('../../electron/main/nfse/infrastructure/xml-dsig')
+      const { SignedXml } = await import('xml-crypto')
+      const { DOMParser } = await import('@xmldom/xmldom')
+      const pem = pfxToPem(pfx, password)
+      const dom = new DOMParser().parseFromString(extractedEvento, 'text/xml')
+      const sigEl = dom.getElementsByTagName('Signature').item(0)!
+      const verifier = new SignedXml({ publicCert: pem.certPem })
+      verifier.loadSignature(sigEl)
+      expect(verifier.checkSignature(extractedEvento)).toBe(true)
+
+      // Teste fallback cStat 596 (ciência fora do prazo de 10 dias -> confirmação 210200):
+      const { processarCiencia } = await import('../../electron/main/dfe/dfe-manifestacao-job')
+      const eventsSent: string[] = []
+      const fetch596 = (async (_url: unknown, init?: RequestInit) => {
+        const body = String(init?.body ?? '')
+        const tp = body.match(/<tpEvento>(\d{6})<\/tpEvento>/)?.[1] ?? ''
+        eventsSent.push(tp)
+        if (tp === '210210') {
+          return new Response(
+            '<retEnvEvento><cStat>128</cStat><xMotivo>Lote processado</xMotivo><retEvento><infEvento><cStat>596</cStat><xMotivo>Rejeicao: Evento apresentado apos o prazo permitido para o evento: [10 dias]</xMotivo></infEvento></retEvento></retEnvEvento>',
+          )
+        }
+        return new Response(
+          '<retEnvEvento><cStat>128</cStat><xMotivo>Lote processado</xMotivo><retEvento><infEvento><cStat>135</cStat><xMotivo>Evento registrado e vinculado a NF-e</xMotivo></infEvento></retEvento></retEnvEvento>',
+        )
+      }) as typeof fetch
+      const count596 = await processarCiencia(db, client.id, '11222333000181', 'producao', {
+        fetchImpl: fetch596,
+        pfx,
+        passphrase: password,
+      })
+      expect(count596).toBe(1)
+      expect(eventsSent).toEqual(['210210', '210200'])
+      expect(docRepo.getByChave(db, client.id, CHAVE_NFE_1)?.status).toBe('AGUARDANDO_CIENCIA')
+    } finally {
+      close()
+    }
+  })
+
+  it('completa notas em RESUMO e AGUARDANDO_CIENCIA via consChNFe e continua drenando empresas com ultNsu < maxNsu sem travar no cooldown de 1h', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'dfe-worker-completude-'))
+    const { db, close } = createDatabase(path.join(dir, 'test.db'))
+    try {
+      const client = createClient(db, {
+        name: 'Empresa Completude Por Chave LTDA',
+        document: '11222333000181',
+        type: 'PJ',
+      })
+
+      // 1) Documento em AGUARDANDO_CIENCIA (ciência já manifestada anteriormente)
+      const docAguardando = docRepo.upsert(db, {
+        companyId: client.id,
+        chaveAcesso: CHAVE_NFE_2,
+        modelo: '55',
+        tipo: 'NF-e',
+        status: 'AGUARDANDO_CIENCIA',
+        emitenteCnpj: '98765432000188',
+        emitenteNome: 'FORNECEDOR INDUSTRIAL LTDA',
+        destinatarioCnpj: '11222333000181',
+        destinatarioNome: 'Empresa Completude Por Chave LTDA',
+        valorTotal: '1500.00',
+        dataEmissao: '2026-02-10T14:30:00-03:00',
+      })
+
+      const baseNow = Date.parse('2026-07-01T10:00:00.000Z')
+      // 2) Empresa com lotes pendentes (ultNsu 050 < maxNsu 200) e lastSyncAt há 5 min:
+      //    NÃO deve ser bloqueada pelo cooldown de 1h porque ainda está drenando lotes!
+      nsuRepo.upsert(db, client.id, '11222333000181', {
+        ultNsu: '000000000000050',
+        maxNsu: '000000000000200',
+        lastSyncAt: new Date(baseNow - 5 * 60_000).toISOString(),
+        status: 'idle',
+      })
+
+      const procXmlWithDest = PROC_NFE_WITH_CFOP_XML.replace(
+        '</emit>',
+        '</emit><dest><CNPJ>11222333000181</CNPJ><xNome>Empresa Completude Por Chave LTDA</xNome></dest>',
+      )
+      const b64Proc = Buffer.from(procXmlWithDest, 'utf8').toString('base64')
+      let consChNfeCalls = 0
+      let distNsuCalls = 0
+
+      const mockFetch = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+        const body = String(init?.body ?? '')
+        if (body.includes('<consChNFe>')) {
+          consChNfeCalls += 1
+          return new Response(
+            `<cStat>138</cStat><ultNSU>000000000000200</ultNSU><maxNSU>000000000000200</maxNSU><docZip schema="procNFe_v4.00.xsd" NSU="000000000000002">${b64Proc}</docZip>`,
+          )
+        }
+        if (body.includes('<distNSU>')) {
+          distNsuCalls += 1
+          return new Response(
+            '<cStat>137</cStat><ultNSU>000000000000200</ultNSU><maxNSU>000000000000200</maxNSU>',
+          )
+        }
+        return new Response('<cStat>135</cStat><xMotivo>Evento registrado</xMotivo>')
+      }) as unknown as typeof fetch
+
+      const sweep = await runDfeIntegritySweep({
+        db,
+        getSettings: () => ({ dfeModuleEnabled: true }) as never,
+        isVaultUnlocked: () => true,
+        rootPath: dir,
+        now: () => baseNow,
+        resolveTransport: () => ({ fetchImpl: mockFetch, certificateId: 'cert-1' }),
+        sefazPacingMs: 0,
+      })
+
+      // Drenou os lotes pendentes (ultNsu < maxNsu) mesmo dentro de 5 min
+      expect(distNsuCalls).toBeGreaterThanOrEqual(1)
+      expect(sweep.companiesSynced).toBe(1)
+      // Completou a nota que estava em AGUARDANDO_CIENCIA via consChNFe
+      expect(consChNfeCalls).toBe(1)
+      expect(sweep.completosPorChave).toBe(1)
+      expect(sweep.pendingCienciaCount).toBe(0)
+
+      const updated = docRepo.getById(db, docAguardando.id)
+      expect(updated?.status).toBe('COMPLETO')
+      expect(updated?.cfop).toBe('5102')
+      expect(updated?.xmlPath).toBeTruthy()
+      const diskXml = readFileSync(path.join(dir, updated!.xmlPath!), 'utf8')
+      expect(diskXml).toContain('<nfeProc')
+      expect(diskXml).toContain('<CFOP>5102</CFOP>')
     } finally {
       close()
     }

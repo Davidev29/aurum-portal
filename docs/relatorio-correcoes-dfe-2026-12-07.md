@@ -190,5 +190,33 @@ Demanda: filtros de entrada/saída incorretos; busca que não listava o cliente 
 - **Script de verificação visual/programática:** `npx tsx scripts/verify-dfe-danfe-layout.ts` gera `docs/evidencias/dfe/danfe55-layout-v3.pdf` (XML adversarial: 40 itens, nomes/endereços longos, 12 duplicatas, inf. complementares longas) e extrai o texto com pdfjs — **3 páginas, 0 violações de margem** (maior borda direita 576,8pt < 595,28pt), chave completa, `18,00%`/`5,00%`, valores e protocolo conferidos. (Screenshot via Chromium headless não é possível: o viewer de PDF baixa o arquivo nesse modo — a prova é posicional, via pdfjs.)
 - **Suíte completa:** `npm test` — **129 arquivos / 1233 testes, 0 falhas**; `npm run typecheck` limpo (front+e electron); `npm run build` OK; ESLint dos arquivos tocados sem erros (3 warnings `any` pré-existentes).
 
+## Adendo 9 — causa raiz real de notas resumidas (cStat 297 + 596), MEI/EI PF:CNPJ, drenagem sem travar em cooldown de 1h e worker autônomo adaptativo
+
+Investigação no banco e nos logs reais de produção (`%APPDATA%\aurumbit-portal\aurumbit-portal.db`) revelou 4 causas raiz críticas que impediam a coleta completa (XML + PDF) e faziam empresas falharem ou ficarem presas em notas resumidas:
+
+1. **Assinatura XMLDSig do evento de Ciência falhando com `cStat 297 — Rejeição: Assinatura difere do calculado`:**
+   - `enviarManifestacao` em `dfe-manifestacao-client.ts` assinava o envelope SOAP 1.2 inteiro (`buildEventoEnvelope`). O canonicalizador C14N inclusivo propagava `xmlns:soap12`, `xmlns:xsi` e `xmlns:xsd` do `<soap12:Envelope>` para dentro de `<infEvento>` no cálculo do digest. Quando o WebService da SEFAZ extraía `<evento>` do SOAP para validar a assinatura, esses namespaces do envelope SOAP não existiam mais e o digest divergia (`cStat 297`).
+   - **Correção:** `buildEventoXml` constrói `<evento>` compacto (sem whitespace entre tags), `signEventoEnveloped` assina `<evento>` isoladamente, e `wrapEventoSoapEnvelope` envelopa o `<evento>` já assinado no SOAP 1.2. Validado em produção contra o Ambiente Nacional: **0 erros 297**, eventos aceitos com `cStat 135`.
+
+2. **Notas emitidas há mais de 10 dias rejeitadas na Ciência com `cStat 596` e `fetchCompleteXmlByChave` promovendo `<resNFe>` como `COMPLETO`:**
+   - Para notas com mais de 10 dias da emissão, a SEFAZ rejeita a Ciência (`210210`) com `cStat 596 (Evento apresentado após o prazo permitido: 10 dias)` e a consulta por chave (`consChNFe`) devolve apenas `<resNFe>` enquanto não houver manifestação definitiva. Além disso, `fetchCompleteXmlByChave` chamava `parseProcNFe(d.xml)` sem checar `isCompleteDfeXml(d.xml)` — e como `parseProcNFe` faz fallback para `parseResNFe` forçando `status = 'COMPLETO'`, o resumo `<resNFe>` era gravado no banco como `COMPLETO` mesmo sem itens nem XML completo!
+   - **Correção:**
+     - Em `processarCiencia` (`dfe-manifestacao-job.ts`): quando `210210` retorna `cStat 596`, faz fallback automático para **`210200` (Confirmação da Operação — prazo 180 dias)**, que a SEFAZ aceita com `cStat 135` e libera o `<nfeProc>` completo na distribuição. Códigos idempotentes `573`/`650`/`651` também são tratados como manifestados.
+     - Em `fetchCompleteXmlByChave` (`dfe-sync.ts`): exige `isCompleteDfeXml(d.xml)` antes de aceitar e promover para `COMPLETO`.
+     - Em `runDfeIntegritySweep` (`dfe-integrity-worker.ts`): auto-repara qualquer registro cujo banco marque `COMPLETO` mas cujo arquivo em disco seja apenas `<resNFe>`, revertendo para `AGUARDANDO_CIENCIA` (se já manifestado) ou `RESUMO` para forçar a coleta do XML completo real.
+
+3. **Certificados e-CNPJ de Empresário Individual / MEI (`CPF:CNPJ` no CN) ignorados e CNPJ da AC (`OU=44176499000168`) extraído por engano:**
+   - `findDocumentInText` varria da esquerda para a direita e parava no CPF de 11 dígitos quando o CN tinha `CN=NOME 01420864360:19630727000180` (caso real: `MARGARETH ROSE BARBOSA FONTES`), classificando o e-CNPJ como `CPF` e excluindo a empresa da coleta DF-e.
+   - `cnpjFromSubjectDn` varria o `subjectDn` inteiro sem isolar o `CN=`, capturando `OU=44176499000168` (CNPJ da Autoridade Certificadora) em certificados e-CPF vinculados a empresas PJ — gerando linhas espúrias em `dfe_nsu_control` e rejeição `cStat 472`.
+   - **Correção:** `findDocumentInText` e `cnpjFromSubjectDn` priorizam o documento após `:` no `CN=` e ignoram `OU=`; `syncAllCompanies` e o worker incluem clientes com e-CNPJ válido vinculado (mesmo quando o cadastro do cliente usa o CPF do empresário); o auto-healing do worker limpa automaticamente linhas espúrias de `dfe_nsu_control` cujo CNPJ não pertence à empresa nem aos seus certificados.
+
+4. **Empresas com múltiplos lotes (`ultNsu < maxNsu`) travadas no cooldown de 1h e worker robusto/independente:**
+   - Empresas com grande volume de notas (ex.: RR FRIOS `14022 < 16010`, MAREAL `150 < 230`, A D INGLES `150 < 374`, SS LOCACOES `150 < 372`, AD SOUSA `150 < 305`, NT LOCACAO `150 < 832`) paravam após o primeiro lote e ficavam bloqueadas por 1h porque o filtro aplicava `now - lastSyncAt < 60min` mesmo quando `ultNsu < maxNsu` (pela NT 2014.002, o cooldown de 1h só se aplica após esgotar a fila com `cStat 137` / `ultNsu === maxNsu`).
+   - **Correção:**
+     - `syncAllCompanies`, `dfe-handlers.ts` e `dfe-integrity-worker.ts` permitem continuar drenando imediatamente qualquer CNPJ com `ultNsu < maxNsu` (fora de backoff `656`).
+     - Priorização inteligente no worker: empresas com lotes pendentes (`ultNsu < maxNsu`) ou nunca consultadas vão primeiro na fila da sessão, seguidas pelas de `lastSyncAt` mais antigo (evitando inanição no teto de 19 consultas/sessão).
+     - `computeAdaptiveFollowUpMs` reagenda o worker para ~2 min quando há lotes pendentes (`ultNsu < maxNsu`) e para o instante exato de expiração do cooldown/backoff quando há notas em `AGUARDANDO_CIENCIA`/`RESUMO` para baixar o XML completo na próxima janela do AN.
+     - `ensureDocumentXml` (`dfe-handlers.ts`) tenta upgrade on-demand (Ciência + `consChNFe`) quando o usuário abre ou baixa XML/PDF de uma nota ainda em resumo.
+
 ## Goal de sucesso
 Módulo estabilizado: coleta em produção, percorre todos os certificados e-CNPJ, grava XML em disco com hash SHA-256, visualiza PDF (backend `bytesBase64` → Blob → iframe), worker diário às 18h (ou sob demanda via botão). Zero falhas na suíte.

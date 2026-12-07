@@ -14,7 +14,7 @@ import { syncCompany, syncAllCompanies } from './dfe-sync'
 import { enviarManifestacao } from './dfe-manifestacao-client'
 import { processarCiencia } from './dfe-manifestacao-job'
 import { resolveDfeTransportsAsync } from './dfe-transport'
-import { readStoredXml } from './dfe-storage'
+import { isCompleteDfeXml, readStoredXml } from './dfe-storage'
 import { generateDfePdf, reconstructDfeXml } from './dfe-pdf'
 import { getDfeWorkerStatus, runDfeIntegritySweepNow } from './dfe-integrity-worker'
 
@@ -60,8 +60,60 @@ async function ensureDocumentXml(
   db: AppDatabase,
   rootPath: string,
   doc: docRepo.DfeDocument,
+  vault?: unknown,
 ): Promise<string> {
   const existing = await readStoredXml(rootPath, doc.companyId, doc.chaveAcesso, doc.xmlPath)
+  if (existing && isCompleteDfeXml(existing)) return existing
+
+  // Se o documento está em RESUMO/AGUARDANDO_CIENCIA (ou o arquivo em disco é
+  // apenas um <resNFe>), tenta buscar o XML completo imediatamente na SEFAZ
+  // (Ciência 210210 + consulta por chave consChNFe) antes de servir o resumo!
+  if (
+    vault &&
+    (doc.status === 'RESUMO' || doc.status === 'AGUARDANDO_CIENCIA' || !existing) &&
+    (doc.modelo === '55' || doc.modelo === '65')
+  ) {
+    try {
+      const transports = await resolveDfeTransportsAsync(db, vault, doc.companyId)
+      if (transports.length > 0) {
+        const poles = new Set(
+          [doc.emitenteCnpj, doc.destinatarioCnpj, doc.tomadorCnpj]
+            .map((v) => (v ?? '').replace(/\D/g, ''))
+            .filter(Boolean),
+        )
+        const chosen =
+          transports.find((t) => poles.has((t.cnpj ?? '').replace(/\D/g, ''))) ?? transports[0]!
+        if (doc.status === 'RESUMO') {
+          await processarCiencia(db, doc.companyId, chosen.cnpj, 'producao', chosen).catch(
+            () => undefined,
+          )
+        }
+        const { fetchCompleteXmlByChave } = await import('./dfe-sync')
+        const saved = await fetchCompleteXmlByChave(
+          db,
+          doc.companyId,
+          chosen.cnpj,
+          doc.chaveAcesso,
+          'producao',
+          chosen.fetchImpl,
+          rootPath,
+        )
+        if (saved) {
+          const refreshed = docRepo.getById(db, doc.id)
+          const completedXml = await readStoredXml(
+            rootPath,
+            doc.companyId,
+            doc.chaveAcesso,
+            refreshed?.xmlPath ?? doc.xmlPath,
+          )
+          if (completedXml) return completedXml
+        }
+      }
+    } catch {
+      // fallback gracioso para o XML já em disco ou resumo em memória
+    }
+  }
+
   if (existing) return existing
 
   // Nunca persistir XML sintético/reconstruído como se fosse o original da SEFAZ:
@@ -117,11 +169,15 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
     const doc = docRepo.getById(db, input.id)
     if (!doc) throw new AppError('NOT_FOUND', 'Documento DF-e nao encontrado')
     const rootPath = getRootPath(deps)
-    const xml = await ensureDocumentXml(db, rootPath, doc)
+    const xml = await ensureDocumentXml(db, rootPath, doc, deps.vault)
+    const refreshed = docRepo.getById(db, input.id) ?? doc
+    if (refreshed.status !== doc.status) {
+      deps.broadcast?.(IPC.events.dfeChanged, { companyId: doc.companyId, documentId: doc.id })
+    }
     return {
-      id: doc.id,
-      chaveAcesso: doc.chaveAcesso,
-      fileName: `${doc.chaveAcesso}.xml`,
+      id: refreshed.id,
+      chaveAcesso: refreshed.chaveAcesso,
+      fileName: `${refreshed.chaveAcesso}.xml`,
       mime: 'application/xml',
       xml,
       bytesBase64: Buffer.from(xml, 'utf8').toString('base64'),
@@ -133,12 +189,16 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
     const doc = docRepo.getById(db, input.id)
     if (!doc) throw new AppError('NOT_FOUND', 'Documento DF-e nao encontrado')
     const rootPath = getRootPath(deps)
-    const xml = await ensureDocumentXml(db, rootPath, doc)
-    const pdfBytes = await generateDfePdf(doc, xml)
+    const xml = await ensureDocumentXml(db, rootPath, doc, deps.vault)
+    const refreshed = docRepo.getById(db, input.id) ?? doc
+    if (refreshed.status !== doc.status) {
+      deps.broadcast?.(IPC.events.dfeChanged, { companyId: doc.companyId, documentId: doc.id })
+    }
+    const pdfBytes = await generateDfePdf(refreshed, xml)
     return {
-      id: doc.id,
-      chaveAcesso: doc.chaveAcesso,
-      fileName: `DANFE-${doc.chaveAcesso}.pdf`,
+      id: refreshed.id,
+      chaveAcesso: refreshed.chaveAcesso,
+      fileName: `DANFE-${refreshed.chaveAcesso}.pdf`,
       mime: 'application/pdf',
       bytesBase64: Buffer.from(pdfBytes).toString('base64'),
     }
@@ -191,7 +251,7 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
           ? { pfx: transport.pfx, passphrase: transport.passphrase }
           : undefined,
       )
-      if (resp.cStat && !['135', '136', '128', ''].includes(resp.cStat)) {
+      if (resp.cStat && !['135', '136', '128', '573', '650', '651', ''].includes(resp.cStat)) {
         throw new AppError('UNAVAILABLE', `Manifestacao rejeitada: ${resp.xMotivo || resp.cStat}`)
       }
       const { create } = await import('./repositories/dfe-events')
@@ -316,21 +376,29 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
           // não travar
         }
         if (cienciaCount > 0) {
-          // Completude: recoleta imediata dos XMLs completos pós-ciência.
-          try {
-            const again = await syncCompany(
-              db,
-              input.companyId,
-              transportCnpj,
-              ambiente,
-              transport.fetchImpl,
-              rootPath,
-            )
-            aggregatedDocs += again.qtdDocumentos
-            aggregatedEvents += again.qtdEventos
-            await processarCiencia(db, input.companyId, transportCnpj, ambiente, transport)
-          } catch {
-            // não travar
+          // Completude: se ainda há lotes pendentes (ultNsu < maxNsu), recoleta imediata
+          // via DistDFe; caso contrário, o fallback consChNFe logo abaixo faz a tentativa.
+          const ctrlNow = nsuRepo.get(db, input.companyId, transportCnpj)
+          const hasPendingBatches =
+            Boolean(ctrlNow?.maxNsu) &&
+            ctrlNow!.maxNsu !== '000000000000000' &&
+            ctrlNow!.ultNsu < ctrlNow!.maxNsu
+          if (hasPendingBatches) {
+            try {
+              const again = await syncCompany(
+                db,
+                input.companyId,
+                transportCnpj,
+                ambiente,
+                transport.fetchImpl,
+                rootPath,
+              )
+              aggregatedDocs += again.qtdDocumentos
+              aggregatedEvents += again.qtdEventos
+              await processarCiencia(db, input.companyId, transportCnpj, ambiente, transport)
+            } catch {
+              // não travar
+            }
           }
         }
         // Completude (fallback por chave): NF-e/NFC-e ainda em resumo após
@@ -348,7 +416,12 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
             )
             .slice(0, 20)
           for (const doc of remaining) {
-            await new Promise((resolve) => setTimeout(resolve, 2000))
+            const ctrlNow = nsuRepo.get(db, input.companyId, transportCnpj)
+            if (ctrlNow?.status === 'backoff' && ctrlNow.backoffUntil) {
+              const untilMs = Date.parse(ctrlNow.backoffUntil)
+              if (Number.isFinite(untilMs) && untilMs > Date.now()) break
+            }
+            await new Promise((resolve) => setTimeout(resolve, 1000))
             const saved = await fetchCompleteXmlByChave(
               db,
               input.companyId,

@@ -8,8 +8,25 @@ export interface StoredXml {
   hash: string
 }
 
+/**
+ * Detecta um XML sintético fabricado pela versão legada de `reconstructDfeXml`
+ * (que criava um `<nfeProc>` sem `<Signature>` e com `<xProd>ITEM FISCAL RECONSTRUIDO`
+ * ou sem `<cUF>`/`<cNF>` reais). Nota: `<nProt>135...` em São Paulo (cUF 35,
+ * tpAutor 1) é um protocolo real da SEFAZ-SP e NÃO indica XML sintético!
+ */
+export function isSyntheticDfeXml(xml: string | null | undefined): boolean {
+  if (!xml || typeof xml !== 'string') return false
+  if (/ITEM FISCAL RECONSTRUIDO|DOCUMENTO FISCAL ELETRONICO RECONSTRUIDO/i.test(xml)) return true
+  const isNfeProc = /<(?:\w+:)?(?:nfeProc|procNFe)\b/i.test(xml)
+  if (isNfeProc && !/<(?:\w+:)?Signature\b/i.test(xml) && /<nProt>\s*135\d{12}\s*<\/nProt>/.test(xml) && !/<(?:\w+:)?cMunFG\b/i.test(xml)) {
+    return true
+  }
+  return false
+}
+
 export function isCompleteDfeXml(xml: string): boolean {
   if (!xml || typeof xml !== 'string' || xml.trim().length === 0) return false
+  if (isSyntheticDfeXml(xml)) return false
   try {
     const dom = new DOMParser().parseFromString(xml, 'text/xml')
     if (!dom || !dom.documentElement) return false
@@ -153,9 +170,9 @@ export async function saveRawXml(
   }
 
   const allowUpgrade = options?.overwriteIfComplete !== false
-  // XML sintético gerado por reconstructDfeXml trazia <nProt>135... (fabricado) e
-  // mascarava como completo, bloqueando a substituição pelo XML real da SEFAZ.
-  const existingIsSynthetic = /<nProt>\s*135\d{12}\s*<\/nProt>/.test(existing ?? '')
+  // XML sintético gerado pela versão legada de reconstructDfeXml mascarava como
+  // completo e bloqueava a substituição pelo XML real da SEFAZ.
+  const existingIsSynthetic = isSyntheticDfeXml(existing)
   const shouldWrite =
     existing === null ||
     (allowUpgrade &&

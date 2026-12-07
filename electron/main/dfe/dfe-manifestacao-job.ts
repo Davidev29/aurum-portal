@@ -8,7 +8,7 @@ const URLS = {
   homologacao: 'https://hom1.nfe.fazenda.gov.br/NFeRecepcaoEvento4/NFeRecepcaoEvento4.asmx',
 }
 
-const EVENTO_SUCESSO = new Set(['135', '136', '128', ''])
+const EVENTO_SUCESSO = new Set(['135', '136', '128', '573', '650', '651', ''])
 
 export interface CienciaTransport {
   fetchImpl: typeof fetch
@@ -32,7 +32,9 @@ export async function processarCiencia(
   let count = 0
   for (const d of docs) {
     try {
-      const res = await enviarManifestacao(
+      let tpEventoUsed = '210210'
+      let descUsed = 'Ciencia da Operacao'
+      let res = await enviarManifestacao(
         URLS[ambiente],
         {
           cnpj,
@@ -43,7 +45,25 @@ export async function processarCiencia(
         fetchImpl,
         signer,
       )
-      // Só registra ciência se o SEFAZ aceitou (ou resposta sem cStat, ex.: mock).
+      // cStat 596: Ciência apresentada após o prazo de 10 dias da emissão.
+      // Na NT 2012.002 / NT 2014.002, fora dos 10 dias a SEFAZ só libera o XML
+      // completo (procNFe) mediante Confirmação da Operação (210200, prazo 180 dias).
+      if (res.cStat === '596') {
+        tpEventoUsed = '210200'
+        descUsed = 'Confirmacao da Operacao'
+        res = await enviarManifestacao(
+          URLS[ambiente],
+          {
+            cnpj,
+            chaveAcesso: d.chaveAcesso,
+            tpEvento: '210200',
+            tpAmb: ambiente === 'producao' ? '1' : '2',
+          },
+          fetchImpl,
+          signer,
+        )
+      }
+      // Só registra ciência/confirmação se o SEFAZ aceitou (ou resposta sem cStat, ex.: mock).
       if (res.cStat && !EVENTO_SUCESSO.has(res.cStat)) {
         console.warn('dfe.ciencia.rejected', {
           companyId,
@@ -54,14 +74,14 @@ export async function processarCiencia(
       }
       // registrar evento (dedupe: evita ciência duplicada se já existir)
       const existingEvent = eventRepo.getByChaveAndTipo
-        ? eventRepo.getByChaveAndTipo(db, d.chaveAcesso, '210210')
+        ? eventRepo.getByChaveAndTipo(db, d.chaveAcesso, tpEventoUsed)
         : null
       if (!existingEvent) {
         eventRepo.create(db, {
           dfeDocumentId: d.id,
           chaveAcesso: d.chaveAcesso,
-          tpEvento: '210210',
-          descricaoEvento: 'Ciencia da Operacao',
+          tpEvento: tpEventoUsed,
+          descricaoEvento: descUsed,
           nsu: null,
           xmlPath: null,
           dataEvento: new Date().toISOString(),

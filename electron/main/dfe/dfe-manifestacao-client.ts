@@ -62,7 +62,7 @@ export function formatDhEvento(date: Date = new Date()): string {
   )
 }
 
-export function buildEventoEnvelope(input: ManifestacaoInput): string {
+export function buildEventoXml(input: ManifestacaoInput): string {
   const tpAmb = input.tpAmb ?? '1'
   const dhEvento = formatDhEvento()
   const nSeq = input.nSeqEvento ?? 1
@@ -76,33 +76,16 @@ export function buildEventoEnvelope(input: ManifestacaoInput): string {
         : input.tpEvento === '210220'
           ? 'Desconhecimento da Operacao'
           : 'Operacao nao Realizada'
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<soap12:Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                 xmlns:xsd="http://www.w3.org/2001/XMLSchema"
-                 xmlns:soap12="http://www.w3.org/2003/05/soap-envelope">
-  <soap12:Body>
-    <nfeDadosMsg xmlns="http://www.portalfiscal.inf.br/nfe/wsdl/NFeRecepcaoEvento4">
-        <envEvento xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.00">
-          <idLote>1</idLote>
-          <evento versao="1.00">
-            <infEvento Id="${id}">
-              <cOrgao>91</cOrgao>
-              <tpAmb>${tpAmb}</tpAmb>
-              <CNPJ>${input.cnpj}</CNPJ>
-              <chNFe>${input.chaveAcesso}</chNFe>
-              <dhEvento>${dhEvento}</dhEvento>
-              <tpEvento>${input.tpEvento}</tpEvento>
-              <nSeqEvento>${nSeq}</nSeqEvento>
-              <verEvento>1.00</verEvento>
-              <detEvento versao="1.00">
-                <descEvento>${desc}</descEvento>
-              </detEvento>
-            </infEvento>
-          </evento>
-        </envEvento>
-    </nfeDadosMsg>
-  </soap12:Body>
-</soap12:Envelope>`
+  // XML compacto sem quebras de linha/indentação para canonicalização C14N determinística
+  return `<evento xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.00"><infEvento Id="${id}"><cOrgao>91</cOrgao><tpAmb>${tpAmb}</tpAmb><CNPJ>${input.cnpj}</CNPJ><chNFe>${input.chaveAcesso}</chNFe><dhEvento>${dhEvento}</dhEvento><tpEvento>${input.tpEvento}</tpEvento><nSeqEvento>${nSeq}</nSeqEvento><verEvento>1.00</verEvento><detEvento versao="1.00"><descEvento>${desc}</descEvento></detEvento></infEvento></evento>`
+}
+
+export function wrapEventoSoapEnvelope(eventoXml: string): string {
+  return `<?xml version="1.0" encoding="UTF-8"?><soap12:Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:soap12="http://www.w3.org/2003/05/soap-envelope"><soap12:Body><nfeDadosMsg xmlns="http://www.portalfiscal.inf.br/nfe/wsdl/NFeRecepcaoEvento4"><envEvento xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.00"><idLote>1</idLote>${eventoXml}</envEvento></nfeDadosMsg></soap12:Body></soap12:Envelope>`
+}
+
+export function buildEventoEnvelope(input: ManifestacaoInput): string {
+  return wrapEventoSoapEnvelope(buildEventoXml(input))
 }
 
 export async function enviarManifestacao(
@@ -111,11 +94,16 @@ export async function enviarManifestacao(
   fetchImpl: typeof fetch,
   signer?: ManifestacaoSigner,
 ): Promise<{ cStat: string; xMotivo: string }> {
-  const unsignedBody = buildEventoEnvelope(input)
-  const body =
+  // IMPORTANTE: Assinar o elemento <evento> isoladamente ANTES de envelopar no SOAP!
+  // Se assinar o envelope SOAP completo, o C14N inclusivo propaga xmlns:soap12/xsi/xsd
+  // para <infEvento>, e quando o servidor SEFAZ extrai <evento> do SOAP para validar,
+  // esses namespaces do SOAP desaparecem e a assinatura falha com cStat 297!
+  const eventoXml = buildEventoXml(input)
+  const signedEvento =
     signer?.pfx?.length && signer.passphrase
-      ? signEventoEnveloped(unsignedBody, signer)
-      : unsignedBody
+      ? signEventoEnveloped(eventoXml, signer)
+      : eventoXml
+  const body = wrapEventoSoapEnvelope(signedEvento)
   const res = await fetchImpl(url, {
     method: 'POST',
     headers: {

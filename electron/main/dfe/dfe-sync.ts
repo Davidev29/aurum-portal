@@ -4,7 +4,12 @@ import os from 'node:os'
 import { consultarDistribuicao, consultarPorChave } from './dfe-distribuicao-client'
 import { parseResNFe, parseProcNFe, parseEvento } from './dfe-parser'
 import { saveRawXml, isCompleteDfeXml } from './dfe-storage'
-import { resolveDfeTransportsAsync, type DfeTransport } from './dfe-transport'
+import {
+  certificateCnpjOf,
+  listDfeCertificateCandidates,
+  resolveDfeTransportsAsync,
+  type DfeTransport,
+} from './dfe-transport'
 import { processarCiencia } from './dfe-manifestacao-job'
 import * as nsuRepo from './repositories/dfe-nsu-control'
 import * as docRepo from './repositories/dfe-documents'
@@ -661,6 +666,10 @@ export async function fetchCompleteXmlByChave(
   let saved = false
   for (const d of res.documentos) {
     try {
+      // NUNCA promover um <resNFe> devolvido por consChNFe para status COMPLETO:
+      // somente documentos com XML completo real (nfeProc/procNFe/cteProc/mdfeProc)
+      // são aceitos aqui.
+      if (!isCompleteDfeXml(d.xml)) continue
       const parsed = parseProcNFe(d.xml)
       if (!parsed) continue
       const emitD = (parsed.emitenteCnpj ?? '').replace(/\D/g, '')
@@ -758,14 +767,14 @@ export async function syncAllCompanies(
       if (options?.companyId && options.companyId !== 'all') {
         return c.id === options.companyId
       }
-      const digits = (c.document ?? '').replace(/\D/g, '')
-      return c.type === 'PJ' || digits.length === 14
+      return true
     })
 
-  // Resolve TODOS os transportes (certificados e-CNPJ) de cada empresa PJ ativa.
-  // NUNCA descartar empresas sem certificado resolvido: elas continuam no lote e
-  // são reportadas com status 'no_certificate' (causa do "só um cliente consultado"
-  // era justamente filtrar as empresas sem certificado quando havia ao menos uma).
+  // Resolve TODOS os transportes (certificados e-CNPJ) de cada empresa ativa
+  // (inclui PJ de 14 dígitos e MEI/Empresário Individual cadastrado como PF
+  // cujo certificado e-CNPJ possui CNPJ de 14 dígitos no CN).
+  // NUNCA descartar empresas PJ sem certificado resolvido: elas continuam no lote e
+  // são reportadas com status 'no_certificate'.
   const resolveTransports =
     options?.resolveTransports ??
     ((cid: string) => resolveDfeTransportsAsync(db, vault, cid, now()))
@@ -775,25 +784,37 @@ export async function syncAllCompanies(
     transports: DfeTransport[]
   }> = []
   for (const client of allClients) {
-    const cnpj = (client.document ?? '').replace(/\D/g, '')
+    const rawDigits = (client.document ?? '').replace(/\D/g, '')
     let transports: DfeTransport[] = []
-    if (cnpj.length === 14) {
-      if (options?.fetchImpl) {
-        transports = [{ fetchImpl: options.fetchImpl, certificateId: 'injected', cnpj }]
-      } else {
-        try {
-          transports = await resolveTransports(client.id)
-        } catch {
-          transports = []
-        }
+    if (options?.fetchImpl) {
+      if (rawDigits.length === 14) {
+        transports = [{ fetchImpl: options.fetchImpl, certificateId: 'injected', cnpj: rawDigits }]
+      }
+    } else if (
+      client.type === 'PJ' ||
+      rawDigits.length === 14 ||
+      listDfeCertificateCandidates(db, client.id, now()).length > 0
+    ) {
+      try {
+        transports = await resolveTransports(client.id)
+      } catch {
+        transports = []
       }
     }
+    const cnpj =
+      rawDigits.length === 14
+        ? rawDigits
+        : (transports[0]?.cnpj ??
+          certificateCnpjOf(listDfeCertificateCandidates(db, client.id, now())[0] ?? {}) ??
+          rawDigits)
     evaluated.push({ client, cnpj, transports })
   }
 
-  // Inclui SEMPRE todas as empresas PJ ativas com CNPJ de 14 dígitos, mesmo as
-  // que não possuem certificado resolvido no cofre.
-  const targets = evaluated.filter((item) => item.cnpj.length === 14)
+  // Inclui SEMPRE todas as empresas PJ ativas com CNPJ de 14 dígitos (mesmo as
+  // que não possuem certificado resolvido no cofre) e clientes com e-CNPJ vinculado.
+  const targets = evaluated.filter(
+    (item) => item.cnpj.length === 14 || item.transports.length > 0,
+  )
 
   const totalCompanies = targets.length
   // Limite anti-consumo-indevido da SEFAZ: ~20 consultas por sessão.
@@ -858,11 +879,20 @@ export async function syncAllCompanies(
           continue
         }
       }
-      // Intervalo mínimo de 1h por CNPJ (NT 2014.002): consultar de novo dentro
-      // da janela gera cStat 656. Courtesia SEFAZ — exceto em testes (fetch injetado).
+      // Intervalo mínimo de 1h por CNPJ (NT 2014.002): só bloqueia se a última
+      // consulta já esgotou a fila na SEFAZ (ultNsu >= maxNsu). Quando há lotes
+      // pendentes (ultNsu < maxNsu), a SEFAZ permite continuar drenando imediatamente.
       if (!options?.fetchImpl && ctrl?.lastSyncAt) {
         const lastSyncMs = Date.parse(ctrl.lastSyncAt)
-        if (Number.isFinite(lastSyncMs) && now() - lastSyncMs < 60 * 60_000) {
+        const hasPendingBatches =
+          Boolean(ctrl.maxNsu) &&
+          ctrl.maxNsu !== '000000000000000' &&
+          ctrl.ultNsu < ctrl.maxNsu
+        if (
+          !hasPendingBatches &&
+          Number.isFinite(lastSyncMs) &&
+          now() - lastSyncMs < 60 * 60_000
+        ) {
           companyThrottled = true
           companyCStat = ''
           companyLastError = 'cooldown-1h (intervalo mínimo SEFAZ entre consultas ao mesmo CNPJ)'
@@ -961,12 +991,14 @@ export async function syncAllCompanies(
       companyNoCert = true
     }
 
-    // Ciência automática quando houve documentos coletados — por transporte:
-    // cada rodada filtra os RESUMO restantes, então filiais cujos resumos
-    // foram rejeitados com o certificado da matriz são tentadas com o
-    // certificado do próprio CNPJ na rodada seguinte.
-    if (anyTransportUsed && companySaved > 0) {
-      if (transports.length > 0) {
+    // Ciência automática quando há resumos pendentes nesta empresa — mesmo que
+    // a consulta DistDFe desta sessão tenha retornado 137 (0 novos) ou estivesse
+    // em cooldown, pois pode haver resumos de coletas anteriores ainda pendentes!
+    if (transports.length > 0) {
+      const pendingResumos = docRepo
+        .listAllOrFiltered(db, { companyId: client.id })
+        .filter((d) => d.status === 'RESUMO')
+      if (pendingResumos.length > 0) {
         let cienciaCount = 0
         for (const cienciaTransport of transports) {
           try {
@@ -982,9 +1014,16 @@ export async function syncAllCompanies(
           }
         }
         if (cienciaCount > 0) {
-          // Completude obrigatória: recoleta imediata busca os XMLs completos
-          // das notas recém-manifestadas (1 rodada extra por empresa).
+          // Completude obrigatória: se o CNPJ ainda tem lotes pendentes (ultNsu < maxNsu),
+          // recoleta imediata busca os XMLs completos. Se já bateu em 137 (ultNsu >= maxNsu),
+          // o fallback por chave consChNFe logo abaixo faz a tentativa direcionada.
           for (const t of transports) {
+            const ctrlNow = nsuRepo.get(db, client.id, t.cnpj)
+            const hasPendingBatches =
+              Boolean(ctrlNow?.maxNsu) &&
+              ctrlNow!.maxNsu !== '000000000000000' &&
+              ctrlNow!.ultNsu < ctrlNow!.maxNsu
+            if (!hasPendingBatches && !options?.fetchImpl) continue
             try {
               const again = await syncCompany(
                 db,
@@ -1018,49 +1057,50 @@ export async function syncAllCompanies(
       }
     }
 
-    // Completude obrigatória (fallback): resumos remanescentes de NF-e/NFC-e
-    // (ciência fora do prazo de 10 dias etc.) são completados pela chave
-    // (consChNFe), respeitando o orçamento anti-656 da sessão. O transporte
-    // usado é o do CNPJ do polo da nota (matriz/filial), não só o primeiro.
+    // Completude obrigatória (fallback por chave consChNFe): todo documento de
+    // NF-e/NFC-e ainda em RESUMO ou AGUARDANDO_CIENCIA é completado pela chave.
+    // A consulta por chave é direcionada e independente da fila de NSU.
     if (transports.length > 0) {
-      const budget = options?.fetchImpl ? 20 : Math.max(0, MAX_CONSULTAS_SESSAO - consultasSessao)
-      if (budget > 0) {
-        const remaining = docRepo
-          .listAllOrFiltered(db, { companyId: client.id })
-          .filter(
-            (d) =>
-              (d.status === 'RESUMO' || d.status === 'AGUARDANDO_CIENCIA') &&
-              (d.modelo === '55' || d.modelo === '65'),
+      const remaining = docRepo
+        .listAllOrFiltered(db, { companyId: client.id })
+        .filter(
+          (d) =>
+            (d.status === 'RESUMO' || d.status === 'AGUARDANDO_CIENCIA') &&
+            (d.modelo === '55' || d.modelo === '65'),
+        )
+        .slice(0, 20)
+      for (const doc of remaining) {
+        const poles = new Set(
+          [doc.emitenteCnpj, doc.destinatarioCnpj, doc.tomadorCnpj]
+            .map((v) => (v ?? '').replace(/\D/g, ''))
+            .filter(Boolean),
+        )
+        const porChaveTransport =
+          transports.find((t) => poles.has((t.cnpj ?? '').replace(/\D/g, ''))) ?? transports[0]!
+        // Respeita backoff 656 se a SEFAZ sinalizou consumo indevido para este CNPJ.
+        const ctrlNow = nsuRepo.get(db, client.id, porChaveTransport.cnpj)
+        if (ctrlNow?.status === 'backoff' && ctrlNow.backoffUntil) {
+          const untilMs = Date.parse(ctrlNow.backoffUntil)
+          if (Number.isFinite(untilMs) && untilMs > now()) break
+        }
+        if (companyDelayMs > 0) await sleep(Math.min(1000, companyDelayMs))
+        try {
+          const saved = await fetchCompleteXmlByChave(
+            db,
+            client.id,
+            porChaveTransport.cnpj,
+            doc.chaveAcesso,
+            ambiente,
+            porChaveTransport.fetchImpl,
+            rootPath,
           )
-          .slice(0, Math.min(20, budget))
-        for (const doc of remaining) {
-          if (companyDelayMs > 0) await sleep(companyDelayMs)
-          consultasSessao++
-          const poles = new Set(
-            [doc.emitenteCnpj, doc.destinatarioCnpj, doc.tomadorCnpj]
-              .map((v) => (v ?? '').replace(/\D/g, ''))
-              .filter(Boolean),
-          )
-          const porChaveTransport =
-            transports.find((t) => poles.has((t.cnpj ?? '').replace(/\D/g, ''))) ?? transports[0]!
-          try {
-            const saved = await fetchCompleteXmlByChave(
-              db,
-              client.id,
-              porChaveTransport.cnpj,
-              doc.chaveAcesso,
-              ambiente,
-              porChaveTransport.fetchImpl,
-              rootPath,
-            )
-            if (saved) {
-              companySaved++
-              savedCount++
-              options?.onCompanyChanged?.(client.id)
-            }
-          } catch {
-            // por-chave é best-effort por documento; worker retenta
+          if (saved) {
+            companySaved++
+            savedCount++
+            options?.onCompanyChanged?.(client.id)
           }
+        } catch {
+          // por-chave é best-effort por documento; worker retenta
         }
       }
     }
