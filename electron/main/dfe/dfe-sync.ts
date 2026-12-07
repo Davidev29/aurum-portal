@@ -861,7 +861,6 @@ export async function syncAllCompanies(
     let companyCStat = ''
     let companyNoCert = transports.length === 0
     let anyCompleted = false
-    let anyTransportUsed = false
 
     // Consulta TODOS os e-CNPJ (certificados) desta empresa — emitidos e recebidos.
     for (let ti = 0; ti < transports.length; ti++) {
@@ -975,7 +974,6 @@ export async function syncAllCompanies(
       } else {
         anyCompleted = true
         companyCStat = res.cStat
-        anyTransportUsed = true
       }
     }
 

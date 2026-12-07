@@ -10,7 +10,7 @@ import type { VaultService } from '../vault/service'
 import type { AppDatabase } from '../db/database'
 import { clients } from '../db/schema'
 import { exportPfxFromWindowsStore } from '../certificates/windows-store'
-import { isValidCNPJ, isValidDocument } from '../../../shared/validation'
+import { isValidCNPJ } from '../../../shared/validation'
 
 export interface DfeTransport {
   fetchImpl: typeof fetch
