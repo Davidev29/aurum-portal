@@ -7,6 +7,7 @@ export interface AbaDfeProps {
   emitterMode?: boolean
   onTotalCountChange?: (count: number) => void
   onRequestManualSync?: () => void
+  acervoTotalCount?: number
 }
 
 export function AbaNFCe({
@@ -14,6 +15,7 @@ export function AbaNFCe({
   isActive = true,
   onTotalCountChange,
   onRequestManualSync,
+  acervoTotalCount,
 }: AbaDfeProps) {
   return (
     <DfeDocumentsTable
@@ -23,6 +25,7 @@ export function AbaNFCe({
       enabled={isActive}
       onTotalCountChange={onTotalCountChange}
       onRequestManualSync={onRequestManualSync}
+      acervoTotalCount={acervoTotalCount}
     />
   )
 }
