@@ -40,9 +40,7 @@ export function DfeWorkerStatusBar({
   }, [])
 
   const formatClock = (iso: string | null | undefined): string =>
-    iso
-      ? new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
-      : '—'
+    iso ? new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '—'
 
   const formatCountdown = (ms: number): string => {
     const totalSeconds = Math.max(0, Math.floor(ms / 1000))

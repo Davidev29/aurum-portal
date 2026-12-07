@@ -231,9 +231,7 @@ describe('DF-e transport — certificados da loja do Windows (sem PFX no cofre)'
         intervalMs: 0,
         companyDelayMs: 0,
         sleep: async () => {},
-        resolveTransports: () => [
-          { fetchImpl, certificateId: 'cert-mei', cnpj: '19630727000180' },
-        ],
+        resolveTransports: () => [{ fetchImpl, certificateId: 'cert-mei', cnpj: '19630727000180' }],
       })
       expect(res.totalCompanies).toBe(1)
       expect(res.processedCompanies).toBe(1)

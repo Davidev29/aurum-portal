@@ -18,13 +18,7 @@ import { Button } from '@/components/ui/button'
 import { formatCnpjFull } from './dfe-pdf-preview-dialog'
 
 export type DfeCnpjSyncState =
-  | 'waiting'
-  | 'consulting'
-  | 'saving'
-  | 'completed'
-  | 'throttled'
-  | 'no_certificate'
-  | 'error'
+  'waiting' | 'consulting' | 'saving' | 'completed' | 'throttled' | 'no_certificate' | 'error'
 
 export interface DfeCnpjSyncTrackerItem {
   companyId: string
@@ -89,9 +83,7 @@ function getStateUi(item: DfeCnpjSyncTrackerItem) {
         ),
         badgeVariant: 'success' as const,
         badgeText:
-          item.qtdDocumentos > 0
-            ? `${item.qtdDocumentos} nova(s) nota(s)`
-            : 'Acervo em dia',
+          item.qtdDocumentos > 0 ? `${item.qtdDocumentos} nova(s) nota(s)` : 'Acervo em dia',
         detailText:
           item.qtdDocumentos > 0
             ? `${item.qtdDocumentos} XML(s) salvo(s) no disco${item.qtdEventos > 0 ? ` · ${item.qtdEventos} evento(s)` : ''}`
@@ -164,7 +156,10 @@ export function DfeSyncProgressPanel({
   const progressPercent = isRunning
     ? Math.min(
         96,
-        Math.max(8, Math.round(((effectiveDone + (activeConsulting ? 0.45 : 0)) / safeTotal) * 100)),
+        Math.max(
+          8,
+          Math.round(((effectiveDone + (activeConsulting ? 0.45 : 0)) / safeTotal) * 100),
+        ),
       )
     : 100
 

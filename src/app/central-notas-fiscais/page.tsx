@@ -3,14 +3,7 @@
 import * as React from 'react'
 import Link from 'next/link'
 import dynamic from 'next/dynamic'
-import {
-  Building2,
-  FileText,
-  Inbox,
-  Loader2,
-  RefreshCw,
-  ShieldCheck,
-} from 'lucide-react'
+import { Building2, FileText, Inbox, Loader2, RefreshCw, ShieldCheck } from 'lucide-react'
 import { toast } from 'sonner'
 import { AppShell } from '@/components/app-shell'
 import { PageHeader } from '@/components/page-header'
@@ -152,9 +145,7 @@ export default function CentralNotasFiscaisPage() {
 
     setCnpjTrackers((prev) => {
       const matchIndex = prev.findIndex(
-        (it) =>
-          (targetId && it.companyId === targetId) ||
-          (targetCnpj && it.cnpj === targetCnpj),
+        (it) => (targetId && it.companyId === targetId) || (targetCnpj && it.cnpj === targetCnpj),
       )
 
       const nextList = prev.map((it, idx) => {
@@ -206,12 +197,7 @@ export default function CentralNotasFiscaisPage() {
           companyId: targetId || targetCnpj,
           companyName: targetName || `CNPJ ${formatCnpjFull(targetCnpj)}`,
           cnpj: targetCnpj,
-          state:
-            stage === 'throttled'
-              ? 'throttled'
-              : stage === 'saving'
-                ? 'saving'
-                : 'consulting',
+          state: stage === 'throttled' ? 'throttled' : stage === 'saving' ? 'saving' : 'consulting',
           cStat: ev.cStat,
           qtdDocumentos: ev.savedCount ?? 0,
           qtdEventos: 0,
@@ -233,8 +219,7 @@ export default function CentralNotasFiscaisPage() {
   )
 
   const pjClients = React.useMemo(
-    () =>
-      (clients ?? []).filter((c) => (c.document ?? '').replace(/\D+/g, '').length === 14),
+    () => (clients ?? []).filter((c) => (c.document ?? '').replace(/\D+/g, '').length === 14),
     [clients],
   )
   const pjClientsCount = pjClients.length
@@ -266,9 +251,7 @@ export default function CentralNotasFiscaisPage() {
       qtdDocumentos: 0,
       qtdEventos: 0,
       statusDetail:
-        index === 0
-          ? 'Iniciando handshake mTLS com a SEFAZ…'
-          : 'Aguardando vez no lote mTLS…',
+        index === 0 ? 'Iniciando handshake mTLS com a SEFAZ…' : 'Aguardando vez no lote mTLS…',
     }))
 
     setCnpjTrackers(initialTrackers)
@@ -362,7 +345,9 @@ export default function CentralNotasFiscaisPage() {
 
       const noCertCount = finalResults.filter((r) => r.status === 'no_certificate').length
       const errorCount = finalResults.filter(
-        (r) => r.status === 'error' || (Boolean(r.erro) && r.status !== 'throttled' && r.status !== 'no_certificate'),
+        (r) =>
+          r.status === 'error' ||
+          (Boolean(r.erro) && r.status !== 'throttled' && r.status !== 'no_certificate'),
       ).length
       const throttledCount =
         result.throttledCount ||
@@ -458,7 +443,8 @@ export default function CentralNotasFiscaisPage() {
         companyId: selectedClient.id,
         cnpj,
         ambiente: 'producao',
-      })) as { cStat?: string; qtdDocumentos?: number; qtdEventos?: number; erro?: string } | undefined
+      })) as
+        { cStat?: string; qtdDocumentos?: number; qtdEventos?: number; erro?: string } | undefined
 
       const qtdDocs = result?.qtdDocumentos ?? 0
       const qtdEv = result?.qtdEventos ?? 0

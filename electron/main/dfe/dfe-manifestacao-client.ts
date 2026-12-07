@@ -100,9 +100,7 @@ export async function enviarManifestacao(
   // esses namespaces do SOAP desaparecem e a assinatura falha com cStat 297!
   const eventoXml = buildEventoXml(input)
   const signedEvento =
-    signer?.pfx?.length && signer.passphrase
-      ? signEventoEnveloped(eventoXml, signer)
-      : eventoXml
+    signer?.pfx?.length && signer.passphrase ? signEventoEnveloped(eventoXml, signer) : eventoXml
   const body = wrapEventoSoapEnvelope(signedEvento)
   const res = await fetchImpl(url, {
     method: 'POST',

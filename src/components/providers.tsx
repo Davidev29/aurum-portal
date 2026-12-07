@@ -8,13 +8,7 @@ import {
   keepPreviousData,
 } from '@tanstack/react-query'
 import { Toaster, toast } from 'sonner'
-import {
-  AlertTriangle,
-  CheckCircle2,
-  Info,
-  Loader2,
-  OctagonAlert,
-} from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Info, Loader2, OctagonAlert } from 'lucide-react'
 import { MotionConfig } from 'framer-motion'
 import { aurumBitPortal } from '@/lib/api'
 import { APP_DISPLAY_NAME } from '@shared/constants'

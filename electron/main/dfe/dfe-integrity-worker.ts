@@ -615,8 +615,8 @@ export async function runDfeIntegritySweep(
           const companyCnpj =
             rawCompanyDigits.length === 14
               ? rawCompanyDigits
-              : (certificateCnpjOf(listDfeCertificateCandidates(db, company.id, nowFn())[0] ?? {}) ||
-                rawCompanyDigits)
+              : certificateCnpjOf(listDfeCertificateCandidates(db, company.id, nowFn())[0] ?? {}) ||
+                rawCompanyDigits
           // Resolve TODOS os e-CNPJ (certificados) desta empresa.
           let transports: Array<{ fetchImpl: typeof fetch; certificateId: string; cnpj: string }>
           try {
@@ -1216,8 +1216,8 @@ export async function runDfeIntegritySweep(
           const cnpj =
             rawCnpj.length === 14
               ? rawCnpj
-              : (certificateCnpjOf(listDfeCertificateCandidates(db, companyId, nowFn())[0] ?? {}) ||
-                rawCnpj)
+              : certificateCnpjOf(listDfeCertificateCandidates(db, companyId, nowFn())[0] ?? {}) ||
+                rawCnpj
           if (cnpj.length !== 14) continue
 
           type CienciaT = {
@@ -1711,16 +1711,13 @@ export function startDfeIntegrityWorker(deps: DfeIntegrityWorkerDeps): () => voi
       let earliestReadyMs: number | null = null
       for (const row of nsuRows) {
         const hasPendingBatches =
-          Boolean(row.maxNsu) &&
-          row.maxNsu !== '000000000000000' &&
-          row.ultNsu < row.maxNsu
+          Boolean(row.maxNsu) && row.maxNsu !== '000000000000000' && row.ultNsu < row.maxNsu
         const hasPendingResumo = pendingCompanyIds.has(row.companyId)
 
         if (row.status === 'backoff' && row.backoffUntil) {
           const until = Date.parse(row.backoffUntil)
           if (Number.isFinite(until) && until > now) {
-            earliestReadyMs =
-              earliestReadyMs === null ? until : Math.min(earliestReadyMs, until)
+            earliestReadyMs = earliestReadyMs === null ? until : Math.min(earliestReadyMs, until)
             continue
           }
         }

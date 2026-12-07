@@ -812,9 +812,7 @@ export async function syncAllCompanies(
 
   // Inclui SEMPRE todas as empresas PJ ativas com CNPJ de 14 dígitos (mesmo as
   // que não possuem certificado resolvido no cofre) e clientes com e-CNPJ vinculado.
-  const targets = evaluated.filter(
-    (item) => item.cnpj.length === 14 || item.transports.length > 0,
-  )
+  const targets = evaluated.filter((item) => item.cnpj.length === 14 || item.transports.length > 0)
 
   const totalCompanies = targets.length
   // Limite anti-consumo-indevido da SEFAZ: ~20 consultas por sessão.
@@ -885,14 +883,8 @@ export async function syncAllCompanies(
       if (!options?.fetchImpl && ctrl?.lastSyncAt) {
         const lastSyncMs = Date.parse(ctrl.lastSyncAt)
         const hasPendingBatches =
-          Boolean(ctrl.maxNsu) &&
-          ctrl.maxNsu !== '000000000000000' &&
-          ctrl.ultNsu < ctrl.maxNsu
-        if (
-          !hasPendingBatches &&
-          Number.isFinite(lastSyncMs) &&
-          now() - lastSyncMs < 60 * 60_000
-        ) {
+          Boolean(ctrl.maxNsu) && ctrl.maxNsu !== '000000000000000' && ctrl.ultNsu < ctrl.maxNsu
+        if (!hasPendingBatches && Number.isFinite(lastSyncMs) && now() - lastSyncMs < 60 * 60_000) {
           companyThrottled = true
           companyCStat = ''
           companyLastError = 'cooldown-1h (intervalo mínimo SEFAZ entre consultas ao mesmo CNPJ)'

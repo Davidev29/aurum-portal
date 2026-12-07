@@ -18,7 +18,12 @@ export function isSyntheticDfeXml(xml: string | null | undefined): boolean {
   if (!xml || typeof xml !== 'string') return false
   if (/ITEM FISCAL RECONSTRUIDO|DOCUMENTO FISCAL ELETRONICO RECONSTRUIDO/i.test(xml)) return true
   const isNfeProc = /<(?:\w+:)?(?:nfeProc|procNFe)\b/i.test(xml)
-  if (isNfeProc && !/<(?:\w+:)?Signature\b/i.test(xml) && /<nProt>\s*135\d{12}\s*<\/nProt>/.test(xml) && !/<(?:\w+:)?cMunFG\b/i.test(xml)) {
+  if (
+    isNfeProc &&
+    !/<(?:\w+:)?Signature\b/i.test(xml) &&
+    /<nProt>\s*135\d{12}\s*<\/nProt>/.test(xml) &&
+    !/<(?:\w+:)?cMunFG\b/i.test(xml)
+  ) {
     return true
   }
   return false

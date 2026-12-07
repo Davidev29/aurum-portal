@@ -581,9 +581,8 @@ describe('DF-e Worker Bot de Coleta e Integridade', () => {
       // Verificar assinatura real de evento (buildEventoXml + signEventoEnveloped + wrapEventoSoapEnvelope)
       // e garantir que o XMLDSig permanece válido mesmo após extrair <evento> de dentro do SOAP!
       const { pfx, password } = makeTestPfx('11222333000181')
-      const { buildEventoXml, signEventoEnveloped, wrapEventoSoapEnvelope } = await import(
-        '../../electron/main/dfe/dfe-manifestacao-client'
-      )
+      const { buildEventoXml, signEventoEnveloped, wrapEventoSoapEnvelope } =
+        await import('../../electron/main/dfe/dfe-manifestacao-client')
       const eventoXml = buildEventoXml({
         cnpj: '11222333000181',
         chaveAcesso: CHAVE_NFE_2,
