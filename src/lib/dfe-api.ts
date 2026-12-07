@@ -112,6 +112,7 @@ export interface DfeSyncAllResult {
     cStat: string
     qtdDocumentos: number
     qtdEventos: number
+    status?: 'completed' | 'throttled' | 'no_certificate' | 'error'
     erro?: string | null
   }>
 }
@@ -618,6 +619,7 @@ export async function dfeSyncAll(input?: {
           cStat,
           qtdDocumentos: qtdDocs,
           qtdEventos: qtdEv,
+          status: cStat === '656' ? 'throttled' : res?.erro ? 'error' : 'completed',
           erro: res?.erro ?? null,
         })
       } catch (err) {
@@ -629,6 +631,7 @@ export async function dfeSyncAll(input?: {
           cStat: 'ERRO',
           qtdDocumentos: 0,
           qtdEventos: 0,
+          status: 'error',
           erro: (err as Error)?.message ?? 'Falha ao consultar SEFAZ',
         })
       }

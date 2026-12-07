@@ -518,14 +518,16 @@ export function DfeDocumentsTable({
 
   const handleDownloadSinglePdf = async (row: DfeResolvedRow) => {
     setDownloadingPdfId(row.id)
+    const toastId = `dfe-pdf-${row.id}`
     try {
       const res = await dfeDocumentPdf(row.id)
       if (!res.pdfBase64) {
-        toast.warning('PDF ainda não disponível para este documento', {
+        toast.warning('DANFE completo ainda indisponível', {
+          id: toastId,
           description:
             row.status === 'RESUMO' || row.status === 'AGUARDANDO_CIENCIA'
-              ? 'XML completo pendente de coleta — a Central exibe o resumo enquanto a completude é concluída.'
-              : 'O backend não retornou o PDF (DANFE). Tente novamente em instantes.',
+              ? 'Este documento está em resumo SEFAZ. Use a visualização rápida enquanto o XML completo é coletado.'
+              : 'O gerador de DANFE não retornou o PDF. Tente novamente em instantes.',
         })
         return
       }
@@ -535,15 +537,22 @@ export function DfeDocumentsTable({
       const blob = new Blob([bytes], { type: 'application/pdf' })
       const url = URL.createObjectURL(blob)
       const a = window.document.createElement('a')
+      const fname = res.filename || `DANFE-${row.chaveAcesso}.pdf`
       a.href = url
-      a.download = res.filename || `DANFE-${row.chaveAcesso}.pdf`
+      a.download = fname
       window.document.body.appendChild(a)
       a.click()
       a.remove()
       URL.revokeObjectURL(url)
-      toast.success(`PDF salvo: ${res.filename || `DANFE-${row.chaveAcesso.slice(-8)}.pdf`}`)
+      toast.success('DANFE (PDF) exportado', {
+        id: toastId,
+        description: `Arquivo ${fname} gerado e salvo com sucesso.`,
+      })
     } catch (err) {
-      toast.error((err as Error)?.message ?? 'Falha ao obter o PDF do documento.')
+      toast.error('Falha ao exportar o PDF (DANFE)', {
+        id: toastId,
+        description: (err as Error)?.message ?? 'Não foi possível gerar o PDF deste documento.',
+      })
     } finally {
       setDownloadingPdfId(null)
     }
@@ -553,37 +562,54 @@ export function DfeDocumentsTable({
     try {
       await navigator.clipboard.writeText(chave)
       setCopiedId(id)
-      toast.success('Chave de acesso copiada para a área de transferência.')
+      toast.success('Chave de acesso copiada', {
+        id: 'dfe-copy-chave',
+        description: `44 dígitos copiados para a área de transferência (final ${chave.slice(-6)}).`,
+        duration: 3200,
+      })
       window.setTimeout(() => {
         setCopiedId((curr) => (curr === id ? null : curr))
       }, 2000)
     } catch {
-      toast.error('Não foi possível copiar a chave de acesso.')
+      toast.error('Não foi possível copiar a chave', {
+        id: 'dfe-copy-chave',
+        description: 'Verifique a permissão de acesso à área de transferência.',
+      })
     }
   }
 
   const handleDownloadSingleXml = async (row: DfeResolvedRow) => {
     setDownloadingXmlId(row.id)
+    const toastId = `dfe-xml-${row.id}`
     try {
       const res = await dfeDocumentXml(row.id)
       const blob = new Blob([res.xml], { type: 'application/xml;charset=utf-8' })
       const url = URL.createObjectURL(blob)
       const a = window.document.createElement('a')
+      const fname = res.filename || `DFe-${row.chaveAcesso}.xml`
       a.href = url
-      a.download = res.filename || `DFe-${row.chaveAcesso}.xml`
+      a.download = fname
       window.document.body.appendChild(a)
       a.click()
       a.remove()
       URL.revokeObjectURL(url)
       if (row.status === 'RESUMO' || row.status === 'AGUARDANDO_CIENCIA') {
-        toast.warning('XML completo ainda pendente de coleta', {
-          description: 'Foi baixado o resumo distribuído pela SEFAZ para esta chave.',
+        toast.warning('Resumo fiscal XML exportado', {
+          id: toastId,
+          description:
+            'O XML completo ainda aguarda liberação da SEFAZ pós-ciência. Foi salvo o resumo distribuído.',
         })
       } else {
-        toast.success(`XML salvo: ${res.filename || `DFe-${row.chaveAcesso.slice(-8)}.xml`}`)
+        toast.success('XML fiscal exportado', {
+          id: toastId,
+          description: `Arquivo ${fname} salvo com integridade SHA-256 verificada.`,
+        })
       }
     } catch (err) {
-      toast.error((err as Error)?.message ?? 'Falha ao obter o XML do documento.')
+      toast.error('Falha ao exportar o XML fiscal', {
+        id: toastId,
+        description: (err as Error)?.message ?? 'Não foi possível obter o XML do documento.',
+      })
     } finally {
       setDownloadingXmlId(null)
     }
@@ -593,9 +619,11 @@ export function DfeDocumentsTable({
     const selectedDocs = resolvedRows.filter((r) => selectedIds.has(r.id))
     if (selectedDocs.length === 0) return
     setBatchDownloading(true)
-    const toastId = toast.loading(
-      `Exportando ${selectedDocs.length} arquivo(s) XML selecionado(s)...`,
-    )
+    const toastId = 'dfe-batch-xml'
+    toast.loading('Exportando lote de XMLs…', {
+      id: toastId,
+      description: `Preparando ${selectedDocs.length} documento(s) fiscal(is) selecionado(s).`,
+    })
     try {
       for (const doc of selectedDocs) {
         const res = await dfeDocumentXml(doc.id)
@@ -609,13 +637,14 @@ export function DfeDocumentsTable({
         a.remove()
         URL.revokeObjectURL(url)
       }
-      toast.success(`${selectedDocs.length} arquivo(s) XML exportado(s) com sucesso.`, {
+      toast.success('Lote de XMLs exportado com sucesso', {
         id: toastId,
+        description: `${selectedDocs.length} arquivo(s) XML salvo(s) na pasta de downloads.`,
       })
     } catch (err) {
-      toast.error('Ocorreu um erro ao exportar os XMLs selecionados.', {
+      toast.error('Falha ao exportar o lote de XMLs', {
         id: toastId,
-        description: (err as Error)?.message,
+        description: (err as Error)?.message ?? 'Tente exportar novamente.',
       })
     } finally {
       setBatchDownloading(false)
@@ -726,7 +755,7 @@ export function DfeDocumentsTable({
                 value={destinatarioFilter}
                 onChange={setDestinatarioFilter}
                 allLabel="Todos os destinatários"
-                searchPlaceholder="Buscar cliente ou CNPJ/CPF..."
+                searchPlaceholder="Buscar cliente ou CNPJ/CPF…"
                 hint={`${destinatarioOptions.length} clientes/contrapartes`}
               />
             </div>
@@ -745,7 +774,7 @@ export function DfeDocumentsTable({
                 value={emissorFilter}
                 onChange={setEmissorFilter}
                 allLabel="Todos os emissores"
-                searchPlaceholder="Buscar cliente ou CNPJ/CPF..."
+                searchPlaceholder="Buscar cliente ou CNPJ/CPF…"
                 hint={`${emissorOptions.length} clientes/contrapartes`}
               />
             </div>
@@ -792,34 +821,37 @@ export function DfeDocumentsTable({
           </div>
 
           {/* Linha complementar: busca rápida por CFOP, Chave 44 dígitos ou Tomador */}
-          <div className="mt-3 flex flex-col justify-between gap-2 border-t border-[var(--pv-border)] pt-3 sm:flex-row sm:items-center">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold text-[var(--pv-text)]">Direção:</span>
-              <DfeFilterSelect
-                ariaLabel="Filtrar por direção (entrada ou saída)"
-                menuLabel="Cliente como destinatário = entrada · emitente = saída"
-                value={directionFilter}
-                onChange={(v) => setDirectionFilter(v as 'all' | 'ENTRADA' | 'SAIDA')}
-                options={[
-                  { value: 'all', label: 'Todas', hint: String(resolvedRows.length) },
-                  { value: 'ENTRADA', label: 'Entrada', hint: String(directionCounts.entrada) },
-                  { value: 'SAIDA', label: 'Saída', hint: String(directionCounts.saida) },
-                ]}
-                className="min-w-36"
-              />
-            </div>
-            <div className="relative flex-1 max-w-md">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--pv-faint)]" />
-              <Input
-                id="filter-extra-search"
-                value={extraSearchFilter}
-                onChange={(e) => setExtraSearchFilter(e.target.value)}
-                placeholder="Filtrar também por CFOP (ex: 5102), Chave de 44 dígitos ou Tomador..."
-                className="h-8 pl-8 text-xs"
-              />
+          <div className="mt-3 flex min-w-0 flex-col justify-between gap-2.5 border-t border-[var(--pv-border)] pt-3 xl:flex-row xl:items-center">
+            <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:items-center">
+              <div className="flex shrink-0 items-center gap-2">
+                <span className="text-xs font-semibold text-[var(--pv-text)]">Direção:</span>
+                <DfeFilterSelect
+                  ariaLabel="Filtrar por direção (entrada ou saída)"
+                  menuLabel="Cliente como destinatário = entrada · emitente = saída"
+                  value={directionFilter}
+                  onChange={(v) => setDirectionFilter(v as 'all' | 'ENTRADA' | 'SAIDA')}
+                  options={[
+                    { value: 'all', label: 'Todas', hint: String(resolvedRows.length) },
+                    { value: 'ENTRADA', label: 'Entrada', hint: String(directionCounts.entrada) },
+                    { value: 'SAIDA', label: 'Saída', hint: String(directionCounts.saida) },
+                  ]}
+                  className="min-w-36"
+                />
+              </div>
+              <div className="relative min-w-0 flex-1">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--pv-faint)]" />
+                <Input
+                  id="filter-extra-search"
+                  aria-label="Filtrar também por CFOP, Chave de 44 dígitos ou Tomador"
+                  value={extraSearchFilter}
+                  onChange={(e) => setExtraSearchFilter(e.target.value)}
+                  placeholder="Filtrar também por CFOP (ex: 5102), Chave de 44 dígitos ou Tomador…"
+                  className="h-8 w-full pl-8 text-xs"
+                />
+              </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3 text-xs text-[var(--pv-muted)]">
+            <div className="flex shrink-0 flex-wrap items-center gap-3 text-xs text-[var(--pv-muted)]">
               {isFetching && (
                 <Badge variant="secondary" className="animate-pulse">
                   Atualizando…

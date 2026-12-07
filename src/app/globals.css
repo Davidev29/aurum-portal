@@ -775,11 +775,13 @@ body::after {
 @keyframes pv-toast-in {
   from {
     opacity: 0;
-    transform: translateY(10px) scale(0.95);
+    transform: translateY(14px) scale(0.96);
+    filter: blur(2px);
   }
   to {
     opacity: 1;
     transform: translateY(0) scale(1);
+    filter: blur(0);
   }
 }
 
@@ -787,10 +789,12 @@ body::after {
   from {
     opacity: 1;
     transform: translateY(0) scale(1);
+    filter: blur(0);
   }
   to {
     opacity: 0;
-    transform: translateY(8px) scale(0.95);
+    transform: translateY(10px) scale(0.95);
+    filter: blur(1px);
   }
 }
 
@@ -1201,18 +1205,197 @@ body::after {
   animation: pv-slide-in-up 280ms var(--pv-ease-spring-soft) both;
 }
 
-/* Sonner — entrada suave dos toasts */
-[data-sonner-toaster] [data-sonner-toast] {
-  animation: pv-toast-in var(--pv-dur-slow) var(--pv-ease-spring-soft) both;
-  transition: transform var(--pv-dur-fast) var(--pv-ease-spring);
+/* ==========================================================================
+   Sonner — Sistema de Toast padronizado por evento (quiet luxury Linear)
+   - Cada categoria (success, error, warning, info, loading) possui barra de
+     acento lateral de 3.5px + chip tonal de ícone (28x28) + borda sutil.
+   - Usa as variáveis internas de empilhamento do Sonner (--y, --lift, --scale)
+     com transições spring suaves, sem sobrescrever transform com animation
+     que quebrava o stacking/sobreposição.
+   - Botão de fechar integrado no canto superior direito interno do card.
+   ========================================================================== */
+[data-sonner-toaster] {
+  z-index: var(--pv-z-toast) !important;
+  font-family: var(--font-sans) !important;
+  --width: 384px !important;
+  --border-radius: 14px !important;
+  --normal-bg: var(--pv-panel);
+  --normal-text: var(--pv-text);
+  --normal-border: var(--pv-border-strong);
+  --success-bg: var(--pv-panel);
+  --success-border: var(--pv-success-border);
+  --success-text: var(--pv-text);
+  --error-bg: var(--pv-panel);
+  --error-border: var(--pv-danger-border);
+  --error-text: var(--pv-text);
+  --warning-bg: var(--pv-panel);
+  --warning-border: var(--pv-warning-border);
+  --warning-text: var(--pv-text);
+  --info-bg: var(--pv-panel);
+  --info-border: var(--pv-accent-soft-border);
+  --info-text: var(--pv-text);
 }
 
-[data-sonner-toaster] [data-sonner-toast]:active {
-  transform: scale(0.98);
+.dark [data-sonner-toaster] {
+  --normal-bg: var(--pv-panel-2);
+  --success-bg: var(--pv-panel-2);
+  --error-bg: var(--pv-panel-2);
+  --warning-bg: var(--pv-panel-2);
+  --info-bg: var(--pv-panel-2);
 }
 
-[data-sonner-toaster] [data-sonner-toast][data-removed='true'] {
-  animation: pv-toast-out 140ms ease-in both;
+[data-sonner-toaster] [data-sonner-toast].pv-toast {
+  --toast-accent: var(--pv-accent-solid);
+  --toast-chip-bg: var(--pv-accent-soft);
+  --toast-chip-border: var(--pv-accent-soft-border);
+  --toast-border: var(--pv-border-strong);
+
+  position: absolute !important;
+  display: flex !important;
+  align-items: flex-start !important;
+  gap: 12px !important;
+  width: var(--width) !important;
+  max-width: calc(100vw - 32px) !important;
+  padding: 13px 36px 13px 16px !important;
+  border-radius: 14px !important;
+  border: 1px solid var(--toast-border) !important;
+  background: var(--normal-bg) !important;
+  color: var(--pv-text) !important;
+  box-shadow:
+    var(--pv-shadow-float),
+    inset 3.5px 0 0 0 var(--toast-accent) !important;
+  transition:
+    transform 360ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    height 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 220ms ease,
+    border-color 220ms ease !important;
+  backdrop-filter: blur(14px);
+}
+
+[data-sonner-toaster] [data-sonner-toast].pv-toast[data-type='success'],
+[data-sonner-toaster] [data-sonner-toast].pv-toast--success {
+  --toast-accent: var(--pv-success);
+  --toast-chip-bg: var(--pv-success-soft);
+  --toast-chip-border: var(--pv-success-border);
+  --toast-border: color-mix(in srgb, var(--pv-success-border) 75%, var(--pv-border-strong));
+}
+
+[data-sonner-toaster] [data-sonner-toast].pv-toast[data-type='error'],
+[data-sonner-toaster] [data-sonner-toast].pv-toast--error {
+  --toast-accent: var(--pv-danger);
+  --toast-chip-bg: var(--pv-danger-soft);
+  --toast-chip-border: var(--pv-danger-border);
+  --toast-border: color-mix(in srgb, var(--pv-danger-border) 80%, var(--pv-border-strong));
+}
+
+[data-sonner-toaster] [data-sonner-toast].pv-toast[data-type='warning'],
+[data-sonner-toaster] [data-sonner-toast].pv-toast--warning {
+  --toast-accent: var(--pv-warning);
+  --toast-chip-bg: var(--pv-warning-soft);
+  --toast-chip-border: var(--pv-warning-border);
+  --toast-border: color-mix(in srgb, var(--pv-warning-border) 80%, var(--pv-border-strong));
+}
+
+[data-sonner-toaster] [data-sonner-toast].pv-toast[data-type='info'],
+[data-sonner-toaster] [data-sonner-toast].pv-toast--info,
+[data-sonner-toaster] [data-sonner-toast].pv-toast[data-type='loading'],
+[data-sonner-toaster] [data-sonner-toast].pv-toast--loading {
+  --toast-accent: var(--pv-accent-solid);
+  --toast-chip-bg: var(--pv-accent-soft);
+  --toast-chip-border: var(--pv-accent-soft-border);
+  --toast-border: color-mix(in srgb, var(--pv-accent-soft-border) 75%, var(--pv-border-strong));
+}
+
+[data-sonner-toaster] [data-sonner-toast] [data-icon],
+[data-sonner-toaster] [data-sonner-toast] .pv-toast-icon {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 28px !important;
+  height: 28px !important;
+  min-width: 28px !important;
+  margin: 0 !important;
+  border-radius: 8px !important;
+  background: var(--toast-chip-bg) !important;
+  border: 1px solid var(--toast-chip-border) !important;
+  flex-shrink: 0 !important;
+}
+
+[data-sonner-toaster] [data-sonner-toast] [data-content] {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 3px !important;
+  min-width: 0 !important;
+  flex: 1 1 auto !important;
+  padding-top: 1px !important;
+}
+
+[data-sonner-toaster] [data-sonner-toast] [data-title],
+[data-sonner-toaster] [data-sonner-toast] .pv-toast-title {
+  font-size: 13px !important;
+  font-weight: 600 !important;
+  line-height: 1.35 !important;
+  letter-spacing: -0.012em !important;
+  color: var(--pv-text) !important;
+  word-break: break-word !important;
+}
+
+[data-sonner-toaster] [data-sonner-toast] [data-description],
+[data-sonner-toaster] [data-sonner-toast] .pv-toast-description {
+  font-size: 11.5px !important;
+  font-weight: 450 !important;
+  line-height: 1.45 !important;
+  color: var(--pv-muted) !important;
+  word-break: break-word !important;
+}
+
+[data-sonner-toaster] [data-sonner-toast] [data-close-button],
+[data-sonner-toaster] [data-sonner-toast] .pv-toast-close {
+  position: absolute !important;
+  top: 10px !important;
+  right: 10px !important;
+  left: auto !important;
+  transform: none !important;
+  width: 22px !important;
+  height: 22px !important;
+  border-radius: 6px !important;
+  border: 1px solid transparent !important;
+  background: transparent !important;
+  color: var(--pv-faint) !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  opacity: 0.72 !important;
+  transition:
+    opacity var(--pv-dur-fast) ease,
+    background-color var(--pv-dur-fast) ease,
+    color var(--pv-dur-fast) ease,
+    border-color var(--pv-dur-fast) ease !important;
+}
+
+[data-sonner-toaster] [data-sonner-toast]:hover [data-close-button],
+[data-sonner-toaster] [data-sonner-toast] [data-close-button]:hover,
+[data-sonner-toaster] [data-sonner-toast] .pv-toast-close:hover {
+  opacity: 1 !important;
+  background: var(--pv-panel-2) !important;
+  border-color: var(--pv-border) !important;
+  color: var(--pv-text) !important;
+}
+
+.dark [data-sonner-toaster] [data-sonner-toast] [data-close-button]:hover,
+.dark [data-sonner-toaster] [data-sonner-toast] .pv-toast-close:hover {
+  background: var(--pv-panel-3) !important;
+}
+
+[data-sonner-toaster] [data-sonner-toast] [data-button],
+[data-sonner-toaster] [data-sonner-toast] .pv-toast-action {
+  border-radius: 7px !important;
+  font-size: 11.5px !important;
+  font-weight: 600 !important;
+  padding: 5px 10px !important;
+  background: var(--pv-accent-solid) !important;
+  color: var(--pv-on-accent) !important;
 }
 
 /* Dropdown / Popover / Select — menus flutuantes */
@@ -1240,26 +1423,6 @@ body::after {
 
 .pv-ring-soft {
   box-shadow: 0 0 0 1px var(--pv-border) inset;
-}
-
-/* Sonner — toasts herdam o tema e ficam acima de tudo (overlay/busy) */
-[data-sonner-toaster] {
-  z-index: var(--pv-z-toast) !important;
-  --normal-bg: var(--pv-panel);
-  --normal-text: var(--pv-text);
-  --normal-border: var(--pv-border);
-  --success-bg: var(--pv-success-soft);
-  --success-border: var(--pv-success-border);
-  --success-text: var(--pv-success);
-  --error-bg: var(--pv-danger-soft);
-  --error-border: var(--pv-danger-border);
-  --error-text: var(--pv-danger);
-  --warning-bg: var(--pv-warning-soft);
-  --warning-border: var(--pv-warning-border);
-  --warning-text: var(--pv-warning);
-  --info-bg: var(--pv-info-soft);
-  --info-border: var(--pv-info-border);
-  --info-text: var(--pv-info);
 }
 
 /* ==========================================================================

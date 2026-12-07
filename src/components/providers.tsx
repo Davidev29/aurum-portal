@@ -8,6 +8,13 @@ import {
   keepPreviousData,
 } from '@tanstack/react-query'
 import { Toaster, toast } from 'sonner'
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Info,
+  Loader2,
+  OctagonAlert,
+} from 'lucide-react'
 import { MotionConfig } from 'framer-motion'
 import { aurumBitPortal } from '@/lib/api'
 import { APP_DISPLAY_NAME } from '@shared/constants'
@@ -294,7 +301,42 @@ export function Providers({ children }: { children: React.ReactNode }) {
         <MotionConfig reducedMotion="user">
           <EventBridge />
           {children}
-          <Toaster position="bottom-right" richColors={false} closeButton theme={undefined} />
+          <Toaster
+            position="bottom-right"
+            richColors={false}
+            closeButton
+            expand={false}
+            visibleToasts={4}
+            gap={10}
+            offset={20}
+            theme={undefined}
+            icons={{
+              success: <CheckCircle2 className="h-4 w-4 text-[var(--pv-success)]" aria-hidden />,
+              error: <OctagonAlert className="h-4 w-4 text-[var(--pv-danger)]" aria-hidden />,
+              warning: <AlertTriangle className="h-4 w-4 text-[var(--pv-warning)]" aria-hidden />,
+              info: <Info className="h-4 w-4 text-[var(--pv-accent)]" aria-hidden />,
+              loading: (
+                <Loader2 className="h-4 w-4 animate-spin text-[var(--pv-accent)]" aria-hidden />
+              ),
+            }}
+            toastOptions={{
+              duration: 4600,
+              classNames: {
+                toast: 'pv-toast',
+                title: 'pv-toast-title',
+                description: 'pv-toast-description',
+                icon: 'pv-toast-icon',
+                closeButton: 'pv-toast-close',
+                actionButton: 'pv-toast-action',
+                cancelButton: 'pv-toast-cancel',
+                success: 'pv-toast--success',
+                error: 'pv-toast--error',
+                warning: 'pv-toast--warning',
+                info: 'pv-toast--info',
+                loading: 'pv-toast--loading',
+              },
+            }}
+          />
         </MotionConfig>
       </ThemeSync>
     </QueryClientProvider>

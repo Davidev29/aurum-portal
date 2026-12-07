@@ -300,7 +300,36 @@ Tela inicial ("Acessos", rota `/`). Mercury adaptado (ver §2). Regras do card:
   `BootLoader` da tela isolada `/session` (fora do escopo de menu).
 
 ### Feedback
-- Toasts (sonner): herdam `--pv-panel`, bordas/tint por tipo.
+- Toasts (sonner, `providers.tsx` + `.pv-toast` em `globals.css`): card 384px,
+  radius 14px, painel opaco (`--pv-panel` / dark `--pv-panel-2`) + `--pv-shadow-float`.
+  Padronização por evento via `data-type` + classes `pv-toast--{success|error|warning|info|loading}`:
+  barra de acento lateral 3.5px (`inset box-shadow`), chip tonal de ícone 28x28
+  (soft + border do tipo), título 13px/600, descrição 11.5px muted.
+  Botão de fechar interno no canto superior direito (22x22, opacity .72 → 1 no hover),
+  nunca flutuando fora do card. Empilhamento do Sonner preservado (`--y/--lift/--scale`
+  com `transition: transform/opacity/height 320-360ms cubic-bezier(.22,1,.36,1)`);
+  **nunca** `animation` de entrada sobre `[data-sonner-toast]` (quebra o stacking e sobrepõe toasts).
+  `visibleToasts={4}`, `gap={10}`, `offset={20}`, duração padrão 4600ms.
+  Regra de uso: todo toast recorrente/renovável usa `id` determinístico
+  (ex.: `dfe-copy-chave`, `dfe-xml-${id}`, `dfe-sync-all`) para atualizar no lugar
+  em vez de empilhar duplicatas. Copy padrão: título curto da ação/estado +
+  descrição com contexto (contagens, CNPJ mascarado, próximo passo), pt-BR, `…` (nunca `...`).
+
+### Central DF-e — Worker, pipeline de consulta e menu de contexto (2026-12-07)
+- **Worker Bot** (`dfe-worker-status-bar.tsx`): caixa `w-full min-w-0 overflow-hidden`;
+  telemetria em pílulas com `flex-wrap` contidas (`min-w-0` + `break-words` em todo
+  filho textual) — invariante: `scrollWidth == clientWidth` em 1440/1024/768/390.
+  Estado ao vivo da consulta (`liveProgress.message`) só substitui as pílulas enquanto
+  `isRunning`; ao terminar, volta a telemetria (não fica texto travado).
+- **Pipeline de consulta por CNPJ** (`dfe-sync-progress-panel.tsx`): painel substituindo
+  o contador fictício `10… 20… 40…`. Cabeçalho com métricas tabulares (empresas X/Y,
+  localizadas, XMLs salvos), barra fluida (`width 300ms --pv-ease-out-expo` + `pv-step-wave`),
+  grid de cards por CNPJ com estados `waiting → consulting/saving → completed|throttled|no_certificate|error`
+  (ícone + badge com texto, nunca só cor). Auto-recolhe em ~10s após concluir (botão fechar imediato).
+- **Menu de contexto da linha**: sempre via `createPortal(..., document.body)` — dentro de
+  `.pv-page-transition` (que tem `transform`/`animation`) um `position: fixed` é sequestrado
+  pelo stacking context e o popup abria centenas de px longe do cursor. Posição = `(clientX, clientY)`
+  com clamp real pela altura medida em `useLayoutEffect` (`offsetHeight`), não estimativa fixa.
 - Dialog: `--pv-panel` 16px radius, overlay escuro + blur, `pv-dialog-in` spring.
 - EmptyState: borda tracejada + ícone em chip accent-soft; `pv-anim-slide-up`.
 - `Alert`: tint por variante + ícone Lucide; `role="alert"` só quando danger.

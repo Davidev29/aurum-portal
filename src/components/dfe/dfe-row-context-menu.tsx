@@ -1,6 +1,7 @@
 'use client'
 
 import * as React from 'react'
+import { createPortal } from 'react-dom'
 import { Copy, Download, Eye, FileCode2, Loader2 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import type { DfeResolvedRow } from './dfe-pdf-preview-dialog'
@@ -24,7 +25,7 @@ export interface DfeRowContextMenuProps {
 }
 
 const MENU_W = 272
-const MENU_H = 330
+const FALLBACK_MENU_H = 228
 
 function directionLabel(row: DfeResolvedRow): string {
   switch (row.resolvedDirection) {
@@ -42,8 +43,8 @@ function directionLabel(row: DfeResolvedRow): string {
 /**
  * Menu de ações da linha (botão DIREITO do mouse): visualizar o documento,
  * baixar o PDF (DANFE), copiar a chave de acesso e baixar o XML.
- * O clique esquerdo na linha apenas seleciona — ações vivem aqui e nos
- * botões da coluna AÇÕES.
+ * Renderizado via createPortal(..., document.body) para escapar do transform
+ * de `.pv-page-transition` e abrir colado exatamente nas coordenadas do cursor.
  */
 export function DfeRowContextMenu({
   state,
@@ -56,6 +57,15 @@ export function DfeRowContextMenu({
   busyXmlId,
 }: DfeRowContextMenuProps) {
   const ref = React.useRef<HTMLDivElement | null>(null)
+  const [measuredHeight, setMeasuredHeight] = React.useState(FALLBACK_MENU_H)
+
+  React.useLayoutEffect(() => {
+    if (!state || !ref.current) return
+    const h = ref.current.offsetHeight
+    if (h > 0 && h !== measuredHeight) {
+      setMeasuredHeight(h)
+    }
+  }, [state, measuredHeight])
 
   React.useEffect(() => {
     if (!state) return
@@ -80,23 +90,25 @@ export function DfeRowContextMenu({
     }
   }, [state, onClose])
 
-  if (!state) return null
+  if (!state || typeof document === 'undefined') return null
   const { row } = state
-  const left = Math.max(8, Math.min(state.x, window.innerWidth - MENU_W - 8))
-  const top = Math.max(8, Math.min(state.y, window.innerHeight - MENU_H - 8))
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 1440
+  const vh = typeof window !== 'undefined' ? window.innerHeight : 900
+  const left = Math.max(8, Math.min(state.x + 2, vw - MENU_W - 8))
+  const top = Math.max(8, Math.min(state.y + 2, vh - measuredHeight - 8))
   const isResumo = row.status === 'RESUMO' || row.status === 'AGUARDANDO_CIENCIA'
   const busyPdf = busyPdfId === row.id
   const busyXml = busyXmlId === row.id
 
   const itemClass =
-    'flex w-full items-center gap-2.5 rounded-[var(--pv-radius-control)] px-2.5 py-2 text-left text-[13px] font-medium text-[var(--pv-text)] transition-colors hover:bg-[var(--pv-panel-2)] disabled:pointer-events-none disabled:opacity-50'
+    'flex w-full items-center gap-2.5 rounded-[var(--pv-radius-control)] px-2.5 py-2 text-left text-[13px] font-medium text-[var(--pv-text)] transition-colors hover:bg-[var(--pv-panel-2)] focus-visible:bg-[var(--pv-panel-2)] disabled:pointer-events-none disabled:opacity-50'
 
-  return (
+  const menuNode = (
     <div
       ref={ref}
       role="menu"
       aria-label={`Ações do documento ${row.chaveAcesso}`}
-      className="pv-floating fixed z-[70] w-72 overflow-hidden rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-1.5 text-[var(--pv-text)] shadow-[var(--pv-shadow-lg)]"
+      className="pv-floating fixed z-[var(--pv-z-floating)] w-72 overflow-hidden rounded-[var(--pv-radius)] border border-[var(--pv-border-strong)] bg-[var(--pv-panel)] p-1.5 text-[var(--pv-text)] shadow-[var(--pv-shadow-float)]"
       style={{ left, top, width: MENU_W }}
     >
       <div className="border-b border-[var(--pv-border-subtle)] px-2.5 pb-2 pt-1.5">
@@ -197,4 +209,6 @@ export function DfeRowContextMenu({
       </button>
     </div>
   )
+
+  return createPortal(menuNode, document.body)
 }

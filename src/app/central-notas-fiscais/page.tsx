@@ -5,9 +5,7 @@ import Link from 'next/link'
 import dynamic from 'next/dynamic'
 import {
   Building2,
-  CheckCircle2,
   FileText,
-  HardDriveDownload,
   Inbox,
   Loader2,
   RefreshCw,
@@ -22,8 +20,13 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { ScreenSkeleton } from '@/components/ui/primitives'
 import { ErrorBoundary } from '@/components/error-boundary'
 import { DfeWorkerStatusBar } from '@/components/dfe/dfe-worker-status-bar'
+import {
+  DfeSyncProgressPanel,
+  type DfeCnpjSyncTrackerItem,
+} from '@/components/dfe/dfe-sync-progress-panel'
 import { DfeDocumentsTable } from '@/components/dfe/dfe-documents-table'
 import { DfeCombobox } from '@/components/dfe/dfe-combobox'
+import { formatCnpjFull } from '@/components/dfe/dfe-pdf-preview-dialog'
 import { aurumBitPortal } from '@/lib/api'
 import type { DfeProgressEvent } from '@/lib/dfe-api'
 import { useDfeCounts, useDfeRealtimeBridge, useDfeSync, useDfeSyncAll } from '@/lib/dfe-queries'
@@ -84,17 +87,6 @@ function useDfePreloadAvailable(): boolean | null {
   return available
 }
 
-function formatProgressiveCounterSteps(count: number): string {
-  const milestones = [10, 20, 40, 100]
-  const reached = milestones.filter((m) => count >= m)
-  if (reached.length === 0) {
-    return count > 0 ? `${count}...` : '10... 20... 40...'
-  }
-  const trail = reached.map((m) => `${m}...`).join(' ')
-  const lastReached = reached[reached.length - 1] ?? 0
-  return count > lastReached ? `${trail} ${count}...` : trail
-}
-
 export default function CentralNotasFiscaisPage() {
   const clientId = useSearchParam('clientId') ?? ''
   const tipo = parseTipo(useSearchParam('tipo'))
@@ -104,10 +96,20 @@ export default function CentralNotasFiscaisPage() {
 
   const [totalDocsCount, setTotalDocsCount] = React.useState(0)
   const [liveProgress, setLiveProgress] = React.useState<DfeProgressEvent | null>(null)
-  const [progressStepsLog, setProgressStepsLog] = React.useState<string[]>([])
+  const [syncPanelVisible, setSyncPanelVisible] = React.useState(false)
+  const [cnpjTrackers, setCnpjTrackers] = React.useState<DfeCnpjSyncTrackerItem[]>([])
+  const [syncTotals, setSyncTotals] = React.useState({
+    totalCompanies: 0,
+    processedCompanies: 0,
+    totalLocated: 0,
+    totalSaved: 0,
+  })
+  const autoDismissTimerRef = React.useRef<number | null>(null)
 
   const syncAllMutation = useDfeSyncAll()
   const singleSyncMutation = useDfeSync()
+  const isAnySyncRunning = syncAllMutation.isPending || singleSyncMutation.isPending
+
   const { data: countsData } = useDfeCounts(clientId || 'all')
   const countsByModelo = React.useMemo(() => {
     const map = new Map<string, number>()
@@ -119,8 +121,110 @@ export default function CentralNotasFiscaisPage() {
     [countsByModelo],
   )
 
-  useDfeRealtimeBridge((ev) => {
+  React.useEffect(() => {
+    return () => {
+      if (autoDismissTimerRef.current) {
+        window.clearTimeout(autoDismissTimerRef.current)
+      }
+    }
+  }, [])
+
+  const applyProgressToTrackers = React.useCallback((ev: DfeProgressEvent) => {
     setLiveProgress(ev)
+    const stage = ev.stage ?? ev.phase
+    const targetId = ev.companyId ?? ev.currentCompanyId
+    const targetCnpj = (ev.cnpj ?? ev.currentCnpj ?? '').replace(/\D+/g, '')
+    const targetName = ev.companyName ?? ev.currentCompanyName
+
+    setSyncTotals((prev) => ({
+      totalCompanies: ev.totalCompanies ?? prev.totalCompanies,
+      processedCompanies:
+        typeof ev.processedCompanies === 'number'
+          ? ev.processedCompanies
+          : typeof ev.currentCompanyIndex === 'number'
+            ? Math.max(0, ev.currentCompanyIndex - 1)
+            : prev.processedCompanies,
+      totalLocated: ev.locatedCount ?? prev.totalLocated,
+      totalSaved: ev.savedCount ?? prev.totalSaved,
+    }))
+
+    if (!targetId && !targetCnpj) return
+
+    setCnpjTrackers((prev) => {
+      const matchIndex = prev.findIndex(
+        (it) =>
+          (targetId && it.companyId === targetId) ||
+          (targetCnpj && it.cnpj === targetCnpj),
+      )
+
+      const nextList = prev.map((it, idx) => {
+        if (idx === matchIndex) {
+          const nextState =
+            stage === 'throttled' || ev.cStat === '656'
+              ? 'throttled'
+              : stage === 'error'
+                ? 'error'
+                : stage === 'saving'
+                  ? 'saving'
+                  : stage === 'completed'
+                    ? 'completed'
+                    : 'consulting'
+          return {
+            ...it,
+            companyName: targetName || it.companyName,
+            cnpj: targetCnpj || it.cnpj,
+            state: nextState as DfeCnpjSyncTrackerItem['state'],
+            cStat: ev.cStat ?? it.cStat,
+            qtdDocumentos:
+              stage === 'saving'
+                ? Math.max(it.qtdDocumentos, ev.savedCount ?? ev.locatedCount ?? 0)
+                : it.qtdDocumentos,
+            statusDetail: ev.message || it.statusDetail,
+          }
+        }
+        // Quando o backend avança para a próxima empresa, marca a anterior que
+        // estava "consulting" ou "saving" como concluída.
+        if (
+          matchIndex >= 0 &&
+          idx < matchIndex &&
+          (it.state === 'consulting' || it.state === 'saving')
+        ) {
+          return {
+            ...it,
+            state: 'completed' as const,
+            statusDetail:
+              it.qtdDocumentos > 0
+                ? `${it.qtdDocumentos} XML(s) salvo(s) no disco`
+                : 'Sincronizado com a SEFAZ (acervo em dia)',
+          }
+        }
+        return it
+      })
+
+      if (matchIndex === -1 && (targetId || targetCnpj)) {
+        nextList.push({
+          companyId: targetId || targetCnpj,
+          companyName: targetName || `CNPJ ${formatCnpjFull(targetCnpj)}`,
+          cnpj: targetCnpj,
+          state:
+            stage === 'throttled'
+              ? 'throttled'
+              : stage === 'saving'
+                ? 'saving'
+                : 'consulting',
+          cStat: ev.cStat,
+          qtdDocumentos: ev.savedCount ?? 0,
+          qtdEventos: 0,
+          statusDetail: ev.message,
+        })
+      }
+
+      return nextList
+    })
+  }, [])
+
+  useDfeRealtimeBridge((ev) => {
+    applyProgressToTrackers(ev)
   })
 
   const selectedClient = React.useMemo(
@@ -128,22 +232,61 @@ export default function CentralNotasFiscaisPage() {
     [clients, clientId],
   )
 
-  const pjClientsCount = React.useMemo(
+  const pjClients = React.useMemo(
     () =>
-      (clients ?? []).filter((c) => (c.document ?? '').replace(/\D+/g, '').length === 14).length,
+      (clients ?? []).filter((c) => (c.document ?? '').replace(/\D+/g, '').length === 14),
     [clients],
   )
+  const pjClientsCount = pjClients.length
+
+  const schedulePanelAutoDismiss = React.useCallback((delayMs = 9000) => {
+    if (autoDismissTimerRef.current) {
+      window.clearTimeout(autoDismissTimerRef.current)
+    }
+    autoDismissTimerRef.current = window.setTimeout(() => {
+      setSyncPanelVisible(false)
+    }, delayMs)
+  }, [])
 
   const handleManualSyncAll = React.useCallback(async () => {
+    if (autoDismissTimerRef.current) {
+      window.clearTimeout(autoDismissTimerRef.current)
+    }
+
     const companyList = (clients ?? []).map((c) => ({
       id: c.id,
       name: c.name,
       document: c.document,
     }))
+    const initialTrackers: DfeCnpjSyncTrackerItem[] = pjClients.map((c, index) => ({
+      companyId: c.id,
+      companyName: c.name,
+      cnpj: (c.document ?? '').replace(/\D+/g, ''),
+      state: index === 0 ? 'consulting' : 'waiting',
+      qtdDocumentos: 0,
+      qtdEventos: 0,
+      statusDetail:
+        index === 0
+          ? 'Iniciando handshake mTLS com a SEFAZ…'
+          : 'Aguardando vez no lote mTLS…',
+    }))
 
-    setProgressStepsLog(['Iniciando conexão mTLS com WebServices da SEFAZ...'])
-    const toastId = toast.loading('Consulta manual SEFAZ (e-CNPJ) iniciada...', {
-      description: 'Localizando notas: 10... 20... 40... 100... · Validando lotes NSU.',
+    setCnpjTrackers(initialTrackers)
+    setSyncTotals({
+      totalCompanies: initialTrackers.length,
+      processedCompanies: 0,
+      totalLocated: 0,
+      totalSaved: 0,
+    })
+    setSyncPanelVisible(true)
+
+    const toastId = 'dfe-sync-all'
+    toast.loading('Sincronizando e-CNPJs com a SEFAZ…', {
+      id: toastId,
+      description:
+        initialTrackers.length > 0
+          ? `Preparando consulta mTLS para ${initialTrackers.length} CNPJ(s) cadastrado(s).`
+          : 'Iniciando verificação de lotes NSU na distribuição DF-e.',
     })
 
     try {
@@ -151,98 +294,269 @@ export default function CentralNotasFiscaisPage() {
         ambiente: 'producao',
         companies: companyList,
         onProgress: (ev) => {
-          setLiveProgress(ev)
+          applyProgressToTrackers(ev)
+          const idx = ev.currentCompanyIndex ?? 1
+          const total = ev.totalCompanies ?? Math.max(1, initialTrackers.length)
           const located = ev.locatedCount ?? 0
-          const stepCounter = formatProgressiveCounterSteps(located)
-          const stepMsg =
-            ev.stage === 'saving'
-              ? `Localizando notas: ${stepCounter} · Salvando XMLs no disco (${ev.savedCount ?? located} salvo(s))...`
-              : `Localizando notas: ${stepCounter} · ${ev.message || 'Consultando distribuição DF-e...'}`
-
-          setProgressStepsLog((prev) => {
-            const next = [...prev.slice(-3), stepMsg]
-            return next
-          })
+          const saved = ev.savedCount ?? 0
 
           toast.loading(
             ev.companyName
-              ? `Consultando e-CNPJ: ${ev.companyName} (${ev.currentCompanyIndex ?? 1}/${ev.totalCompanies ?? 1})`
-              : 'Consultando todos os e-CNPJ cadastrados na SEFAZ...',
+              ? `Consultando SEFAZ (${idx}/${total}): ${ev.companyName}`
+              : 'Sincronizando e-CNPJs com a SEFAZ…',
             {
               id: toastId,
-              description: stepMsg,
+              description: ev.cnpj
+                ? `CNPJ ${formatCnpjFull(ev.cnpj)} · ${located} localizada(s) · ${saved} XML(s) salvo(s) no disco.`
+                : `${located} documento(s) localizado(s) · ${saved} XML(s) salvo(s) com hash SHA-256.`,
             },
           )
         },
       })
 
+      const finalResults = result.results ?? []
+      if (finalResults.length > 0) {
+        setCnpjTrackers(
+          finalResults.map((r) => {
+            const st: DfeCnpjSyncTrackerItem['state'] =
+              r.status === 'no_certificate'
+                ? 'no_certificate'
+                : r.status === 'throttled' || r.cStat === '656'
+                  ? 'throttled'
+                  : r.status === 'error' || Boolean(r.erro)
+                    ? 'error'
+                    : 'completed'
+            return {
+              companyId: r.companyId,
+              companyName:
+                r.companyName ||
+                (clients ?? []).find((c) => c.id === r.companyId)?.name ||
+                `CNPJ ${formatCnpjFull(r.cnpj)}`,
+              cnpj: (r.cnpj ?? '').replace(/\D+/g, ''),
+              state: st,
+              cStat: r.cStat,
+              qtdDocumentos: r.qtdDocumentos ?? 0,
+              qtdEventos: r.qtdEventos ?? 0,
+              statusDetail: r.erro ?? undefined,
+            }
+          }),
+        )
+      } else {
+        setCnpjTrackers((prev) =>
+          prev.map((it) => ({
+            ...it,
+            state: 'completed',
+            statusDetail: 'Sincronizado com a SEFAZ (acervo em dia)',
+          })),
+        )
+      }
+
+      setSyncTotals({
+        totalCompanies: result.totalCompanies || initialTrackers.length,
+        processedCompanies: result.totalCompanies || initialTrackers.length,
+        totalLocated: result.totalLocated,
+        totalSaved: result.totalSaved,
+      })
       setLiveProgress(null)
-      const resultsWithStatus = (result.results ?? []) as Array<{ status?: string }>
-      const noCertCount = resultsWithStatus.filter((r) => r.status === 'no_certificate').length
-      const errorCount = resultsWithStatus.filter((r) => r.status === 'error').length
-      const summary = `${result.totalCompanies} e-CNPJ consultado(s) · ${result.totalLocated} documento(s) localizado(s) · ${result.totalSaved} XML(s) gravado(s) com hash SHA-256`
+      schedulePanelAutoDismiss(10000)
+
+      const noCertCount = finalResults.filter((r) => r.status === 'no_certificate').length
+      const errorCount = finalResults.filter(
+        (r) => r.status === 'error' || (Boolean(r.erro) && r.status !== 'throttled' && r.status !== 'no_certificate'),
+      ).length
+      const throttledCount =
+        result.throttledCount ||
+        finalResults.filter((r) => r.status === 'throttled' || r.cStat === '656').length
+
+      const baseMetrics = `${result.totalCompanies || initialTrackers.length} CNPJ(s) verificado(s) · ${result.totalSaved} XML(s) gravado(s) no disco`
+
       if (noCertCount > 0 || errorCount > 0) {
-        toast.warning('Consulta concluída com pendências', {
+        const parts = [baseMetrics]
+        if (noCertCount > 0) parts.push(`${noCertCount} sem certificado e-CNPJ no cofre`)
+        if (errorCount > 0) parts.push(`${errorCount} com falha de comunicação`)
+        if (throttledCount > 0) parts.push(`${throttledCount} em intervalo anti-656`)
+        toast.warning('Sincronização concluída com pendências', {
           id: toastId,
-          description: `${summary} · ${noCertCount} sem certificado válido (PFX no cofre ou chave exportável na loja do Windows) · ${errorCount} com erro${result.throttledCount > 0 ? ` · ${result.throttledCount} em proteção anti-656` : ''}. Verifique a aba Certificados dessas empresas.`,
-          duration: 9000,
+          description: `${parts.join(' · ')}. Confira o painel de status por CNPJ.`,
+          duration: 8000,
+        })
+      } else if (throttledCount > 0 && result.totalSaved === 0) {
+        toast.info('Sincronização concluída (proteção anti-656 ativa)', {
+          id: toastId,
+          description: `${baseMetrics} · ${throttledCount} CNPJ(s) aguardando janela obrigatória de 1h da SEFAZ.`,
+          duration: 6500,
         })
       } else {
-        toast.success('Consulta SEFAZ concluída e XMLs salvos no disco', {
-          id: toastId,
-          description: `${summary}${result.throttledCount > 0 ? ` · ${result.throttledCount} em proteção anti-656` : ''}.`,
-          duration: 6000,
-        })
+        toast.success(
+          result.totalSaved > 0
+            ? `Sincronização SEFAZ concluída: ${result.totalSaved} documento(s) salvo(s)`
+            : 'Sincronização SEFAZ concluída · acervo em dia',
+          {
+            id: toastId,
+            description: `${baseMetrics}${throttledCount > 0 ? ` · ${throttledCount} em proteção anti-656` : ''}.`,
+            duration: 5500,
+          },
+        )
       }
     } catch (err) {
       setLiveProgress(null)
-      toast.error('Falha durante a consulta manual SEFAZ', {
+      setCnpjTrackers((prev) =>
+        prev.map((it) =>
+          it.state === 'consulting' || it.state === 'waiting'
+            ? {
+                ...it,
+                state: 'error',
+                statusDetail: (err as Error)?.message ?? 'Falha na comunicação mTLS',
+              }
+            : it,
+        ),
+      )
+      schedulePanelAutoDismiss(10000)
+      toast.error('Não foi possível concluir a consulta SEFAZ', {
         id: toastId,
-        description: (err as Error)?.message ?? 'Verifique os certificados e-CNPJ no cofre.',
+        description:
+          (err as Error)?.message ??
+          'Verifique se o cofre está desbloqueado e se há certificados e-CNPJ válidos.',
       })
     }
-  }, [clients, syncAllMutation])
+  }, [applyProgressToTrackers, clients, pjClients, schedulePanelAutoDismiss, syncAllMutation])
 
   const handleManualSyncCompany = React.useCallback(async () => {
     if (!selectedClient) return
-    const cnpj = (selectedClient.document ?? '').replace(/\D+/g, '')
-    if (cnpj.length !== 14) {
-      toast.error('Empresa sem CNPJ válido para consulta na SEFAZ.')
-      return
+    if (autoDismissTimerRef.current) {
+      window.clearTimeout(autoDismissTimerRef.current)
     }
-    const toastId = toast.loading(`Consultando ${selectedClient.name} na SEFAZ...`, {
-      description:
-        'Primeira coleta: últimos 3 meses disponíveis. Depois: incremental pelo último NSU salvo.',
+
+    const cnpj = (selectedClient.document ?? '').replace(/\D+/g, '') || '00000000000000'
+    setCnpjTrackers([
+      {
+        companyId: selectedClient.id,
+        companyName: selectedClient.name,
+        cnpj,
+        state: 'consulting',
+        qtdDocumentos: 0,
+        qtdEventos: 0,
+        statusDetail: 'Autenticando mTLS e consultando lotes NSU na SEFAZ…',
+      },
+    ])
+    setSyncTotals({
+      totalCompanies: 1,
+      processedCompanies: 0,
+      totalLocated: 0,
+      totalSaved: 0,
     })
+    setSyncPanelVisible(true)
+
+    const toastId = `dfe-sync-company-${selectedClient.id}`
+    toast.loading(`Consultando SEFAZ: ${selectedClient.name}`, {
+      id: toastId,
+      description: `CNPJ ${formatCnpjFull(cnpj)} · verificando novos documentos a partir do último NSU.`,
+    })
+
     try {
       const result = (await singleSyncMutation.mutateAsync({
         companyId: selectedClient.id,
         cnpj,
         ambiente: 'producao',
-      })) as { qtdDocumentos?: number; qtdEventos?: number; erro?: string } | undefined
-      if (result?.erro === 'backoff') {
+      })) as { cStat?: string; qtdDocumentos?: number; qtdEventos?: number; erro?: string } | undefined
+
+      const qtdDocs = result?.qtdDocumentos ?? 0
+      const qtdEv = result?.qtdEventos ?? 0
+
+      if (result?.erro === 'backoff' || result?.cStat === '656') {
+        setCnpjTrackers([
+          {
+            companyId: selectedClient.id,
+            companyName: selectedClient.name,
+            cnpj,
+            state: 'throttled',
+            cStat: '656',
+            qtdDocumentos: qtdDocs,
+            qtdEventos: qtdEv,
+            statusDetail: 'Intervalo obrigatório da SEFAZ (cStat 656 · aguardar até 1h).',
+          },
+        ])
+        schedulePanelAutoDismiss(9000)
         toast.warning('SEFAZ em intervalo obrigatório (cStat 656)', {
           id: toastId,
           description:
-            'A Receita limita consultas ao mesmo CNPJ. Aguarde até 1 hora e clique novamente — o NSU continua de onde parou.',
-          duration: 9000,
+            'A Receita Federal exige aguardar até 1 hora entre consultas ao mesmo CNPJ quando não há novos lotes. O NSU permanece salvo.',
+          duration: 7500,
         })
       } else if (result?.erro) {
-        toast.error('Falha na consulta desta empresa', { id: toastId, description: result.erro })
-      } else {
-        toast.success('Consulta da empresa concluída', {
+        setCnpjTrackers([
+          {
+            companyId: selectedClient.id,
+            companyName: selectedClient.name,
+            cnpj,
+            state: 'error',
+            cStat: result.cStat,
+            qtdDocumentos: qtdDocs,
+            qtdEventos: qtdEv,
+            statusDetail: result.erro,
+          },
+        ])
+        schedulePanelAutoDismiss(9000)
+        toast.error(`Falha ao consultar ${selectedClient.name}`, {
           id: toastId,
-          description: `${result?.qtdDocumentos ?? 0} documento(s) novo(s) coletado(s) para ${selectedClient.name}.`,
-          duration: 6000,
+          description: result.erro,
         })
+      } else {
+        setCnpjTrackers([
+          {
+            companyId: selectedClient.id,
+            companyName: selectedClient.name,
+            cnpj,
+            state: 'completed',
+            cStat: result?.cStat ?? '137',
+            qtdDocumentos: qtdDocs,
+            qtdEventos: qtdEv,
+          },
+        ])
+        setSyncTotals({
+          totalCompanies: 1,
+          processedCompanies: 1,
+          totalLocated: qtdDocs,
+          totalSaved: qtdDocs,
+        })
+        schedulePanelAutoDismiss(8000)
+        if (qtdDocs > 0) {
+          toast.success(`Novos documentos coletados para ${selectedClient.name}`, {
+            id: toastId,
+            description: `${qtdDocs} documento(s) fiscal(is) gravado(s) no disco com verificação SHA-256.`,
+            duration: 5500,
+          })
+        } else {
+          toast.info(`Acervo em dia para ${selectedClient.name}`, {
+            id: toastId,
+            description: `Nenhum novo documento distribuído pela SEFAZ desde o último NSU (cStat ${result?.cStat || '137'}).`,
+            duration: 5000,
+          })
+        }
       }
     } catch (err) {
-      toast.error('Falha na consulta desta empresa', {
+      const msg = (err as Error)?.message ?? 'Verifique o certificado e-CNPJ da empresa no cofre.'
+      const isNoCert = /certificado|indispon/i.test(msg)
+      setCnpjTrackers([
+        {
+          companyId: selectedClient.id,
+          companyName: selectedClient.name,
+          cnpj,
+          state: isNoCert ? 'no_certificate' : 'error',
+          qtdDocumentos: 0,
+          qtdEventos: 0,
+          statusDetail: msg,
+        },
+      ])
+      schedulePanelAutoDismiss(9000)
+      toast.error(`Não foi possível consultar ${selectedClient.name}`, {
         id: toastId,
-        description: (err as Error)?.message ?? 'Verifique o certificado e-CNPJ da empresa.',
+        description: msg,
       })
+    } finally {
+      setLiveProgress(null)
     }
-  }, [selectedClient, singleSyncMutation])
+  }, [schedulePanelAutoDismiss, selectedClient, singleSyncMutation])
 
   const activeTab = TIPOS.find((item) => item.value === tipo) ?? TIPOS[0]
   const ActiveTabComponent = activeTab.Component
@@ -258,23 +572,24 @@ export default function CentralNotasFiscaisPage() {
       }
       icon={<Inbox className="h-5 w-5" />}
       actions={
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex max-w-full flex-wrap items-center gap-2">
           <Button
             variant="default"
-            disabled={syncAllMutation.isPending || dfeAvailable !== true}
+            disabled={isAnySyncRunning || dfeAvailable !== true}
             onClick={handleManualSyncAll}
             title="Dispara a consulta de distribuição DF-e na SEFAZ para todos os e-CNPJ cadastrados"
+            className="max-w-full"
           >
             {syncAllMutation.isPending ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
+              <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
             ) : (
-              <RefreshCw className="h-4 w-4" />
+              <RefreshCw className="h-4 w-4 shrink-0" />
             )}
-            Consultar todos os e-CNPJ (SEFAZ)
+            <span className="truncate">Consultar todos os e-CNPJ (SEFAZ)</span>
             {pjClientsCount > 0 && (
               <Badge
                 variant="secondary"
-                className="ml-1 border-white/20 bg-white/15 text-[var(--pv-on-accent)]"
+                className="ml-1 shrink-0 border-white/20 bg-white/15 text-[var(--pv-on-accent)]"
               >
                 {pjClientsCount}
               </Badge>
@@ -333,42 +648,24 @@ export default function CentralNotasFiscaisPage() {
         <DfeWorkerStatusBar
           totalDocumentsCount={totalDocsCount}
           liveProgress={liveProgress}
-          isSyncingAll={syncAllMutation.isPending}
+          isSyncingAll={isAnySyncRunning}
         />
 
-        {/* 2. Toastip / Popover em Tempo Real quando a consulta manual SEFAZ está em execução */}
-        {syncAllMutation.isPending && (
-          <div
-            role="status"
-            aria-live="polite"
-            className="mb-4 rounded-xl border border-[var(--pv-accent-soft-border)] bg-[var(--pv-accent-soft)] p-3.5 shadow-sm"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-bold text-[var(--pv-accent)]">
-                <Loader2 className="h-4 w-4 animate-spin" />
-                <span>
-                  Localizando notas:{' '}
-                  {formatProgressiveCounterSteps(liveProgress?.locatedCount ?? 0)}
-                </span>
-              </div>
-              <Badge variant="default" className="gap-1">
-                <HardDriveDownload className="h-3 w-3" />
-                Salvando XMLs no disco em tempo real
-              </Badge>
-            </div>
-            <div className="mt-2 space-y-1 text-xs text-[var(--pv-text)]">
-              {progressStepsLog.map((step, i) => (
-                <div key={i} className="flex items-center gap-1.5">
-                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--pv-success)]" />
-                  <span>{step}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
+        {/* 2. Painel Animado de Pipeline por CNPJ em Tempo Real */}
+        <DfeSyncProgressPanel
+          visible={syncPanelVisible || isAnySyncRunning}
+          isRunning={isAnySyncRunning}
+          items={cnpjTrackers}
+          totalCompanies={syncTotals.totalCompanies}
+          processedCompanies={syncTotals.processedCompanies}
+          totalLocated={liveProgress?.locatedCount ?? syncTotals.totalLocated}
+          totalSaved={liveProgress?.savedCount ?? syncTotals.totalSaved}
+          currentMessage={liveProgress?.message}
+          onDismiss={() => setSyncPanelVisible(false)}
+        />
 
         {/* 3. Barra de Abas de Modelo Fiscal + Seletor de Escopo de Empresa */}
-        <div className="mb-4 flex flex-col justify-between gap-3 border-b border-[var(--pv-border)] pb-3 sm:flex-row sm:items-center">
+        <div className="mb-4 flex min-w-0 flex-col justify-between gap-3 border-b border-[var(--pv-border)] pb-3 sm:flex-row sm:items-center">
           <div
             role="tablist"
             aria-label="Tipo de documento fiscal"
@@ -409,9 +706,9 @@ export default function CentralNotasFiscaisPage() {
             ))}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
             <span className="shrink-0 text-xs font-semibold text-[var(--pv-muted)]">Empresa:</span>
-            <div className="w-64 max-w-[70vw]">
+            <div className="min-w-0 flex-1 sm:w-64 sm:flex-initial">
               <DfeCombobox
                 ariaLabel="Escopo de empresa da Central de notas fiscais"
                 options={(clients ?? []).map((client) => ({
@@ -422,7 +719,7 @@ export default function CentralNotasFiscaisPage() {
                 value={clientId}
                 onChange={(id) => setSearchParams({ clientId: id ? id : null }, 'replace')}
                 allLabel="Todas as empresas (últimos 90 dias)"
-                searchPlaceholder="Buscar empresa ou CNPJ..."
+                searchPlaceholder="Buscar empresa ou CNPJ…"
                 hint={`${(clients ?? []).length} clientes cadastrados`}
                 align="end"
               />
@@ -432,7 +729,7 @@ export default function CentralNotasFiscaisPage() {
               <Button
                 size="sm"
                 variant="default"
-                disabled={singleSyncMutation.isPending || syncAllMutation.isPending}
+                disabled={isAnySyncRunning}
                 onClick={handleManualSyncCompany}
                 title="Consulta apenas esta empresa: últimos 3 meses na primeira coleta; depois incremental pelo último NSU salvo"
               >

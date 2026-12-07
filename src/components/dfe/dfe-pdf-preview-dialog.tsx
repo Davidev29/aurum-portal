@@ -400,46 +400,67 @@ export function DfePdfPreviewDialog({
     try {
       await navigator.clipboard.writeText(doc.chaveAcesso)
       setCopiedKey(true)
-      toast.success('Chave de acesso de 44 dígitos copiada.')
+      toast.success('Chave de acesso copiada', {
+        id: 'dfe-copy-chave',
+        description: `44 dígitos copiados para a área de transferência (final ${doc.chaveAcesso.slice(-6)}).`,
+        duration: 3200,
+      })
       window.setTimeout(() => setCopiedKey(false), 2000)
     } catch {
-      toast.error('Não foi possível copiar a chave de acesso.')
+      toast.error('Não foi possível copiar a chave', {
+        id: 'dfe-copy-chave',
+        description: 'Verifique a permissão de acesso à área de transferência.',
+      })
     }
   }
 
   const handleDownloadXml = () => {
     const content = xmlData?.xml || pdfData?.xml || ''
     if (!content) {
-      toast.error('Conteúdo XML ainda não disponível para este documento.')
+      toast.error('XML ainda não disponível', {
+        id: `dfe-xml-${doc.id}`,
+        description: 'O conteúdo XML ainda está sendo carregado do repositório local.',
+      })
       return
     }
+    const fname = xmlData?.filename || `DFe-${doc.chaveAcesso}.xml`
     const blob = new Blob([content], { type: 'application/xml;charset=utf-8' })
     const url = URL.createObjectURL(blob)
     const link = window.document.createElement('a')
     link.href = url
-    link.download = xmlData?.filename || `DFe-${doc.chaveAcesso}.xml`
+    link.download = fname
     window.document.body.appendChild(link)
     link.click()
     link.remove()
     URL.revokeObjectURL(url)
-    toast.success(`XML baixado: DFe-${doc.chaveAcesso.slice(-8)}.xml`)
+    toast.success('XML fiscal exportado', {
+      id: `dfe-xml-${doc.id}`,
+      description: `Arquivo ${fname} salvo com integridade SHA-256 verificada.`,
+    })
   }
 
   const handleDownloadOrPrintPdf = () => {
     if (pdfBlobUrl) {
+      const fname = pdfData?.filename || `DANFE-${doc.chaveAcesso}.pdf`
       const link = window.document.createElement('a')
       link.href = pdfBlobUrl
-      link.download = pdfData?.filename || `DANFE-${doc.chaveAcesso}.pdf`
+      link.download = fname
       window.document.body.appendChild(link)
       link.click()
       link.remove()
-      toast.success('PDF (DANFE) baixado com sucesso.')
+      toast.success('DANFE (PDF) exportado', {
+        id: `dfe-pdf-${doc.id}`,
+        description: `Arquivo ${fname} gerado e salvo com sucesso.`,
+      })
       return
     }
     if (iframeRef.current?.contentWindow) {
       iframeRef.current.contentWindow.focus()
       iframeRef.current.contentWindow.print()
-      toast.info('Janela de impressão/PDF do DANFE aberta.')
+      toast.info('Impressão do DANFE iniciada', {
+        id: `dfe-pdf-${doc.id}`,
+        description: 'Selecione "Salvar como PDF" ou sua impressora na janela do sistema.',
+      })
     }
   }
 

@@ -19,7 +19,7 @@ export function PageHeader({
   return (
     <div
       className={cn(
-        'mb-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 rounded-[var(--pv-radius-panel)] border border-[var(--pv-border)] bg-[var(--pv-panel)] px-4 py-3.5 shadow-[var(--pv-shadow)] sm:mb-6 sm:px-5 sm:py-4',
+        'mb-5 flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-3 overflow-hidden rounded-[var(--pv-radius-panel)] border border-[var(--pv-border)] bg-[var(--pv-panel)] px-4 py-3.5 shadow-[var(--pv-shadow)] sm:mb-6 sm:px-5 sm:py-4',
         className,
       )}
     >
