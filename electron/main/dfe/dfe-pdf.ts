@@ -66,7 +66,8 @@ export function reconstructDfeXml(doc: DfeDocument): string {
     }
   }
   const ch = doc.chaveAcesso
-  const emitCnpj = (doc.emitenteCnpj ?? (raw.cnpj as string) ?? '').replace(/\D/g, '') || '00000000000000'
+  const emitCnpj =
+    (doc.emitenteCnpj ?? (raw.cnpj as string) ?? '').replace(/\D/g, '') || '00000000000000'
   const emitNome = doc.emitenteNome ?? (raw.xNome as string) ?? 'EMITENTE NAO INFORMADO'
   const destCnpj = (doc.destinatarioCnpj ?? doc.companyCnpj ?? '').replace(/\D/g, '')
   const destNome = doc.destinatarioNome ?? doc.companyName ?? 'DESTINATARIO'
@@ -234,7 +235,8 @@ function formatAddressFromBlock(block: Element | undefined): string {
 }
 
 function parseFiscalDetails(doc: DfeDocument, xml: string): ParsedFiscalDetails {
-  const complete = isCompleteDfeXml(xml) || doc.status === 'COMPLETO' || doc.status === 'MANIFESTADO'
+  const complete =
+    isCompleteDfeXml(xml) || doc.status === 'COMPLETO' || doc.status === 'MANIFESTADO'
   const fallbackTotal = doc.valorTotal ?? '0.00'
   const empty: ParsedFiscalDetails = {
     isCompleteXml: complete,
@@ -268,8 +270,8 @@ function parseFiscalDetails(doc: DfeDocument, xml: string): ParsedFiscalDetails 
 
     const emitEl = byLocalName(dom, 'emit')[0]
     const destEl = byLocalName(dom, 'dest')[0]
-    const enderEmit = emitEl ? byLocalName(emitEl, 'enderEmit')[0] ?? emitEl : undefined
-    const enderDest = destEl ? byLocalName(destEl, 'enderDest')[0] ?? destEl : undefined
+    const enderEmit = emitEl ? (byLocalName(emitEl, 'enderEmit')[0] ?? emitEl) : undefined
+    const enderDest = destEl ? (byLocalName(destEl, 'enderDest')[0] ?? destEl) : undefined
     const icmsTot = byLocalName(dom, 'ICMSTot')[0] ?? byLocalName(dom, 'vPrest')[0] ?? dom
 
     const detEls = byLocalName(dom, 'det')
@@ -363,7 +365,8 @@ function getDocTitle(modelo: string): { sigla: string; subtitle: string } {
     case '58':
       return {
         sigla: 'DAMDFE',
-        subtitle: 'Documento Auxiliar do Manifesto Eletronico de Documentos Fiscais (MDF-e - Modelo 58)',
+        subtitle:
+          'Documento Auxiliar do Manifesto Eletronico de Documentos Fiscais (MDF-e - Modelo 58)',
       }
     default:
       return {
@@ -579,16 +582,13 @@ export async function generateDfePdf(
       borderColor: rgb(0.88, 0.72, 0.25),
       borderWidth: 0.8,
     })
-    page.drawText(
-      'ESPELHO DE RESUMO FISCAL DF-e (DISTRIBUICAO SEFAZ AN - NFeDistribuicaoDFe)',
-      {
-        x: M + 8,
-        y: y - 10,
-        size: 7.2,
-        font: fontBold,
-        color: rgb(0.55, 0.35, 0.02),
-      },
-    )
+    page.drawText('ESPELHO DE RESUMO FISCAL DF-e (DISTRIBUICAO SEFAZ AN - NFeDistribuicaoDFe)', {
+      x: M + 8,
+      y: y - 10,
+      size: 7.2,
+      font: fontBold,
+      color: rgb(0.55, 0.35, 0.02),
+    })
     page.drawText(
       'Documento coletado em formato de resumo (resNFe). O XML completo com itens detalhados e liberado pela SEFAZ apos Ciencia/Manifestacao.',
       {
@@ -609,16 +609,9 @@ export async function generateDfePdf(
     boldValue: true,
     monoValue: true,
   })
-  drawFieldBox(
-    page,
-    M + 320,
-    y,
-    130,
-    rowH,
-    'Protocolo de Autorizacao',
-    details.protocolo,
-    { monoValue: true },
-  )
+  drawFieldBox(page, M + 320, y, 130, rowH, 'Protocolo de Autorizacao', details.protocolo, {
+    monoValue: true,
+  })
   drawFieldBox(
     page,
     M + 450,
@@ -633,16 +626,9 @@ export async function generateDfePdf(
 
   // 2. QUADRO EMITENTE
   y = drawSectionHeader(page, y, 'Identificacao do Emitente')
-  drawFieldBox(
-    page,
-    M,
-    y,
-    310,
-    rowH,
-    'Nome / Razao Social do Emitente',
-    doc.emitenteNome ?? '-',
-    { boldValue: true },
-  )
+  drawFieldBox(page, M, y, 310, rowH, 'Nome / Razao Social do Emitente', doc.emitenteNome ?? '-', {
+    boldValue: true,
+  })
   drawFieldBox(
     page,
     M + 310,
@@ -719,10 +705,42 @@ export async function generateDfePdf(
   // 4. QUADRO CÁLCULO DO IMPOSTO / TOTAIS
   y = drawSectionHeader(page, y, 'Calculo do Imposto / Totais do Documento Fiscal')
   const colW = CONTENT_W / 5
-  drawFieldBox(page, M, y, colW, rowH, 'Base de Calculo ICMS', formatCurrencyBRL(details.totais.vBC))
-  drawFieldBox(page, M + colW, y, colW, rowH, 'Valor do ICMS', formatCurrencyBRL(details.totais.vICMS))
-  drawFieldBox(page, M + colW * 2, y, colW, rowH, 'Valor ICMS ST', formatCurrencyBRL(details.totais.vST))
-  drawFieldBox(page, M + colW * 3, y, colW, rowH, 'Valor do Frete', formatCurrencyBRL(details.totais.vFrete))
+  drawFieldBox(
+    page,
+    M,
+    y,
+    colW,
+    rowH,
+    'Base de Calculo ICMS',
+    formatCurrencyBRL(details.totais.vBC),
+  )
+  drawFieldBox(
+    page,
+    M + colW,
+    y,
+    colW,
+    rowH,
+    'Valor do ICMS',
+    formatCurrencyBRL(details.totais.vICMS),
+  )
+  drawFieldBox(
+    page,
+    M + colW * 2,
+    y,
+    colW,
+    rowH,
+    'Valor ICMS ST',
+    formatCurrencyBRL(details.totais.vST),
+  )
+  drawFieldBox(
+    page,
+    M + colW * 3,
+    y,
+    colW,
+    rowH,
+    'Valor do Frete',
+    formatCurrencyBRL(details.totais.vFrete),
+  )
   drawFieldBox(
     page,
     M + colW * 4,
@@ -736,8 +754,24 @@ export async function generateDfePdf(
   y -= rowH
 
   drawFieldBox(page, M, y, colW, rowH, 'Valor do Desconto', formatCurrencyBRL(details.totais.vDesc))
-  drawFieldBox(page, M + colW, y, colW, rowH, 'Valor do IPI', formatCurrencyBRL(details.totais.vIPI))
-  drawFieldBox(page, M + colW * 2, y, colW, rowH, 'Valor do PIS', formatCurrencyBRL(details.totais.vPIS))
+  drawFieldBox(
+    page,
+    M + colW,
+    y,
+    colW,
+    rowH,
+    'Valor do IPI',
+    formatCurrencyBRL(details.totais.vIPI),
+  )
+  drawFieldBox(
+    page,
+    M + colW * 2,
+    y,
+    colW,
+    rowH,
+    'Valor do PIS',
+    formatCurrencyBRL(details.totais.vPIS),
+  )
   drawFieldBox(
     page,
     M + colW * 3,

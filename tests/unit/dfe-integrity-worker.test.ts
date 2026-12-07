@@ -188,11 +188,7 @@ describe('DF-e Worker Bot de Coleta e Integridade', () => {
       expect(writtenXml).toContain(`<chNFe>${CHAVE_NFE_1}</chNFe>`)
       expect(writtenXml).toContain('<xNome>FORNECEDOR TESTE S/A</xNome>')
 
-      const updatedRow = db
-        .select()
-        .from(dfeDocuments)
-        .where(eq(dfeDocuments.id, doc.id))
-        .get()
+      const updatedRow = db.select().from(dfeDocuments).where(eq(dfeDocuments.id, doc.id)).get()
       expect(updatedRow?.xmlPath).toBe(path.join('dfe', client.id, `${CHAVE_NFE_1}.xml`))
       expect(updatedRow?.xmlHash).toBe(expectedSha256)
 
@@ -272,11 +268,7 @@ describe('DF-e Worker Bot de Coleta e Integridade', () => {
 
       expect(res.metadataBackfilled).toBe(1)
 
-      const rawRow = db
-        .select()
-        .from(dfeDocuments)
-        .where(eq(dfeDocuments.id, docId))
-        .get()
+      const rawRow = db.select().from(dfeDocuments).where(eq(dfeDocuments.id, docId)).get()
 
       expect(rawRow?.cfop).toBe('5102')
       expect(rawRow?.destinatarioCnpj).toBe('11222333000181')
@@ -367,10 +359,7 @@ describe('DF-e Worker Bot de Coleta e Integridade', () => {
         .select()
         .from(dfeNsuControl)
         .where(
-          and(
-            eq(dfeNsuControl.companyId, client.id),
-            eq(dfeNsuControl.cnpj, '11222333000181'),
-          ),
+          and(eq(dfeNsuControl.companyId, client.id), eq(dfeNsuControl.cnpj, '11222333000181')),
         )
         .get()
       expect(ctrlAfter656?.status).toBe('backoff')

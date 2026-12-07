@@ -14,10 +14,10 @@ export function buildEventoEnvelope(input: ManifestacaoInput): string {
     input.tpEvento === '210200'
       ? 'Confirmacao da Operacao'
       : input.tpEvento === '210210'
-      ? 'Ciencia da Operacao'
-      : input.tpEvento === '210220'
-      ? 'Desconhecimento da Operacao'
-      : 'Operacao nao Realizada'
+        ? 'Ciencia da Operacao'
+        : input.tpEvento === '210220'
+          ? 'Desconhecimento da Operacao'
+          : 'Operacao nao Realizada'
   return `<?xml version="1.0" encoding="UTF-8"?>
 <soap12:Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
                  xmlns:xsd="http://www.w3.org/2001/XMLSchema"

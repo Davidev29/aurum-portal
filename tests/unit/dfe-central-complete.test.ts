@@ -184,11 +184,7 @@ describe('Central de Documentos Fiscais (DF-e) — Suite Completa de Ponta a Pon
         rawResumoJson: JSON.stringify(parsedNfe!.raw),
       })
 
-      const rawDbRow = db
-        .select()
-        .from(dfeDocuments)
-        .where(eq(dfeDocuments.id, savedNfe.id))
-        .get()
+      const rawDbRow = db.select().from(dfeDocuments).where(eq(dfeDocuments.id, savedNfe.id)).get()
 
       expect(rawDbRow).toBeDefined()
       expect(rawDbRow?.destinatarioCnpj).toBe('11222333000181')

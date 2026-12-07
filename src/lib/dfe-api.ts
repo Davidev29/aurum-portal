@@ -28,7 +28,8 @@ export interface DfeDocumentItem {
 }
 
 export interface DfeProgressEvent {
-  stage?: 'connecting' | 'fetching' | 'locating' | 'saving' | 'completed' | 'throttled' | 'error' | string
+  stage?:
+    'connecting' | 'fetching' | 'locating' | 'saving' | 'completed' | 'throttled' | 'error' | string
   phase?: 'locating' | 'saving' | 'completed' | 'throttled' | 'error' | string
   companyId?: string
   currentCompanyId?: string
@@ -584,10 +585,12 @@ export async function dfeWorkerStatus(): Promise<DfeWorkerStatus> {
             raw.state === 'running' || raw.state === 'throttled' || raw.state === 'idle'
               ? raw.state
               : 'monitoring',
-          lastSweepAt: typeof raw.lastSweepAt === 'string' ? raw.lastSweepAt : new Date().toISOString(),
+          lastSweepAt:
+            typeof raw.lastSweepAt === 'string' ? raw.lastSweepAt : new Date().toISOString(),
           nextSweepAt: typeof raw.nextSweepAt === 'string' ? raw.nextSweepAt : null,
           totalDocuments: typeof raw.totalDocuments === 'number' ? raw.totalDocuments : undefined,
-          verifiedXmlCount: typeof raw.verifiedXmlCount === 'number' ? raw.verifiedXmlCount : undefined,
+          verifiedXmlCount:
+            typeof raw.verifiedXmlCount === 'number' ? raw.verifiedXmlCount : undefined,
           repairedCount: typeof raw.repairedCount === 'number' ? raw.repairedCount : 0,
           pendingCienciaCount:
             typeof raw.pendingCienciaCount === 'number' ? raw.pendingCienciaCount : 0,
@@ -660,12 +663,14 @@ export function subscribeDfeEvents(handlers: {
 }): () => void {
   const unsubs: Array<() => void> = []
   try {
-    const events = (aurumBitPortal() as unknown as {
-      events?: {
-        onDfeProgress?: (cb: (ev: DfeProgressEvent) => void) => () => void
-        onDfeChanged?: (cb: () => void) => () => void
+    const events = (
+      aurumBitPortal() as unknown as {
+        events?: {
+          onDfeProgress?: (cb: (ev: DfeProgressEvent) => void) => () => void
+          onDfeChanged?: (cb: () => void) => () => void
+        }
       }
-    }).events
+    ).events
     if (handlers.onProgress && typeof events?.onDfeProgress === 'function') {
       unsubs.push(events.onDfeProgress(handlers.onProgress))
     }

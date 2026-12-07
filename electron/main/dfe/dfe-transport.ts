@@ -43,7 +43,10 @@ export function resolveDfeTransport(
       for (const cert of allCnpjCerts) {
         if (seenIds.has(cert.id)) continue
         const certDoc = (cert.document ?? '').replace(/\D/g, '')
-        if (certDoc === cnpjDigits || (certDoc.length === 14 && certDoc.slice(0, 8) === cnpjDigits.slice(0, 8))) {
+        if (
+          certDoc === cnpjDigits ||
+          (certDoc.length === 14 && certDoc.slice(0, 8) === cnpjDigits.slice(0, 8))
+        ) {
           certs.push(cert)
           seenIds.add(cert.id)
         }

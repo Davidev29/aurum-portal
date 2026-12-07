@@ -32,7 +32,9 @@ describe('DF-e sync — backoff, intervalo e lock', () => {
           ).join('')}`,
         )
       }
-      return new Response('<cStat>137</cStat><ultNSU>000000000000060</ultNSU><maxNSU>000000000000060</maxNSU>')
+      return new Response(
+        '<cStat>137</cStat><ultNSU>000000000000060</ultNSU><maxNSU>000000000000060</maxNSU>',
+      )
     }) as typeof fetch
 
     const res = await syncCompany(db, client.id, cnpj, 'homologacao', fetchImpl, dir, {
@@ -47,7 +49,10 @@ describe('DF-e sync — backoff, intervalo e lock', () => {
       status: 'backoff',
       backoffUntil: new Date(now() + 60_000).toISOString(),
     })
-    const res2 = await syncCompany(db, client.id, cnpj, 'homologacao', fetchImpl, dir, { sleep, now })
+    const res2 = await syncCompany(db, client.id, cnpj, 'homologacao', fetchImpl, dir, {
+      sleep,
+      now,
+    })
     expect(res2.erro).toBe('backoff')
 
     let release!: () => void
@@ -60,7 +65,10 @@ describe('DF-e sync — backoff, intervalo e lock', () => {
     }) as typeof fetch
     const p = syncCompany(db, client.id, cnpj, 'homologacao', slowFetch, dir, { sleep, now })
     nsuRepo.upsert(db, client.id, cnpj, { status: 'idle', backoffUntil: null })
-    const res3 = await syncCompany(db, client.id, cnpj, 'homologacao', fetchImpl, dir, { sleep, now })
+    const res3 = await syncCompany(db, client.id, cnpj, 'homologacao', fetchImpl, dir, {
+      sleep,
+      now,
+    })
     expect(res3.erro).toBe('sync already running for this cnpj')
     release()
     await p
@@ -69,7 +77,11 @@ describe('DF-e sync — backoff, intervalo e lock', () => {
   it('syncAllCompanies emite progresso em tempo real, salva campos estendidos e gera DANFE PDF', async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'dfe-all-'))
     const { db } = createDatabase(path.join(dir, 'test.db'))
-    const client = createClient(db, { name: 'Empresa Destinataria LTDA', document: '11222333000181', type: 'PJ' })
+    const client = createClient(db, {
+      name: 'Empresa Destinataria LTDA',
+      document: '11222333000181',
+      type: 'PJ',
+    })
     const { syncAllCompanies } = await import('../../electron/main/dfe/dfe-sync')
     const docRepo = await import('../../electron/main/dfe/repositories/dfe-documents')
     const { generateDfePdf } = await import('../../electron/main/dfe/dfe-pdf')
@@ -92,7 +104,11 @@ describe('DF-e sync — backoff, intervalo e lock', () => {
       intervalMs: 1,
       companyDelayMs: 1,
       onProgress: (ev) => {
-        progressEvents.push({ phase: ev.phase, locatedCount: ev.locatedCount, savedCount: ev.savedCount })
+        progressEvents.push({
+          phase: ev.phase,
+          locatedCount: ev.locatedCount,
+          savedCount: ev.savedCount,
+        })
       },
       onCompanyChanged: (cid) => {
         changedCompanies.push(cid)

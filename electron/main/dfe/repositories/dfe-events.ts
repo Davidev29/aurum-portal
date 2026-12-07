@@ -30,10 +30,7 @@ function map(row: DfeEventRow): DfeEvent {
   }
 }
 
-export function create(
-  db: AppDatabase,
-  input: Omit<DfeEvent, 'id' | 'createdAt'>,
-): DfeEvent {
+export function create(db: AppDatabase, input: Omit<DfeEvent, 'id' | 'createdAt'>): DfeEvent {
   const id = randomUUID()
   const now = new Date().toISOString()
   db.insert(dfeEvents)
@@ -55,10 +52,5 @@ export function create(
 }
 
 export function listByChave(db: AppDatabase, chaveAcesso: string): DfeEvent[] {
-  return db
-    .select()
-    .from(dfeEvents)
-    .where(eq(dfeEvents.chaveAcesso, chaveAcesso))
-    .all()
-    .map(map)
+  return db.select().from(dfeEvents).where(eq(dfeEvents.chaveAcesso, chaveAcesso)).all().map(map)
 }

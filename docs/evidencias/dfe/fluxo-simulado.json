@@ -26,12 +26,8 @@
     "documentosAposPrimeira": 1,
     "documentosAposSegunda": 1,
     "duplicatas": 0,
-    "status": [
-      "RESUMO"
-    ],
-    "modelos": [
-      "55"
-    ]
+    "status": ["RESUMO"],
+    "modelos": ["55"]
   },
   "storage": {
     "xmlGravado": true,

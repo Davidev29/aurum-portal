@@ -2477,7 +2477,11 @@ export interface AurumBitPortalApi {
       documentId: string
       tipo: 'CONFIRMACAO' | 'DESCONHECIMENTO' | 'OPERACAO_NAO_REALIZADA' | 'CIENCIA'
     }): Promise<unknown>
-    sync(input: { companyId: string; cnpj: string; ambiente?: 'producao' | 'homologacao' }): Promise<unknown>
+    sync(input: {
+      companyId: string
+      cnpj: string
+      ambiente?: 'producao' | 'homologacao'
+    }): Promise<unknown>
     syncAll(input?: { companyId?: string; ambiente?: 'producao' | 'homologacao' }): Promise<{
       totalCompanies: number
       processedCompanies: number

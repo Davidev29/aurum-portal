@@ -1,16 +1,7 @@
 'use client'
 
 import * as React from 'react'
-import {
-  Check,
-  Copy,
-  Download,
-  Eye,
-  FileCode2,
-  FileText,
-  Printer,
-  ShieldCheck,
-} from 'lucide-react'
+import { Check, Copy, Download, Eye, FileCode2, FileText, Printer, ShieldCheck } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   Dialog,
@@ -106,9 +97,7 @@ function buildDanfeHtmlDocument(doc: DfeResolvedRow, xmlContent?: string | null)
 
   const chaveFormatada = formatChave44(doc.chaveAcesso)
   const valorFormatado = formatCurrencyBrl(doc.valorTotal)
-  const emissao = doc.dataEmissao
-    ? new Date(doc.dataEmissao).toLocaleString('pt-BR')
-    : '—'
+  const emissao = doc.dataEmissao ? new Date(doc.dataEmissao).toLocaleString('pt-BR') : '—'
   const numero = doc.numeroNota || doc.nsu || '000.000.001'
   const serie = doc.serie || '1'
 
@@ -433,12 +422,8 @@ export function DfePdfPreviewDialog({
             <Badge variant={doc.resolvedDirection === 'ENTRADA' ? 'info' : 'teal'}>
               {doc.resolvedDirection === 'ENTRADA' ? 'Nota de Entrada' : 'Nota de Saída'}
             </Badge>
-            <Badge variant={doc.status === 'CANCELADO' ? 'danger' : 'success'}>
-              {doc.status}
-            </Badge>
-            {doc.resolvedCfop !== '—' && (
-              <Badge variant="secondary">CFOP {doc.resolvedCfop}</Badge>
-            )}
+            <Badge variant={doc.status === 'CANCELADO' ? 'danger' : 'success'}>{doc.status}</Badge>
+            {doc.resolvedCfop !== '—' && <Badge variant="secondary">CFOP {doc.resolvedCfop}</Badge>}
           </div>
           <DialogTitle className="mt-1 flex items-center gap-2 text-lg">
             <FileText className="h-5 w-5 text-[var(--pv-accent)]" />

@@ -44,7 +44,12 @@ export function upsert(
   db: AppDatabase,
   companyId: string,
   cnpj: string,
-  patch: Partial<Pick<DfeNsuControl, 'ultNsu' | 'maxNsu' | 'lastSyncAt' | 'lastError' | 'status' | 'backoffUntil'>>,
+  patch: Partial<
+    Pick<
+      DfeNsuControl,
+      'ultNsu' | 'maxNsu' | 'lastSyncAt' | 'lastError' | 'status' | 'backoffUntil'
+    >
+  >,
 ): DfeNsuControl {
   const now = new Date().toISOString()
   const existing = get(db, companyId, cnpj)

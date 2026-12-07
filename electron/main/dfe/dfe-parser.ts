@@ -113,7 +113,10 @@ function getText(root: Document | Element, names: string[]): string | null {
   return null
 }
 
-function extractPartyFromBlock(doc: Document, blockNames: string[]): { cnpj: string | null; nome: string | null } {
+function extractPartyFromBlock(
+  doc: Document,
+  blockNames: string[],
+): { cnpj: string | null; nome: string | null } {
   for (const bName of blockNames) {
     const blocks = byLocalName(doc, bName)
     for (const block of blocks) {
@@ -192,7 +195,20 @@ function extractChave(doc: Document): string | null {
   return null
 }
 
-const CANCEL_CODES = new Set(['2', '3', '7', '101', '102', '103', '104', '110', '135', '155', '301', '302'])
+const CANCEL_CODES = new Set([
+  '2',
+  '3',
+  '7',
+  '101',
+  '102',
+  '103',
+  '104',
+  '110',
+  '135',
+  '155',
+  '301',
+  '302',
+])
 
 function extractCommonFields(doc: Document, ch: string) {
   const modelo = modeloFromChave(ch)
@@ -207,11 +223,23 @@ function extractCommonFields(doc: Document, ch: string) {
 
   const ideBlocks = byLocalName(doc, 'ide')
   const ideRoot = ideBlocks[0] ?? doc
-  const numero = getText(ideRoot, ['nNF', 'nCT', 'nMDF']) ?? getText(doc, ['nNF', 'nCT', 'nMDF']) ?? numeroFromChave(ch)
+  const numero =
+    getText(ideRoot, ['nNF', 'nCT', 'nMDF']) ??
+    getText(doc, ['nNF', 'nCT', 'nMDF']) ??
+    numeroFromChave(ch)
   const serie = getText(ideRoot, ['serie']) ?? getText(doc, ['serie']) ?? serieFromChave(ch)
   const cfop = getText(doc, ['CFOP'])
   const dhEmi = getText(doc, ['dhEmi', 'dEmi', 'dhEvento', 'dhRecbto'])
-  const valor = getText(doc, ['vNF', 'vTPrest', 'vPrest', 'vRec', 'vServ', 'vCarga', 'vMerc', 'vProd'])
+  const valor = getText(doc, [
+    'vNF',
+    'vTPrest',
+    'vPrest',
+    'vRec',
+    'vServ',
+    'vCarga',
+    'vMerc',
+    'vProd',
+  ])
   const cSit = getText(doc, ['cSitNFe', 'cSitCTe', 'cSitCTeOS', 'cSitMDFe', 'cSit'])
   const cStat = getText(doc, ['cStat'])
   const natOp = getText(doc, ['natOp'])
@@ -349,7 +377,9 @@ export function parseProcNFe(xml: string): DfeResumo | null {
   }
 }
 
-export function parseEvento(xml: string): { chaveAcesso: string; tpEvento: string; descricao: string | null } | null {
+export function parseEvento(
+  xml: string,
+): { chaveAcesso: string; tpEvento: string; descricao: string | null } | null {
   try {
     const doc = parseDoc(xml)
     if (!doc) return null

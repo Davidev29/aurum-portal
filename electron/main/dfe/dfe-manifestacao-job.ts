@@ -21,11 +21,15 @@ export async function processarCiencia(
   let count = 0
   for (const d of docs) {
     try {
-      const res = await enviarManifestacao(URLS[ambiente], {
-        cnpj,
-        chaveAcesso: d.chaveAcesso,
-        tpEvento: '210210',
-      }, fetchImpl)
+      const res = await enviarManifestacao(
+        URLS[ambiente],
+        {
+          cnpj,
+          chaveAcesso: d.chaveAcesso,
+          tpEvento: '210210',
+        },
+        fetchImpl,
+      )
       // Só registra ciência se o SEFAZ aceitou (ou resposta sem cStat, ex.: mock).
       if (res.cStat && !EVENTO_SUCESSO.has(res.cStat)) {
         console.warn('dfe.ciencia.rejected', { companyId, cStat: res.cStat })

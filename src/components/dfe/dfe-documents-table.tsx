@@ -128,10 +128,7 @@ export function DfeDocumentsTable({
 }: DfeDocumentsTableProps) {
   const { data: clients } = useClients()
 
-  const allCompanyIds = React.useMemo(
-    () => (clients ?? []).map((c) => c.id),
-    [clients],
-  )
+  const allCompanyIds = React.useMemo(() => (clients ?? []).map((c) => c.id), [clients])
 
   const clientsById = React.useMemo(() => {
     const map = new Map<string, { id: string; name: string; document: string }>()
@@ -207,8 +204,7 @@ export function DfeDocumentsTable({
       const cleanDestCnpj = (doc.destinatarioCnpj ?? '').replace(/\D+/g, '')
       const destMatchClient = cleanDestCnpj ? clientsByCnpj.get(cleanDestCnpj) : undefined
 
-      const resolvedDestinatarioCnpj =
-        cleanDestCnpj || (!isSaida && ownerCnpj ? ownerCnpj : '')
+      const resolvedDestinatarioCnpj = cleanDestCnpj || (!isSaida && ownerCnpj ? ownerCnpj : '')
       const resolvedDestinatarioNome =
         doc.destinatarioNome ||
         destMatchClient?.name ||
@@ -220,10 +216,7 @@ export function DfeDocumentsTable({
       const resolvedTomadorCnpj =
         cleanTomadorCnpj || resolvedDestinatarioCnpj || ownerCnpj || resolvedEmitenteCnpj
       const resolvedTomadorNome =
-        doc.tomadorNome ||
-        tomadorMatchClient?.name ||
-        resolvedDestinatarioNome ||
-        ownerName
+        doc.tomadorNome || tomadorMatchClient?.name || resolvedDestinatarioNome || ownerName
       const resolvedTomadorRole: 'Tomador' | 'Adquirente' | 'Destinatário' =
         doc.modelo === '57' ? 'Tomador' : 'Adquirente'
 
@@ -276,8 +269,7 @@ export function DfeDocumentsTable({
     for (const r of resolvedRows) {
       if (r.resolvedEmitenteCnpj || r.resolvedEmitenteNome) {
         const fmt = formatCnpjFull(r.resolvedEmitenteCnpj)
-        const label =
-          fmt !== '—' ? `${fmt} - ${r.resolvedEmitenteNome}` : r.resolvedEmitenteNome
+        const label = fmt !== '—' ? `${fmt} - ${r.resolvedEmitenteNome}` : r.resolvedEmitenteNome
         map.set(label, label)
       }
     }
@@ -371,7 +363,16 @@ export function DfeDocumentsTable({
   // Resetar para página 1 sempre que qualquer filtro mudar
   React.useEffect(() => {
     setPage(1)
-  }, [destinatarioFilter, emissorFilter, extraSearchFilter, dateFrom, dateTo, datePreset, companyId, modelo])
+  }, [
+    destinatarioFilter,
+    emissorFilter,
+    extraSearchFilter,
+    dateFrom,
+    dateTo,
+    datePreset,
+    companyId,
+    modelo,
+  ])
 
   const totalPages = Math.max(1, Math.ceil(filteredRows.length / pageSize))
   const safePage = Math.min(page, totalPages)
@@ -395,8 +396,7 @@ export function DfeDocumentsTable({
 
   const allOnPageSelected =
     paginatedRows.length > 0 && paginatedRows.every((r) => selectedIds.has(r.id))
-  const someOnPageSelected =
-    paginatedRows.some((r) => selectedIds.has(r.id)) && !allOnPageSelected
+  const someOnPageSelected = paginatedRows.some((r) => selectedIds.has(r.id)) && !allOnPageSelected
 
   const handleToggleSelectPage = () => {
     setSelectedIds((prev) => {
@@ -1004,9 +1004,7 @@ export function DfeDocumentsTable({
                 {Math.min(startIndex + pageSize, filteredRows.length)}
               </strong>{' '}
               de{' '}
-              <strong className="font-semibold text-[var(--pv-text)]">
-                {filteredRows.length}
-              </strong>{' '}
+              <strong className="font-semibold text-[var(--pv-text)]">{filteredRows.length}</strong>{' '}
               documento(s)
             </span>
 

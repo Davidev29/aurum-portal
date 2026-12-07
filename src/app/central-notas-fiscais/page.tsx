@@ -163,9 +163,7 @@ export default function CentralNotasFiscaisPage() {
       toast.success('Consulta SEFAZ concluída e XMLs salvos no disco', {
         id: toastId,
         description: `${result.totalCompanies} e-CNPJ consultado(s) · ${result.totalLocated} documento(s) localizado(s) · ${result.totalSaved} XML(s) gravado(s) com hash SHA-256${
-          result.throttledCount > 0
-            ? ` · ${result.throttledCount} em proteção anti-656`
-            : ''
+          result.throttledCount > 0 ? ` · ${result.throttledCount} em proteção anti-656` : ''
         }.`,
         duration: 6000,
       })
@@ -315,10 +313,7 @@ export default function CentralNotasFiscaisPage() {
                 type="button"
                 aria-selected={tipo === item.value}
                 onClick={() =>
-                  setSearchParams(
-                    { tipo: item.value === 'todos' ? null : item.value },
-                    'replace',
-                  )
+                  setSearchParams({ tipo: item.value === 'todos' ? null : item.value }, 'replace')
                 }
                 className={
                   tipo === item.value

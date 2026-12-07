@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { parseResNFe, parseProcNFe, parseEvento, modeloFromChave, tipoFromModelo } from '../../electron/main/dfe/dfe-parser'
+import {
+  parseResNFe,
+  parseProcNFe,
+  parseEvento,
+  modeloFromChave,
+  tipoFromModelo,
+} from '../../electron/main/dfe/dfe-parser'
 
 const RESUMO_XML = `<?xml version="1.0"?>
 <resNFe xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.01">

@@ -248,10 +248,7 @@ export function buildCanonicalResNFeXml(doc: {
     }
   }
 
-  const chNFe =
-    pickStr(rawObj?.chNFe) ??
-    pickStr(rawObj?.chaveAcesso) ??
-    doc.chaveAcesso
+  const chNFe = pickStr(rawObj?.chNFe) ?? pickStr(rawObj?.chaveAcesso) ?? doc.chaveAcesso
   const cnpj =
     pickStr(rawObj?.cnpj) ??
     pickStr(rawObj?.CNPJ) ??
@@ -269,16 +266,10 @@ export function buildCanonicalResNFeXml(doc: {
     pickStr(rawObj?.dataEmissao) ??
     doc.dataEmissao ??
     new Date().toISOString()
-  const vNF =
-    pickStr(rawObj?.vNF) ??
-    pickStr(rawObj?.valorTotal) ??
-    doc.valorTotal ??
-    '0.00'
+  const vNF = pickStr(rawObj?.vNF) ?? pickStr(rawObj?.valorTotal) ?? doc.valorTotal ?? '0.00'
   const tpNF = pickStr(rawObj?.tpNF) ?? '1'
   const cSit =
-    pickStr(rawObj?.cSitNFe) ??
-    pickStr(rawObj?.cSit) ??
-    (doc.status === 'CANCELADO' ? '3' : '1')
+    pickStr(rawObj?.cSitNFe) ?? pickStr(rawObj?.cSit) ?? (doc.status === 'CANCELADO' ? '3' : '1')
 
   const lines = [
     '<?xml version="1.0" encoding="UTF-8"?>',
@@ -465,7 +456,11 @@ export async function runDfeIntegritySweep(
           }
         } else if (nsuRow.status === 'backoff') {
           const backoffUntilMs = nsuRow.backoffUntil ? Date.parse(nsuRow.backoffUntil) : 0
-          if (!nsuRow.backoffUntil || !Number.isFinite(backoffUntilMs) || backoffUntilMs <= currentMs) {
+          if (
+            !nsuRow.backoffUntil ||
+            !Number.isFinite(backoffUntilMs) ||
+            backoffUntilMs <= currentMs
+          ) {
             db.update(dfeNsuControl)
               .set({
                 status: 'idle',
@@ -505,10 +500,7 @@ export async function runDfeIntegritySweep(
       // -----------------------------------------------------------------------
       if (deps.enableAutoSync !== false && !isStopped()) {
         const activePjCompanies = clientRows.filter(
-          (c) =>
-            c.status === 'active' &&
-            c.type === 'PJ' &&
-            onlyDigits(c.document).length === 14,
+          (c) => c.status === 'active' && c.type === 'PJ' && onlyDigits(c.document).length === 14,
         )
 
         for (const company of activePjCompanies) {
@@ -532,7 +524,11 @@ export async function runDfeIntegritySweep(
               continue
             }
             const lastSyncMs = ctrl.lastSyncAt ? Date.parse(ctrl.lastSyncAt) : 0
-            if (ctrl.lastSyncAt && Number.isFinite(lastSyncMs) && pollNowMs - lastSyncMs < sefazCooldownMs) {
+            if (
+              ctrl.lastSyncAt &&
+              Number.isFinite(lastSyncMs) &&
+              pollNowMs - lastSyncMs < sefazCooldownMs
+            ) {
               companiesSkippedCooldown += 1
               continue
             }
@@ -716,12 +712,11 @@ export async function runDfeIntegritySweep(
           let nextStatus = row.status
 
           if (needsMetadataBackfill || repairedThisDoc) {
-            const parsed =
-              diskXml
-                ? (isCompleteDfeXml(diskXml) ? parseProcNFe(diskXml) : parseResNFe(diskXml)) ??
-                  parseProcNFe(diskXml) ??
-                  parseResNFe(diskXml)
-                : null
+            const parsed = diskXml
+              ? ((isCompleteDfeXml(diskXml) ? parseProcNFe(diskXml) : parseResNFe(diskXml)) ??
+                parseProcNFe(diskXml) ??
+                parseResNFe(diskXml))
+              : null
 
             let rawObj: Record<string, unknown> | null = null
             if (row.rawResumoJson) {
@@ -737,31 +732,14 @@ export async function runDfeIntegritySweep(
               parsed?.emitenteCnpj ||
               pickStr(rawObj?.cnpj) ||
               emitenteCnpjFromChave(row.chaveAcesso)
-            nextEmitenteNome =
-              nextEmitenteNome ||
-              parsed?.emitenteNome ||
-              pickStr(rawObj?.xNome)
+            nextEmitenteNome = nextEmitenteNome || parsed?.emitenteNome || pickStr(rawObj?.xNome)
             nextDestinatarioCnpj =
-              nextDestinatarioCnpj ||
-              parsed?.destinatarioCnpj ||
-              pickStr(rawObj?.destinatarioCnpj)
+              nextDestinatarioCnpj || parsed?.destinatarioCnpj || pickStr(rawObj?.destinatarioCnpj)
             nextDestinatarioNome =
-              nextDestinatarioNome ||
-              parsed?.destinatarioNome ||
-              pickStr(rawObj?.destinatarioNome)
-            nextTomadorCnpj =
-              nextTomadorCnpj ||
-              parsed?.tomadorCnpj ||
-              pickStr(rawObj?.tomadorCnpj)
-            nextTomadorNome =
-              nextTomadorNome ||
-              parsed?.tomadorNome ||
-              pickStr(rawObj?.tomadorNome)
-            nextCfop =
-              nextCfop ||
-              parsed?.cfop ||
-              pickStr(rawObj?.cfop) ||
-              pickStr(rawObj?.CFOP)
+              nextDestinatarioNome || parsed?.destinatarioNome || pickStr(rawObj?.destinatarioNome)
+            nextTomadorCnpj = nextTomadorCnpj || parsed?.tomadorCnpj || pickStr(rawObj?.tomadorCnpj)
+            nextTomadorNome = nextTomadorNome || parsed?.tomadorNome || pickStr(rawObj?.tomadorNome)
+            nextCfop = nextCfop || parsed?.cfop || pickStr(rawObj?.cfop) || pickStr(rawObj?.CFOP)
             nextNumero =
               nextNumero ||
               parsed?.numero ||
@@ -772,16 +750,14 @@ export async function runDfeIntegritySweep(
               parsed?.serie ||
               pickStr(rawObj?.serie) ||
               serieFromChave(row.chaveAcesso)
-            nextValorTotal =
-              nextValorTotal ||
-              parsed?.valorTotal ||
-              pickStr(rawObj?.vNF)
-            nextDataEmissao =
-              nextDataEmissao ||
-              parsed?.dataEmissao ||
-              pickStr(rawObj?.dhEmi)
+            nextValorTotal = nextValorTotal || parsed?.valorTotal || pickStr(rawObj?.vNF)
+            nextDataEmissao = nextDataEmissao || parsed?.dataEmissao || pickStr(rawObj?.dhEmi)
 
-            if (diskXml && isCompleteDfeXml(diskXml) && (nextStatus === 'RESUMO' || nextStatus === 'AGUARDANDO_CIENCIA')) {
+            if (
+              diskXml &&
+              isCompleteDfeXml(diskXml) &&
+              (nextStatus === 'RESUMO' || nextStatus === 'AGUARDANDO_CIENCIA')
+            ) {
               nextStatus = parsed?.status ?? 'COMPLETO'
             }
 
@@ -831,8 +807,7 @@ export async function runDfeIntegritySweep(
             nextDataEmissao !== row.dataEmissao ||
             nextStatus !== row.status
 
-          const pathOrHashChanged =
-            currentXmlPath !== row.xmlPath || currentXmlHash !== row.xmlHash
+          const pathOrHashChanged = currentXmlPath !== row.xmlPath || currentXmlHash !== row.xmlHash
 
           if ((metadataChanged || pathOrHashChanged || repairedThisDoc) && !isStopped()) {
             const updatePatch: Partial<DfeDocumentRow> = {
@@ -852,10 +827,7 @@ export async function runDfeIntegritySweep(
               xmlHash: currentXmlHash,
               updatedAt: new Date(nowFn()).toISOString(),
             }
-            db.update(dfeDocuments)
-              .set(updatePatch)
-              .where(eq(dfeDocuments.id, row.id))
-              .run()
+            db.update(dfeDocuments).set(updatePatch).where(eq(dfeDocuments.id, row.id)).run()
 
             if (metadataChanged) {
               metadataBackfilled += 1
@@ -887,13 +859,7 @@ export async function runDfeIntegritySweep(
           if (!transport) continue
 
           try {
-            const count = await processarCiencia(
-              db,
-              companyId,
-              cnpj,
-              ambiente,
-              transport.fetchImpl,
-            )
+            const count = await processarCiencia(db, companyId, cnpj, ambiente, transport.fetchImpl)
             cienciaManifested += count
           } catch (err) {
             const msg = err instanceof Error ? err.message : String(err)
@@ -1071,9 +1037,9 @@ export async function runDfeIntegritySweepNow(
   overrideDeps?: Partial<DfeIntegrityWorkerDeps>,
 ): Promise<DfeIntegritySweepResult> {
   const baseDeps = runtimeState.deps
-  const mergedDeps = (overrideDeps
-    ? { ...baseDeps, ...overrideDeps }
-    : baseDeps) as DfeIntegrityWorkerDeps | null
+  const mergedDeps = (
+    overrideDeps ? { ...baseDeps, ...overrideDeps } : baseDeps
+  ) as DfeIntegrityWorkerDeps | null
 
   if (!mergedDeps || !mergedDeps.db) {
     return emptySweepResult(Date.now(), 'Worker DF-e não inicializado')

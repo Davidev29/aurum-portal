@@ -96,9 +96,7 @@ export function DfeWorkerStatusBar({
 
           <p className="mt-1 text-xs text-[var(--pv-muted)]">
             {liveProgress?.message ? (
-              <span className="font-semibold text-[var(--pv-accent)]">
-                {liveProgress.message}
-              </span>
+              <span className="font-semibold text-[var(--pv-accent)]">{liveProgress.message}</span>
             ) : (
               <>
                 Monitorando integridade de XML/SHA-256 no disco, autorreparo de notas, ciência
@@ -128,7 +126,9 @@ export function DfeWorkerStatusBar({
           disabled={sweepMutation.isPending}
           onClick={handleRunSweep}
         >
-          <Activity className={sweepMutation.isPending ? 'h-3.5 w-3.5 animate-spin' : 'h-3.5 w-3.5'} />
+          <Activity
+            className={sweepMutation.isPending ? 'h-3.5 w-3.5 animate-spin' : 'h-3.5 w-3.5'}
+          />
           Verificar integridade agora
         </Button>
       </div>

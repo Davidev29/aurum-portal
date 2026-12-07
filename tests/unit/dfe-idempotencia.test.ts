@@ -17,8 +17,21 @@ describe('DF-e idempotencia', () => {
   it('processar mesmo lote 2x nao duplica', () => {
     const { db, clientId } = setup()
     const chave = '35200112345678000199550010000000011000000019'
-    docRepo.upsert(db, { companyId: clientId, chaveAcesso: chave, modelo: '55', tipo: 'NF-e', status: 'RESUMO' })
-    docRepo.upsert(db, { companyId: clientId, chaveAcesso: chave, modelo: '55', tipo: 'NF-e', status: 'COMPLETO', xmlPath: 'x.xml' })
+    docRepo.upsert(db, {
+      companyId: clientId,
+      chaveAcesso: chave,
+      modelo: '55',
+      tipo: 'NF-e',
+      status: 'RESUMO',
+    })
+    docRepo.upsert(db, {
+      companyId: clientId,
+      chaveAcesso: chave,
+      modelo: '55',
+      tipo: 'NF-e',
+      status: 'COMPLETO',
+      xmlPath: 'x.xml',
+    })
     const list = docRepo.listByCompanyAndModelo(db, clientId, '55')
     expect(list).toHaveLength(1)
     expect(list[0]!.status).toBe('COMPLETO')

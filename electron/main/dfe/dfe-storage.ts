@@ -8,7 +8,9 @@ export interface StoredXml {
 }
 
 export function isCompleteDfeXml(xml: string): boolean {
-  return /<(?:nfeProc|procNFe|NFe|cteProc|procCTe|CTe|cteOSProc|procCTeOS|CTeOS|mdfeProc|procMDFe|MDFe)\b/i.test(xml)
+  return /<(?:nfeProc|procNFe|NFe|cteProc|procCTe|CTe|cteOSProc|procCTeOS|CTeOS|mdfeProc|procMDFe|MDFe)\b/i.test(
+    xml,
+  )
 }
 
 export async function saveRawXml(
@@ -18,8 +20,10 @@ export async function saveRawXml(
   xml: string,
   options?: { overwriteIfComplete?: boolean },
 ): Promise<StoredXml> {
-  if (!/^[A-Za-z0-9_-]+$/.test(chaveAcesso)) throw new Error('chave de acesso invalida para armazenamento')
-  if (typeof companyId !== 'string' || !/^[A-Za-z0-9_-]+$/.test(companyId)) throw new Error('companyId invalido para armazenamento')
+  if (!/^[A-Za-z0-9_-]+$/.test(chaveAcesso))
+    throw new Error('chave de acesso invalida para armazenamento')
+  if (typeof companyId !== 'string' || !/^[A-Za-z0-9_-]+$/.test(companyId))
+    throw new Error('companyId invalido para armazenamento')
   const dir = path.join(rootPath, 'dfe', companyId)
   await fs.mkdir(dir, { recursive: true })
   const fileName = `${chaveAcesso}.xml`
@@ -35,15 +39,16 @@ export async function saveRawXml(
 
   const allowUpgrade = options?.overwriteIfComplete !== false
   const shouldWrite =
-    existing === null ||
-    (allowUpgrade && !isCompleteDfeXml(existing) && isCompleteDfeXml(xml))
+    existing === null || (allowUpgrade && !isCompleteDfeXml(existing) && isCompleteDfeXml(xml))
 
   if (shouldWrite) {
     await fs.writeFile(fullPath, xml, 'utf8')
     existing = xml
   }
 
-  const hash = createHash('sha256').update(existing ?? xml).digest('hex')
+  const hash = createHash('sha256')
+    .update(existing ?? xml)
+    .digest('hex')
   return { relativePath, hash }
 }
 

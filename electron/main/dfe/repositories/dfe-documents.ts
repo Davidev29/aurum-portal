@@ -95,9 +95,7 @@ function enrichDocument(doc: DfeDocument, company?: CompanyBasic | null): DfeDoc
     typeof val === 'string' && val.trim().length > 0 ? val.trim() : null
 
   const emitenteCnpj =
-    doc.emitenteCnpj ??
-    pickStr(rawObj?.cnpj) ??
-    emitenteCnpjFromChave(doc.chaveAcesso)
+    doc.emitenteCnpj ?? pickStr(rawObj?.cnpj) ?? emitenteCnpjFromChave(doc.chaveAcesso)
 
   let emitenteNome = doc.emitenteNome ?? pickStr(rawObj?.xNome)
   let destinatarioCnpj = doc.destinatarioCnpj ?? pickStr(rawObj?.destinatarioCnpj)
@@ -202,10 +200,7 @@ export function listByCompanyAndModelo(
     .sort((a, b) => (b.dataEmissao ?? b.createdAt).localeCompare(a.dataEmissao ?? a.createdAt))
 }
 
-export function listAllOrFiltered(
-  db: AppDatabase,
-  filter: DfeDocumentsFilter = {},
-): DfeDocument[] {
+export function listAllOrFiltered(db: AppDatabase, filter: DfeDocumentsFilter = {}): DfeDocument[] {
   const companyId = filter.companyId && filter.companyId !== 'all' ? filter.companyId.trim() : null
   const modelo = filter.modelo && filter.modelo !== 'all' ? filter.modelo.trim() : null
   const status = filter.status && filter.status !== 'all' ? filter.status.trim() : null
@@ -227,7 +222,9 @@ export function listAllOrFiltered(
       : db.select().from(dfeDocuments).all()
 
   const companyMap = loadCompanyMap(db)
-  const enriched = rows.map((row) => enrichDocument(map(row), companyMap.get(row.companyId) ?? null))
+  const enriched = rows.map((row) =>
+    enrichDocument(map(row), companyMap.get(row.companyId) ?? null),
+  )
 
   return enriched
     .filter((doc) => {
@@ -262,7 +259,11 @@ export function listAllOrFiltered(
     .sort((a, b) => (b.dataEmissao ?? b.createdAt).localeCompare(a.dataEmissao ?? a.createdAt))
 }
 
-export function getByChave(db: AppDatabase, companyId: string, chaveAcesso: string): DfeDocument | null {
+export function getByChave(
+  db: AppDatabase,
+  companyId: string,
+  chaveAcesso: string,
+): DfeDocument | null {
   const row = db
     .select()
     .from(dfeDocuments)
@@ -280,7 +281,12 @@ export function getById(db: AppDatabase, id: string): DfeDocument | null {
 
 export function upsert(
   db: AppDatabase,
-  input: Partial<DfeDocument> & { companyId: string; chaveAcesso: string; modelo: string; tipo: string },
+  input: Partial<DfeDocument> & {
+    companyId: string
+    chaveAcesso: string
+    modelo: string
+    tipo: string
+  },
 ): DfeDocument {
   const now = new Date().toISOString()
   const company = loadSingleCompany(db, input.companyId)

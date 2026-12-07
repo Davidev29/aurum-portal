@@ -31,7 +31,12 @@ export interface DfeHandlerDeps {
   db: AppDatabase
   getSettings: () => AppSettings
   isVaultUnlocked: () => boolean
-  audit?: (type: string, entity: string, entityId: string | null, metadata?: Record<string, unknown>) => void
+  audit?: (
+    type: string,
+    entity: string,
+    entityId: string | null,
+    metadata?: Record<string, unknown>,
+  ) => void
   vault?: unknown
   broadcast?: (channel: string, payload: unknown) => void
 }
@@ -138,7 +143,8 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
       assertEnabled(deps)
       const doc = docRepo.getById(db, input.documentId)
       if (!doc) throw new AppError('NOT_FOUND', 'Documento nao encontrado')
-      if (doc.status === 'CANCELADO') throw new AppError('FORBIDDEN', 'Documento cancelado nao pode ser manifestado')
+      if (doc.status === 'CANCELADO')
+        throw new AppError('FORBIDDEN', 'Documento cancelado nao pode ser manifestado')
       if (doc.status === 'MANIFESTADO') throw new AppError('CONFLICT', 'Documento ja manifestado')
       const tpMap: Record<string, string> = {
         CIENCIA: '210210',
@@ -149,7 +155,8 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
       const tpEvento = tpMap[input.tipo] ?? input.tipo
       const transport = resolveDfeTransport(db, deps.vault, doc.companyId)
       if (!transport) throw new AppError('UNAVAILABLE', 'Certificado A1 nao disponivel')
-      const ambiente = (input as { ambiente?: 'producao' | 'homologacao' }).ambiente ?? 'homologacao'
+      const ambiente =
+        (input as { ambiente?: 'producao' | 'homologacao' }).ambiente ?? 'homologacao'
       const url =
         ambiente === 'producao'
           ? 'https://www.nfe.fazenda.gov.br/NFeRecepcaoEvento4/NFeRecepcaoEvento4.asmx'
@@ -212,38 +219,46 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
       const rootPath = getRootPath(deps)
       let located = 0
       let saved = 0
-      const result = await syncCompany(db, input.companyId, input.cnpj, ambiente, fetchImpl, rootPath, {
-        onBatchLocated: (count, cStat) => {
-          located += count
-          deps.broadcast?.(IPC.events.dfeProgress, {
-            phase: 'locating',
-            locatedCount: located,
-            savedCount: saved,
-            currentCompanyId: input.companyId,
-            currentCompanyName: '',
-            currentCnpj: input.cnpj,
-            processedCompanies: 0,
-            totalCompanies: 1,
-            cStat,
-            message: `Localizando notas: ${located} localizada(s)...`,
-          })
+      const result = await syncCompany(
+        db,
+        input.companyId,
+        input.cnpj,
+        ambiente,
+        fetchImpl,
+        rootPath,
+        {
+          onBatchLocated: (count, cStat) => {
+            located += count
+            deps.broadcast?.(IPC.events.dfeProgress, {
+              phase: 'locating',
+              locatedCount: located,
+              savedCount: saved,
+              currentCompanyId: input.companyId,
+              currentCompanyName: '',
+              currentCnpj: input.cnpj,
+              processedCompanies: 0,
+              totalCompanies: 1,
+              cStat,
+              message: `Localizando notas: ${located} localizada(s)...`,
+            })
+          },
+          onDocumentSaved: () => {
+            saved++
+            deps.broadcast?.(IPC.events.dfeProgress, {
+              phase: 'saving',
+              locatedCount: Math.max(located, saved),
+              savedCount: saved,
+              currentCompanyId: input.companyId,
+              currentCompanyName: '',
+              currentCnpj: input.cnpj,
+              processedCompanies: 0,
+              totalCompanies: 1,
+              message: `Localizando notas: ${Math.max(located, saved)} | Salvando: ${saved} nota(s)...`,
+            })
+            deps.broadcast?.(IPC.events.dfeChanged, { companyId: input.companyId })
+          },
         },
-        onDocumentSaved: () => {
-          saved++
-          deps.broadcast?.(IPC.events.dfeProgress, {
-            phase: 'saving',
-            locatedCount: Math.max(located, saved),
-            savedCount: saved,
-            currentCompanyId: input.companyId,
-            currentCompanyName: '',
-            currentCnpj: input.cnpj,
-            processedCompanies: 0,
-            totalCompanies: 1,
-            message: `Localizando notas: ${Math.max(located, saved)} | Salvando: ${saved} nota(s)...`,
-          })
-          deps.broadcast?.(IPC.events.dfeChanged, { companyId: input.companyId })
-        },
-      })
+      )
       // processar ciência automática para novos resumos
       try {
         await processarCiencia(db, input.companyId, input.cnpj, ambiente, fetchImpl)

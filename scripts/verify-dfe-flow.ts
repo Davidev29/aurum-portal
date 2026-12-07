@@ -40,14 +40,13 @@ function soapSimulado(): string {
 async function main(): Promise<void> {
   const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'dfe-flow-'))
   const { db, sqlite, close } = createDatabase(path.join(dir, 'flow.db'))
-  const existing = sqlite
-    .prepare('select id from clients where document = ?')
-    .get(cnpj) as { id: string } | undefined
+  const existing = sqlite.prepare('select id from clients where document = ?').get(cnpj) as
+    { id: string } | undefined
   const companyId =
     existing?.id ?? createClient(db, { name: 'EMPRESA TESTE DFE', document: cnpj, type: 'PJ' }).id
 
   const fetchImpl = simulado
-    ? (async () => new Response(soapSimulado(), { status: 200 })) as typeof fetch
+    ? ((async () => new Response(soapSimulado(), { status: 200 })) as typeof fetch)
     : createMtlsFetch({
         pfx: fs.readFileSync(certPath as string),
         passphrase: passphrase as string,

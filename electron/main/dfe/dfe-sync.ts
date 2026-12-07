@@ -107,14 +107,20 @@ export async function syncCompany(
   rootPath: string,
   options?: SyncOptions,
 ): Promise<SyncResult> {
-  const sleep = options?.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
+  const sleep =
+    options?.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
   const intervalMs = options?.intervalMs ?? 1000
   const backoffMs = options?.backoffMs ?? 60 * 60_000
   const now = () => nowMs(options?.now)
   const key = `${companyId}::${cnpj}`
 
   if (RUNNING_LOCKS.has(key)) {
-    return { cStat: '999', qtdDocumentos: 0, qtdEventos: 0, erro: 'sync already running for this cnpj' }
+    return {
+      cStat: '999',
+      qtdDocumentos: 0,
+      qtdEventos: 0,
+      erro: 'sync already running for this cnpj',
+    }
   }
   RUNNING_LOCKS.add(key)
   try {
@@ -123,7 +129,12 @@ export async function syncCompany(
     const started = now()
     const ctrl = nsuRepo.get(db, companyId, cnpj) ?? nsuRepo.upsert(db, companyId, cnpj, {})
     if (ctrl.status === 'running') {
-      return { cStat: '999', qtdDocumentos: 0, qtdEventos: 0, erro: 'sync already running for this cnpj' }
+      return {
+        cStat: '999',
+        qtdDocumentos: 0,
+        qtdEventos: 0,
+        erro: 'sync already running for this cnpj',
+      }
     }
     if (ctrl.status === 'backoff') {
       const until = ctrl.backoffUntil ? Date.parse(ctrl.backoffUntil) : 0
@@ -235,7 +246,9 @@ export async function syncCompany(
                 options?.onDocumentSaved?.(savedDoc)
               }
             } else if (
-              /^(?:procNFe|nfeProc|procCTe|cteProc|procCTeOS|cteOSProc|procMDFe|mdfeProc)/i.test(d.schema)
+              /^(?:procNFe|nfeProc|procCTe|cteProc|procCTeOS|cteOSProc|procMDFe|mdfeProc)/i.test(
+                d.schema,
+              )
             ) {
               const parsed = parseProcNFe(d.xml)
               if (parsed) {
@@ -391,7 +404,8 @@ export async function syncAllCompanies(
 
   // Se houver empresas com certificado e-CNPJ válido no cofre, foca a varredura nelas
   const withCert = evaluated.filter((item) => Boolean(item.transport) && item.cnpj.length === 14)
-  const targets = withCert.length > 0 ? withCert : evaluated.filter((item) => item.cnpj.length === 14)
+  const targets =
+    withCert.length > 0 ? withCert : evaluated.filter((item) => item.cnpj.length === 14)
 
   const totalCompanies = targets.length
   let processedCompanies = 0
