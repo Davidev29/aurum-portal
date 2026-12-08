@@ -1205,6 +1205,35 @@ body::after {
   animation: pv-slide-in-up 280ms var(--pv-ease-spring-soft) both;
 }
 
+/* Central de avisos — entrada/saída do painel e itens da lista (CSS puro).
+ * O painel reutiliza pv-pop-in/pv-fade-out;
+ * `backwards` nos itens: durante o delay escalonado vale o primeiro frame e,
+ * ao fim, nenhum transform é retido para atrapalhar o hover. */
+@keyframes pv-notif-item-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.pv-notif-panel {
+  animation: pv-pop-in var(--pv-dur-base) var(--pv-ease-spring) both;
+  transform-origin: top right;
+}
+
+.pv-notif-panel--closing {
+  animation: pv-fade-out 120ms ease-in both;
+  transform-origin: top right;
+}
+
+.pv-notif-item {
+  animation: pv-notif-item-in 160ms var(--pv-ease-out-expo) backwards;
+}
+
 /* ==========================================================================
    Sonner — Sistema de Toast padronizado por evento (quiet luxury Linear)
    - Cada categoria (success, error, warning, info, loading) possui barra de
@@ -1219,29 +1248,36 @@ body::after {
   font-family: var(--font-sans) !important;
   --width: 384px !important;
   --border-radius: 14px !important;
-  --normal-bg: var(--pv-panel);
-  --normal-text: var(--pv-text);
+  /* !important nas superfícies: a stylesheet INJETADA pelo Sonner declara
+     --normal-bg:#fff sob [data-theme='light'] (default quando theme é
+     undefined) e vencia estas regras por especificidade/ordem — no tema
+     escuro o toast ficava branco com texto --pv-text off-white (ilegível).
+     --toast-surface é a fonte única do fundo do .pv-toast (ver abaixo). */
+  --toast-surface: var(--pv-panel) !important;
+  --normal-bg: var(--pv-panel) !important;
+  --normal-text: var(--pv-text) !important;
   --normal-border: var(--pv-border-strong);
-  --success-bg: var(--pv-panel);
+  --success-bg: var(--pv-panel) !important;
   --success-border: var(--pv-success-border);
-  --success-text: var(--pv-text);
-  --error-bg: var(--pv-panel);
+  --success-text: var(--pv-text) !important;
+  --error-bg: var(--pv-panel) !important;
   --error-border: var(--pv-danger-border);
-  --error-text: var(--pv-text);
-  --warning-bg: var(--pv-panel);
+  --error-text: var(--pv-text) !important;
+  --warning-bg: var(--pv-panel) !important;
   --warning-border: var(--pv-warning-border);
-  --warning-text: var(--pv-text);
-  --info-bg: var(--pv-panel);
+  --warning-text: var(--pv-text) !important;
+  --info-bg: var(--pv-panel) !important;
   --info-border: var(--pv-accent-soft-border);
-  --info-text: var(--pv-text);
+  --info-text: var(--pv-text) !important;
 }
 
 .dark [data-sonner-toaster] {
-  --normal-bg: var(--pv-panel-2);
-  --success-bg: var(--pv-panel-2);
-  --error-bg: var(--pv-panel-2);
-  --warning-bg: var(--pv-panel-2);
-  --info-bg: var(--pv-panel-2);
+  --toast-surface: var(--pv-panel-2) !important;
+  --normal-bg: var(--pv-panel-2) !important;
+  --success-bg: var(--pv-panel-2) !important;
+  --error-bg: var(--pv-panel-2) !important;
+  --warning-bg: var(--pv-panel-2) !important;
+  --info-bg: var(--pv-panel-2) !important;
 }
 
 [data-sonner-toaster] [data-sonner-toast].pv-toast {
@@ -1259,7 +1295,10 @@ body::after {
   padding: 13px 36px 13px 16px !important;
   border-radius: 14px !important;
   border: 1px solid var(--toast-border) !important;
-  background: var(--normal-bg) !important;
+  /* Superfície própria (não --normal-bg do Sonner): contraste garantido
+     com --pv-text/--pv-muted nos dois temas, qualquer que seja o tema
+     interno do Sonner. */
+  background: var(--toast-surface, var(--pv-panel)) !important;
   color: var(--pv-text) !important;
   box-shadow:
     var(--pv-shadow-float),
@@ -1513,6 +1552,17 @@ html[data-emitter='1'] body::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+  /* Animações da central de avisos: além da duração zerada acima, zera o
+   * delay escalonado dos itens (senão ficariam invisíveis durante a espera)
+   * e o pop do badge. */
+  .pv-notif-panel,
+  .pv-notif-panel--closing,
+  .pv-notif-item,
+  .pv-tabs-content,
+  .pv-anim-check-pop {
+    animation: none !important;
+    animation-delay: 0ms !important;
   }
   ::view-transition-old(root),
   ::view-transition-new(root) {

@@ -2,6 +2,7 @@
 
 import * as React from 'react'
 import Link from 'next/link'
+import dynamic from 'next/dynamic'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import {
@@ -43,9 +44,20 @@ import {
 import { EmptyState } from '@/components/ui/empty-state'
 import { Alert } from '@/components/ui/alert'
 import { AuthMethodBadges, SessionStatusBadge } from '@/components/status-badges'
-import { LaunchDialog } from '@/components/sessions/launch-dialog'
-import { ServiceFormDialog } from '@/components/services/service-form-dialog'
-import { RecipeDialog } from '@/components/services/recipe-dialog'
+// Diálogos sob demanda: os chunks só carregam (e parseiam) quando o
+// respectivo diálogo abre — fora do caminho crítico da abertura da home.
+const LaunchDialog = dynamic(
+  () => import('@/components/sessions/launch-dialog').then((m) => m.LaunchDialog),
+  { ssr: false },
+)
+const ServiceFormDialog = dynamic(
+  () => import('@/components/services/service-form-dialog').then((m) => m.ServiceFormDialog),
+  { ssr: false },
+)
+const RecipeDialog = dynamic(
+  () => import('@/components/services/recipe-dialog').then((m) => m.RecipeDialog),
+  { ssr: false },
+)
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Switch } from '@/components/ui/switch'
 import { ScreenSkeleton, StatCard, Toolbar } from '@/components/ui/primitives'
@@ -437,31 +449,37 @@ export default function AcessosPage() {
         />
       </div>
 
-      <LaunchDialog
-        open={Boolean(launchService)}
-        onOpenChange={(open) => {
-          if (!open) setLaunchService(null)
-        }}
-        service={launchService}
-      />
-      <ServiceFormDialog
-        open={serviceFormOpen}
-        onOpenChange={(open) => {
-          setServiceFormOpen(open)
-          if (!open) setEditingService(null)
-        }}
-        service={editingService}
-        onOpenRecipe={(target) => {
-          setServiceFormOpen(false)
-          setRecipeService(target)
-        }}
-      />
-      <RecipeDialog
-        service={recipeService}
-        onOpenChange={(open) => {
-          if (!open) setRecipeService(null)
-        }}
-      />
+      {launchService ? (
+        <LaunchDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setLaunchService(null)
+          }}
+          service={launchService}
+        />
+      ) : null}
+      {serviceFormOpen ? (
+        <ServiceFormDialog
+          open
+          onOpenChange={(open) => {
+            setServiceFormOpen(open)
+            if (!open) setEditingService(null)
+          }}
+          service={editingService}
+          onOpenRecipe={(target) => {
+            setServiceFormOpen(false)
+            setRecipeService(target)
+          }}
+        />
+      ) : null}
+      {recipeService ? (
+        <RecipeDialog
+          service={recipeService}
+          onOpenChange={(open) => {
+            if (!open) setRecipeService(null)
+          }}
+        />
+      ) : null}
       <ConfirmDialog
         open={Boolean(deleting)}
         onOpenChange={(open) => {

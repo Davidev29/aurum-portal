@@ -85,8 +85,11 @@ export function useDfeCounts(companyId?: string | null, enabled = true) {
     queryKey: ['dfe', 'counts', normalized] as const,
     queryFn: () => dfeApi.dfeDocumentsCounts(normalized),
     enabled,
+    // Sem polling: `useDfeRealtimeBridge` invalida ['dfe'] a cada
+    // `dfeChanged` do backend (coalescido), e a montagem da tela refaz a
+    // contagem quando ela está stale (15s). Polling de 30s somava uma
+    // varredura extra permanente sobre o processo principal.
     staleTime: 15_000,
-    refetchInterval: 30_000,
   })
 }
 
@@ -173,7 +176,8 @@ export function useDfeWorkerStatus(enabled = true) {
     queryKey: dfeQueryKeys.workerStatus,
     queryFn: () => dfeApi.dfeWorkerStatus(),
     enabled,
-    refetchInterval: 30_000,
+    // Sem polling de 30s: o status muda via invalidação de ['dfe'] nos
+    // eventos de progresso/changed e na conclusão de syncs.
     staleTime: 15_000,
   })
 }

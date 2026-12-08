@@ -13,7 +13,11 @@ import {
   useSettings,
 } from '@/lib/queries'
 import { formatCentsToBRL } from '@shared/currency'
-import { generateClientReport } from '@/lib/pdf/client-reports'
+// pdf-lib (via client-reports/report-document) só carrega ao gerar o
+// relatório (code-split sob demanda, fora da abertura da página).
+type GenerateClientReportFn = (typeof import('@/lib/pdf/client-reports'))['generateClientReport']
+const generateClientReport: GenerateClientReportFn = async (...args) =>
+  (await import('@/lib/pdf/client-reports')).generateClientReport(...args)
 import { saveReportPdf } from '@/lib/pdf/save-report'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/switch'

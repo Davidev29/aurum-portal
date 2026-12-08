@@ -9,7 +9,6 @@ import {
 } from '@tanstack/react-query'
 import { Toaster, toast } from 'sonner'
 import { AlertTriangle, CheckCircle2, Info, Loader2, OctagonAlert } from 'lucide-react'
-import { MotionConfig } from 'framer-motion'
 import { aurumBitPortal } from '@/lib/api'
 import { APP_DISPLAY_NAME } from '@shared/constants'
 import type { ImportProgressEvent } from '@shared/types'
@@ -171,12 +170,23 @@ function EventBridge() {
       const sessions = queryClient.getQueryData(['sessions']) as Array<{ id: string }> | undefined
       return (sessions?.length ?? 0) > 0
     }
-    const invalidateFiles = () => {
+    const invalidateFilesNow = () => {
       void queryClient.invalidateQueries({ queryKey: ['files'] })
       void queryClient.invalidateQueries({ queryKey: ['templates'] })
       // A raiz e a flag do módulo vivem em settings: qualquer mudança de
       // arquivos pode tê-las alterado em outra tela/janela.
       void queryClient.invalidateQueries({ queryKey: ['settings'] })
+    }
+    // Progresso de extração em lote dispara um evento por arquivo: invalidar
+    // (e refazer IPC + re-renderizar) a cada evento congela a tela durante o
+    // lote. Coalesce em ~750ms — o estado final converge na mesma janela.
+    let filesInvalidateTimer: number | undefined
+    const invalidateFiles = () => {
+      if (filesInvalidateTimer !== undefined) return
+      filesInvalidateTimer = window.setTimeout(() => {
+        filesInvalidateTimer = undefined
+        invalidateFilesNow()
+      }, 750)
     }
 
     if (api.events.onFilesChanged) {
@@ -242,12 +252,18 @@ function EventBridge() {
     }
     // Módulo NFS-e: status de job/nota chegam por eventos do Main e invalidam
     // toda a árvore de queries ['nfse'] (ver design/ux/nfse-emissao.md).
+    // Coalescido em ~750ms: rajadas de progresso não podem refazer a árvore
+    // inteira a cada evento (mesmo padrão do bridge DF-e).
+    let nfseInvalidateTimer: number | undefined
+    const scheduleNfseInvalidate = () => {
+      if (nfseInvalidateTimer !== undefined) return
+      nfseInvalidateTimer = window.setTimeout(() => {
+        nfseInvalidateTimer = undefined
+        void queryClient.invalidateQueries({ queryKey: ['nfse'] })
+      }, 750)
+    }
     if (api.events.onNfseProgress) {
-      unsubscribers.push(
-        api.events.onNfseProgress(() => {
-          void queryClient.invalidateQueries({ queryKey: ['nfse'] })
-        }),
-      )
+      unsubscribers.push(api.events.onNfseProgress(scheduleNfseInvalidate))
     }
     if (api.events.onNfseChanged) {
       unsubscribers.push(
@@ -260,10 +276,73 @@ function EventBridge() {
     return () => {
       for (const unsubscribe of unsubscribers) unsubscribe()
       if (detectedTimer) window.clearTimeout(detectedTimer)
+      if (filesInvalidateTimer !== undefined) window.clearTimeout(filesInvalidateTimer)
+      if (nfseInvalidateTimer !== undefined) window.clearTimeout(nfseInvalidateTimer)
     }
   }, [queryClient])
 
   return null
+}
+
+/**
+ * Toaster com o tema resolvido do app. Antes era `theme={undefined}`: o
+ * Sonner assumia o tema 'light' e injetava --normal-bg:#fff, que vencia as
+ * variáveis do tema escuro — toast branco com texto off-white (ilegível).
+ * O CSS mantém a superfície própria (!important) como rede de segurança;
+ * aqui o tema interno do Sonner acompanha o app (claro/escuro/sistema).
+ */
+function ThemedToaster() {
+  const { data } = useSettings()
+  const themeSetting = data?.theme ?? 'system'
+  const [systemDark, setSystemDark] = React.useState(false)
+
+  React.useEffect(() => {
+    const media = window.matchMedia('(prefers-color-scheme: dark)')
+    const sync = () => setSystemDark(media.matches)
+    sync()
+    media.addEventListener('change', sync)
+    return () => media.removeEventListener('change', sync)
+  }, [])
+
+  const resolvedTheme =
+    themeSetting === 'dark' || (themeSetting === 'system' && systemDark) ? 'dark' : 'light'
+
+  return (
+    <Toaster
+      position="bottom-right"
+      richColors={false}
+      closeButton
+      expand={false}
+      visibleToasts={4}
+      gap={10}
+      offset={20}
+      theme={resolvedTheme}
+      icons={{
+        success: <CheckCircle2 className="h-4 w-4 text-[var(--pv-success)]" aria-hidden />,
+        error: <OctagonAlert className="h-4 w-4 text-[var(--pv-danger)]" aria-hidden />,
+        warning: <AlertTriangle className="h-4 w-4 text-[var(--pv-warning)]" aria-hidden />,
+        info: <Info className="h-4 w-4 text-[var(--pv-accent)]" aria-hidden />,
+        loading: <Loader2 className="h-4 w-4 animate-spin text-[var(--pv-accent)]" aria-hidden />,
+      }}
+      toastOptions={{
+        duration: 4600,
+        classNames: {
+          toast: 'pv-toast',
+          title: 'pv-toast-title',
+          description: 'pv-toast-description',
+          icon: 'pv-toast-icon',
+          closeButton: 'pv-toast-close',
+          actionButton: 'pv-toast-action',
+          cancelButton: 'pv-toast-cancel',
+          success: 'pv-toast--success',
+          error: 'pv-toast--error',
+          warning: 'pv-toast--warning',
+          info: 'pv-toast--info',
+          loading: 'pv-toast--loading',
+        },
+      }}
+    />
+  )
 }
 
 export function Providers({ children }: { children: React.ReactNode }) {
@@ -292,46 +371,9 @@ export function Providers({ children }: { children: React.ReactNode }) {
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeSync>
-        <MotionConfig reducedMotion="user">
-          <EventBridge />
-          {children}
-          <Toaster
-            position="bottom-right"
-            richColors={false}
-            closeButton
-            expand={false}
-            visibleToasts={4}
-            gap={10}
-            offset={20}
-            theme={undefined}
-            icons={{
-              success: <CheckCircle2 className="h-4 w-4 text-[var(--pv-success)]" aria-hidden />,
-              error: <OctagonAlert className="h-4 w-4 text-[var(--pv-danger)]" aria-hidden />,
-              warning: <AlertTriangle className="h-4 w-4 text-[var(--pv-warning)]" aria-hidden />,
-              info: <Info className="h-4 w-4 text-[var(--pv-accent)]" aria-hidden />,
-              loading: (
-                <Loader2 className="h-4 w-4 animate-spin text-[var(--pv-accent)]" aria-hidden />
-              ),
-            }}
-            toastOptions={{
-              duration: 4600,
-              classNames: {
-                toast: 'pv-toast',
-                title: 'pv-toast-title',
-                description: 'pv-toast-description',
-                icon: 'pv-toast-icon',
-                closeButton: 'pv-toast-close',
-                actionButton: 'pv-toast-action',
-                cancelButton: 'pv-toast-cancel',
-                success: 'pv-toast--success',
-                error: 'pv-toast--error',
-                warning: 'pv-toast--warning',
-                info: 'pv-toast--info',
-                loading: 'pv-toast--loading',
-              },
-            }}
-          />
-        </MotionConfig>
+        <EventBridge />
+        {children}
+        <ThemedToaster />
       </ThemeSync>
     </QueryClientProvider>
   )

@@ -29,7 +29,11 @@ import { certificateEffectiveValidToOf } from '@shared/certificate-renewal'
 import { validateCertificateDocument } from '@shared/client-registration-gate'
 import { aurumBitPortal, errorMessage } from '@/lib/api'
 import { useCertificates, useCertificateStats, useInvalidate, useSettings } from '@/lib/queries'
-import { generateReportPdf } from '@/lib/pdf/report-document'
+// pdf-lib (via report-document) só carrega no clique de gerar relatório:
+// fora do caminho crítico da abertura da página (code-split sob demanda).
+type GenerateReportPdfFn = (typeof import('@/lib/pdf/report-document'))['generateReportPdf']
+const generateReportPdf: GenerateReportPdfFn = async (...args) =>
+  (await import('@/lib/pdf/report-document')).generateReportPdf(...args)
 import { saveReportPdf } from '@/lib/pdf/save-report'
 import { useDebouncedValue, useSearchParam } from '@/lib/hooks'
 import { cn, formatDate, formatDateTime, initials } from '@/lib/utils'

@@ -175,10 +175,11 @@ export function DfeDocumentsTable({
     enabled,
   )
 
-  const rawRows = React.useMemo(
-    () => (Array.isArray(data) ? data : []) as DfeDocumentItem[],
-    [data],
-  )
+  // `useDfeDocumentsPage` resolve para o envelope paginado do backend
+  // ({ items, total, baseTotal, ... }), nunca para um array: ler `data`
+  // como lista fazia a tabela renderizar sempre vazia mesmo com documentos
+  // no acervo (as contagens vinham de `data.baseTotal` e apareciam certas).
+  const rawRows = React.useMemo<DfeDocumentItem[]>(() => data?.items ?? [], [data])
 
   React.useEffect(() => {
     onTotalCountChange?.(data?.baseTotal ?? 0)
@@ -265,17 +266,21 @@ export function DfeDocumentsTable({
 
   // Opções dos comboboxes: clientes cadastrados (locais) mescladas às
   // contrapartes documentais buscadas no servidor conforme a digitação.
+  // Lazy: sem digitação nem seleção, só os clientes locais alimentam o
+  // combobox — buscar as contrapartes do acervo inteiro (GROUP BY sobre
+  // todos os documentos) a cada abertura da Central era custo de boot da
+  // tela sem benefício visível.
   const { data: destDocOptions } = useDfePartyOptions(
     'destinatario',
     destPartySearch,
     destinatarioFilter || null,
-    enabled,
+    enabled && (destPartySearch.trim() !== '' || Boolean(destinatarioFilter)),
   )
   const { data: emissDocOptions } = useDfePartyOptions(
     'emitente',
     emissPartySearch,
     emissorFilter || null,
-    enabled,
+    enabled && (emissPartySearch.trim() !== '' || Boolean(emissorFilter)),
   )
 
   const clientPartyOptions = React.useMemo((): DfeComboboxOption[] => {

@@ -8,6 +8,9 @@ files:
   - dist-electron/**/*
   - out/**/*
   - package.json
+  # Sourcemaps de dev (main/workers, ~15 MB) não são runtime: ficam fora do
+  # instalador. Os .cjs continuam gerados com mapa localmente para debug.
+  - '!**/*.map'
   # Segredos e credenciais NUNCA entram no pacote — o .gitignore protege o
   # git, mas o files copia do disco do operador.
   - '!**/.env*'

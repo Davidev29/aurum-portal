@@ -21,7 +21,11 @@ import { aurumBitPortal, errorMessage } from '@/lib/api'
 import { useAudit, useGeneratedArtifacts, useInvalidate, useSettings } from '@/lib/queries'
 import { useDebouncedValue } from '@/lib/hooks'
 import { formatDateTime } from '@/lib/utils'
-import { generateReportPdf } from '@/lib/pdf/report-document'
+// pdf-lib (via report-document) só carrega no clique de gerar relatório:
+// fora do caminho crítico da abertura da página (code-split sob demanda).
+type GenerateReportPdfFn = (typeof import('@/lib/pdf/report-document'))['generateReportPdf']
+const generateReportPdf: GenerateReportPdfFn = async (...args) =>
+  (await import('@/lib/pdf/report-document')).generateReportPdf(...args)
 import { saveReportPdf } from '@/lib/pdf/save-report'
 import { AppShell } from '@/components/app-shell'
 import { PageHeader } from '@/components/page-header'

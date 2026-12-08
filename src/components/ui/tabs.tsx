@@ -2,7 +2,6 @@
 
 import * as React from 'react'
 import * as TabsPrimitive from '@radix-ui/react-tabs'
-import { motion } from 'framer-motion'
 import { cn } from '@/lib/utils'
 
 export const Tabs = TabsPrimitive.Root
@@ -44,16 +43,13 @@ export function TabsContent({
 }: React.ComponentPropsWithoutRef<typeof TabsPrimitive.Content>) {
   return (
     <TabsPrimitive.Content
-      className={cn('mt-5 focus-visible:ring-2 focus-visible:ring-brand-500', className)}
+      className={cn(
+        'pv-tabs-content mt-5 focus-visible:ring-2 focus-visible:ring-brand-500',
+        className,
+      )}
       {...props}
     >
-      <motion.div
-        initial={{ opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.28, ease: [0.25, 1.1, 0.35, 1] }}
-      >
-        {children}
-      </motion.div>
+      {children}
     </TabsPrimitive.Content>
   )
 }

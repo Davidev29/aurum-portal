@@ -33,7 +33,12 @@ import { holidayColorOf, holidayIconOf, type DayHoliday } from '@/lib/holiday-me
 import { aurumBitPortal, errorMessage } from '@/lib/api'
 import { useHolidays, useMonthOverview, useObligationsInvalidate } from '@/lib/obligations-queries'
 import { useSettings } from '@/lib/queries'
-import { generateObligationsMonthReport } from '@/lib/pdf/obligation-reports'
+// pdf-lib (via obligation-reports/report-document) só carrega ao gerar o
+// relatório (code-split sob demanda, fora da abertura da página).
+type GenerateObligationsMonthReportFn =
+  (typeof import('@/lib/pdf/obligation-reports'))['generateObligationsMonthReport']
+const generateObligationsMonthReport: GenerateObligationsMonthReportFn = async (...args) =>
+  (await import('@/lib/pdf/obligation-reports')).generateObligationsMonthReport(...args)
 import { saveReportPdf } from '@/lib/pdf/save-report'
 import { cn, formatDocumentMasked } from '@/lib/utils'
 import { Avatar, ScreenSkeleton } from '@/components/ui/primitives'

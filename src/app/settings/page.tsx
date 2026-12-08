@@ -49,7 +49,11 @@ import { LetterheadEditor } from '@/components/settings/letterhead-editor'
 import { HolidaysCard } from '@/components/settings/holidays-card'
 import { FilesStorageCard } from '@/components/settings/files-storage-card'
 import { executePurge, friendlyFileError, purgePreview, type PurgePlanView } from '@/lib/files-api'
-import { generateReportPdf } from '@/lib/pdf/report-document'
+// pdf-lib (via report-document) só carrega no clique de gerar relatório:
+// fora do caminho crítico da abertura da página (code-split sob demanda).
+type GenerateReportPdfFn = (typeof import('@/lib/pdf/report-document'))['generateReportPdf']
+const generateReportPdf: GenerateReportPdfFn = async (...args) =>
+  (await import('@/lib/pdf/report-document')).generateReportPdf(...args)
 import { saveReportPdf } from '@/lib/pdf/save-report'
 
 export default function SettingsPage() {

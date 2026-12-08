@@ -6,7 +6,12 @@ import { FileText, Loader2 } from 'lucide-react'
 import type { Client } from '@shared/types'
 import { errorMessage } from '@/lib/api'
 import { useInvalidate, useSettings } from '@/lib/queries'
-import { generateClientsListReport } from '@/lib/pdf/client-reports'
+// pdf-lib (via client-reports/report-document) só carrega ao gerar o
+// relatório (code-split sob demanda, fora da abertura da página).
+type GenerateClientsListReportFn =
+  (typeof import('@/lib/pdf/client-reports'))['generateClientsListReport']
+const generateClientsListReport: GenerateClientsListReportFn = async (...args) =>
+  (await import('@/lib/pdf/client-reports')).generateClientsListReport(...args)
 import { saveReportPdf } from '@/lib/pdf/save-report'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
