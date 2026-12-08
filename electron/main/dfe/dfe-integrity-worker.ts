@@ -33,7 +33,7 @@ import {
 } from './dfe-sync'
 import { syncServiceCompany } from './dfe-sync-servico'
 import { isCstatConsumoIndevido } from './dfe-servico-distribuicao'
-import { generateDfePdf, pdfLayoutIsCurrent } from './dfe-pdf'
+import { generateDfePdf, pdfLayoutIsCurrent, DFE_PDF_LAYOUT_PRODUCER } from './dfe-pdf'
 import { processarCiencia } from './dfe-manifestacao-job'
 import {
   certificateCnpjOf,
@@ -41,6 +41,9 @@ import {
   resolveDfeTransportsAsync,
 } from './dfe-transport'
 import * as eventRepo from './repositories/dfe-events'
+import * as inboxRepo from './repositories/dfe-inbox'
+import * as jobsRepo from './repositories/dfe-jobs'
+import { processPdfJobs, enqueuePdfJob } from './dfe-pdf-queue'
 import * as nsuRepo from './repositories/dfe-nsu-control'
 import * as serviceNsuRepo from './repositories/dfe-service-nsu-control'
 
@@ -52,6 +55,13 @@ export const DEFAULT_DFE_WORKER_INTERVAL_MS = 60_000
  * (60 minutos conforme NT 2014.002 para evitar cStat 656 Consumo Indevido).
  */
 export const SEFAZ_MIN_POLL_COOLDOWN_MS = 60 * 60 * 1000
+
+/** Fatia de ingestão por empresa/serviço em cada ronda (lotes de 50). */
+export const WORKER_MAX_BATCHES_PER_COMPANY = 40
+/** Teto de PDFs gerados pela fila em cada ronda. */
+export const WORKER_PDF_JOBS_PER_SWEEP = 500
+/** Teto de PDFs gerados inline na varredura de integridade por ronda. */
+export const WORKER_PDF_INLINE_BUDGET = 200
 
 /**
  * TTL máximo de um lock `status === 'running'` em `dfe_nsu_control` (10 minutos).
@@ -123,6 +133,14 @@ export interface DfeIntegritySweepResult {
   completosPorChave?: number
   /** Documentos ainda em resumo ao fim da ronda (pendentes de completude). */
   pendingCienciaCount?: number
+  /** Itens do inbox durável aguardando aplicação (retry de infra). */
+  inboxReceived?: number
+  /** Itens em quarentena abertos (raw preservado, aguardando correção/replay). */
+  quarantinedOpen?: number
+  /** Jobs de PDF concluídos pela fila nesta ronda. */
+  pdfJobsProcessed?: number
+  /** Jobs mortos (DLQ) acumulados. */
+  deadJobs?: number
   documentsChecked: number
   checkedCount: number
   verifiedXmlCount: number
@@ -179,6 +197,12 @@ export interface DfeWorkerStatus {
   /** PDFs regerados com o layout atual (acumulado das rondas). */
   pdfsRegenerated: number
   anti656Protected: boolean
+  /** Contadores operacionais do pipeline durável (inbox/quarentena/jobs). */
+  inboxReceived?: number
+  quarantinedOpen?: number
+  pendingJobs?: number
+  deadJobs?: number
+  pdfPending?: number
   lastMessage: string | null
   summaryText: string
   lastSweepResult: DfeIntegritySweepResult | null
@@ -456,6 +480,8 @@ export async function runDfeIntegritySweep(
     let eventsCollectedCte = 0
     let eventsCollectedMdfe = 0
     let pdfsRegenerated = 0
+    let pdfInlineGenerated = 0
+    let pdfJobsProcessed = 0
     let completosPorChave = 0
     const errors: string[] = []
 
@@ -840,6 +866,8 @@ export async function runDfeIntegritySweep(
                         rootPath,
                         {
                           now: () => nowFn(),
+                          maxBatches: WORKER_MAX_BATCHES_PER_COMPANY,
+                          pdfJobsPerSync: 100,
                         },
                       )
                     : await syncServiceCompany(
@@ -852,6 +880,8 @@ export async function runDfeIntegritySweep(
                         rootPath,
                         {
                           now: () => nowFn(),
+                          maxBatches: WORKER_MAX_BATCHES_PER_COMPANY,
+                          pdfJobsPerSync: 100,
                           cUF: (company as { uf?: string }).uf,
                         },
                       )
@@ -985,6 +1015,20 @@ export async function runDfeIntegritySweep(
                   )
                   .get()
                 if (dup) {
+                  try {
+                    appendAuditEvent(db, {
+                      type: 'dfe.worker.duplicate_removed',
+                      entity: 'dfe_document',
+                      entityId: row.id,
+                      metadata: {
+                        chave_hash: createHash('sha256').update(row.chaveAcesso).digest('hex'),
+                        from_company_id: row.companyId,
+                        to_company_id: targetId,
+                      },
+                    })
+                  } catch {
+                    /* auditoria não bloqueia o reparo */
+                  }
                   db.delete(dfeDocuments).where(eq(dfeDocuments.id, row.id)).run()
                   ownershipRepaired += 1
                   movedOutCompanies.add(row.companyId)
@@ -1004,6 +1048,20 @@ export async function runDfeIntegritySweep(
                 ownershipChanged = true
                 movedOutCompanies.add(row.companyId)
                 ownershipRepaired += 1
+                try {
+                  appendAuditEvent(db, {
+                    type: 'dfe.worker.ownership_repaired',
+                    entity: 'dfe_document',
+                    entityId: row.id,
+                    metadata: {
+                      chave_hash: createHash('sha256').update(row.chaveAcesso).digest('hex'),
+                      from_company_id: row.companyId,
+                      to_company_id: targetId,
+                    },
+                  })
+                } catch {
+                  /* auditoria não bloqueia o reparo */
+                }
                 logger.warn('dfe.worker.ownership_repaired', {
                   documentId: row.id,
                   fromCompanyId: row.companyId,
@@ -1189,13 +1247,31 @@ export async function runDfeIntegritySweep(
                 pdfExists = false
               }
               if (!pdfExists || pdfOutdated) {
-                const pdfBytes = await generateDfePdf(
-                  row as unknown as Parameters<typeof generateDfePdf>[0],
-                  diskXml,
-                )
-                await fs.mkdir(path.join(rootPath, pdfSubDir), { recursive: true })
-                await fs.writeFile(pdfFullPath, Buffer.from(pdfBytes))
-                if (pdfOutdated) pdfsRegenerated += 1
+                if (pdfInlineGenerated >= WORKER_PDF_INLINE_BUDGET) {
+                  // Orçamento da ronda esgotado: fica na fila durável de PDF.
+                  enqueuePdfJob(
+                    db,
+                    { id: row.id, companyId: effectiveCompanyId, chaveAcesso: row.chaveAcesso },
+                    { priority: 100 },
+                  )
+                } else {
+                  const pdfBytes = await generateDfePdf(
+                    row as unknown as Parameters<typeof generateDfePdf>[0],
+                    diskXml,
+                  )
+                  await fs.mkdir(path.join(rootPath, pdfSubDir), { recursive: true })
+                  await fs.writeFile(pdfFullPath, Buffer.from(pdfBytes))
+                  pdfInlineGenerated++
+                  if (pdfOutdated) pdfsRegenerated += 1
+                  jobsRepo.completeByDedupeKey(
+                    db,
+                    jobsRepo.pdfJobDedupeKey(
+                      effectiveCompanyId,
+                      row.chaveAcesso,
+                      DFE_PDF_LAYOUT_PRODUCER,
+                    ),
+                  )
+                }
               }
             } catch (err) {
               const msg = err instanceof Error ? err.message : String(err)
@@ -1378,6 +1454,21 @@ export async function runDfeIntegritySweep(
         }
       }
 
+      // -----------------------------------------------------------------------
+      // 1D2. Fila durável de PDFs: drena com teto por ronda (o excedente dos
+      //      syncs em massa fica pendente e visível, sem bloquear a ingestão).
+      // -----------------------------------------------------------------------
+      if (!isStopped()) {
+        try {
+          const pdfRun = await processPdfJobs(db, rootPath, {
+            limit: WORKER_PDF_JOBS_PER_SWEEP,
+          })
+          pdfJobsProcessed = pdfRun.completed
+        } catch {
+          /* fila de PDF não bloqueia a ronda */
+        }
+      }
+
       // Empresas que perderam todos os documentos na reconciliação de propriedade
       // tiveram o NSU avançado pela consulta de OUTRA empresa — zera para recoletar
       // corretamente (primeira coleta) na próxima ronda/manual.
@@ -1533,7 +1624,11 @@ export async function runDfeIntegritySweep(
                   ambiente,
                   t.fetchImpl,
                   rootPath,
-                  { now: () => nowFn() },
+                  {
+                    now: () => nowFn(),
+                    maxBatches: WORKER_MAX_BATCHES_PER_COMPANY,
+                    pdfJobsPerSync: 100,
+                  },
                 )
                 documentsCollected += again.qtdDocumentos
                 eventsCollected += again.qtdEventos
@@ -1570,6 +1665,8 @@ export async function runDfeIntegritySweep(
                 (r.status === 'RESUMO' || r.status === 'AGUARDANDO_CIENCIA') &&
                 ['55', '65'].includes(modeloFromChave(r.chaveAcesso) || r.modelo || ''),
             )
+            // Anti-starvation: menos tentados recentemente primeiro (updatedAt asc).
+            .sort((a, b) => String(a.updatedAt).localeCompare(String(b.updatedAt)))
           let porChaveDone = 0
           for (const doc of remaining) {
             if (isStopped() || porChaveDone >= MAX_POR_CHAVE_POR_EMPRESA) break
@@ -1605,6 +1702,12 @@ export async function runDfeIntegritySweep(
               if (saved) {
                 completosPorChave += 1
                 documentsCollected += 1
+              } else {
+                // Gira a fila: marca a tentativa para não repetir sempre os mesmos 20.
+                db.update(dfeDocuments)
+                  .set({ updatedAt: new Date(nowFn()).toISOString() })
+                  .where(eq(dfeDocuments.id, doc.id))
+                  .run()
               }
             } catch (err) {
               const msg = err instanceof Error ? err.message : String(err)
@@ -1657,6 +1760,18 @@ export async function runDfeIntegritySweep(
       }
       const summaryMessage = `${verifiedXmlCount} XML(s) íntegro(s) no disco · ${totalRepairs} autorreparo(s)${pdfsRegenerated > 0 ? ` (incl. ${pdfsRegenerated} PDF(s) regerado(s) no layout atual)` : ''} · Proteção anti-656 SEFAZ ativa.${documentsCollectedCte > 0 ? ` · CT-e: ${documentsCollectedCte} doc(s).` : ''}${documentsCollectedMdfe > 0 ? ` · MDF-e: ${documentsCollectedMdfe} doc(s).` : ''}${errors.length > 0 ? ` · ${errors.length} erro(s) na ronda (ver log)` : ''}`
 
+      let inboxReceivedCount = 0
+      let quarantinedOpenCount = 0
+      let deadJobsCount = 0
+      try {
+        const inboxCounts = inboxRepo.counts(db)
+        inboxReceivedCount = inboxCounts.received
+        quarantinedOpenCount = inboxCounts.quarantined
+        deadJobsCount = jobsRepo.counts(db).dead
+      } catch {
+        /* banco pré-v34 em testes parciais: contadores opcionais */
+      }
+
       const result: DfeIntegritySweepResult = {
         ok: true,
         ranAt: finishedIso,
@@ -1670,6 +1785,10 @@ export async function runDfeIntegritySweep(
         pdfsRegenerated,
         completosPorChave,
         pendingCienciaCount: pendingResumoAfter,
+        inboxReceived: inboxReceivedCount,
+        quarantinedOpen: quarantinedOpenCount,
+        pdfJobsProcessed,
+        deadJobs: deadJobsCount,
         documentsChecked,
         checkedCount: documentsChecked,
         verifiedXmlCount,
@@ -1833,6 +1952,25 @@ export function getDfeWorkerStatus(db?: AppDatabase): DfeWorkerStatus {
     }
   }
 
+  let statusInboxReceived = 0
+  let statusQuarantinedOpen = 0
+  let statusPendingJobs = 0
+  let statusDeadJobs = 0
+  let statusPdfPending = 0
+  if (targetDb) {
+    try {
+      const ic = inboxRepo.counts(targetDb)
+      statusInboxReceived = ic.received
+      statusQuarantinedOpen = ic.quarantined
+      const jc = jobsRepo.counts(targetDb)
+      statusPendingJobs = jc.pending + jc.retry + jc.running
+      statusDeadJobs = jc.dead
+      statusPdfPending = jc.pdfPending
+    } catch {
+      /* banco pré-v34: campos opcionais ficam zerados */
+    }
+  }
+
   const state: DfeWorkerStatus['state'] = !runtimeState.active
     ? 'idle'
     : runtimeState.running
@@ -1873,6 +2011,11 @@ export function getDfeWorkerStatus(db?: AppDatabase): DfeWorkerStatus {
     totalRepairs: runtimeState.totalRepairs,
     pdfsRegenerated: runtimeState.pdfsRegenerated,
     anti656Protected: true,
+    inboxReceived: statusInboxReceived,
+    quarantinedOpen: statusQuarantinedOpen,
+    pendingJobs: statusPendingJobs,
+    deadJobs: statusDeadJobs,
+    pdfPending: statusPdfPending,
     lastMessage: summaryText,
     summaryText,
     lastSweepResult: runtimeState.lastSweepResult,
@@ -2076,6 +2219,8 @@ export function startDfeIntegrityWorker(deps: DfeIntegrityWorkerDeps): () => voi
     (r.companiesSkippedCooldown > 0 ||
       r.documentsCollected > 0 ||
       r.cienciaManifested > 0 ||
+      (r.inboxReceived ?? 0) > 0 ||
+      (r.pdfJobsProcessed ?? 0) > 0 ||
       (r.pendingCienciaCount ?? 0) > 0)
 
   const tick = async () => {

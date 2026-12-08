@@ -1205,6 +1205,13 @@ export const dfeDocuments = sqliteTable(
     numero: text('numero'),
     serie: text('serie'),
     // Polos extras do CT-e (57/67) — NULL na NF-e/MDF-e.
+    pdfStatus: text('pdf_status').notNull().default('desconhecido'),
+    parserVersion: text('parser_version'),
+    xmlVerifiedAt: text('xml_verified_at'),
+    valorCentavos: integer('valor_centavos'),
+    searchBlob: text('search_blob'),
+    sortTs: integer('sort_ts'),
+    emissionYmd: text('emission_ymd'),
     remetenteCnpj: text('remetente_cnpj'),
     remetenteNome: text('remetente_nome'),
     expedidorCnpj: text('expedidor_cnpj'),
@@ -1265,12 +1272,121 @@ export const dfeSyncLogs = sqliteTable(
     ultNsuFim: text('ult_nsu_fim'),
     qtdDocumentos: integer('qtd_documentos').notNull().default(0),
     qtdEventos: integer('qtd_eventos').notNull().default(0),
+    recebidos: integer('recebidos').notNull().default(0),
+    docsNovos: integer('docs_novos').notNull().default(0),
+    docsUpgrade: integer('docs_upgrade').notNull().default(0),
+    duplicados: integer('duplicados').notNull().default(0),
+    quarentena: integer('quarentena').notNull().default(0),
     cstat: text('cstat'),
     erro: text('erro'),
     duracaoMs: integer('duracao_ms'),
     createdAt: text('created_at').notNull(),
   },
   (table) => [index('dfe_sync_logs_company_idx').on(table.companyId)],
+)
+
+/**
+ * Inbox durável da distribuição DF-e (migração v34): cada `docZip` recebido é
+ * gravado cru e registrado antes de avançar o cursor NSU, tornando a ingestão
+ * resumível e o documento recuperável mesmo quando o parser/classificador
+ * falha (quarentena).
+ */
+export const dfeInboxItems = sqliteTable(
+  'dfe_inbox_items',
+  {
+    id: text('id').primaryKey(),
+    companyId: text('company_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    cnpjConsulta: text('cnpj_consulta').notNull(),
+    service: text('service').notNull().default('nfe'),
+    ambiente: text('ambiente').notNull().default('producao'),
+    nsu: text('nsu'),
+    schemaName: text('schema_name'),
+    xmlHash: text('xml_hash').notNull(),
+    xmlPath: text('xml_path').notNull(),
+    status: text('status').notNull().default('received'),
+    reasonCode: text('reason_code'),
+    reasonMessage: text('reason_message'),
+    parserVersion: text('parser_version').notNull().default('2'),
+    attemptCount: integer('attempt_count').notNull().default(0),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+    appliedAt: text('applied_at'),
+  },
+  (table) => [
+    index('dfe_inbox_status_idx').on(table.status, table.createdAt),
+    index('dfe_inbox_company_status_idx').on(table.companyId, table.status),
+  ],
+)
+
+export const dfeQuarantine = sqliteTable(
+  'dfe_quarantine',
+  {
+    id: text('id').primaryKey(),
+    inboxItemId: text('inbox_item_id')
+      .notNull()
+      .unique()
+      .references(() => dfeInboxItems.id, { onDelete: 'cascade' }),
+    companyId: text('company_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    cnpjConsulta: text('cnpj_consulta').notNull(),
+    service: text('service').notNull().default('nfe'),
+    ambiente: text('ambiente').notNull().default('producao'),
+    nsu: text('nsu'),
+    chaveAcesso: text('chave_acesso'),
+    reasonCode: text('reason_code').notNull(),
+    reasonMessage: text('reason_message'),
+    schemaName: text('schema_name'),
+    xmlHash: text('xml_hash').notNull(),
+    xmlPath: text('xml_path').notNull(),
+    parserVersion: text('parser_version').notNull().default('2'),
+    status: text('status').notNull().default('open'),
+    attemptCount: integer('attempt_count').notNull().default(0),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+    resolvedAt: text('resolved_at'),
+  },
+  (table) => [
+    index('dfe_quarantine_status_idx').on(table.status, table.createdAt),
+    index('dfe_quarantine_company_idx').on(table.companyId, table.status),
+  ],
+)
+
+export const dfeJobs = sqliteTable(
+  'dfe_jobs',
+  {
+    id: text('id').primaryKey(),
+    jobType: text('job_type').notNull(),
+    companyId: text('company_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    cnpj: text('cnpj'),
+    service: text('service').notNull().default('nfe'),
+    ambiente: text('ambiente').notNull().default('producao'),
+    chaveAcesso: text('chave_acesso'),
+    dfeDocumentId: text('dfe_document_id').references(() => dfeDocuments.id, {
+      onDelete: 'set null',
+    }),
+    dedupeKey: text('dedupe_key').notNull().unique(),
+    priority: integer('priority').notNull().default(100),
+    status: text('status').notNull().default('pending'),
+    attempts: integer('attempts').notNull().default(0),
+    maxAttempts: integer('max_attempts').notNull().default(5),
+    nextRunAt: text('next_run_at').notNull(),
+    leaseExpiresAt: text('lease_expires_at'),
+    claimedBy: text('claimed_by'),
+    lastErrorCode: text('last_error_code'),
+    lastError: text('last_error'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+    completedAt: text('completed_at'),
+  },
+  (table) => [
+    index('dfe_jobs_due_idx').on(table.status, table.nextRunAt, table.priority),
+    index('dfe_jobs_company_idx').on(table.companyId, table.jobType, table.status),
+  ],
 )
 
 export const nfseTaxSettings = sqliteTable(
@@ -1425,3 +1541,9 @@ export type DfeEventRow = typeof dfeEvents.$inferSelect
 export type NewDfeEventRow = typeof dfeEvents.$inferInsert
 export type DfeSyncLogRow = typeof dfeSyncLogs.$inferSelect
 export type NewDfeSyncLogRow = typeof dfeSyncLogs.$inferInsert
+export type DfeInboxItemRow = typeof dfeInboxItems.$inferSelect
+export type NewDfeInboxItemRow = typeof dfeInboxItems.$inferInsert
+export type DfeQuarantineRow = typeof dfeQuarantine.$inferSelect
+export type NewDfeQuarantineRow = typeof dfeQuarantine.$inferInsert
+export type DfeJobRow = typeof dfeJobs.$inferSelect
+export type NewDfeJobRow = typeof dfeJobs.$inferInsert

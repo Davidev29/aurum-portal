@@ -241,9 +241,10 @@ describe('DF-e — modelos, multi-empresa e filtros', () => {
         intervalMs: 0,
       })
       expect(res.qtdDocumentos).toBe(0)
+      expect(res.qtdQuarentena).toBe(1)
       expect(docRepo.listAllOrFiltered(db, { companyId: a.id })).toHaveLength(0)
-      // NSU não avança (lote com falha mantido para reconciliação)
-      expect(nsuRepo.get(db, a.id, CNPJ_A)?.ultNsu).not.toBe('000000000000010')
+      // Quarentena com raw preservado: o NSU avança sem arquivar o documento alheio.
+      expect(nsuRepo.get(db, a.id, CNPJ_A)?.ultNsu).toBe('000000000000010')
     } finally {
       close()
     }

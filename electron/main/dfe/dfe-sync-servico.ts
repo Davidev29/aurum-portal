@@ -1,8 +1,13 @@
-import path from 'node:path'
-import fs from 'node:fs/promises'
 import { parseEvento, parseProcNFe, modeloFromChave, type DfeResumo } from './dfe-parser'
-import { isCompleteDfeXml, saveRawXml } from './dfe-storage'
-import { buildDfeFileName, buildDfeSubDir, resolveClientFolder } from './dfe-sync'
+import { isCompleteDfeXml, saveRawXml, saveInboxRawXml } from './dfe-storage'
+import * as inboxRepo from './repositories/dfe-inbox'
+import { enqueuePdfJob, processPdfJobs } from './dfe-pdf-queue'
+import {
+  buildDfeFileName,
+  buildDfeSubDir,
+  resolveClientFolder,
+  DfeQuarantineError,
+} from './dfe-sync'
 import {
   consultarDistribuicaoServico,
   consultarNsuServico,
@@ -39,6 +44,13 @@ export interface SyncServicoResult {
   qtdEventos: number
   erro?: string
   servico: DfeServicoDistribuicaoId
+  qtdRecebidos?: number
+  qtdDocsNovos?: number
+  qtdDocsUpgrade?: number
+  qtdDuplicados?: number
+  qtdQuarentena?: number
+  hasMoreBatches?: boolean
+  batchesProcessed?: number
 }
 
 export interface SyncServicoOptions {
@@ -50,6 +62,9 @@ export interface SyncServicoOptions {
   cUF?: string
   onBatchLocated?: (count: number, cStat: string) => void
   onDocumentSaved?: (doc: docRepo.DfeDocument) => void
+  onQuarantined?: (item: inboxRepo.DfeInboxItem, reasonCode: string) => void
+  maxBatches?: number
+  pdfJobsPerSync?: number
 }
 
 const RUNNING_LOCKS = new Set<string>()
@@ -102,6 +117,7 @@ async function saveCompleteServicoDocument(
   rootPath: string,
   xml: string,
   nsuDoc: string | null,
+  resolvedClientFolder?: string,
 ): Promise<docRepo.DfeDocument> {
   const servico = servicoDistribuicao(servicoId)
   const parsed = parseProcNFe(xml)
@@ -114,74 +130,62 @@ async function saveCompleteServicoDocument(
     throw new Error('documento sem vinculo com o CNPJ consultado')
   }
 
-  const clientFolder = resolveClientFolder(db, companyId)
+  const clientFolder = resolvedClientFolder ?? resolveClientFolder(db, companyId)
   const stored = await saveRawXml(rootPath, companyId, parsed.chaveAcesso, xml, {
     overwriteIfComplete: true,
     subDir: buildDfeSubDir(clientFolder, parsed.modelo, parsed.dataEmissao, parsed.numero, 'XML'),
     fileName: buildDfeFileName(parsed.numero, 'xml', parsed.modelo),
   })
 
-  const existing = docRepo.getByChave(db, companyId, parsed.chaveAcesso)
-  const savedDoc = docRepo.upsert(db, {
-    companyId,
-    chaveAcesso: parsed.chaveAcesso,
-    modelo: parsed.modelo,
-    tipo: parsed.tipo,
-    nsu: nsuDoc,
-    status:
-      parsed.status === 'CANCELADO'
-        ? 'CANCELADO'
-        : parsed.status === 'DENEGADO'
-          ? 'DENEGADO'
-          : 'COMPLETO',
-    emitenteCnpj: parsed.emitenteCnpj,
-    emitenteNome: parsed.emitenteNome,
-    destinatarioCnpj: parsed.destinatarioCnpj,
-    destinatarioNome: parsed.destinatarioNome,
-    tomadorCnpj: parsed.tomadorCnpj,
-    tomadorNome: parsed.tomadorNome,
-    remetenteCnpj: parsed.remetenteCnpj ?? null,
-    remetenteNome: parsed.remetenteNome ?? null,
-    expedidorCnpj: parsed.expedidorCnpj ?? null,
-    expedidorNome: parsed.expedidorNome ?? null,
-    recebedorCnpj: parsed.recebedorCnpj ?? null,
-    recebedorNome: parsed.recebedorNome ?? null,
-    consultaCnpj: consulted,
-    cfop: parsed.cfop,
-    numero: parsed.numero,
-    serie: parsed.serie,
-    valorTotal: parsed.valorTotal,
-    dataEmissao: parsed.dataEmissao,
-    xmlPath: stored.relativePath,
-    xmlHash: stored.hash,
-    rawResumoJson: JSON.stringify({
-      ...parsed.raw,
-      autXmlCnpjs: parsed.autXmlCnpjs ?? [],
+  const existing = docRepo.getByChaveRaw(db, companyId, parsed.chaveAcesso)
+  const savedDoc = docRepo.upsert(
+    db,
+    {
+      companyId,
+      chaveAcesso: parsed.chaveAcesso,
+      modelo: parsed.modelo,
+      tipo: parsed.tipo,
+      nsu: nsuDoc,
+      status:
+        parsed.status === 'CANCELADO'
+          ? 'CANCELADO'
+          : parsed.status === 'DENEGADO'
+            ? 'DENEGADO'
+            : 'COMPLETO',
+      emitenteCnpj: parsed.emitenteCnpj,
+      emitenteNome: parsed.emitenteNome,
+      destinatarioCnpj: parsed.destinatarioCnpj,
+      destinatarioNome: parsed.destinatarioNome,
+      tomadorCnpj: parsed.tomadorCnpj,
+      tomadorNome: parsed.tomadorNome,
+      remetenteCnpj: parsed.remetenteCnpj ?? null,
+      remetenteNome: parsed.remetenteNome ?? null,
+      expedidorCnpj: parsed.expedidorCnpj ?? null,
+      expedidorNome: parsed.expedidorNome ?? null,
+      recebedorCnpj: parsed.recebedorCnpj ?? null,
+      recebedorNome: parsed.recebedorNome ?? null,
       consultaCnpj: consulted,
-    }),
-  })
+      parserVersion: inboxRepo.DFE_INBOX_PARSER_VERSION,
+      pdfStatus: existing?.pdfStatus === 'ok' ? 'ok' : 'pendente',
+      cfop: parsed.cfop,
+      numero: parsed.numero,
+      serie: parsed.serie,
+      valorTotal: parsed.valorTotal,
+      dataEmissao: parsed.dataEmissao,
+      xmlPath: stored.relativePath,
+      xmlHash: stored.hash,
+      rawResumoJson: JSON.stringify({
+        ...parsed.raw,
+        autXmlCnpjs: parsed.autXmlCnpjs ?? [],
+        consultaCnpj: consulted,
+      }),
+    },
+    { fast: true },
+  )
 
-  // PDF (DACTE/DAMDFE) best-effort — GTV-e (64) fora deste escopo de layout.
+  // PDF (DACTE/DAMDFE) pela fila \u2014 GTV-e (64) fora do escopo de layout, como hoje.
   if (parsed.modelo === '57' || parsed.modelo === '67' || parsed.modelo === '58') {
-    try {
-      const { generateDfePdf } = await import('./dfe-pdf')
-      const pdfBytes = await generateDfePdf(savedDoc, xml)
-      const pdfSubDir = buildDfeSubDir(
-        clientFolder,
-        parsed.modelo,
-        parsed.dataEmissao,
-        parsed.numero,
-        'PDF',
-      )
-      const pdfDir = path.join(rootPath, pdfSubDir)
-      await fs.mkdir(pdfDir, { recursive: true })
-      await fs.writeFile(
-        path.join(pdfDir, buildDfeFileName(parsed.numero, 'pdf', parsed.modelo)),
-        Buffer.from(pdfBytes),
-      )
-    } catch {
-      // PDF é regenerado pelo worker de integridade se faltar
-    }
+    enqueuePdfJob(db, savedDoc, { service: servicoId, priority: 100 })
   }
   void existing
   return savedDoc
@@ -191,6 +195,18 @@ function isEventDoc(schema: string, xml: string): boolean {
   return (
     /evento/i.test(schema) || /<(?:\w+:)?(?:procEvento|resEvento|evento|envEvento)\b/i.test(xml)
   )
+}
+
+function serviceQuarantineReason(err: unknown): { code: string; message: string } | null {
+  if (err instanceof DfeQuarantineError) {
+    return { code: err.reasonCode, message: err.message }
+  }
+  const msg = err instanceof Error ? err.message : String(err)
+  if (/ilegive|parse/i.test(msg)) return { code: 'parse_failed', message: msg }
+  if (/fora do servico/i.test(msg)) return { code: 'modelo_fora_servico', message: msg }
+  if (/sem vinculo/i.test(msg)) return { code: 'attribution_mismatch', message: msg }
+  if (/nao classificavel/i.test(msg)) return { code: 'unclassified_document', message: msg }
+  return null
 }
 
 export async function syncServiceCompany(
@@ -255,14 +271,30 @@ export async function syncServiceCompany(
     }
 
     serviceNsuRepo.upsert(db, companyId, cnpj, servicoId, ambiente, { status: 'running' })
+    const clientFolderCached = resolveClientFolder(db, companyId)
     const ultInicio = ctrl.ultNsu
     let ultNsu = ctrl.ultNsu
     let maxNsu = ctrl.maxNsu
     let qtdDocs = 0
     let qtdEv = 0
     let failedDocs = 0
+    let qtdRecebidos = 0
+    let qtdDocsNovos = 0
+    const qtdDocsUpgrade = 0
+    let qtdDuplicados = 0
+    let qtdQuarentena = 0
+    let batchesProcessed = 0
+    let hasMoreBatches = false
+    let infraError: string | undefined
     let lastCStat = ''
     let resets730 = 0
+    const accounting = () => ({
+      recebidos: qtdRecebidos,
+      docsNovos: qtdDocsNovos,
+      docsUpgrade: qtdDocsUpgrade,
+      duplicados: qtdDuplicados,
+      quarentena: qtdQuarentena,
+    })
 
     try {
       let loop = true
@@ -293,6 +325,7 @@ export async function syncServiceCompany(
             ultNsuFim: ultNsu,
             qtdDocumentos: qtdDocs,
             qtdEventos: qtdEv,
+            ...accounting(),
             cstat: res.cStat,
             erro: `${res.cStat} consumo indevido`,
             duracaoMs: now() - started,
@@ -301,6 +334,7 @@ export async function syncServiceCompany(
             cStat: res.cStat,
             qtdDocumentos: qtdDocs,
             qtdEventos: qtdEv,
+            ...accounting(),
             erro: res.cStat,
             servico: servicoId,
           }
@@ -330,11 +364,18 @@ export async function syncServiceCompany(
             ultNsuFim: res.ultNsu,
             qtdDocumentos: qtdDocs,
             qtdEventos: qtdEv,
+            ...accounting(),
             cstat: res.cStat,
             erro: null,
             duracaoMs: now() - started,
           })
-          return { cStat: res.cStat, qtdDocumentos: qtdDocs, qtdEventos: qtdEv, servico: servicoId }
+          return {
+            cStat: res.cStat,
+            qtdDocumentos: qtdDocs,
+            qtdEventos: qtdEv,
+            ...accounting(),
+            servico: servicoId,
+          }
         }
 
         if (res.cStat !== '138' && res.documentos.length === 0) {
@@ -353,6 +394,7 @@ export async function syncServiceCompany(
             ultNsuFim: ultNsu,
             qtdDocumentos: qtdDocs,
             qtdEventos: qtdEv,
+            ...accounting(),
             cstat: res.cStat,
             erro: msg,
             duracaoMs: now() - started,
@@ -361,6 +403,7 @@ export async function syncServiceCompany(
             cStat: res.cStat,
             qtdDocumentos: qtdDocs,
             qtdEventos: qtdEv,
+            ...accounting(),
             erro: msg,
             servico: servicoId,
           }
@@ -380,6 +423,7 @@ export async function syncServiceCompany(
             cStat: res.cStat,
             qtdDocumentos: qtdDocs,
             qtdEventos: qtdEv,
+            ...accounting(),
             erro: msg,
             servico: servicoId,
           }
@@ -387,7 +431,46 @@ export async function syncServiceCompany(
 
         if (res.documentos.length > 0) options?.onBatchLocated?.(res.documentos.length, res.cStat)
 
+        // Inbox durável do serviço (mesmo regime da NF-e): raw + registro antes de aplicar.
+        const stagedItems: inboxRepo.DfeInboxItem[] = []
         for (const d of res.documentos) {
+          const stored = await saveInboxRawXml(rootPath, {
+            companyId,
+            service: servicoId,
+            ambiente,
+            cnpjConsulta: cnpj,
+            nsu: d.nsu || null,
+            xml: d.xml,
+          })
+          stagedItems.push(
+            inboxRepo.stage(db, {
+              companyId,
+              cnpjConsulta: cnpj.replace(/\D/g, ''),
+              service: servicoId,
+              ambiente,
+              nsu: d.nsu || null,
+              schemaName: d.schema || null,
+              xmlHash: stored.hash,
+              xmlPath: stored.relativePath,
+            }),
+          )
+        }
+
+        qtdRecebidos += res.documentos.length
+        for (let docIdx = 0; docIdx < res.documentos.length; docIdx++) {
+          const d = res.documentos[docIdx]!
+          const inboxItem = stagedItems[docIdx]!
+          if (inboxItem.status === 'applied') {
+            qtdDuplicados++
+            continue
+          }
+          if (
+            inboxItem.status === 'quarantined' &&
+            inboxItem.parserVersion === inboxRepo.DFE_INBOX_PARSER_VERSION
+          ) {
+            qtdDuplicados++
+            continue
+          }
           try {
             if (isEventDoc(d.schema, d.xml)) {
               const ev = parseEvento(d.xml)
@@ -399,7 +482,10 @@ export async function syncServiceCompany(
               const safeEvName = `${ev.chaveAcesso}-ev-${ev.tpEvento}-${(d.nsu || '1').replace(/\D/g, '') || '1'}`
               const stored = await saveRawXml(rootPath, companyId, safeEvName, d.xml)
               const ddoc = docRepo.getByChave(db, companyId, ev.chaveAcesso)
-              if (!eventRepo.getByChaveAndTipo(db, ev.chaveAcesso, ev.tpEvento)) {
+              const evExistsExact = eventRepo
+                .listByChave(db, ev.chaveAcesso)
+                .some((e) => e.tpEvento === ev.tpEvento && (e.nsu ?? '') === (d.nsu ?? ''))
+              if (!evExistsExact) {
                 eventRepo.create(db, {
                   dfeDocumentId: ddoc?.id ?? null,
                   chaveAcesso: ev.chaveAcesso,
@@ -409,11 +495,14 @@ export async function syncServiceCompany(
                   xmlPath: stored.relativePath,
                   dataEvento: null,
                 })
+                qtdEv++
+              } else {
+                qtdDuplicados++
               }
               if (ddoc && ev.tpEvento === servico.tpEventoCancelamento) {
                 docRepo.updateStatus(db, ddoc.id, 'CANCELADO')
               }
-              qtdEv++
+              inboxRepo.markApplied(db, inboxItem.id)
             } else if (isCompleteDfeXml(d.xml)) {
               const savedDoc = await saveCompleteServicoDocument(
                 db,
@@ -423,22 +512,42 @@ export async function syncServiceCompany(
                 rootPath,
                 d.xml,
                 d.nsu || null,
+                clientFolderCached,
               )
+              inboxRepo.markApplied(db, inboxItem.id)
               qtdDocs++
+              qtdDocsNovos++
               options?.onDocumentSaved?.(savedDoc)
             } else {
-              // Schema/conteúdo desconhecido neste serviço: falha (nunca avançar em silêncio).
-              throw new Error(
+              // Schema/conteúdo desconhecido neste serviço: quarentena (nunca avançar em silêncio).
+              throw new DfeQuarantineError(
+                'unclassified_document',
                 `documento nao classificavel no servico ${servico.rotulo} (schema=${d.schema || 'vazio'})`,
+                null,
               )
             }
-          } catch {
-            failedDocs++
+          } catch (err) {
+            const reason = serviceQuarantineReason(err)
+            if (reason) {
+              inboxRepo.markQuarantined(db, inboxItem, {
+                reasonCode: reason.code,
+                reasonMessage: sanitizeError(reason.message, cnpj),
+              })
+              qtdQuarentena++
+              options?.onQuarantined?.(inboxItem, reason.code)
+            } else {
+              failedDocs++
+              infraError = sanitizeError(err, cnpj)
+              inboxRepo.recordAttemptFailure(db, inboxItem.id, infraError)
+            }
           }
         }
 
         if (failedDocs > 0) {
-          const msg = `${failedDocs} documento(s) falharam no servico ${servico.rotulo}; NSU mantido para retry`
+          const msg =
+            infraError ??
+            `${failedDocs} documento(s) falharam (infra) no servico ${servico.rotulo}; NSU mantido para retry`
+          infraError = msg
           serviceNsuRepo.upsert(db, companyId, cnpj, servicoId, ambiente, {
             lastError: msg,
             status: 'error',
@@ -448,13 +557,23 @@ export async function syncServiceCompany(
           ultNsu = res.ultNsu || ultNsu
           maxNsu = res.maxNsu || maxNsu
           serviceNsuRepo.upsert(db, companyId, cnpj, servicoId, ambiente, { ultNsu, maxNsu })
+          batchesProcessed++
           await sleep(intervalMs)
           if (res.documentos.length < 50) loop = false
+          else if (
+            (options?.maxBatches ?? 0) > 0 &&
+            batchesProcessed >= (options?.maxBatches ?? 0)
+          ) {
+            hasMoreBatches = true
+            loop = false
+          }
         }
       }
 
       if (failedDocs > 0) {
-        const msg = `${failedDocs} documento(s) falharam no servico ${servico.rotulo}; NSU mantido para retry`
+        const msg =
+          infraError ??
+          `${failedDocs} documento(s) falharam (infra) no servico ${servico.rotulo}; NSU mantido para retry`
         serviceNsuRepo.upsert(db, companyId, cnpj, servicoId, ambiente, {
           lastError: msg,
           status: 'error',
@@ -466,6 +585,7 @@ export async function syncServiceCompany(
           ultNsuFim: ultNsu,
           qtdDocumentos: qtdDocs,
           qtdEventos: qtdEv,
+          ...accounting(),
           cstat: lastCStat || '138',
           erro: msg,
           duracaoMs: now() - started,
@@ -474,6 +594,7 @@ export async function syncServiceCompany(
           cStat: lastCStat || '138',
           qtdDocumentos: qtdDocs,
           qtdEventos: qtdEv,
+          ...accounting(),
           erro: msg,
           servico: servicoId,
         }
@@ -494,14 +615,30 @@ export async function syncServiceCompany(
         ultNsuFim: ultNsu,
         qtdDocumentos: qtdDocs,
         qtdEventos: qtdEv,
+        ...accounting(),
         cstat: lastCStat || '138',
         erro: null,
         duracaoMs: now() - started,
       })
+      try {
+        await processPdfJobs(db, rootPath, {
+          companyId,
+          limit: options?.pdfJobsPerSync ?? 100,
+        })
+      } catch {
+        /* jobs pendentes são drenados pelo Worker Bot */
+      }
       return {
         cStat: lastCStat || '138',
         qtdDocumentos: qtdDocs,
         qtdEventos: qtdEv,
+        qtdRecebidos,
+        qtdDocsNovos,
+        qtdDocsUpgrade,
+        qtdDuplicados,
+        qtdQuarentena,
+        hasMoreBatches,
+        batchesProcessed,
         servico: servicoId,
       }
     } catch (e) {
@@ -522,6 +659,7 @@ export async function syncServiceCompany(
           ultNsuFim: ultNsu,
           qtdDocumentos: qtdDocs,
           qtdEventos: qtdEv,
+          ...accounting(),
           cstat: lastCStat,
           erro,
           duracaoMs: now() - started,
@@ -533,6 +671,7 @@ export async function syncServiceCompany(
         cStat: lastCStat,
         qtdDocumentos: qtdDocs,
         qtdEventos: qtdEv,
+        ...accounting(),
         erro,
         servico: servicoId,
       }
@@ -600,6 +739,13 @@ export async function fetchDocumentoServicoPorNsu(
       saved = true
     } catch {
       continue
+    }
+  }
+  if (saved) {
+    try {
+      await processPdfJobs(db, rootPath, { companyId, limit: 5 })
+    } catch {
+      /* PDF pendente é drenado pelo Worker Bot */
     }
   }
   return saved

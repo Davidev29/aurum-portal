@@ -35,6 +35,50 @@ export function useDfeDocuments(
   })
 }
 
+export function useDfeDocumentsPage(
+  filter: dfeApi.DfeDocumentsPageInput,
+  page: number,
+  pageSize: number,
+  enabled = true,
+) {
+  const filterKey = JSON.stringify(filter)
+  return useQuery({
+    queryKey: [
+      'dfe',
+      'documents',
+      'page',
+      filter.companyId || 'all',
+      page,
+      pageSize,
+      filterKey,
+    ] as const,
+    queryFn: () => dfeApi.dfeDocumentsListPage({ ...filter, page, pageSize }),
+    enabled,
+    staleTime: 30_000,
+    gcTime: 5 * 60_000,
+    placeholderData: keepPreviousData,
+  })
+}
+
+export function useDfePartyOptions(
+  pole: 'emitente' | 'destinatario',
+  search: string | null | undefined,
+  selectedId: string | null | undefined,
+  enabled = true,
+) {
+  const [debouncedSearch, setDebouncedSearch] = React.useState(search ?? '')
+  React.useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(search ?? ''), 250)
+    return () => clearTimeout(t)
+  }, [search])
+  return useQuery({
+    queryKey: ['dfe', 'partyOptions', pole, debouncedSearch, selectedId ?? ''] as const,
+    queryFn: () => dfeApi.dfePartyOptions(pole, debouncedSearch, selectedId ?? null, 50),
+    enabled,
+    staleTime: 30_000,
+  })
+}
+
 export function useDfeCounts(companyId?: string | null, enabled = true) {
   const normalized = companyId && companyId !== 'all' ? companyId : 'all'
   return useQuery({
@@ -151,15 +195,25 @@ export function useDfeWorkerRunSweep() {
 export function useDfeRealtimeBridge(onProgress?: (ev: dfeApi.DfeProgressEvent) => void) {
   const qc = useQueryClient()
   const progressCallbackRef = React.useRef(onProgress)
+  const invalidateTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
 
   React.useEffect(() => {
     progressCallbackRef.current = onProgress
   }, [onProgress])
 
   React.useEffect(() => {
-    return dfeApi.subscribeDfeEvents({
+    // Em backfills com milhares de documentos, os eventos chegam em rajada:
+    // coalesce as invalidações em ~750ms em vez de refazer a lista por nota.
+    const scheduleInvalidate = (queryKey: Array<string>) => {
+      if (invalidateTimerRef.current) clearTimeout(invalidateTimerRef.current)
+      invalidateTimerRef.current = setTimeout(() => {
+        invalidateTimerRef.current = null
+        void qc.invalidateQueries({ queryKey })
+      }, 750)
+    }
+    const unsubscribe = dfeApi.subscribeDfeEvents({
       onChanged: () => {
-        void qc.invalidateQueries({ queryKey: ['dfe'] })
+        scheduleInvalidate(['dfe'])
       },
       onProgress: (ev) => {
         const normalized: dfeApi.DfeProgressEvent = {
@@ -172,9 +226,14 @@ export function useDfeRealtimeBridge(onProgress?: (ev: dfeApi.DfeProgressEvent) 
         }
         progressCallbackRef.current?.(normalized)
         if (normalized.stage === 'saving' || normalized.stage === 'completed') {
-          void qc.invalidateQueries({ queryKey: ['dfe', 'documents'] })
+          scheduleInvalidate(['dfe', 'documents'])
         }
       },
     })
+    return () => {
+      if (invalidateTimerRef.current) clearTimeout(invalidateTimerRef.current)
+      invalidateTimerRef.current = null
+      unsubscribe()
+    }
   }, [qc])
 }

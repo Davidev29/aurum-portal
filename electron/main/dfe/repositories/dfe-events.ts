@@ -51,6 +51,22 @@ export function create(db: AppDatabase, input: Omit<DfeEvent, 'id' | 'createdAt'
   return map(row)
 }
 
+/**
+ * Cria o evento apenas se ainda não existir para (chave, tipo, NSU) — ou
+ * (chave, tipo) quando não há NSU (manifestações locais). Retorna `created`
+ * para o chamador contar apenas eventos novos (idempotência em retries).
+ */
+export function createIfAbsent(
+  db: AppDatabase,
+  input: Omit<DfeEvent, 'id' | 'createdAt'>,
+): { event: DfeEvent; created: boolean } {
+  const existing = listByChave(db, input.chaveAcesso).find(
+    (e) => e.tpEvento === input.tpEvento && (input.nsu ? (e.nsu ?? '') === input.nsu : true),
+  )
+  if (existing) return { event: existing, created: false }
+  return { event: create(db, input), created: true }
+}
+
 export function listByChave(db: AppDatabase, chaveAcesso: string): DfeEvent[] {
   return db.select().from(dfeEvents).where(eq(dfeEvents.chaveAcesso, chaveAcesso)).all().map(map)
 }

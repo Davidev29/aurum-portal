@@ -1,7 +1,9 @@
 import { enviarManifestacao } from './dfe-manifestacao-client'
 import { modeloFromChave } from './dfe-parser'
+import { logger } from '../logger'
 import * as docRepo from './repositories/dfe-documents'
 import * as eventRepo from './repositories/dfe-events'
+import * as jobsRepo from './repositories/dfe-jobs'
 import type { AppDatabase } from '../db/database'
 
 const URLS = {
@@ -11,10 +13,30 @@ const URLS = {
 
 const EVENTO_SUCESSO = new Set(['135', '136', '128', '573', '650', '651', ''])
 
+/** Teto de manifestações automáticas por invocação (ronda). O excedente fica para as próximas. */
+export const DEFAULT_CIENCIA_LIMIT_PER_RUN = 100
+
 export interface CienciaTransport {
   fetchImpl: typeof fetch
   pfx?: Buffer
   passphrase?: string
+}
+
+export interface ProcessarCienciaOptions {
+  /** Máx. de documentos manifestados nesta invocação. Default 100; `0` = nenhum. */
+  limit?: number
+  /** Intervalo entre chamadas à SEFAZ (ms). Default 0 (compatível com chamadas manuais/testes). */
+  pacingMs?: number
+  sleep?: (ms: number) => Promise<void>
+  now?: () => number
+}
+
+function sanitize(text: string): string {
+  return text
+    .replace(/\b\d{44}\b/g, '[CHAVE]')
+    .replace(/\b\d{14}\b/g, '[REDACTED]')
+    .replace(/\b\d{11}\b/g, '[REDACTED]')
+    .slice(0, 500)
 }
 
 export async function processarCiencia(
@@ -23,7 +45,10 @@ export async function processarCiencia(
   cnpj: string,
   ambiente: 'producao' | 'homologacao',
   transport: CienciaTransport,
+  options?: ProcessarCienciaOptions,
 ): Promise<number> {
+  const limit = options?.limit ?? DEFAULT_CIENCIA_LIMIT_PER_RUN
+  if (limit <= 0) return 0
   const fetchImpl = transport.fetchImpl
   const signer =
     transport.pfx?.length && transport.passphrase
@@ -31,14 +56,35 @@ export async function processarCiencia(
       : undefined
   // Defesa em profundidade: ciência do destinatário (210210/210200) só existe
   // para NF-e modelo 55. CT-e/MDF-e/NFC-e em RESUMO nunca são manifestados.
-  const docs = docRepo
+  const nowMs = options?.now?.() ?? Date.now()
+  const docs: docRepo.DfeDocument[] = docRepo
     .listByCompanyAndModelo(db, companyId)
     .filter(
       (d) =>
         d.status === 'RESUMO' && (modeloFromChave(d.chaveAcesso) === '55' || d.modelo === '55'),
     )
+    .sort((a, b) => {
+      // 1) Banda da janela de 10 dias primeiro (ciência direta libera o XML
+      //    completo pela distribuição); 2) menos tentados recentemente
+      //    (updatedAt asc — anti-starvation); 3) emissão mais antiga.
+      const band = (d: docRepo.DfeDocument): number => {
+        const issued = d.dataEmissao ? Date.parse(d.dataEmissao) : NaN
+        return Number.isFinite(issued) && nowMs - issued <= 10 * 86_400_000 ? 0 : 1
+      }
+      return (
+        band(a) - band(b) ||
+        String(a.updatedAt).localeCompare(String(b.updatedAt)) ||
+        String(a.dataEmissao ?? '').localeCompare(String(b.dataEmissao ?? ''))
+      )
+    })
+    .slice(0, limit)
+
+  const sleep =
+    options?.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
   let count = 0
-  for (const d of docs) {
+  for (let i = 0; i < docs.length; i++) {
+    const d = docs[i]!
+    if (i > 0 && (options?.pacingMs ?? 0) > 0) await sleep(options!.pacingMs!)
     try {
       let tpEventoUsed = '210210'
       let descUsed = 'Ciencia da Operacao'
@@ -73,11 +119,18 @@ export async function processarCiencia(
       }
       // Só registra ciência/confirmação se o SEFAZ aceitou (ou resposta sem cStat, ex.: mock).
       if (res.cStat && !EVENTO_SUCESSO.has(res.cStat)) {
-        console.warn('dfe.ciencia.rejected', {
+        logger.warn('dfe.ciencia.rejected', {
           companyId,
           cStat: res.cStat,
-          xMotivo: res.xMotivo,
+          xMotivo: sanitize(res.xMotivo || ''),
         })
+        jobsRepo.recordFailureByDedupeKey(
+          db,
+          jobsRepo.cienciaJobDedupeKey(companyId, d.chaveAcesso, tpEventoUsed),
+          { code: `cstat_${res.cStat}`, message: sanitize(res.xMotivo || res.cStat) },
+        )
+        // Toca updatedAt para girar a fila (anti-starvation entre rondas).
+        docRepo.updateStatus(db, d.id, 'RESUMO')
         continue
       }
       // registrar evento (dedupe: evita ciência duplicada se já existir)
@@ -96,12 +149,30 @@ export async function processarCiencia(
         })
       }
       docRepo.updateStatus(db, d.id, 'AGUARDANDO_CIENCIA')
+      jobsRepo.completeByDedupeKey(
+        db,
+        jobsRepo.cienciaJobDedupeKey(companyId, d.chaveAcesso, tpEventoUsed),
+      )
+      if (tpEventoUsed !== '210210') {
+        jobsRepo.completeByDedupeKey(
+          db,
+          jobsRepo.cienciaJobDedupeKey(companyId, d.chaveAcesso, '210210'),
+        )
+      }
       count++
       void res
     } catch (err) {
-      // não parar lote; registra sem dados sensíveis
       const msg = err instanceof Error ? err.message : String(err)
-      console.warn('dfe.ciencia.doc_failed', { companyId, error: msg.slice(0, 500) })
+      logger.warn('dfe.ciencia.doc_failed', {
+        companyId,
+        error: sanitize(msg),
+      })
+      jobsRepo.recordFailureByDedupeKey(
+        db,
+        jobsRepo.cienciaJobDedupeKey(companyId, d.chaveAcesso, '210210'),
+        { code: 'manifestation_failed', message: sanitize(msg) },
+      )
+      docRepo.updateStatus(db, d.id, 'RESUMO')
     }
   }
   return count

@@ -37,6 +37,8 @@ export interface DfeComboboxProps {
   searchPlaceholder?: string
   /** Texto auxiliar sob a busca (ex.: "37 clientes cadastrados"). */
   hint?: string
+  /** Chamado quando o texto de busca muda (para buscar opções no servidor). */
+  onSearchQueryChange?: (query: string) => void
   ariaLabel: string
   className?: string
   triggerClassName?: string
@@ -57,6 +59,7 @@ export function DfeCombobox({
   allLabel,
   searchPlaceholder,
   hint,
+  onSearchQueryChange,
   ariaLabel,
   className,
   triggerClassName,
@@ -100,7 +103,8 @@ export function DfeCombobox({
 
   React.useEffect(() => {
     setActiveIndex(0)
-  }, [query])
+    onSearchQueryChange?.(query)
+  }, [query, onSearchQueryChange])
 
   React.useEffect(() => {
     if (!open) return

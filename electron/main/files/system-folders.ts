@@ -3,7 +3,7 @@
  * Eles permanecem na mesma raiz, mas não fazem parte da árvore visível nem
  * dos fluxos de organização/importação de documentos.
  */
-export const SYSTEM_ROOT_DIRS = new Set(['staging', '.quarantine', '.robot-templates'])
+export const SYSTEM_ROOT_DIRS = new Set(['staging', '.quarantine', '.robot-templates', 'dfe-inbox'])
 
 export function isSystemRootPath(relativePath: string): boolean {
   const firstSegment = relativePath.split(/[\\/]/, 1)[0] ?? ''

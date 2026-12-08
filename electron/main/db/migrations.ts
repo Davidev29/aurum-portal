@@ -1184,4 +1184,114 @@ ALTER TABLE dfe_documents ADD COLUMN recebedor_nome TEXT;
 ALTER TABLE dfe_documents ADD COLUMN consulta_cnpj TEXT;
 `,
   },
+  {
+    // Pipeline durável de ingestão (backfill em massa): inbox com raw por NSU,
+    // quarentena com motivo, fila de jobs (PDF/ciência/completude) e estado
+    // do PDF no documento. Aditiva — não altera tabelas/fluxos existentes.
+    version: 34,
+    name: 'dfe_inbox_quarantine_jobs',
+    sql: `
+CREATE TABLE IF NOT EXISTS dfe_inbox_items (
+  id TEXT PRIMARY KEY NOT NULL,
+  company_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  cnpj_consulta TEXT NOT NULL,
+  service TEXT NOT NULL DEFAULT 'nfe' CHECK (service IN ('nfe', 'cte', 'mdfe')),
+  ambiente TEXT NOT NULL DEFAULT 'producao' CHECK (ambiente IN ('producao', 'homologacao')),
+  nsu TEXT,
+  schema_name TEXT,
+  xml_hash TEXT NOT NULL,
+  xml_path TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'received' CHECK (status IN ('received', 'applied', 'quarantined', 'duplicate')),
+  reason_code TEXT,
+  reason_message TEXT,
+  parser_version TEXT NOT NULL DEFAULT '2',
+  attempt_count INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  applied_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS dfe_inbox_nsu_unique
+  ON dfe_inbox_items(company_id, cnpj_consulta, service, ambiente, nsu)
+  WHERE nsu IS NOT NULL AND nsu <> '';
+CREATE INDEX IF NOT EXISTS dfe_inbox_status_idx ON dfe_inbox_items(status, created_at);
+CREATE INDEX IF NOT EXISTS dfe_inbox_company_status_idx ON dfe_inbox_items(company_id, status);
+
+CREATE TABLE IF NOT EXISTS dfe_quarantine (
+  id TEXT PRIMARY KEY NOT NULL,
+  inbox_item_id TEXT NOT NULL UNIQUE REFERENCES dfe_inbox_items(id) ON DELETE CASCADE,
+  company_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  cnpj_consulta TEXT NOT NULL,
+  service TEXT NOT NULL DEFAULT 'nfe',
+  ambiente TEXT NOT NULL DEFAULT 'producao',
+  nsu TEXT,
+  chave_acesso TEXT,
+  reason_code TEXT NOT NULL,
+  reason_message TEXT,
+  schema_name TEXT,
+  xml_hash TEXT NOT NULL,
+  xml_path TEXT NOT NULL,
+  parser_version TEXT NOT NULL DEFAULT '2',
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved', 'dead')),
+  attempt_count INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  resolved_at TEXT
+);
+CREATE INDEX IF NOT EXISTS dfe_quarantine_status_idx ON dfe_quarantine(status, created_at);
+CREATE INDEX IF NOT EXISTS dfe_quarantine_company_idx ON dfe_quarantine(company_id, status);
+
+CREATE TABLE IF NOT EXISTS dfe_jobs (
+  id TEXT PRIMARY KEY NOT NULL,
+  job_type TEXT NOT NULL,
+  company_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  cnpj TEXT,
+  service TEXT NOT NULL DEFAULT 'nfe',
+  ambiente TEXT NOT NULL DEFAULT 'producao',
+  chave_acesso TEXT,
+  dfe_document_id TEXT REFERENCES dfe_documents(id) ON DELETE SET NULL,
+  dedupe_key TEXT NOT NULL UNIQUE,
+  priority INTEGER NOT NULL DEFAULT 100,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'running', 'retry', 'done', 'dead', 'cancelled')),
+  attempts INTEGER NOT NULL DEFAULT 0,
+  max_attempts INTEGER NOT NULL DEFAULT 5,
+  next_run_at TEXT NOT NULL,
+  lease_expires_at TEXT,
+  claimed_by TEXT,
+  last_error_code TEXT,
+  last_error TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  completed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS dfe_jobs_due_idx ON dfe_jobs(status, next_run_at, priority);
+CREATE INDEX IF NOT EXISTS dfe_jobs_company_idx ON dfe_jobs(company_id, job_type, status);
+
+ALTER TABLE dfe_sync_logs ADD COLUMN recebidos INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE dfe_sync_logs ADD COLUMN docs_novos INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE dfe_sync_logs ADD COLUMN docs_upgrade INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE dfe_sync_logs ADD COLUMN duplicados INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE dfe_sync_logs ADD COLUMN quarentena INTEGER NOT NULL DEFAULT 0;
+
+ALTER TABLE dfe_documents ADD COLUMN pdf_status TEXT NOT NULL DEFAULT 'desconhecido';
+ALTER TABLE dfe_documents ADD COLUMN parser_version TEXT;
+ALTER TABLE dfe_documents ADD COLUMN xml_verified_at TEXT;
+CREATE INDEX IF NOT EXISTS dfe_documents_pdf_status_idx ON dfe_documents(pdf_status);
+`,
+  },
+  {
+    // Paginação server-side da listagem (lazy loading): metadados materializados
+    // por documento para filtrar/ordenar/somar no SQL sem enriquecer o acervo inteiro.
+    // Backfill JS idempotente roda na primeira consulta paginada (linhas legadas).
+    version: 35,
+    name: 'dfe_documents_list_metadata',
+    sql: `
+ALTER TABLE dfe_documents ADD COLUMN valor_centavos INTEGER;
+ALTER TABLE dfe_documents ADD COLUMN search_blob TEXT;
+ALTER TABLE dfe_documents ADD COLUMN sort_ts INTEGER;
+ALTER TABLE dfe_documents ADD COLUMN emission_ymd TEXT;
+CREATE INDEX IF NOT EXISTS dfe_documents_company_sort_idx ON dfe_documents(company_id, sort_ts DESC);
+CREATE INDEX IF NOT EXISTS dfe_documents_sort_idx ON dfe_documents(sort_ts DESC);
+CREATE INDEX IF NOT EXISTS dfe_documents_emission_ymd_idx ON dfe_documents(emission_ymd);
+`,
+  },
 ]

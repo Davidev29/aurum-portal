@@ -1,6 +1,13 @@
 import { aurumBitPortal } from './api'
 import type { DfeDirecao } from '@shared/dfe-direcao'
-import { dedupeDfeDocumentsByChave, sortDfeDocumentsDesc } from '@shared/dfe-direcao'
+import {
+  dedupeDfeDocumentsByChave,
+  extractEmissionYmd,
+  matchesDfeDirecao,
+  matchesSelectedParty,
+  normalizeDfeSearchText,
+  sortDfeDocumentsDesc,
+} from '@shared/dfe-direcao'
 
 export interface DfeDocumentItem {
   id: string
@@ -119,11 +126,53 @@ export interface DfeSyncAllResult {
 
 type BaseDfeApi = NonNullable<ReturnType<typeof aurumBitPortal>['dfe']>
 
+export interface DfeDocumentsPageInput {
+  companyId?: string | null
+  modelo?: string | null
+  status?: string | null
+  cfop?: string | null
+  search?: string | null
+  fromDate?: string | null
+  toDate?: string | null
+  direcao?: 'ENTRADA' | 'SAIDA' | 'ALL' | null
+  somenteCompletos?: boolean
+  emitenteParty?: string | null
+  destinatarioParty?: string | null
+  page?: number
+  pageSize?: number
+}
+
+export interface DfeDocumentsPageResult {
+  items: DfeDocumentItem[]
+  total: number
+  totalValueCents: number
+  entradaCount: number
+  saidaCount: number
+  baseTotal: number
+  page: number
+  pageSize: number
+  totalPages: number
+}
+
+export interface DfePartyOptionResult {
+  id: string
+  name: string
+  document: string | null
+}
+
 type ExtendedDfeApi = BaseDfeApi & {
   documents: BaseDfeApi['documents'] & {
     xml?: (id: string) => Promise<unknown>
     pdf?: (id: string) => Promise<unknown>
     listAll?: (modelo?: string) => Promise<DfeDocumentItem[]>
+    listPage?: (input: DfeDocumentsPageInput) => Promise<unknown>
+    listIds?: (input: DfeDocumentsPageInput) => Promise<unknown>
+    partyOptions?: (input: {
+      pole: 'emitente' | 'destinatario'
+      search?: string | null
+      selectedId?: string | null
+      limit?: number
+    }) => Promise<unknown>
   }
   syncAll?: (input?: { ambiente?: 'producao' | 'homologacao' }) => Promise<unknown>
   workerStatus?: () => Promise<unknown>
@@ -310,6 +359,160 @@ export async function dfeDocumentsList(
       ),
     ),
   )
+}
+
+function parseValorCentavosFallback(value: string | null | undefined): number {
+  if (!value) return 0
+  let s = String(value)
+    .replace(/R\$\s*/g, '')
+    .replace(/\s+/g, '')
+  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.')
+  const n = Number(s)
+  return Number.isFinite(n) ? Math.round(n * 100) : 0
+}
+
+/** Fallback (preload antigo): filtra em memória sobre a lista legada. */
+async function fallbackFilteredDocuments(input: DfeDocumentsPageInput): Promise<DfeDocumentItem[]> {
+  const all = await dfeDocumentsList(input.companyId ?? null, input.modelo ?? undefined)
+  const q = normalizeDfeSearchText(input.search ?? '')
+  return all.filter((doc) => {
+    if (input.status && doc.status !== input.status) return false
+    if (input.somenteCompletos && (doc.status === 'RESUMO' || doc.status === 'AGUARDANDO_CIENCIA'))
+      return false
+    if (input.cfop && (doc.cfop ?? '') !== input.cfop) return false
+    if (input.direcao && input.direcao !== 'ALL') {
+      if (!matchesDfeDirecao(doc.direcao ?? 'INDETERMINADA', input.direcao)) return false
+    }
+    if (input.emitenteParty) {
+      if (!matchesSelectedParty(input.emitenteParty, doc.emitenteCnpj, doc.emitenteNome))
+        return false
+    }
+    if (input.destinatarioParty) {
+      const destOk = matchesSelectedParty(
+        input.destinatarioParty,
+        doc.destinatarioCnpj,
+        doc.destinatarioNome,
+      )
+      const tomOk = matchesSelectedParty(input.destinatarioParty, doc.tomadorCnpj, doc.tomadorNome)
+      if (!destOk && !tomOk) return false
+    }
+    if (input.fromDate || input.toDate) {
+      const ymd =
+        extractEmissionYmd(doc.dataEmissao) ??
+        extractEmissionYmd(doc.createdAt) ??
+        extractEmissionYmd(doc.updatedAt) ??
+        ''
+      if (input.fromDate && ymd < input.fromDate) return false
+      if (input.toDate && ymd > input.toDate) return false
+    }
+    if (q) {
+      const fields = [
+        doc.chaveAcesso,
+        doc.numero,
+        doc.serie,
+        doc.cfop,
+        doc.nsu,
+        doc.status,
+        doc.valorTotal,
+        doc.emitenteCnpj,
+        doc.emitenteNome,
+        doc.destinatarioCnpj,
+        doc.destinatarioNome,
+        doc.tomadorCnpj,
+        doc.tomadorNome,
+        doc.companyName,
+        doc.companyCnpj,
+      ]
+      const haystack = normalizeDfeSearchText(fields.filter(Boolean).join(' '))
+      const qDigits = (input.search ?? '').replace(/\D/g, '')
+      const digitsHaystack = fields.map((f) => (f ?? '').replace(/\D/g, '')).join(' ')
+      if (!haystack.includes(q) && !(qDigits.length >= 4 && digitsHaystack.includes(qDigits)))
+        return false
+    }
+    return true
+  })
+}
+
+export async function dfeDocumentsListPage(
+  input: DfeDocumentsPageInput,
+): Promise<DfeDocumentsPageResult> {
+  const api = dfeApi()
+  const pageSize = Math.min(Math.max(Math.round(input.pageSize ?? 15) || 15, 1), 200)
+  const page = Math.max(Math.round(input.page ?? 1) || 1, 1)
+  if (typeof api.documents.listPage === 'function') {
+    return (await api.documents.listPage({ ...input, page, pageSize })) as DfeDocumentsPageResult
+  }
+  const filtered = await fallbackFilteredDocuments(input)
+  const base = await dfeDocumentsList(input.companyId ?? null, input.modelo ?? undefined)
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize))
+  return {
+    items: filtered.slice((page - 1) * pageSize, page * pageSize),
+    total: filtered.length,
+    totalValueCents: filtered.reduce((s, d) => s + parseValorCentavosFallback(d.valorTotal), 0),
+    entradaCount: base.filter((d) => matchesDfeDirecao(d.direcao ?? 'INDETERMINADA', 'ENTRADA'))
+      .length,
+    saidaCount: base.filter((d) => matchesDfeDirecao(d.direcao ?? 'INDETERMINADA', 'SAIDA')).length,
+    baseTotal: base.length,
+    page,
+    pageSize,
+    totalPages,
+  }
+}
+
+export async function dfeDocumentsListIds(input: DfeDocumentsPageInput): Promise<string[]> {
+  const api = dfeApi()
+  if (typeof api.documents.listIds === 'function') {
+    return (await api.documents.listIds(input)) as string[]
+  }
+  return (await fallbackFilteredDocuments(input)).map((d) => d.id)
+}
+
+export async function dfePartyOptions(
+  pole: 'emitente' | 'destinatario',
+  search?: string | null,
+  selectedId?: string | null,
+  limit = 50,
+): Promise<DfePartyOptionResult[]> {
+  const api = dfeApi()
+  if (typeof api.documents.partyOptions === 'function') {
+    return (await api.documents.partyOptions({
+      pole,
+      search: search ?? null,
+      selectedId: selectedId ?? null,
+      limit,
+    })) as DfePartyOptionResult[]
+  }
+  const docs = await dfeDocumentsList(null, undefined)
+  const q = normalizeDfeSearchText(search ?? '')
+  const qDigits = (search ?? '').replace(/\D/g, '')
+  const byId = new Map<string, DfePartyOptionResult>()
+  for (const doc of docs) {
+    const pairs =
+      pole === 'emitente'
+        ? [{ cnpj: doc.emitenteCnpj, nome: doc.emitenteNome }]
+        : [
+            { cnpj: doc.destinatarioCnpj, nome: doc.destinatarioNome },
+            { cnpj: doc.tomadorCnpj, nome: doc.tomadorNome },
+          ]
+    for (const p of pairs) {
+      const digits = (p.cnpj ?? '').replace(/\D/g, '')
+      const id = digits ? `cnpj:${digits}` : p.nome ? `nome:${normalizeDfeSearchText(p.nome)}` : ''
+      if (!id || byId.has(id)) continue
+      if (
+        q &&
+        !normalizeDfeSearchText(p.nome ?? '').includes(q) &&
+        !(qDigits && digits.includes(qDigits))
+      ) {
+        continue
+      }
+      byId.set(id, {
+        id,
+        name: p.nome?.trim() || 'Contraparte sem razão social',
+        document: p.cnpj ?? null,
+      })
+    }
+  }
+  return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')).slice(0, limit)
 }
 
 export async function dfeDocumentsCounts(

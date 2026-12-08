@@ -10,6 +10,7 @@ import { processarCiencia } from '../../electron/main/dfe/dfe-manifestacao-job'
 import * as docRepo from '../../electron/main/dfe/repositories/dfe-documents'
 import * as nsuRepo from '../../electron/main/dfe/repositories/dfe-nsu-control'
 import * as serviceNsuRepo from '../../electron/main/dfe/repositories/dfe-service-nsu-control'
+import * as inboxRepo from '../../electron/main/dfe/repositories/dfe-inbox'
 
 const CNPJ_A = '11222333000181' // consultado (tomador/autXML)
 const CNPJ_TRANS = '22334455000166' // transportadora
@@ -120,7 +121,7 @@ describe('DF-e serviços — sync CT-e/MDF-e', () => {
     }
   })
 
-  it('MDF-e de terceiro sem autXML do consultado: rejeita, nada salva, NSU NÃO avança', async () => {
+  it('MDF-e de terceiro sem autXML: quarantine preserva raw, NSU avança, nada vira documento', async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'dfe-mdfe-deny-'))
     const { db, close } = createDatabase(path.join(dir, 'test.db'))
     try {
@@ -137,11 +138,15 @@ describe('DF-e serviços — sync CT-e/MDF-e', () => {
         opts,
       )
       expect(res.qtdDocumentos).toBe(0)
-      expect(res.erro).toContain('falharam')
+      expect(res.qtdQuarentena).toBe(1)
+      expect(res.erro).toBeUndefined()
       expect(docRepo.listAllOrFiltered(db, {})).toHaveLength(0)
+      const quar = inboxRepo.listQuarantined(db, {})
+      expect(quar).toHaveLength(1)
+      expect(quar[0]?.reasonCode).toBe('attribution_mismatch')
       const ctrl = serviceNsuRepo.get(db, a.id, CNPJ_A, 'mdfe', 'producao')
-      expect(ctrl?.ultNsu).toBe('000000000000000')
-      expect(ctrl?.status).toBe('error')
+      expect(ctrl?.ultNsu).toBe('000000000000010')
+      expect(ctrl?.status).toBe('idle')
     } finally {
       close()
     }
@@ -190,7 +195,7 @@ describe('DF-e serviços — sync CT-e/MDF-e', () => {
     }
   })
 
-  it('schema desconhecido no lote: failedDocs retém o NSU do serviço', async () => {
+  it('schema desconhecido no lote: quarentena preserva raw e NSU avança', async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'dfe-svc-unk-'))
     const { db, close } = createDatabase(path.join(dir, 'test.db'))
     try {
@@ -206,9 +211,11 @@ describe('DF-e serviços — sync CT-e/MDF-e', () => {
         opts,
       )
       expect(res.qtdDocumentos).toBe(0)
-      expect(res.erro).toContain('falharam')
+      expect(res.qtdQuarentena).toBe(1)
+      expect(res.erro).toBeUndefined()
+      expect(inboxRepo.listQuarantined(db, {})).toHaveLength(1)
       expect(serviceNsuRepo.get(db, a.id, CNPJ_A, 'cte', 'producao')?.ultNsu).toBe(
-        '000000000000000',
+        '000000000000010',
       )
     } finally {
       close()

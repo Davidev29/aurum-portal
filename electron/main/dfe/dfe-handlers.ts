@@ -183,6 +183,42 @@ async function ensureDocumentXml(
 export function registerDfeHandlers(deps: DfeHandlerDeps): void {
   const { handle, db } = deps
 
+  // Coalescência de eventos em massa: um sync de milhares de documentos não
+  // pode emitir um `dfeChanged` por documento (o renderer invalidaria a lista
+  // a cada nota). Agrupa por empresa e libera a cada ~1s, com flush explícito
+  // ao fim dos handlers de sync. Progresso `saving` é limitado a ~4/s.
+  const pendingChangedCompanies = new Set<string | null>()
+  let changedTimer: ReturnType<typeof setTimeout> | null = null
+  const flushChanged = (): void => {
+    if (changedTimer) {
+      clearTimeout(changedTimer)
+      changedTimer = null
+    }
+    if (pendingChangedCompanies.size === 0) return
+    const companies = [...pendingChangedCompanies]
+    pendingChangedCompanies.clear()
+    for (const companyId of companies) {
+      deps.broadcast?.(IPC.events.dfeChanged, { companyId })
+    }
+  }
+  const queueChanged = (companyId: string | null): void => {
+    pendingChangedCompanies.add(companyId)
+    if (!changedTimer) {
+      changedTimer = setTimeout(() => {
+        changedTimer = null
+        flushChanged()
+      }, 1000)
+      changedTimer.unref?.()
+    }
+  }
+  let lastProgressAt = 0
+  const shouldEmitProgress = (): boolean => {
+    const now = Date.now()
+    if (now - lastProgressAt < 250) return false
+    lastProgressAt = now
+    return true
+  }
+
   handle(
     IPC.dfe.documents.list,
     z
@@ -204,6 +240,55 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
       // status) — escondê-los fazia notas de hoje sumirem da Central até a
       // completude. Somente quem chama pode pedir somenteCompletos explícito.
       return docRepo.listAllOrFiltered(db, { ...(input ?? {}) })
+    },
+  )
+
+  const documentsPageSchema = z
+    .object({
+      companyId: z.string().optional().nullable(),
+      modelo: z.string().optional().nullable(),
+      status: z.string().optional().nullable(),
+      cfop: z.string().optional().nullable(),
+      search: z.string().optional().nullable(),
+      fromDate: z.string().optional().nullable(),
+      toDate: z.string().optional().nullable(),
+      direcao: z.enum(['ENTRADA', 'SAIDA', 'ALL']).optional().nullable(),
+      somenteCompletos: z.boolean().optional(),
+      emitenteParty: z.string().optional().nullable(),
+      destinatarioParty: z.string().optional().nullable(),
+      page: z.number().int().min(1).optional(),
+      pageSize: z.number().int().min(1).max(200).optional(),
+    })
+    .optional()
+
+  handle(IPC.dfe.documents.listPage, documentsPageSchema, async (input) => {
+    assertEnabled(deps)
+    return docRepo.listPaged(db, { ...(input ?? {}) })
+  })
+
+  handle(IPC.dfe.documents.listIds, documentsPageSchema, async (input) => {
+    assertEnabled(deps)
+    return docRepo.listIdsFiltered(db, { ...(input ?? {}) })
+  })
+
+  handle(
+    IPC.dfe.documents.partyOptions,
+    z
+      .object({
+        pole: z.enum(['emitente', 'destinatario']),
+        search: z.string().optional().nullable(),
+        selectedId: z.string().optional().nullable(),
+        limit: z.number().int().min(1).max(300).optional(),
+      })
+      .optional(),
+    async (input) => {
+      assertEnabled(deps)
+      return docRepo.listPartyOptions(db, {
+        pole: input?.pole ?? 'emitente',
+        search: input?.search ?? null,
+        selectedId: input?.selectedId ?? null,
+        limit: input?.limit ?? 50,
+      })
     },
   )
 
@@ -315,8 +400,8 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
       if (resp.cStat && !['135', '136', '128', '573', '650', '651', ''].includes(resp.cStat)) {
         throw new AppError('UNAVAILABLE', `Manifestacao rejeitada: ${resp.xMotivo || resp.cStat}`)
       }
-      const { create } = await import('./repositories/dfe-events')
-      create(db, {
+      const { createIfAbsent } = await import('./repositories/dfe-events')
+      createIfAbsent(db, {
         dfeDocumentId: doc.id,
         chaveAcesso: doc.chaveAcesso,
         tpEvento,
@@ -421,18 +506,20 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
               },
               onDocumentSaved: () => {
                 saved++
-                deps.broadcast?.(IPC.events.dfeProgress, {
-                  phase: 'saving',
-                  locatedCount: Math.max(located, saved),
-                  savedCount: saved,
-                  currentCompanyId: input.companyId,
-                  currentCompanyName: '',
-                  currentCnpj: transportCnpj,
-                  processedCompanies: 0,
-                  totalCompanies: 1,
-                  message: `Localizando notas: ${Math.max(located, saved)} | Salvando: ${saved} nota(s)...`,
-                })
-                deps.broadcast?.(IPC.events.dfeChanged, { companyId: input.companyId })
+                if (shouldEmitProgress()) {
+                  deps.broadcast?.(IPC.events.dfeProgress, {
+                    phase: 'saving',
+                    locatedCount: Math.max(located, saved),
+                    savedCount: saved,
+                    currentCompanyId: input.companyId,
+                    currentCompanyName: '',
+                    currentCnpj: transportCnpj,
+                    processedCompanies: 0,
+                    totalCompanies: 1,
+                    message: `Localizando notas: ${Math.max(located, saved)} | Salvando: ${saved} nota(s)...`,
+                  })
+                }
+                queueChanged(input.companyId)
               },
             },
           )
@@ -467,18 +554,20 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
             },
             onDocumentSaved: () => {
               saved++
-              deps.broadcast?.(IPC.events.dfeProgress, {
-                phase: 'saving',
-                locatedCount: Math.max(located, saved),
-                savedCount: saved,
-                currentCompanyId: input.companyId,
-                currentCompanyName: '',
-                currentCnpj: transportCnpj,
-                processedCompanies: 0,
-                totalCompanies: 1,
-                message: `Localizando notas: ${Math.max(located, saved)} | Salvando: ${saved} nota(s)...`,
-              })
-              deps.broadcast?.(IPC.events.dfeChanged, { companyId: input.companyId })
+              if (shouldEmitProgress()) {
+                deps.broadcast?.(IPC.events.dfeProgress, {
+                  phase: 'saving',
+                  locatedCount: Math.max(located, saved),
+                  savedCount: saved,
+                  currentCompanyId: input.companyId,
+                  currentCompanyName: '',
+                  currentCnpj: transportCnpj,
+                  processedCompanies: 0,
+                  totalCompanies: 1,
+                  message: `Localizando notas: ${Math.max(located, saved)} | Salvando: ${saved} nota(s)...`,
+                })
+              }
+              queueChanged(input.companyId)
             },
           },
         )
@@ -516,6 +605,7 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
                 ambiente,
                 transport.fetchImpl,
                 rootPath,
+                { maxBatches: 40 },
               )
               aggregatedDocs += again.qtdDocumentos
               aggregatedEvents += again.qtdEventos
@@ -538,6 +628,7 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
                 (d.status === 'RESUMO' || d.status === 'AGUARDANDO_CIENCIA') &&
                 (d.modelo === '55' || d.modelo === '65'),
             )
+            .sort((a, b) => String(a.updatedAt).localeCompare(String(b.updatedAt)))
             .slice(0, 20)
           for (const doc of remaining) {
             const ctrlNow = nsuRepo.get(db, input.companyId, transportCnpj)
@@ -557,7 +648,7 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
             )
             if (saved) {
               aggregatedDocs += 1
-              deps.broadcast?.(IPC.events.dfeChanged, { companyId: input.companyId })
+              queueChanged(input.companyId)
             }
           }
         } catch {
@@ -570,6 +661,7 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
         qtdEventos: aggregatedEvents,
         erro: aggregatedErro,
       }
+      flushChanged()
       deps.broadcast?.(IPC.events.dfeChanged, { companyId: input.companyId })
       try {
         deps.audit?.('dfe.sync.completed', 'dfe', input.companyId, {
@@ -601,13 +693,16 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
         companyId: input?.companyId,
         ambiente,
         rootPath,
+        maxBatchesPerCompany: 40,
         onProgress: (ev) => {
+          if (ev.phase === 'saving' && !shouldEmitProgress()) return
           deps.broadcast?.(IPC.events.dfeProgress, ev)
         },
         onCompanyChanged: (cid) => {
-          deps.broadcast?.(IPC.events.dfeChanged, { companyId: cid })
+          queueChanged(cid)
         },
       })
+      flushChanged()
       deps.broadcast?.(IPC.events.dfeChanged, { companyId: input?.companyId ?? null })
       try {
         deps.audit?.('dfe.sync_all.completed', 'dfe', input?.companyId ?? null, {

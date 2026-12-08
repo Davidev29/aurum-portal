@@ -1,4 +1,4 @@
-import { eq, and } from 'drizzle-orm'
+import { eq, and, inArray, sql } from 'drizzle-orm'
 import { randomUUID } from 'node:crypto'
 import type { AppDatabase } from '../../db/database'
 import { clients, dfeDocuments, dfeNsuControl, dfeServiceNsuControl } from '../../db/schema'
@@ -11,8 +11,12 @@ import {
 } from '../dfe-parser'
 import {
   compareDfeChronoDesc,
+  emissionTimestamp,
   extractEmissionYmd,
   matchesDfeDirecao,
+  matchesSelectedParty,
+  normalizeDfeSearchText,
+  partyOptionId,
   resolveDfeDirecao,
   type DfeDirecao,
   type DfeDirecaoFiltro,
@@ -89,6 +93,15 @@ export interface DfeDocument {
   direcao?: DfeDirecao
   xmlPath: string | null
   xmlHash: string | null
+  /** Estado do PDF arquivado: pendente|ok|erro|desconhecido (fila de PDF v34). */
+  pdfStatus?: string | null
+  parserVersion?: string | null
+  xmlVerifiedAt?: string | null
+  /** Metadados materializados para paginação server-side (v35). */
+  valorCentavos?: number | null
+  searchBlob?: string | null
+  sortTs?: number | null
+  emissionYmd?: string | null
   rawResumoJson: string | null
   createdAt: string
   updatedAt: string
@@ -106,6 +119,111 @@ export interface DfeDocumentsFilter {
   direcao?: string | null
   /** Exclui resumos transitórios (RESUMO/AGUARDANDO_CIENCIA) da listagem pública. */
   somenteCompletos?: boolean
+}
+
+/** Converte valorTotal textual (formatos SEFAZ/UI) para centavos inteiros. */
+export function parseValorCentavos(value: string | null | undefined): number | null {
+  if (!value) return null
+  let s = String(value)
+    .replace(/R\$\s*/g, '')
+    .replace(/\s+/g, '')
+  if (!s) return null
+  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.')
+  const n = Number(s)
+  if (!Number.isFinite(n)) return null
+  return Math.round(n * 100)
+}
+
+const digitsOnly = (v: string | null | undefined) => (v ?? '').replace(/\D/g, '')
+
+/** Blob de busca normalizado (sem acentos) montado a partir do documento enriquecido. */
+export function buildDfeSearchBlob(doc: DfeDocument, companyName?: string | null): string {
+  const parts = [
+    doc.chaveAcesso,
+    doc.numero,
+    doc.serie,
+    doc.cfop,
+    doc.nsu,
+    doc.status,
+    doc.valorTotal,
+    digitsOnly(doc.emitenteCnpj),
+    doc.emitenteNome,
+    digitsOnly(doc.destinatarioCnpj),
+    doc.destinatarioNome,
+    digitsOnly(doc.tomadorCnpj),
+    doc.tomadorNome,
+    digitsOnly(doc.remetenteCnpj),
+    doc.remetenteNome,
+    digitsOnly(doc.expedidorCnpj),
+    doc.expedidorNome,
+    digitsOnly(doc.recebedorCnpj),
+    doc.recebedorNome,
+    digitsOnly(doc.consultaCnpj),
+    digitsOnly(doc.companyCnpj),
+    companyName ?? doc.companyName,
+  ]
+  return normalizeDfeSearchText(parts.filter(Boolean).join(' '))
+}
+
+interface ListMetadataFields {
+  valorCentavos: number | null
+  searchBlob: string
+  sortTs: number
+  emissionYmd: string | null
+}
+
+function computeListMetadata(doc: DfeDocument, companyName?: string | null): ListMetadataFields {
+  return {
+    valorCentavos: parseValorCentavos(doc.valorTotal),
+    searchBlob: buildDfeSearchBlob(doc, companyName),
+    sortTs: emissionTimestamp(doc),
+    emissionYmd:
+      extractEmissionYmd(doc.dataEmissao) ??
+      extractEmissionYmd(doc.createdAt) ??
+      extractEmissionYmd(doc.updatedAt),
+  }
+}
+
+/**
+ * Backfill idempotente dos metadados de paginação (v35) para linhas legadas,
+ * usando o mesmo enriquecimento da listagem atual. Roda na primeira consulta
+ * paginada; linhas novas já nascem materializadas via `upsert`.
+ */
+export function ensureListMetadata(db: AppDatabase): void {
+  const pending = db
+    .select()
+    .from(dfeDocuments)
+    .where(sql`${dfeDocuments.searchBlob} IS NULL OR ${dfeDocuments.sortTs} IS NULL`)
+    .all()
+  if (pending.length === 0) return
+  const companyMap = loadCompanyMap(db)
+  db.transaction((tx) => {
+    for (const row of pending) {
+      const company = companyMap.get(row.companyId) ?? null
+      const enriched = enrichDocument(map(row), company)
+      const meta = computeListMetadata(enriched, company?.name)
+      tx.update(dfeDocuments)
+        .set({
+          valorCentavos: meta.valorCentavos,
+          searchBlob: meta.searchBlob,
+          sortTs: meta.sortTs,
+          emissionYmd: meta.emissionYmd,
+          // Polos/modelo enriquecidos voltam para as colunas (legado só no JSON).
+          emitenteCnpj: enriched.emitenteCnpj ?? row.emitenteCnpj,
+          emitenteNome: enriched.emitenteNome ?? row.emitenteNome,
+          destinatarioCnpj: enriched.destinatarioCnpj ?? row.destinatarioCnpj,
+          destinatarioNome: enriched.destinatarioNome ?? row.destinatarioNome,
+          tomadorCnpj: enriched.tomadorCnpj ?? row.tomadorCnpj,
+          tomadorNome: enriched.tomadorNome ?? row.tomadorNome,
+          cfop: enriched.cfop ?? row.cfop,
+          numero: enriched.numero ?? row.numero,
+          serie: enriched.serie ?? row.serie,
+          modelo: enriched.modelo || row.modelo,
+        })
+        .where(eq(dfeDocuments.id, row.id))
+        .run()
+    }
+  })
 }
 
 export function normalizeDirecaoFiltro(input: string | null | undefined): DfeDirecaoFiltro {
@@ -151,6 +269,13 @@ function map(row: DfeDocumentRow): DfeDocument {
     dataEmissao: row.dataEmissao,
     xmlPath: row.xmlPath,
     xmlHash: row.xmlHash,
+    pdfStatus: row.pdfStatus ?? 'desconhecido',
+    parserVersion: row.parserVersion ?? null,
+    xmlVerifiedAt: row.xmlVerifiedAt ?? null,
+    valorCentavos: row.valorCentavos ?? null,
+    searchBlob: row.searchBlob ?? null,
+    sortTs: row.sortTs ?? null,
+    emissionYmd: row.emissionYmd ?? null,
     rawResumoJson: row.rawResumoJson,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -447,26 +572,427 @@ export function listAllOrFiltered(db: AppDatabase, filter: DfeDocumentsFilter = 
     .sort(compareDfeChronoDesc)
 }
 
+export interface DfeDocumentsPageFilter extends DfeDocumentsFilter {
+  /** Id de contraparte do combobox (`cnpj:<dígitos>` ou `nome:<normalizado>`). */
+  emitenteParty?: string | null
+  destinatarioParty?: string | null
+  page?: number
+  pageSize?: number
+}
+
+export interface DfeDocumentsPage {
+  items: DfeDocument[]
+  total: number
+  totalValueCents: number
+  entradaCount: number
+  saidaCount: number
+  /** Total do escopo base (empresa+modelo, dedupado), antes dos demais filtros. */
+  baseTotal: number
+  page: number
+  pageSize: number
+  totalPages: number
+}
+
+interface PageCandidate {
+  id: string
+  companyId: string
+  chaveAcesso: string
+  status: string
+  emitenteCnpj: string | null
+  emitenteNome: string | null
+  destinatarioCnpj: string | null
+  destinatarioNome: string | null
+  tomadorCnpj: string | null
+  tomadorNome: string | null
+  numero: string | null
+  valorCentavos: number | null
+  valorTotal: string | null
+  sortTs: number | null
+  xmlPath: string | null
+  xmlHash: string | null
+  ownerDocument: string | null
+  ownerName: string | null
+  direcao: DfeDirecao
+}
+
+function dedupeCandidatesByChave(candidates: PageCandidate[]): PageCandidate[] {
+  const score = (d: PageCandidate): number =>
+    (d.status === 'COMPLETO' ? 4 : 0) +
+    (d.xmlPath ? 2 : 0) +
+    (d.xmlHash ? 1 : 0) +
+    (d.status === 'RESUMO' || d.status === 'AGUARDANDO_CIENCIA' ? -2 : 0)
+  const byChave = new Map<string, PageCandidate>()
+  for (const cand of candidates) {
+    const key = digitsOnly(cand.chaveAcesso) || cand.id
+    const current = byChave.get(key)
+    if (
+      !current ||
+      score(cand) > score(current) ||
+      (score(cand) === score(current) && (cand.sortTs ?? 0) > (current.sortTs ?? 0))
+    ) {
+      byChave.set(key, cand)
+    }
+  }
+  return [...byChave.values()]
+}
+
+function sortCandidatesDesc(candidates: PageCandidate[]): PageCandidate[] {
+  return [...candidates].sort(
+    (a, b) =>
+      (b.sortTs ?? 0) - (a.sortTs ?? 0) ||
+      Number(b.numero ?? 0) - Number(a.numero ?? 0) ||
+      b.chaveAcesso.localeCompare(a.chaveAcesso) ||
+      b.id.localeCompare(a.id),
+  )
+}
+
+/**
+ * Pipeline de candidatos da listagem paginada:
+ * SQL filtra o grosso (empresa/modelo/status/CFOP/datas/busca via blob) trazendo
+ * só colunas leves; direção e contraparte são resolvidas em JS com o **mesmo**
+ * contexto de `listAllOrFiltered` (paridade), e só a página final é enriquecida.
+ */
+function queryPageCandidates(
+  db: AppDatabase,
+  filter: DfeDocumentsPageFilter,
+  opts: { applySearchAndDates: boolean },
+): { candidates: PageCandidate[]; direcaoCtx: DirecaoContext } {
+  ensureListMetadata(db)
+  const companyId = filter.companyId && filter.companyId !== 'all' ? filter.companyId.trim() : null
+  const modelo = normalizeModeloCode(filter.modelo)
+  const status = filter.status && filter.status !== 'all' ? filter.status.trim() : null
+  const cfop = filter.cfop?.trim() || null
+  const fromDate = filter.fromDate?.trim().slice(0, 10) || null
+  const toDate = filter.toDate?.trim().slice(0, 10) || null
+
+  const conditions = []
+  if (companyId) conditions.push(eq(dfeDocuments.companyId, companyId))
+  if (modelo) {
+    conditions.push(
+      sql`(CASE WHEN substr(${dfeDocuments.chaveAcesso}, 21, 2) IN ('55','65','57','67','58','64') THEN substr(${dfeDocuments.chaveAcesso}, 21, 2) ELSE ${dfeDocuments.modelo} END) = ${modelo}`,
+    )
+  }
+  if (status) conditions.push(eq(dfeDocuments.status, status))
+  if (filter.somenteCompletos) {
+    conditions.push(sql`${dfeDocuments.status} NOT IN ('RESUMO', 'AGUARDANDO_CIENCIA')`)
+  }
+  if (cfop) conditions.push(eq(dfeDocuments.cfop, cfop))
+  if (opts.applySearchAndDates) {
+    if (fromDate) conditions.push(sql`${dfeDocuments.emissionYmd} >= ${fromDate}`)
+    if (toDate) conditions.push(sql`${dfeDocuments.emissionYmd} <= ${toDate}`)
+    const search = filter.search?.trim()
+    if (search) {
+      const q = normalizeDfeSearchText(search)
+      const qDigits = search.replace(/\D/g, '')
+      if (q && qDigits.length >= 4 && qDigits !== q) {
+        conditions.push(
+          sql`(${dfeDocuments.searchBlob} LIKE ${`%${q}%`} OR ${dfeDocuments.searchBlob} LIKE ${`%${qDigits}%`})`,
+        )
+      } else if (q) {
+        conditions.push(sql`${dfeDocuments.searchBlob} LIKE ${`%${q}%`}`)
+      }
+    }
+  }
+
+  const rows = db
+    .select({
+      id: dfeDocuments.id,
+      companyId: dfeDocuments.companyId,
+      chaveAcesso: dfeDocuments.chaveAcesso,
+      status: dfeDocuments.status,
+      emitenteCnpj: dfeDocuments.emitenteCnpj,
+      emitenteNome: dfeDocuments.emitenteNome,
+      destinatarioCnpj: dfeDocuments.destinatarioCnpj,
+      destinatarioNome: dfeDocuments.destinatarioNome,
+      tomadorCnpj: dfeDocuments.tomadorCnpj,
+      tomadorNome: dfeDocuments.tomadorNome,
+      numero: dfeDocuments.numero,
+      valorCentavos: dfeDocuments.valorCentavos,
+      valorTotal: dfeDocuments.valorTotal,
+      sortTs: dfeDocuments.sortTs,
+      xmlPath: dfeDocuments.xmlPath,
+      xmlHash: dfeDocuments.xmlHash,
+      ownerDocument: clients.document,
+      ownerName: clients.name,
+    })
+    .from(dfeDocuments)
+    .leftJoin(clients, eq(clients.id, dfeDocuments.companyId))
+    .where(conditions.length > 0 ? and(...conditions) : undefined)
+    .all()
+
+  const direcaoCtx = loadDirecaoContext(db)
+  let candidates: PageCandidate[] = rows.map((r) => ({
+    ...r,
+    direcao: 'INDETERMINADA' as DfeDirecao,
+  }))
+  if (!companyId) candidates = dedupeCandidatesByChave(candidates)
+
+  for (const cand of candidates) {
+    const resolved = resolveDfeDirecao(
+      {
+        chaveAcesso: cand.chaveAcesso,
+        emitenteCnpj: cand.emitenteCnpj,
+        destinatarioCnpj: cand.destinatarioCnpj,
+        tomadorCnpj: cand.tomadorCnpj,
+        companyCnpj: cand.ownerDocument,
+      },
+      direcaoCtx.registered,
+      direcaoCtx.byCompany.get(cand.companyId),
+    )
+    cand.direcao = resolved.direcao
+  }
+  return { candidates, direcaoCtx }
+}
+
+function candidateEmitenteName(cand: PageCandidate): string | null {
+  if (cand.emitenteNome) return cand.emitenteNome
+  const emitDigits = digitsOnly(cand.emitenteCnpj)
+  if (emitDigits && emitDigits === digitsOnly(cand.ownerDocument)) return cand.ownerName
+  return null
+}
+
+function candidateDestName(cand: PageCandidate): string | null {
+  if (cand.destinatarioNome) return cand.destinatarioNome
+  if (!digitsOnly(cand.destinatarioCnpj) && !digitsOnly(cand.tomadorCnpj)) return cand.ownerName
+  return null
+}
+
+function applyPartyAndDirecaoFilters(
+  candidates: PageCandidate[],
+  filter: DfeDocumentsPageFilter,
+): PageCandidate[] {
+  const direcaoFiltro = normalizeDirecaoFiltro(filter.direcao)
+  return candidates.filter((cand) => {
+    if (!matchesDfeDirecao(cand.direcao, direcaoFiltro)) return false
+    if (filter.emitenteParty) {
+      const emitDigits =
+        digitsOnly(cand.emitenteCnpj) ||
+        (cand.chaveAcesso.length >= 44 ? cand.chaveAcesso.slice(6, 20) : '')
+      if (
+        !matchesSelectedParty(
+          filter.emitenteParty,
+          emitDigits || cand.emitenteCnpj,
+          candidateEmitenteName(cand),
+        )
+      ) {
+        return false
+      }
+    }
+    if (filter.destinatarioParty) {
+      const destOk = matchesSelectedParty(
+        filter.destinatarioParty,
+        cand.destinatarioCnpj,
+        candidateDestName(cand),
+      )
+      const tomOk = matchesSelectedParty(
+        filter.destinatarioParty,
+        cand.tomadorCnpj,
+        cand.tomadorNome ?? candidateDestName(cand),
+      )
+      if (!destOk && !tomOk) return false
+    }
+    return true
+  })
+}
+
+/**
+ * Listagem paginada server-side (lazy loading): filtros/totais no backend e
+ * apenas a página atual trafega para o renderer (DTO sem `rawResumoJson`).
+ * Paridade com `listAllOrFiltered` + filtros de contraparte/direção da tela.
+ */
+export function listPaged(db: AppDatabase, filter: DfeDocumentsPageFilter = {}): DfeDocumentsPage {
+  const pageSize = Math.min(Math.max(Math.round(filter.pageSize ?? 15) || 15, 1), 200)
+  const page = Math.max(Math.round(filter.page ?? 1) || 1, 1)
+
+  // Contadores de direção no escopo base (empresa+modelo+status/CFOP), como a UI atual.
+  const base = queryPageCandidates(db, filter, { applySearchAndDates: false })
+  const entradaCount = base.candidates.filter((c) => matchesDfeDirecao(c.direcao, 'ENTRADA')).length
+  const saidaCount = base.candidates.filter((c) => matchesDfeDirecao(c.direcao, 'SAIDA')).length
+
+  const main = queryPageCandidates(db, filter, { applySearchAndDates: true })
+  const filtered = sortCandidatesDesc(applyPartyAndDirecaoFilters(main.candidates, filter))
+  const total = filtered.length
+  const totalPages = Math.max(1, Math.ceil(total / pageSize))
+  const totalValueCents = filtered.reduce(
+    (sum, c) => sum + (c.valorCentavos ?? parseValorCentavos(c.valorTotal) ?? 0),
+    0,
+  )
+
+  const start = (page - 1) * pageSize
+  const pageIds = filtered.slice(start, start + pageSize).map((c) => c.id)
+  if (pageIds.length === 0) {
+    return {
+      items: [],
+      total,
+      totalValueCents,
+      entradaCount,
+      saidaCount,
+      baseTotal: base.candidates.length,
+      page,
+      pageSize,
+      totalPages,
+    }
+  }
+
+  const rows = db.select().from(dfeDocuments).where(inArray(dfeDocuments.id, pageIds)).all()
+  const rowsById = new Map(rows.map((r) => [r.id, r]))
+  const companyIds = [...new Set(rows.map((r) => r.companyId))]
+  const companyRows =
+    companyIds.length > 0
+      ? db.select().from(clients).where(inArray(clients.id, companyIds)).all()
+      : []
+  const companyMap = new Map(companyRows.map((c) => [c.id, c]))
+  const items = pageIds
+    .map((id) => rowsById.get(id))
+    .filter((r): r is NonNullable<typeof r> => Boolean(r))
+    .map((row) => {
+      const enriched = enrichDocument(
+        map(row),
+        companyMap.get(row.companyId) ?? null,
+        main.direcaoCtx,
+      )
+      // DTO leve de listagem: o JSON bruto só trafega no detalhe sob demanda.
+      return { ...enriched, rawResumoJson: null }
+    })
+
+  return {
+    items,
+    total,
+    totalValueCents,
+    entradaCount,
+    saidaCount,
+    baseTotal: base.candidates.length,
+    page,
+    pageSize,
+    totalPages,
+  }
+}
+
+/** IDs de todos os documentos do filtro (seleção em lote server-side). */
+export function listIdsFiltered(db: AppDatabase, filter: DfeDocumentsPageFilter = {}): string[] {
+  const main = queryPageCandidates(db, filter, { applySearchAndDates: true })
+  return sortCandidatesDesc(applyPartyAndDirecaoFilters(main.candidates, filter)).map((c) => c.id)
+}
+
+export interface DfePartyOption {
+  id: string
+  name: string
+  document: string | null
+}
+
+/** Opções de contraparte para os comboboxes: clientes cadastrados + polos distintos dos documentos. */
+export function listPartyOptions(
+  db: AppDatabase,
+  input: {
+    pole: 'emitente' | 'destinatario'
+    search?: string | null
+    selectedId?: string | null
+    limit?: number
+  },
+): DfePartyOption[] {
+  ensureListMetadata(db)
+  const limit = Math.min(Math.max(Math.round(input.limit ?? 50) || 50, 1), 300)
+  const q = normalizeDfeSearchText(input.search ?? '')
+  const qDigits = digitsOnly(input.search ?? '')
+  const matches = (name: string | null, document: string | null) => {
+    if (!q && !qDigits) return true
+    if (qDigits && digitsOnly(document).includes(qDigits)) return true
+    return normalizeDfeSearchText(name ?? '').includes(q)
+  }
+
+  const byId = new Map<string, DfePartyOption>()
+  const push = (name: string | null, document: string | null) => {
+    const id = partyOptionId(document, name)
+    if (!id || byId.has(id)) return
+    const optName = (name ?? '').trim() || 'Contraparte sem razão social'
+    byId.set(id, { id, name: optName, document: document ?? null })
+  }
+
+  // Clientes cadastrados têm prioridade (desempate pelo nome do cadastro).
+  for (const c of db.select().from(clients).all()) {
+    if (matches(c.name, c.document)) push(c.name, c.document)
+  }
+
+  const poleColumns =
+    input.pole === 'emitente'
+      ? [{ cnpj: dfeDocuments.emitenteCnpj, nome: dfeDocuments.emitenteNome }]
+      : [
+          { cnpj: dfeDocuments.destinatarioCnpj, nome: dfeDocuments.destinatarioNome },
+          { cnpj: dfeDocuments.tomadorCnpj, nome: dfeDocuments.tomadorNome },
+        ]
+  for (const cols of poleColumns) {
+    const distinct = db
+      .select({ cnpj: cols.cnpj, nome: cols.nome })
+      .from(dfeDocuments)
+      .groupBy(cols.cnpj, cols.nome)
+      .all()
+    for (const row of distinct) {
+      if (matches(row.nome, row.cnpj)) push(row.nome, row.cnpj)
+    }
+  }
+
+  const sorted = [...byId.values()].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
+  const result = sorted.slice(0, limit)
+
+  // A opção selecionada sempre volta na lista (o combobox resolve o rótulo por id).
+  if (input.selectedId && !result.some((o) => o.id === input.selectedId)) {
+    const selected = byId.get(input.selectedId)
+    if (selected) result.push(selected)
+    else {
+      const selectedDigits = digitsOnly(input.selectedId)
+      const client = db
+        .select()
+        .from(clients)
+        .all()
+        .find((c) => digitsOnly(c.document) === selectedDigits)
+      if (client) {
+        result.push({
+          id: partyOptionId(client.document, client.name),
+          name: client.name,
+          document: client.document,
+        })
+      }
+    }
+  }
+  return result
+}
+
 /** Contadores por modelo (derivado da chave) para as abas — feedback imediato. */
 export function countByModelo(
   db: AppDatabase,
   companyId?: string | null,
 ): Array<{ modelo: string; total: number }> {
   const scope = companyId && companyId !== 'all' ? companyId.trim() : null
-  const rows = scope
-    ? db.select().from(dfeDocuments).where(eq(dfeDocuments.companyId, scope)).all()
-    : db.select().from(dfeDocuments).all()
-  const counts = new Map<string, number>()
-  for (const row of rows) {
-    // Contadores refletem exatamente o que a listagem exibe — incluindo
-    // resumos (status sinalizado na linha), para a aba não subcontar notas
-    // recém-coletadas ainda em completude.
-    const modelo = modeloFromChave(row.chaveAcesso) || row.modelo || '??'
-    counts.set(modelo, (counts.get(modelo) ?? 0) + 1)
-  }
-  return [...counts.entries()]
-    .map(([modelo, total]) => ({ modelo, total }))
+  // Contadores refletem exatamente o que a listagem exibe — incluindo resumos
+  // (status sinalizado na linha), para a aba não subcontar notas recém-coletadas.
+  const modeloExpr = sql<string>`CASE WHEN length(${dfeDocuments.chaveAcesso}) >= 44 THEN substr(${dfeDocuments.chaveAcesso}, 21, 2) ELSE ${dfeDocuments.modelo} END`
+  const query = db
+    .select({ modelo: modeloExpr, n: sql<number>`count(*)` })
+    .from(dfeDocuments)
+    .groupBy(modeloExpr)
+  const rows = (scope ? query.where(eq(dfeDocuments.companyId, scope)) : query).all()
+  return rows
+    .map((r) => ({ modelo: r.modelo || '??', total: Number(r.n) }))
     .sort((x, y) => x.modelo.localeCompare(y.modelo))
+}
+
+/** Existência + campos mínimos por chave, sem enriquecimento (caminho quente do sync). */
+export function getByChaveRaw(
+  db: AppDatabase,
+  companyId: string,
+  chaveAcesso: string,
+): { id: string; status: string; pdfStatus: string | null; rawResumoJson: string | null } | null {
+  const row = db
+    .select({
+      id: dfeDocuments.id,
+      status: dfeDocuments.status,
+      pdfStatus: dfeDocuments.pdfStatus,
+      rawResumoJson: dfeDocuments.rawResumoJson,
+    })
+    .from(dfeDocuments)
+    .where(and(eq(dfeDocuments.companyId, companyId), eq(dfeDocuments.chaveAcesso, chaveAcesso)))
+    .get()
+  return row ?? null
 }
 
 export function getByChave(
@@ -497,10 +1023,29 @@ export function upsert(
     modelo: string
     tipo: string
   },
+  options?: { fast?: boolean },
 ): DfeDocument {
   const now = new Date().toISOString()
   const company = loadSingleCompany(db, input.companyId)
-  const existing = getByChave(db, input.companyId, input.chaveAcesso)
+  // Caminho rápido (sync em massa): existente sem enriquecimento completo
+  // (evita recarregar o contexto de direção 2× por documento). O retorno é o
+  // rascunho persistido — suficiente para os chamadores do sync (id/status/
+  // modelo/chave); listagens públicas seguem pelo caminho enriquecido.
+  const existing = options?.fast
+    ? (() => {
+        const row = db
+          .select()
+          .from(dfeDocuments)
+          .where(
+            and(
+              eq(dfeDocuments.companyId, input.companyId),
+              eq(dfeDocuments.chaveAcesso, input.chaveAcesso),
+            ),
+          )
+          .get()
+        return row ? map(row) : null
+      })()
+    : getByChave(db, input.companyId, input.chaveAcesso)
 
   const draft: DfeDocument = enrichDocument(
     {
@@ -535,12 +1080,17 @@ export function upsert(
       dataEmissao: input.dataEmissao ?? existing?.dataEmissao ?? null,
       xmlPath: input.xmlPath ?? existing?.xmlPath ?? null,
       xmlHash: input.xmlHash ?? existing?.xmlHash ?? null,
+      pdfStatus: input.pdfStatus ?? existing?.pdfStatus ?? 'pendente',
+      parserVersion: input.parserVersion ?? existing?.parserVersion ?? null,
+      xmlVerifiedAt: input.xmlVerifiedAt ?? existing?.xmlVerifiedAt ?? null,
       rawResumoJson: input.rawResumoJson ?? existing?.rawResumoJson ?? null,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     },
     company,
   )
+
+  const listMeta = computeListMetadata(draft, company?.name)
 
   if (existing) {
     db.update(dfeDocuments)
@@ -569,11 +1119,19 @@ export function upsert(
         dataEmissao: draft.dataEmissao,
         xmlPath: draft.xmlPath,
         xmlHash: draft.xmlHash,
+        pdfStatus: draft.pdfStatus ?? 'desconhecido',
+        parserVersion: draft.parserVersion ?? null,
+        xmlVerifiedAt: draft.xmlVerifiedAt ?? null,
+        valorCentavos: listMeta.valorCentavos,
+        searchBlob: listMeta.searchBlob,
+        sortTs: listMeta.sortTs,
+        emissionYmd: listMeta.emissionYmd,
         rawResumoJson: draft.rawResumoJson,
         updatedAt: now,
       })
       .where(eq(dfeDocuments.id, existing.id))
       .run()
+    if (options?.fast) return draft
     const updated = getById(db, existing.id)
     if (!updated) throw new Error('dfe_documents upsert failed')
     return updated
@@ -607,11 +1165,19 @@ export function upsert(
     dataEmissao: draft.dataEmissao,
     xmlPath: draft.xmlPath,
     xmlHash: draft.xmlHash,
+    pdfStatus: draft.pdfStatus ?? 'pendente',
+    parserVersion: draft.parserVersion ?? null,
+    xmlVerifiedAt: draft.xmlVerifiedAt ?? null,
+    valorCentavos: listMeta.valorCentavos,
+    searchBlob: listMeta.searchBlob,
+    sortTs: listMeta.sortTs,
+    emissionYmd: listMeta.emissionYmd,
     rawResumoJson: draft.rawResumoJson,
     createdAt: now,
     updatedAt: now,
   }
   db.insert(dfeDocuments).values(row).run()
+  if (options?.fast) return draft
   const created = getById(db, draft.id)
   if (!created) throw new Error('dfe_documents insert failed')
   return created
@@ -629,6 +1195,22 @@ export function updateStatus(
       status,
       xmlPath: xmlPath ?? undefined,
       xmlHash: xmlHash ?? undefined,
+      updatedAt: new Date().toISOString(),
+    })
+    .where(eq(dfeDocuments.id, id))
+    .run()
+}
+
+export function updatePdfStatus(
+  db: AppDatabase,
+  id: string,
+  pdfStatus: string,
+  parserVersion?: string | null,
+): void {
+  db.update(dfeDocuments)
+    .set({
+      pdfStatus,
+      ...(parserVersion !== undefined ? { parserVersion } : {}),
       updatedAt: new Date().toISOString(),
     })
     .where(eq(dfeDocuments.id, id))

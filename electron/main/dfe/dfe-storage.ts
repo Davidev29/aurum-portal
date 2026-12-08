@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { DOMParser } from '@xmldom/xmldom'
 
 export interface StoredXml {
@@ -188,7 +188,19 @@ export async function saveRawXml(
       isCompleteDfeXml(xml))
 
   if (shouldWrite) {
-    await fs.writeFile(fullPath, xml, 'utf8')
+    // Escrita atômica (tmp + rename no mesmo diretório): um crash no meio da
+    // gravação nunca deixa um XML truncado servido como íntegro.
+    const tmpPath = `${fullPath}.${randomUUID()}.tmp`
+    try {
+      await fs.writeFile(tmpPath, xml, 'utf8')
+      await fs.rename(tmpPath, fullPath)
+    } catch (err) {
+      await fs.unlink(tmpPath).catch(() => undefined)
+      // Windows pode recusar rename sobre destino existente em algumas
+      // configurações: cai para a escrita direta apenas se o rename falhar.
+      await fs.writeFile(fullPath, xml, 'utf8')
+      void err
+    }
     existing = xml
   }
 
@@ -302,4 +314,56 @@ async function findXmlFiles(
     }
   }
   return found
+}
+
+export interface SaveInboxRawXmlInput {
+  companyId: string
+  service: string
+  ambiente: string
+  cnpjConsulta: string
+  nsu: string | null
+  xml: string
+}
+
+/**
+ * Grava o XML cru de um item do inbox de forma atômica (tmp + rename) num
+ * caminho determinístico derivado do NSU e do hash do conteúdo. Reentregas
+ * do mesmo NSU/conteúdo são idempotentes; conteúdo divergente para o mesmo
+ * caminho é erro explícito (o receptor decide se é infra ou quarentena).
+ */
+export async function saveInboxRawXml(
+  rootPath: string,
+  input: SaveInboxRawXmlInput,
+): Promise<StoredXml> {
+  if (!/^[A-Za-z0-9_-]+$/.test(input.companyId)) throw new Error('companyId invalido para inbox')
+  if (!['nfe', 'cte', 'mdfe'].includes(input.service))
+    throw new Error('service invalido para inbox')
+  if (!['producao', 'homologacao'].includes(input.ambiente))
+    throw new Error('ambiente invalido para inbox')
+  const cnpj = (input.cnpjConsulta ?? '').replace(/\D/g, '')
+  if (!cnpj) throw new Error('cnpj de consulta invalido para inbox')
+  const nsu = (input.nsu ?? '').replace(/\D/g, '') || 'sem-nsu'
+  const hash = createHash('sha256').update(input.xml).digest('hex')
+  const relDir = path.join('dfe-inbox', input.companyId, input.service, input.ambiente, cnpj)
+  const fileName = `${nsu}-${hash.slice(0, 16)}.xml`
+  const dir = path.join(rootPath, relDir)
+  await fs.mkdir(dir, { recursive: true })
+  const target = path.join(dir, fileName)
+  const tmp = `${target}.${randomUUID()}.tmp`
+  try {
+    await fs.writeFile(tmp, input.xml, 'utf8')
+    await fs.rename(tmp, target)
+  } catch (err) {
+    await fs.unlink(tmp).catch(() => undefined)
+    // Destino já existe (reentrega): aceita apenas se o conteúdo for o mesmo.
+    try {
+      const existing = await fs.readFile(target, 'utf8')
+      const existingHash = createHash('sha256').update(existing).digest('hex')
+      if (existingHash === hash) return { relativePath: path.join(relDir, fileName), hash }
+    } catch {
+      /* destino ausente: propaga o erro original */
+    }
+    throw err
+  }
+  return { relativePath: path.join(relDir, fileName), hash }
 }

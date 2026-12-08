@@ -33,22 +33,16 @@ import {
 } from '@/components/ui/table'
 import { ScreenSkeleton } from '@/components/ui/primitives'
 import { useClients } from '@/lib/queries'
-import { useDfeDocuments } from '@/lib/dfe-queries'
+import { useDfeDocumentsPage, useDfePartyOptions } from '@/lib/dfe-queries'
 import {
   dfeDocumentPdf,
   dfeDocumentXml,
-  extractDfeEmissionYmd,
-  matchesDfeDirecao,
+  dfeDocumentsListIds,
   resolveDfeDirecao,
-  sortDfeDocumentsDesc,
   type DfeDocumentItem,
+  type DfeDocumentsPageInput,
 } from '@/lib/dfe-api'
-import {
-  DfeCombobox,
-  matchesSelectedParty,
-  partyOptionId,
-  type DfeComboboxOption,
-} from './dfe-combobox'
+import { DfeCombobox, partyOptionId, type DfeComboboxOption } from './dfe-combobox'
 import { DfeFilterSelect } from './dfe-filter-select'
 import { DfeRowContextMenu, type DfeRowContextMenuState } from './dfe-row-context-menu'
 import {
@@ -88,45 +82,6 @@ function getIsoDateOffset(daysOffset: number): string {
   return `${year}-${month}-${day}`
 }
 
-function normalizeSearchText(value: string | null | undefined): string {
-  if (!value) return ''
-  return value
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .trim()
-}
-
-function matchesCnpjOrNameFilter(
-  filterInput: string,
-  targetCnpj: string | null | undefined,
-  targetName: string | null | undefined,
-): boolean {
-  const rawFilter = filterInput.trim()
-  if (!rawFilter) return true
-  const filterDigits = rawFilter.replace(/\D+/g, '')
-  const targetDigits = (targetCnpj ?? '').replace(/\D+/g, '')
-  const normalizedFilter = normalizeSearchText(rawFilter)
-  const normalizedTargetName = normalizeSearchText(targetName)
-  const formattedTargetCnpj = normalizeSearchText(formatCnpjFull(targetCnpj))
-
-  // Se o usuário digitou apenas números/pontuação de CNPJ
-  const isMostlyNumeric = /^[\d./-\s]+$/.test(rawFilter) && filterDigits.length > 0
-  if (isMostlyNumeric) {
-    return targetDigits.includes(filterDigits) || formattedTargetCnpj.includes(normalizedFilter)
-  }
-
-  // Se o usuário digitou texto misto (ex: "12.345.678 - Empresa X" ou razão social)
-  if (filterDigits.length >= 4 && targetDigits.includes(filterDigits)) {
-    return true
-  }
-  return (
-    normalizedTargetName.includes(normalizedFilter) ||
-    formattedTargetCnpj.includes(normalizedFilter) ||
-    targetDigits.includes(normalizedFilter)
-  )
-}
-
 export function DfeDocumentsTable({
   companyId = 'all',
   modelo,
@@ -139,8 +94,6 @@ export function DfeDocumentsTable({
   // Universo COMPLETO de clientes cadastrados (inclui sócios/PF) — é contra
   // ele que entrada/saída e as buscas de contraparte são resolvidas.
   const { data: clients } = useClients({ includePartners: true })
-
-  const allCompanyIds = React.useMemo(() => (clients ?? []).map((c) => c.id), [clients])
 
   const clientsById = React.useMemo(() => {
     const map = new Map<string, { id: string; name: string; document: string }>()
@@ -167,6 +120,11 @@ export function DfeDocumentsTable({
   const [emissorFilter, setEmissorFilter] = React.useState('')
   const [directionFilter, setDirectionFilter] = React.useState<'all' | 'ENTRADA' | 'SAIDA'>('all')
   const [extraSearchFilter, setExtraSearchFilter] = React.useState('')
+  const [destPartySearch, setDestPartySearch] = React.useState('')
+  const [emissPartySearch, setEmissPartySearch] = React.useState('')
+  const [selectedSnapshots, setSelectedSnapshots] = React.useState<Map<string, DfeResolvedRow>>(
+    () => new Map(),
+  )
   const [dateFrom, setDateFrom] = React.useState<string>(defaultDateFrom)
   const [dateTo, setDateTo] = React.useState<string>(defaultDateTo)
   const [datePreset, setDatePreset] = React.useState<'today' | '30d' | '90d' | 'all' | 'custom'>(
@@ -184,11 +142,37 @@ export function DfeDocumentsTable({
   const [previewDoc, setPreviewDoc] = React.useState<DfeResolvedRow | null>(null)
   const [contextMenu, setContextMenu] = React.useState<DfeRowContextMenuState | null>(null)
 
-  const { data, isLoading, isFetching, isError, error, refetch } = useDfeDocuments(
-    companyId,
-    modelo,
+  // Paginação server-side: filtros, ordenação e totais vivem no backend;
+  // a tela recebe somente a página atual (lazy loading por página).
+  const pageFilter = React.useMemo<DfeDocumentsPageInput>(
+    () => ({
+      companyId: companyId && companyId !== 'all' ? companyId : null,
+      modelo: modelo ?? null,
+      direcao: directionFilter === 'all' ? null : directionFilter,
+      emitenteParty: emissorFilter || null,
+      destinatarioParty: destinatarioFilter || null,
+      search: extraSearchFilter.trim() || null,
+      fromDate: datePreset !== 'all' ? dateFrom || null : null,
+      toDate: datePreset !== 'all' ? dateTo || null : null,
+    }),
+    [
+      companyId,
+      modelo,
+      directionFilter,
+      emissorFilter,
+      destinatarioFilter,
+      extraSearchFilter,
+      datePreset,
+      dateFrom,
+      dateTo,
+    ],
+  )
+
+  const { data, isLoading, isFetching, isError, error, refetch } = useDfeDocumentsPage(
+    pageFilter,
+    page,
+    pageSize,
     enabled,
-    allCompanyIds,
   )
 
   const rawRows = React.useMemo(
@@ -197,8 +181,8 @@ export function DfeDocumentsTable({
   )
 
   React.useEffect(() => {
-    onTotalCountChange?.(rawRows.length)
-  }, [rawRows.length, onTotalCountChange])
+    onTotalCountChange?.(data?.baseTotal ?? 0)
+  }, [data?.baseTotal, onTotalCountChange])
 
   // Enriquecimento semântico de Tomador, Destinatário, Emissor e CFOP.
   // Direção pela regra do negócio contra TODOS os clientes cadastrados:
@@ -279,117 +263,57 @@ export function DfeDocumentsTable({
     })
   }, [rawRows, clientsById, clientsByCnpj, registeredCnpjs])
 
-  // Opções dos comboboxes de contraparte: TODOS os clientes cadastrados
-  // (sem corte) + contrapartes distintas presentes nos documentos carregados.
-  const partyOptions = React.useMemo(
-    () =>
-      (pole: 'destinatario' | 'emitente'): DfeComboboxOption[] => {
-        const map = new Map<string, DfeComboboxOption>()
-        for (const c of clients ?? []) {
-          const id = partyOptionId(c.document, c.name)
-          if (id && !map.has(id)) map.set(id, { id, name: c.name, document: c.document })
-        }
-        for (const r of resolvedRows) {
-          const cnpj = pole === 'destinatario' ? r.resolvedDestinatarioCnpj : r.resolvedEmitenteCnpj
-          const name = pole === 'destinatario' ? r.resolvedDestinatarioNome : r.resolvedEmitenteNome
-          if (!cnpj && (!name || name === '—')) continue
-          const id = partyOptionId(cnpj || null, name)
-          if (id && !map.has(id)) {
-            map.set(id, {
-              id,
-              name: name && name !== '—' ? name : 'Contraparte sem razão social',
-              document: cnpj || null,
-            })
-          }
-        }
-        return [...map.values()].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
-      },
-    [clients, resolvedRows],
+  // Opções dos comboboxes: clientes cadastrados (locais) mescladas às
+  // contrapartes documentais buscadas no servidor conforme a digitação.
+  const { data: destDocOptions } = useDfePartyOptions(
+    'destinatario',
+    destPartySearch,
+    destinatarioFilter || null,
+    enabled,
   )
-  const destinatarioOptions = React.useMemo(() => partyOptions('destinatario'), [partyOptions])
-  const emissorOptions = React.useMemo(() => partyOptions('emitente'), [partyOptions])
-
-  // Aplicação dos filtros em tempo real — sempre em ordem cronológica
-  // decrescente (hoje primeiro), com dias fiscais em America/Sao_Paulo.
-  const filteredRows = React.useMemo(() => {
-    const rows = resolvedRows.filter((row) => {
-      // 0) Direção: ENTRADA = cliente é destinatário; SAIDA = cliente emitente.
-      const dirFiltro =
-        directionFilter === 'ENTRADA' || directionFilter === 'SAIDA' ? directionFilter : 'ALL'
-      if (!matchesDfeDirecao(row.resolvedDirection, dirFiltro)) {
-        return false
-      }
-      // 1) Contraparte destinatário/tomador selecionada no combobox.
-      if (
-        destinatarioFilter &&
-        !matchesSelectedParty(
-          destinatarioFilter,
-          row.resolvedDestinatarioCnpj,
-          row.resolvedDestinatarioNome,
-        ) &&
-        !matchesSelectedParty(destinatarioFilter, row.resolvedTomadorCnpj, row.resolvedTomadorNome)
-      ) {
-        return false
-      }
-
-      // 2) Contraparte emissor selecionada no combobox.
-      if (
-        emissorFilter &&
-        !matchesSelectedParty(emissorFilter, row.resolvedEmitenteCnpj, row.resolvedEmitenteNome)
-      ) {
-        return false
-      }
-
-      // 3) Filtro complementar (CFOP, Chave de 44 dígitos ou Tomador)
-      if (extraSearchFilter.trim()) {
-        const q = normalizeSearchText(extraSearchFilter)
-        const qDigits = extraSearchFilter.replace(/\D+/g, '')
-        const matchChave = qDigits.length > 0 && row.chaveAcesso.includes(qDigits)
-        const matchCfop = normalizeSearchText(row.resolvedCfop).includes(q)
-        const matchTomador = matchesCnpjOrNameFilter(
-          extraSearchFilter,
-          row.resolvedTomadorCnpj,
-          row.resolvedTomadorNome,
-        )
-        const matchNsu = row.nsu ? row.nsu.includes(q) : false
-        if (!matchChave && !matchCfop && !matchTomador && !matchNsu) {
-          return false
-        }
-      }
-
-      // 4) Filtro de datas — dia fiscal (emissão; coleta como fallback).
-      if (datePreset !== 'all' && (dateFrom || dateTo)) {
-        const targetYmd =
-          extractDfeEmissionYmd(row.dataEmissao) ??
-          extractDfeEmissionYmd(row.createdAt) ??
-          extractDfeEmissionYmd(row.updatedAt)
-        if (targetYmd) {
-          if (dateFrom && targetYmd < dateFrom) return false
-          if (dateTo && targetYmd > dateTo) return false
-        }
-      }
-
-      return true
-    })
-    return sortDfeDocumentsDesc(rows)
-  }, [
-    resolvedRows,
-    destinatarioFilter,
-    emissorFilter,
-    directionFilter,
-    extraSearchFilter,
-    dateFrom,
-    dateTo,
-    datePreset,
-  ])
-
-  const directionCounts = React.useMemo(
-    () => ({
-      entrada: resolvedRows.filter((r) => matchesDfeDirecao(r.resolvedDirection, 'ENTRADA')).length,
-      saida: resolvedRows.filter((r) => matchesDfeDirecao(r.resolvedDirection, 'SAIDA')).length,
-    }),
-    [resolvedRows],
+  const { data: emissDocOptions } = useDfePartyOptions(
+    'emitente',
+    emissPartySearch,
+    emissorFilter || null,
+    enabled,
   )
+
+  const clientPartyOptions = React.useMemo((): DfeComboboxOption[] => {
+    const map = new Map<string, DfeComboboxOption>()
+    for (const c of clients ?? []) {
+      const id = partyOptionId(c.document, c.name)
+      if (id && !map.has(id)) map.set(id, { id, name: c.name, document: c.document })
+    }
+    return [...map.values()].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
+  }, [clients])
+
+  const mergePartyOptions = React.useCallback(
+    (docOptions: DfeComboboxOption[] | undefined): DfeComboboxOption[] => {
+      const map = new Map(clientPartyOptions.map((o) => [o.id, o]))
+      for (const o of docOptions ?? []) {
+        if (!map.has(o.id)) map.set(o.id, o)
+      }
+      return [...map.values()].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
+    },
+    [clientPartyOptions],
+  )
+
+  const destinatarioOptions = React.useMemo(
+    () => mergePartyOptions(destDocOptions),
+    [mergePartyOptions, destDocOptions],
+  )
+  const emissorOptions = React.useMemo(
+    () => mergePartyOptions(emissDocOptions),
+    [mergePartyOptions, emissDocOptions],
+  )
+
+  // Filtros e ordenação já vêm resolvidos do servidor (página atual).
+  const filteredRows = resolvedRows
+
+  const directionCounts = {
+    entrada: data?.entradaCount ?? 0,
+    saida: data?.saidaCount ?? 0,
+  }
 
   // Resetar para página 1 sempre que qualquer filtro mudar
   React.useEffect(() => {
@@ -406,25 +330,19 @@ export function DfeDocumentsTable({
     modelo,
   ])
 
-  const totalPages = Math.max(1, Math.ceil(filteredRows.length / pageSize))
+  const total = data?.total ?? 0
+  const totalPages = data?.totalPages ?? 1
+
+  // Se a página pedida passar do fim (ex.: sync removeu itens), volta para a última válida.
+  React.useEffect(() => {
+    if (data && page > totalPages) setPage(totalPages)
+  }, [data, page, totalPages])
+
   const safePage = Math.min(page, totalPages)
   const startIndex = (safePage - 1) * pageSize
-  const paginatedRows = React.useMemo(
-    () => filteredRows.slice(startIndex, startIndex + pageSize),
-    [filteredRows, startIndex, pageSize],
-  )
+  const paginatedRows = resolvedRows
 
-  const totalFilteredValue = React.useMemo(() => {
-    return filteredRows.reduce((acc, r) => {
-      const n = Number(
-        String(r.valorTotal ?? '0')
-          .replace(/[R$\s]/g, '')
-          .replace(/\.(?=\d{3}(?:[.,]|$))/g, '')
-          .replace(',', '.'),
-      )
-      return acc + (Number.isFinite(n) ? n : 0)
-    }, 0)
-  }, [filteredRows])
+  const totalFilteredValue = (data?.totalValueCents ?? 0) / 100
 
   const allOnPageSelected =
     paginatedRows.length > 0 && paginatedRows.every((r) => selectedIds.has(r.id))
@@ -440,17 +358,38 @@ export function DfeDocumentsTable({
       }
       return next
     })
+    setSelectedSnapshots((prev) => {
+      const next = new Map(prev)
+      for (const r of paginatedRows) {
+        if (allOnPageSelected) next.delete(r.id)
+        else next.set(r.id, r)
+      }
+      return next
+    })
   }
 
-  const handleSelectAllFiltered = () => {
-    setSelectedIds(new Set(filteredRows.map((r) => r.id)))
+  const handleSelectAllFiltered = async () => {
+    try {
+      const ids = await dfeDocumentsListIds(pageFilter)
+      setSelectedIds(new Set(ids))
+    } catch {
+      setSelectedIds(new Set(filteredRows.map((r) => r.id)))
+    }
   }
 
   const handleToggleRow = (id: string) => {
+    const row = paginatedRows.find((r) => r.id === id)
+    const wasSelected = selectedIds.has(id)
     setSelectedIds((prev) => {
       const next = new Set(prev)
       if (next.has(id)) next.delete(id)
       else next.add(id)
+      return next
+    })
+    setSelectedSnapshots((prev) => {
+      const next = new Map(prev)
+      if (wasSelected) next.delete(id)
+      else if (row) next.set(id, row)
       return next
     })
   }
@@ -616,22 +555,23 @@ export function DfeDocumentsTable({
   }
 
   const handleDownloadSelectedXmls = async () => {
-    const selectedDocs = resolvedRows.filter((r) => selectedIds.has(r.id))
-    if (selectedDocs.length === 0) return
+    if (selectedIds.size === 0) return
     setBatchDownloading(true)
     const toastId = 'dfe-batch-xml'
     toast.loading('Exportando lote de XMLs…', {
       id: toastId,
-      description: `Preparando ${selectedDocs.length} documento(s) fiscal(is) selecionado(s).`,
+      description: `Preparando ${selectedIds.size} documento(s) fiscal(is) selecionado(s).`,
     })
     try {
-      for (const doc of selectedDocs) {
-        const res = await dfeDocumentXml(doc.id)
+      // Seleção pode abranger páginas não carregadas: baixa por id diretamente.
+      for (const id of selectedIds) {
+        const res = await dfeDocumentXml(id)
+        const snapshot = selectedSnapshots.get(id)
         const blob = new Blob([res.xml], { type: 'application/xml;charset=utf-8' })
         const url = URL.createObjectURL(blob)
         const a = window.document.createElement('a')
         a.href = url
-        a.download = res.filename || `DFe-${doc.chaveAcesso}.xml`
+        a.download = res.filename || `DFe-${snapshot?.chaveAcesso ?? id}.xml`
         window.document.body.appendChild(a)
         a.click()
         a.remove()
@@ -639,7 +579,7 @@ export function DfeDocumentsTable({
       }
       toast.success('Lote de XMLs exportado com sucesso', {
         id: toastId,
-        description: `${selectedDocs.length} arquivo(s) XML salvo(s) na pasta de downloads.`,
+        description: `${selectedIds.size} arquivo(s) XML salvo(s) na pasta de downloads.`,
       })
     } catch (err) {
       toast.error('Falha ao exportar o lote de XMLs', {
@@ -757,6 +697,7 @@ export function DfeDocumentsTable({
                 allLabel="Todos os destinatários"
                 searchPlaceholder="Buscar cliente ou CNPJ/CPF…"
                 hint={`${destinatarioOptions.length} clientes/contrapartes`}
+                onSearchQueryChange={setDestPartySearch}
               />
             </div>
 
@@ -776,6 +717,7 @@ export function DfeDocumentsTable({
                 allLabel="Todos os emissores"
                 searchPlaceholder="Buscar cliente ou CNPJ/CPF…"
                 hint={`${emissorOptions.length} clientes/contrapartes`}
+                onSearchQueryChange={setEmissPartySearch}
               />
             </div>
 
@@ -831,7 +773,7 @@ export function DfeDocumentsTable({
                   value={directionFilter}
                   onChange={(v) => setDirectionFilter(v as 'all' | 'ENTRADA' | 'SAIDA')}
                   options={[
-                    { value: 'all', label: 'Todas', hint: String(resolvedRows.length) },
+                    { value: 'all', label: 'Todas', hint: String(data?.baseTotal ?? 0) },
                     { value: 'ENTRADA', label: 'Entrada', hint: String(directionCounts.entrada) },
                     { value: 'SAIDA', label: 'Saída', hint: String(directionCounts.saida) },
                   ]}
@@ -859,10 +801,8 @@ export function DfeDocumentsTable({
               )}
               <span>
                 Localizados:{' '}
-                <strong className="font-semibold text-[var(--pv-text)]">
-                  {filteredRows.length}
-                </strong>{' '}
-                de {resolvedRows.length} doc(s)
+                <strong className="font-semibold text-[var(--pv-text)]">{total}</strong> de{' '}
+                {data?.baseTotal ?? 0} doc(s)
               </span>
               <span className="text-[var(--pv-border-strong)]">|</span>
               <span>
@@ -888,13 +828,13 @@ export function DfeDocumentsTable({
             <span className="font-medium text-[var(--pv-text)]">
               Você selecionou {selectedIds.size} documento(s) fiscal(is).
             </span>
-            {selectedIds.size < filteredRows.length && (
+            {selectedIds.size < total && (
               <button
                 type="button"
-                onClick={handleSelectAllFiltered}
+                onClick={() => void handleSelectAllFiltered()}
                 className="font-semibold text-[var(--pv-accent)] underline underline-offset-2 hover:opacity-80"
               >
-                Selecionar todas as {filteredRows.length} notas filtradas
+                Selecionar todas as {total} notas filtradas
               </button>
             )}
           </div>
@@ -913,7 +853,10 @@ export function DfeDocumentsTable({
             <Button
               size="sm"
               variant="secondary"
-              onClick={() => setSelectedIds(new Set())}
+              onClick={() => {
+                setSelectedIds(new Set())
+                setSelectedSnapshots(new Map())
+              }}
               className="h-8 text-xs"
             >
               Limpar seleção
@@ -976,14 +919,14 @@ export function DfeDocumentsTable({
                 <TableCell colSpan={8} className="py-12 text-center">
                   <div className="mx-auto flex max-w-md flex-col items-center justify-center gap-2">
                     <p className="text-sm font-semibold text-[var(--pv-text)]">
-                      {resolvedRows.length === 0
+                      {(data?.baseTotal ?? 0) === 0
                         ? acervoTotalCount && acervoTotalCount > 0
                           ? `Nenhum documento deste modelo no acervo — há ${acervoTotalCount} documento(s) de outros modelos/empresas`
                           : 'Nenhum documento fiscal localizado nos últimos 90 dias'
-                        : `Nenhum documento corresponde aos filtros (${resolvedRows.length} neste modelo, 0 visíveis)`}
+                        : `Nenhum documento corresponde aos filtros (${data?.baseTotal ?? 0} neste modelo, 0 visíveis)`}
                     </p>
                     <p className="text-xs text-[var(--pv-muted)]">
-                      {resolvedRows.length === 0
+                      {(data?.baseTotal ?? 0) === 0
                         ? acervoTotalCount && acervoTotalCount > 0
                           ? 'A coleta roda para todos os modelos e empresas. Clique em "Consultar todos os e-CNPJ (SEFAZ)" para coletar documentos deste modelo, ou limpe os filtros e exiba todo o período.'
                           : 'Clique em "Consultar todos os e-CNPJ (SEFAZ)" no topo da página para buscar e salvar automaticamente os XMLs de todas as empresas com certificado digital.'
@@ -996,12 +939,12 @@ export function DfeDocumentsTable({
                           Restaurar últimos 90 dias
                         </Button>
                       )}
-                      {resolvedRows.length > 0 &&
+                      {(data?.baseTotal ?? 0) > 0 &&
                         (datePreset === '90d' ||
                           datePreset === '30d' ||
                           datePreset === 'today') && (
                           <Button size="sm" variant="secondary" onClick={handleSetAllPeriod}>
-                            Exibir todo o período ({resolvedRows.length})
+                            Exibir todo o período ({data?.baseTotal ?? 0})
                           </Button>
                         )}
                       {onRequestManualSync && (
@@ -1231,14 +1174,13 @@ export function DfeDocumentsTable({
             <span>
               Mostrando{' '}
               <strong className="font-semibold text-[var(--pv-text)]">
-                {filteredRows.length === 0 ? 0 : startIndex + 1}
+                {total === 0 ? 0 : startIndex + 1}
               </strong>{' '}
               a{' '}
               <strong className="font-semibold text-[var(--pv-text)]">
-                {Math.min(startIndex + pageSize, filteredRows.length)}
+                {Math.min(startIndex + pageSize, total)}
               </strong>{' '}
-              de{' '}
-              <strong className="font-semibold text-[var(--pv-text)]">{filteredRows.length}</strong>{' '}
+              de <strong className="font-semibold text-[var(--pv-text)]">{total}</strong>{' '}
               documento(s)
             </span>
 
