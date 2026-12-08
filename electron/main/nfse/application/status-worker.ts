@@ -30,6 +30,11 @@ export interface NfseStatusWorkerDeps {
    */
   vault?: unknown
   certificateId?: string | null
+  /**
+   * Atraso do primeiro ciclo (ms) para não disputar o boot com a interface.
+   * Default: 0 (primeiro ciclo imediato, como antes).
+   */
+  bootDelayMs?: number
 }
 
 const DEFAULT_INTERVAL_MS = 45_000
@@ -174,9 +179,17 @@ export function startNfseStatusWorker(deps: NfseStatusWorkerDeps): () => void {
   }
 
   const timer = setInterval(() => void tick(), intervalMs)
-  void tick()
+  const bootDelayMs = Math.max(0, deps.bootDelayMs ?? 0)
+  const bootTimer =
+    bootDelayMs > 0
+      ? setTimeout(() => {
+          void tick()
+        }, bootDelayMs)
+      : null
+  if (bootDelayMs === 0) void tick()
   return () => {
     stopped = true
     clearInterval(timer)
+    if (bootTimer) clearTimeout(bootTimer)
   }
 }

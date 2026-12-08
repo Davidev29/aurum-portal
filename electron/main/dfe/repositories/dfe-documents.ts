@@ -612,6 +612,9 @@ interface PageCandidate {
   xmlHash: string | null
   ownerDocument: string | null
   ownerName: string | null
+  /** Blob/datas materializados (v35) para busca/período em memória sobre o candidato. */
+  searchBlob: string | null
+  emissionYmd: string | null
   direcao: DfeDirecao
 }
 
@@ -712,6 +715,8 @@ function queryPageCandidates(
       sortTs: dfeDocuments.sortTs,
       xmlPath: dfeDocuments.xmlPath,
       xmlHash: dfeDocuments.xmlHash,
+      searchBlob: dfeDocuments.searchBlob,
+      emissionYmd: dfeDocuments.emissionYmd,
       ownerDocument: clients.document,
       ownerName: clients.name,
     })
@@ -796,9 +801,48 @@ function applyPartyAndDirecaoFilters(
 }
 
 /**
+ * Busca/período sobre candidatos já trazidos pelo SQL do escopo base.
+ * Equivale aos `LIKE`/`range` que `queryPageCandidates` aplicava em SQL
+ * (mesmo blob normalizado, mesmos dígitos, `emissionYmd` materializado —
+ * `null` fora do período, como no SQL), sem uma segunda varredura.
+ */
+function filterCandidatesBySearchAndDates(
+  candidates: PageCandidate[],
+  filter: DfeDocumentsPageFilter,
+): PageCandidate[] {
+  const fromDate = filter.fromDate?.trim().slice(0, 10) || null
+  const toDate = filter.toDate?.trim().slice(0, 10) || null
+  const search = filter.search?.trim() ?? ''
+  const q = normalizeDfeSearchText(search)
+  const qDigits = search.replace(/\D/g, '')
+  if (!fromDate && !toDate && !q) return candidates
+  return candidates.filter((cand) => {
+    if (fromDate || toDate) {
+      // SQL: `emission_ymd >= ?`/`<= ?` exclui NULL — mesma semântica aqui.
+      if (!cand.emissionYmd) return false
+      if (fromDate && cand.emissionYmd < fromDate) return false
+      if (toDate && cand.emissionYmd > toDate) return false
+    }
+    if (q) {
+      const blob = cand.searchBlob ?? ''
+      if (blob.includes(q)) return true
+      if (qDigits.length >= 4 && qDigits !== q && blob.includes(qDigits)) return true
+      return false
+    }
+    return true
+  })
+}
+
+/**
  * Listagem paginada server-side (lazy loading): filtros/totais no backend e
  * apenas a página atual trafega para o renderer (DTO sem `rawResumoJson`).
  * Paridade com `listAllOrFiltered` + filtros de contraparte/direção da tela.
+ *
+ * Uma única varredura de candidatos por chamada: o escopo base
+ * (empresa/modelo/status/CFOP) resolve contadores de direção, total base e
+ * — após busca/período/contraparte em memória sobre as colunas leves —
+ * a página. Antes, `queryPageCandidates` rodava 2× (base + principal),
+ * cada uma recarregando o contexto de direção inteiro.
  */
 export function listPaged(db: AppDatabase, filter: DfeDocumentsPageFilter = {}): DfeDocumentsPage {
   const pageSize = Math.min(Math.max(Math.round(filter.pageSize ?? 15) || 15, 1), 200)
@@ -809,8 +853,8 @@ export function listPaged(db: AppDatabase, filter: DfeDocumentsPageFilter = {}):
   const entradaCount = base.candidates.filter((c) => matchesDfeDirecao(c.direcao, 'ENTRADA')).length
   const saidaCount = base.candidates.filter((c) => matchesDfeDirecao(c.direcao, 'SAIDA')).length
 
-  const main = queryPageCandidates(db, filter, { applySearchAndDates: true })
-  const filtered = sortCandidatesDesc(applyPartyAndDirecaoFilters(main.candidates, filter))
+  const mainCandidates = filterCandidatesBySearchAndDates(base.candidates, filter)
+  const filtered = sortCandidatesDesc(applyPartyAndDirecaoFilters(mainCandidates, filter))
   const total = filtered.length
   const totalPages = Math.max(1, Math.ceil(total / pageSize))
   const totalValueCents = filtered.reduce(
@@ -849,7 +893,7 @@ export function listPaged(db: AppDatabase, filter: DfeDocumentsPageFilter = {}):
       const enriched = enrichDocument(
         map(row),
         companyMap.get(row.companyId) ?? null,
-        main.direcaoCtx,
+        base.direcaoCtx,
       )
       // DTO leve de listagem: o JSON bruto só trafega no detalhe sob demanda.
       return { ...enriched, rawResumoJson: null }

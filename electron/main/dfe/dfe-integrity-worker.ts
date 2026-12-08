@@ -19,11 +19,8 @@ import {
   emitenteCnpjFromChave,
   modeloFromChave,
   numeroFromChave,
-  parseProcNFe,
-  parseResNFe,
   serieFromChave,
 } from './dfe-parser'
-import { isCompleteDfeXml, saveRawXml } from './dfe-storage'
 import {
   buildDfeFileName,
   buildDfeSubDir,
@@ -33,7 +30,24 @@ import {
 } from './dfe-sync'
 import { syncServiceCompany } from './dfe-sync-servico'
 import { isCstatConsumoIndevido } from './dfe-servico-distribuicao'
-import { generateDfePdf, pdfLayoutIsCurrent, DFE_PDF_LAYOUT_PRODUCER } from './dfe-pdf'
+import { generateDfePdf, DFE_PDF_LAYOUT_PRODUCER } from './dfe-pdf'
+import {
+  assertSafeDfeWritePath,
+  isDfePathContained,
+  pickDfeVerifyDocumentSnapshot,
+  sanitizeDfeErrorMessage,
+  verifyDfeItemLocally,
+  type DfeRenderPdfItemResult,
+  type DfeRenderPdfJobItem,
+  type DfeVerifyItemResult,
+  type DfeVerifyJobItem,
+} from './dfe-worker-protocol'
+import {
+  createDfeVerifyPool,
+  resolveDfeWorkerPoolSize,
+  type DfeVerifyExecutor,
+} from './dfe-worker-client'
+export { buildCanonicalResNFeXml } from './dfe-worker-protocol'
 import { processarCiencia } from './dfe-manifestacao-job'
 import {
   certificateCnpjOf,
@@ -62,6 +76,11 @@ export const WORKER_MAX_BATCHES_PER_COMPANY = 40
 export const WORKER_PDF_JOBS_PER_SWEEP = 500
 /** Teto de PDFs gerados inline na varredura de integridade por ronda. */
 export const WORKER_PDF_INLINE_BUDGET = 200
+/** Documentos por lote despachado ao pool de verificação DF-e (Fase 2). */
+export const DFE_VERIFY_CHUNK_SIZE = 50
+
+/** Modo do pool DF-e: `off` inline, `shadow` compara sem aplicar, `on` pool vale. */
+export type DfeVerifyWorkerMode = 'off' | 'shadow' | 'on'
 
 /**
  * TTL máximo de um lock `status === 'running'` em `dfe_nsu_control` (10 minutos).
@@ -111,8 +130,35 @@ export interface DfeIntegrityWorkerDeps {
   ) => { fetchImpl: typeof fetch; certificateId?: string } | undefined
   /** Se false, executa apenas os reparos locais sem consultar a SEFAZ. Default: true */
   enableAutoSync?: boolean
+  /**
+   * Atraso da ronda catch-up de boot (ms). O boot roda no processo principal
+   * (o mesmo que responde todo IPC): dispará-la junto da abertura disputava
+   * CPU/IO com a primeira pintura e congelava a interface. Default: 0
+   * (imediato — preserva o comportamento/tests); o boot do app passa 20s.
+   */
+  bootDelayMs?: number
   /** Se false, não dispara manifestação automática de ciência 210210. Default: true */
   enableAutoCiencia?: boolean
+  /**
+   * Executor da fase local do sweep (Fase 2). Ausente + env
+   * `AURUMBIT_DFE_WORKER_MODE` desligado = caminho inline atual.
+   */
+  verifyExecutor?: DfeVerifyExecutor
+  /** Override do modo do pool; sem ele vale o env (default `off` sem executor). */
+  verifyWorkerMode?: DfeVerifyWorkerMode
+}
+
+interface PreparedDfeVerifyDoc {
+  row: DfeDocumentRow
+  effectiveCompanyId: string
+  ownershipChanged: boolean
+  item: DfeVerifyJobItem
+  prepError?: string
+}
+
+interface ApprovedPdfRender {
+  prep: PreparedDfeVerifyDoc
+  outdated: boolean
 }
 
 export interface DfeIntegritySweepResult {
@@ -232,7 +278,7 @@ interface WorkerRuntimeState {
   totalRepairs: number
   lastSweepResult: DfeIntegritySweepResult | null
   deps: DfeIntegrityWorkerDeps | null
-  stopFn: (() => void) | null
+  stopFn: (() => Promise<void>) | null
 }
 
 const runtimeState: WorkerRuntimeState = {
@@ -268,15 +314,6 @@ function onlyDigits(value: string | null | undefined): string {
   return (value ?? '').replace(/\D/g, '')
 }
 
-function escapeXml(value: string | null | undefined): string {
-  return String(value ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&apos;')
-}
-
 function pickStr(value: unknown): string | null {
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null
 }
@@ -307,69 +344,73 @@ export function ensureDfeMetadataColumns(db: AppDatabase): Set<string> {
   return existing
 }
 
-/**
- * Reconstrói um XML canônico `<resNFe>...</resNFe>` a partir de `rawResumoJson`
- * e/ou das colunas persistidas no banco quando o arquivo no disco está ausente ou corrompido.
- */
-export function buildCanonicalResNFeXml(doc: {
-  chaveAcesso: string
-  emitenteCnpj?: string | null
-  emitenteNome?: string | null
-  valorTotal?: string | null
-  dataEmissao?: string | null
-  status?: string | null
-  rawResumoJson?: string | null
-}): string {
-  let rawObj: Record<string, unknown> | null = null
-  if (doc.rawResumoJson) {
-    const trimmed = doc.rawResumoJson.trim()
-    if (trimmed.startsWith('<') && (parseProcNFe(trimmed) || parseResNFe(trimmed))) {
-      return trimmed
-    }
-    try {
-      rawObj = JSON.parse(trimmed) as Record<string, unknown>
-    } catch {
-      rawObj = null
-    }
+// ---------------------------------------------------------------------------
+// Fase 2 — pool de verificação DF-e: modo, pool default e fallback inline
+// ---------------------------------------------------------------------------
+
+let defaultDfeVerifyExecutor: DfeVerifyExecutor | null = null
+
+function getDefaultDfeVerifyExecutor(): DfeVerifyExecutor {
+  if (!defaultDfeVerifyExecutor) {
+    defaultDfeVerifyExecutor = createDfeVerifyPool()
   }
+  return defaultDfeVerifyExecutor
+}
 
-  const chNFe = pickStr(rawObj?.chNFe) ?? pickStr(rawObj?.chaveAcesso) ?? doc.chaveAcesso
-  const cnpj =
-    pickStr(rawObj?.cnpj) ??
-    pickStr(rawObj?.CNPJ) ??
-    pickStr(rawObj?.emitenteCnpj) ??
-    doc.emitenteCnpj ??
-    emitenteCnpjFromChave(chNFe)
-  const xNome =
-    pickStr(rawObj?.xNome) ??
-    pickStr(rawObj?.emitenteNome) ??
-    doc.emitenteNome ??
-    'EMITENTE NAO IDENTIFICADO'
-  const dhEmi =
-    pickStr(rawObj?.dhEmi) ??
-    pickStr(rawObj?.dEmi) ??
-    pickStr(rawObj?.dataEmissao) ??
-    doc.dataEmissao ??
-    new Date().toISOString()
-  const vNF = pickStr(rawObj?.vNF) ?? pickStr(rawObj?.valorTotal) ?? doc.valorTotal ?? '0.00'
-  const tpNF = pickStr(rawObj?.tpNF) ?? '1'
-  const cSit =
-    pickStr(rawObj?.cSitNFe) ?? pickStr(rawObj?.cSit) ?? (doc.status === 'CANCELADO' ? '3' : '1')
+function forgetDefaultDfeVerifyExecutor(executor: DfeVerifyExecutor): void {
+  if (defaultDfeVerifyExecutor === executor) defaultDfeVerifyExecutor = null
+}
 
-  const lines = [
-    '<?xml version="1.0" encoding="UTF-8"?>',
-    '<resNFe xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.01">',
-    `  <chNFe>${escapeXml(chNFe)}</chNFe>`,
-    cnpj ? `  <CNPJ>${escapeXml(onlyDigits(cnpj) || cnpj)}</CNPJ>` : null,
-    xNome ? `  <xNome>${escapeXml(xNome)}</xNome>` : null,
-    dhEmi ? `  <dhEmi>${escapeXml(dhEmi)}</dhEmi>` : null,
-    `  <tpNF>${escapeXml(tpNF)}</tpNF>`,
-    vNF ? `  <vNF>${escapeXml(vNF)}</vNF>` : null,
-    `  <cSitNFe>${escapeXml(cSit)}</cSitNFe>`,
-    '</resNFe>',
-  ].filter((line): line is string => Boolean(line))
+/**
+ * Modo efetivo: `verifyWorkerMode` > env `AURUMBIT_DFE_WORKER_MODE` >
+ * `on` quando um executor foi injetado, `off` caso contrário (comportamento
+ * atual byte a byte sem executor e sem env).
+ */
+export function resolveDfeVerifyWorkerMode(
+  deps: Pick<DfeIntegrityWorkerDeps, 'verifyExecutor' | 'verifyWorkerMode'>,
+): DfeVerifyWorkerMode {
+  if (deps.verifyWorkerMode) return deps.verifyWorkerMode
+  const raw = (process.env.AURUMBIT_DFE_WORKER_MODE ?? '').trim().toLowerCase()
+  if (raw === 'off' || raw === 'shadow' || raw === 'on') return raw
+  return deps.verifyExecutor ? 'on' : 'off'
+}
 
-  return lines.join('\n')
+async function runInlineDfeVerifyBatch(
+  items: DfeVerifyJobItem[],
+  writes: boolean,
+  isStopped: () => boolean,
+): Promise<DfeVerifyItemResult[]> {
+  const results: DfeVerifyItemResult[] = []
+  for (const item of items) {
+    if (isStopped()) break
+    results.push(await verifyDfeItemLocally(item, { writes }))
+  }
+  return results
+}
+
+/** Campos comparados no modo shadow (projeção dry-run dos dois lados). */
+function dfeShadowDivergedFields(
+  worker: DfeVerifyItemResult,
+  inline: DfeVerifyItemResult,
+): string[] {
+  const fields: Array<[string, unknown, unknown]> = [
+    ['diskHash', worker.diskHash, inline.diskHash],
+    ['intacto', worker.intacto, inline.intacto],
+    ['parseable', worker.parseable, inline.parseable],
+    ['completo', worker.completo, inline.completo],
+    ['parsed', worker.parsed, inline.parsed],
+    ['resParseable', worker.resParseable ?? false, inline.resParseable ?? false],
+    ['verified', worker.verified ?? false, inline.verified ?? false],
+    ['wouldRepair', worker.wouldRepair ?? false, inline.wouldRepair ?? false],
+    ['wouldArchive', worker.wouldArchive ?? false, inline.wouldArchive ?? false],
+    ['missingServico', worker.missingServico ?? false, inline.missingServico ?? false],
+    ['currentXmlPath', worker.currentXmlPath, inline.currentXmlPath],
+    ['currentXmlHash', worker.currentXmlHash, inline.currentXmlHash],
+    ['pdf.state', worker.pdf.state, inline.pdf.state],
+  ]
+  return fields
+    .filter(([, a, b]) => JSON.stringify(a ?? null) !== JSON.stringify(b ?? null))
+    .map(([name]) => name)
 }
 
 function buildSummaryText(state: WorkerRuntimeState): string {
@@ -931,6 +972,25 @@ export async function runDfeIntegritySweep(
         }
       }
 
+      // Fase 2: executor/modo do pool de verificação. Sem executor injetado
+      // e sem env (`AURUMBIT_DFE_WORKER_MODE`) o modo é `off` (inline atual).
+      // Declarado no escopo da ronda: a fila de PDF (1D2) reutiliza o executor.
+      let verifyMode: DfeVerifyWorkerMode = resolveDfeVerifyWorkerMode(deps)
+      let verifyExecutor: DfeVerifyExecutor | null = deps.verifyExecutor ?? null
+      if (!verifyExecutor && verifyMode !== 'off') {
+        if (resolveDfeWorkerPoolSize(process.env) === 0) {
+          verifyMode = 'off'
+        } else {
+          verifyExecutor = getDefaultDfeVerifyExecutor()
+        }
+      }
+      if (!verifyExecutor) verifyMode = 'off'
+      // Pool desligado por env (AURUMBIT_DFE_WORKERS=0) vence até executor
+      // injetado: sem workers não há fallback ruidoso por lote.
+      if (resolveDfeWorkerPoolSize(process.env) === 0) verifyMode = 'off'
+      // Falha repetida do pool degrada a ronda inteira para o inline.
+      let workerDegraded = false
+
       // -----------------------------------------------------------------------
       // 1C & 1D. Verificação de Integridade de XML no Disco + Autorreparo + Backfill
       // -----------------------------------------------------------------------
@@ -943,81 +1003,203 @@ export async function runDfeIntegritySweep(
         const certCnpjsByCompanyCache = new Map<string, Set<string>>()
         const docRows = db.select().from(dfeDocuments).all()
 
-        for (const row of docRows) {
-          if (isStopped()) break
-          documentsChecked += 1
-
-          // Reconciliação de propriedade: se a empresa arquivada não é nenhum dos
-          // polos (emitente/destinatário/tomador), o documento foi coletado com o
-          // certificado/CNPJ de outra empresa — move para a empresa correta.
-          let effectiveCompanyId = row.companyId
-          let ownershipChanged = false
-          {
-            const emitD = onlyDigits(row.emitenteCnpj)
-            const destD = onlyDigits(row.destinatarioCnpj)
-            const tomD = onlyDigits(row.tomadorCnpj)
-            const remD = onlyDigits(row.remetenteCnpj)
-            const expedD = onlyDigits(row.expedidorCnpj)
-            const recebD = onlyDigits(row.recebedorCnpj)
-            const currentCnpj = onlyDigits(companyMap.get(row.companyId)?.document)
-            // Proveniência da distribuição: se o CNPJ que consultou o documento
-            // pertence à empresa arquivada (cadastro ou certificado vinculado),
-            // o documento é dela por definição — nunca mover/apagar (MDF-e autXML).
-            const consultaD = onlyDigits(row.consultaCnpj)
-            let consultaEhEmpresa = false
-            if (consultaD) {
-              if (consultaD === currentCnpj) {
-                consultaEhEmpresa = true
-              } else {
-                let ownedCerts = certCnpjsByCompanyCache.get(row.companyId)
-                if (!ownedCerts) {
-                  ownedCerts = new Set(
-                    listDfeCertificateCandidates(db, row.companyId, nowFn())
-                      .map((c) => certificateCnpjOf(c))
-                      .filter((d) => d.length === 14),
-                  )
-                  certCnpjsByCompanyCache.set(row.companyId, ownedCerts)
-                }
-                consultaEhEmpresa = ownedCerts.has(consultaD)
-              }
+        const resultsByIdOrThrow = (
+          results: DfeVerifyItemResult[],
+          preparedDocs: PreparedDfeVerifyDoc[],
+        ): Map<string, DfeVerifyItemResult> => {
+          const map = new Map(results.map((r) => [r.id, r]))
+          for (const prep of preparedDocs) {
+            if (!map.has(prep.row.id)) {
+              throw new Error(`Resultado ausente do worker DF-e para ${prep.row.id}`)
             }
-            // Legado CT-e/MDF-e sem proveniência: fail-closed (não mover).
-            const modeloRow = modeloFromChave(row.chaveAcesso) || row.modelo
-            const legadoProtegido =
-              (modeloRow === '57' ||
-                modeloRow === '67' ||
-                modeloRow === '58' ||
-                modeloRow === '64') &&
-              !consultaD
-            const involved =
-              legadoProtegido ||
-              consultaEhEmpresa ||
-              (!!currentCnpj &&
-                (emitD === currentCnpj ||
-                  destD === currentCnpj ||
-                  tomD === currentCnpj ||
-                  remD === currentCnpj ||
-                  expedD === currentCnpj ||
-                  recebD === currentCnpj))
-            if (!involved && (emitD || destD)) {
-              const targetId =
-                (emitD ? companyIdByCnpj.get(emitD) : undefined) ??
-                (destD ? companyIdByCnpj.get(destD) : undefined)
-              if (targetId && targetId !== row.companyId) {
-                const dup = db
-                  .select({ id: dfeDocuments.id })
-                  .from(dfeDocuments)
-                  .where(
-                    and(
-                      eq(dfeDocuments.companyId, targetId),
-                      eq(dfeDocuments.chaveAcesso, row.chaveAcesso),
-                    ),
-                  )
-                  .get()
-                if (dup) {
+          }
+          return map
+        }
+
+        /**
+         * Lote A do chunk: `on` usa o worker (com fallback inline logado em
+         * caso de falha); `shadow` roda worker em dry-run e o inline seco só
+         * para comparar — quem aplica é sempre o inline; `off` é o inline.
+         */
+        const fetchChunkResults = async (
+          preparedDocs: PreparedDfeVerifyDoc[],
+        ): Promise<Map<string, DfeVerifyItemResult>> => {
+          const items = preparedDocs.map((p) => p.item)
+          if (verifyMode === 'off' || !verifyExecutor || workerDegraded) {
+            const results = await runInlineDfeVerifyBatch(items, true, isStopped)
+            return new Map(results.map((r) => [r.id, r]))
+          }
+          if (verifyMode === 'shadow') {
+            try {
+              const dryItems = items.map((item) => ({ ...item, writes: false }))
+              const workerResults = await verifyExecutor.verifyBatch(dryItems, {
+                isStopped,
+              })
+              const workerById = resultsByIdOrThrow(workerResults, preparedDocs)
+              const inlineDry = await runInlineDfeVerifyBatch(items, false, isStopped)
+              const inlineDryById = new Map(inlineDry.map((r) => [r.id, r]))
+              for (const prep of preparedDocs) {
+                const workerResult = workerById.get(prep.row.id)
+                const inlineResult = inlineDryById.get(prep.row.id)
+                if (!workerResult || !inlineResult) continue
+                const diverged = dfeShadowDivergedFields(workerResult, inlineResult)
+                if (diverged.length > 0) {
+                  logger.warn('dfe.worker_shadow_divergence', {
+                    documentId: prep.row.id,
+                    fields: diverged,
+                  })
+                }
+              }
+              const applied = await runInlineDfeVerifyBatch(items, true, isStopped)
+              return new Map(applied.map((r) => [r.id, r]))
+            } catch (err) {
+              // Pool encerrando (stop aguardado no before-quit): abandona o
+              // chunk sem fallback inline — nada escreve durante o shutdown.
+              if (isStopped() || verifyExecutor?.isStopping?.()) return new Map()
+              workerDegraded = true
+              logger.warn('dfe.worker_pool.fallback', {
+                message: sanitizeDfeErrorMessage(
+                  err instanceof Error ? err.message : String(err),
+                  rootPath,
+                ).slice(0, 300),
+                mode: verifyMode,
+              })
+              const applied = await runInlineDfeVerifyBatch(items, true, isStopped)
+              return new Map(applied.map((r) => [r.id, r]))
+            }
+          }
+          try {
+            const workerResults = await verifyExecutor.verifyBatch(items, { isStopped })
+            return resultsByIdOrThrow(workerResults, preparedDocs)
+          } catch (err) {
+            if (isStopped() || verifyExecutor?.isStopping?.()) return new Map()
+            workerDegraded = true
+            logger.warn('dfe.worker_pool.fallback', {
+              message: sanitizeDfeErrorMessage(
+                err instanceof Error ? err.message : String(err),
+                rootPath,
+              ).slice(0, 300),
+              mode: verifyMode,
+              chunkSize: items.length,
+            })
+            const applied = await runInlineDfeVerifyBatch(items, true, isStopped)
+            return new Map(applied.map((r) => [r.id, r]))
+          }
+        }
+
+        // Chunks: ownership+DTO no main → lote A → aplicação em ordem →
+        // lote B (PDF aprovado) → yield cooperativo entre chunks.
+        for (let chunkStart = 0; chunkStart < docRows.length; chunkStart += DFE_VERIFY_CHUNK_SIZE) {
+          if (isStopped()) break
+          const prepared: PreparedDfeVerifyDoc[] = []
+          for (const row of docRows.slice(chunkStart, chunkStart + DFE_VERIFY_CHUNK_SIZE)) {
+            if (isStopped()) break
+            documentsChecked += 1
+
+            // Reconciliação de propriedade: se a empresa arquivada não é nenhum dos
+            // polos (emitente/destinatário/tomador), o documento foi coletado com o
+            // certificado/CNPJ de outra empresa — move para a empresa correta.
+            let effectiveCompanyId = row.companyId
+            let ownershipChanged = false
+            {
+              const emitD = onlyDigits(row.emitenteCnpj)
+              const destD = onlyDigits(row.destinatarioCnpj)
+              const tomD = onlyDigits(row.tomadorCnpj)
+              const remD = onlyDigits(row.remetenteCnpj)
+              const expedD = onlyDigits(row.expedidorCnpj)
+              const recebD = onlyDigits(row.recebedorCnpj)
+              const currentCnpj = onlyDigits(companyMap.get(row.companyId)?.document)
+              // Proveniência da distribuição: se o CNPJ que consultou o documento
+              // pertence à empresa arquivada (cadastro ou certificado vinculado),
+              // o documento é dela por definição — nunca mover/apagar (MDF-e autXML).
+              const consultaD = onlyDigits(row.consultaCnpj)
+              let consultaEhEmpresa = false
+              if (consultaD) {
+                if (consultaD === currentCnpj) {
+                  consultaEhEmpresa = true
+                } else {
+                  let ownedCerts = certCnpjsByCompanyCache.get(row.companyId)
+                  if (!ownedCerts) {
+                    ownedCerts = new Set(
+                      listDfeCertificateCandidates(db, row.companyId, nowFn())
+                        .map((c) => certificateCnpjOf(c))
+                        .filter((d) => d.length === 14),
+                    )
+                    certCnpjsByCompanyCache.set(row.companyId, ownedCerts)
+                  }
+                  consultaEhEmpresa = ownedCerts.has(consultaD)
+                }
+              }
+              // Legado CT-e/MDF-e sem proveniência: fail-closed (não mover).
+              const modeloRow = modeloFromChave(row.chaveAcesso) || row.modelo
+              const legadoProtegido =
+                (modeloRow === '57' ||
+                  modeloRow === '67' ||
+                  modeloRow === '58' ||
+                  modeloRow === '64') &&
+                !consultaD
+              const involved =
+                legadoProtegido ||
+                consultaEhEmpresa ||
+                (!!currentCnpj &&
+                  (emitD === currentCnpj ||
+                    destD === currentCnpj ||
+                    tomD === currentCnpj ||
+                    remD === currentCnpj ||
+                    expedD === currentCnpj ||
+                    recebD === currentCnpj))
+              if (!involved && (emitD || destD)) {
+                const targetId =
+                  (emitD ? companyIdByCnpj.get(emitD) : undefined) ??
+                  (destD ? companyIdByCnpj.get(destD) : undefined)
+                if (targetId && targetId !== row.companyId) {
+                  const dup = db
+                    .select({ id: dfeDocuments.id })
+                    .from(dfeDocuments)
+                    .where(
+                      and(
+                        eq(dfeDocuments.companyId, targetId),
+                        eq(dfeDocuments.chaveAcesso, row.chaveAcesso),
+                      ),
+                    )
+                    .get()
+                  if (dup) {
+                    try {
+                      appendAuditEvent(db, {
+                        type: 'dfe.worker.duplicate_removed',
+                        entity: 'dfe_document',
+                        entityId: row.id,
+                        metadata: {
+                          chave_hash: createHash('sha256').update(row.chaveAcesso).digest('hex'),
+                          from_company_id: row.companyId,
+                          to_company_id: targetId,
+                        },
+                      })
+                    } catch {
+                      /* auditoria não bloqueia o reparo */
+                    }
+                    db.delete(dfeDocuments).where(eq(dfeDocuments.id, row.id)).run()
+                    ownershipRepaired += 1
+                    movedOutCompanies.add(row.companyId)
+                    if (row.xmlPath) {
+                      const dupFull = path.isAbsolute(row.xmlPath)
+                        ? row.xmlPath
+                        : path.join(rootPath, row.xmlPath)
+                      await fs.unlink(dupFull).catch(() => undefined)
+                    }
+                    continue
+                  }
+                  db.update(dfeDocuments)
+                    .set({ companyId: targetId, updatedAt: currentIso })
+                    .where(eq(dfeDocuments.id, row.id))
+                    .run()
+                  effectiveCompanyId = targetId
+                  ownershipChanged = true
+                  movedOutCompanies.add(row.companyId)
+                  ownershipRepaired += 1
                   try {
                     appendAuditEvent(db, {
-                      type: 'dfe.worker.duplicate_removed',
+                      type: 'dfe.worker.ownership_repaired',
                       entity: 'dfe_document',
                       entityId: row.id,
                       metadata: {
@@ -1029,170 +1211,29 @@ export async function runDfeIntegritySweep(
                   } catch {
                     /* auditoria não bloqueia o reparo */
                   }
-                  db.delete(dfeDocuments).where(eq(dfeDocuments.id, row.id)).run()
-                  ownershipRepaired += 1
-                  movedOutCompanies.add(row.companyId)
-                  if (row.xmlPath) {
-                    const dupFull = path.isAbsolute(row.xmlPath)
-                      ? row.xmlPath
-                      : path.join(rootPath, row.xmlPath)
-                    await fs.unlink(dupFull).catch(() => undefined)
-                  }
-                  continue
-                }
-                db.update(dfeDocuments)
-                  .set({ companyId: targetId, updatedAt: currentIso })
-                  .where(eq(dfeDocuments.id, row.id))
-                  .run()
-                effectiveCompanyId = targetId
-                ownershipChanged = true
-                movedOutCompanies.add(row.companyId)
-                ownershipRepaired += 1
-                try {
-                  appendAuditEvent(db, {
-                    type: 'dfe.worker.ownership_repaired',
-                    entity: 'dfe_document',
-                    entityId: row.id,
-                    metadata: {
-                      chave_hash: createHash('sha256').update(row.chaveAcesso).digest('hex'),
-                      from_company_id: row.companyId,
-                      to_company_id: targetId,
-                    },
+                  logger.warn('dfe.worker.ownership_repaired', {
+                    documentId: row.id,
+                    fromCompanyId: row.companyId,
+                    toCompanyId: targetId,
                   })
-                } catch {
-                  /* auditoria não bloqueia o reparo */
                 }
-                logger.warn('dfe.worker.ownership_repaired', {
-                  documentId: row.id,
-                  fromCompanyId: row.companyId,
-                  toCompanyId: targetId,
-                })
               }
             }
-          }
 
-          const canonicalRelPath = path.join('dfe', row.companyId, `${row.chaveAcesso}.xml`)
-          const targetRelPath = row.xmlPath || canonicalRelPath
-          const fullPath = path.isAbsolute(targetRelPath)
-            ? targetRelPath
-            : path.join(rootPath, targetRelPath)
+            // DTO do lote A: caminhos absolutos já resolvidos no main com os
+            // helpers atuais (pasta do cliente, subdir/arquivo estruturados).
+            const canonicalRelPath = path.join('dfe', row.companyId, `${row.chaveAcesso}.xml`)
+            const targetRelPath = row.xmlPath || canonicalRelPath
+            const xmlPathAbsoluto = path.isAbsolute(targetRelPath)
+              ? targetRelPath
+              : path.join(rootPath, targetRelPath)
+            const fallbackAbsoluto = path.join(rootPath, canonicalRelPath)
+            const migModelo = modeloFromChave(row.chaveAcesso) || row.modelo
+            const migNumero = row.numero ?? numeroFromChave(row.chaveAcesso)
 
-          let diskXml: string | null = null
-          try {
-            diskXml = await fs.readFile(fullPath, 'utf8')
-          } catch {
-            // Tenta caminho canônico caso xmlPath estivesse apontando para outro local
-            const fallbackFull = path.join(rootPath, canonicalRelPath)
-            if (fallbackFull !== fullPath) {
-              try {
-                diskXml = await fs.readFile(fallbackFull, 'utf8')
-              } catch {
-                diskXml = null
-              }
-            }
-          }
-
-          let diskHash =
-            diskXml !== null && diskXml.trim().length > 0
-              ? createHash('sha256').update(diskXml).digest('hex')
-              : null
-
-          const isParseableXml =
-            diskXml !== null &&
-            diskXml.trim().length > 0 &&
-            Boolean(parseProcNFe(diskXml) || parseResNFe(diskXml))
-
-          const hashMatches = !row.xmlHash || (diskHash !== null && diskHash === row.xmlHash)
-          const isXmlIntact = diskXml !== null && isParseableXml && hashMatches
-
-          let currentXmlPath = row.xmlPath
-          let currentXmlHash = row.xmlHash
-          let repairedThisDoc = false
-
-          if (!isXmlIntact) {
-            // Se o disco tem um XML parseável (mesmo que o hash divirja), NÃO sobrescrever
-            // com um resNFe sintético — isso degradaria XML completo (B9/B1).
-            if (diskXml !== null && isParseableXml) {
-              currentXmlPath = currentXmlPath || canonicalRelPath
-              currentXmlHash = diskHash ?? currentXmlHash
-              verifiedXmlCount += 1
-            } else if (
-              ['57', '67', '58', '64'].includes(
-                modeloFromChave(row.chaveAcesso) || row.modelo || '',
-              )
-            ) {
-              // CT-e/MDF-e: NUNCA fabricar resumo sintético estilo NF-e.
-              // A recuperação é pelo NSU (consNSU) sob demanda; registra p/ operador.
-              errors.push(`xml-missing-servico:${row.id}`)
-            } else {
-              try {
-                const reconstructedXml = buildCanonicalResNFeXml(row)
-                const canonicalFull = path.join(rootPath, canonicalRelPath)
-                await fs.unlink(fullPath).catch(() => undefined)
-                if (canonicalFull !== fullPath) {
-                  await fs.unlink(canonicalFull).catch(() => undefined)
-                }
-
-                const repairedModelo = modeloFromChave(row.chaveAcesso) || row.modelo
-                const repairedNumero = row.numero ?? numeroFromChave(row.chaveAcesso)
-                const repairedFolder = resolveClientFolder(db, effectiveCompanyId)
-                const stored = await saveRawXml(
-                  rootPath,
-                  row.companyId,
-                  row.chaveAcesso,
-                  reconstructedXml,
-                  {
-                    subDir: buildDfeSubDir(
-                      repairedFolder,
-                      repairedModelo,
-                      row.dataEmissao,
-                      repairedNumero,
-                      'XML',
-                    ),
-                    fileName: buildDfeFileName(repairedNumero, 'xml', repairedModelo),
-                  },
-                )
-                diskXml = reconstructedXml
-                diskHash = stored.hash
-                currentXmlPath = stored.relativePath
-                currentXmlHash = stored.hash
-                repairedThisDoc = true
-                xmlRepaired += 1
-                verifiedXmlCount += 1
-
-                try {
-                  appendAuditEvent(db, {
-                    type: 'dfe.worker.xml_repaired',
-                    entity: 'dfe_document',
-                    entityId: row.id,
-                    metadata: {
-                      companyId: row.companyId,
-                      xmlHash: stored.hash,
-                      reason: 'missing_or_corrupted_on_disk',
-                    },
-                  })
-                } catch {
-                  // Auditoria não bloqueia autorreparo
-                }
-              } catch (err) {
-                const msg = err instanceof Error ? err.message : String(err)
-                errors.push(`xml-repair:${row.id}:${msg.slice(0, 160)}`)
-              }
-            }
-          } else {
-            verifiedXmlCount += 1
-            if (!currentXmlPath) currentXmlPath = canonicalRelPath
-            if (!currentXmlHash && diskHash) currentXmlHash = diskHash
-          }
-
-          // -------------------------------------------------------------------
-          // 1D0. Arquivamento na pasta estruturada do cliente (migração de legados)
-          //      <CLIENTE>\DEPARTAMENTOS\FISCAL\NF <modelo>\<AAAA>\<competência>\XML|PDF\NF N°<número>
-          // -------------------------------------------------------------------
-          if (diskXml !== null && (isParseableXml || repairedThisDoc) && !isStopped()) {
+            let item: DfeVerifyJobItem
+            let prepError: string | undefined
             try {
-              const migModelo = modeloFromChave(row.chaveAcesso) || row.modelo
-              const migNumero = row.numero ?? numeroFromChave(row.chaveAcesso)
               const migFolder = resolveClientFolder(db, effectiveCompanyId)
               const migXmlSubDir = buildDfeSubDir(
                 migFolder,
@@ -1201,257 +1242,475 @@ export async function runDfeIntegritySweep(
                 migNumero,
                 'XML',
               )
-              const desiredRelPath = path.join(
-                migXmlSubDir,
-                buildDfeFileName(migNumero, 'xml', migModelo),
-              )
-              const desiredFullPath = path.join(rootPath, desiredRelPath)
-              const currentFullPath = currentXmlPath
-                ? path.isAbsolute(currentXmlPath)
-                  ? currentXmlPath
-                  : path.join(rootPath, currentXmlPath)
-                : null
-              if (currentFullPath !== desiredFullPath) {
-                await fs.mkdir(path.join(rootPath, migXmlSubDir), { recursive: true })
-                await fs.writeFile(desiredFullPath, diskXml, 'utf8')
-                if (ownershipChanged && currentFullPath) {
-                  // Remove a cópia na pasta da empresa errada (atribuição corrigida).
-                  await fs.unlink(currentFullPath).catch(() => undefined)
-                }
-                currentXmlPath = desiredRelPath
-                currentXmlHash = createHash('sha256').update(diskXml).digest('hex')
-                clientFoldersArchived += 1
-              }
-              // PDF irmão: gera se ausente E regera quando o layout arquivado
-              // não é o atual (Producer diverge do marcador DFE_PDF_LAYOUT_PRODUCER,
-              // ex.: PDFs gerados antes da NT 2026.010). Best-effort por documento.
-              const pdfSubDir = buildDfeSubDir(
+              const migPdfSubDir = buildDfeSubDir(
                 migFolder,
                 migModelo,
                 row.dataEmissao,
                 migNumero,
                 'PDF',
               )
-              const pdfFullPath = path.join(
-                rootPath,
-                pdfSubDir,
-                buildDfeFileName(migNumero, 'pdf', migModelo),
+              const desiredXmlRelPath = path.join(
+                migXmlSubDir,
+                buildDfeFileName(migNumero, 'xml', migModelo),
               )
-              let pdfExists = false
-              let pdfOutdated = false
-              try {
-                const existingPdf = await fs.readFile(pdfFullPath)
-                pdfExists = true
-                pdfOutdated = !(await pdfLayoutIsCurrent(existingPdf))
-              } catch {
-                pdfExists = false
-              }
-              if (!pdfExists || pdfOutdated) {
-                if (pdfInlineGenerated >= WORKER_PDF_INLINE_BUDGET) {
-                  // Orçamento da ronda esgotado: fica na fila durável de PDF.
-                  enqueuePdfJob(
-                    db,
-                    { id: row.id, companyId: effectiveCompanyId, chaveAcesso: row.chaveAcesso },
-                    { priority: 100 },
-                  )
-                } else {
-                  const pdfBytes = await generateDfePdf(
-                    row as unknown as Parameters<typeof generateDfePdf>[0],
-                    diskXml,
-                  )
-                  await fs.mkdir(path.join(rootPath, pdfSubDir), { recursive: true })
-                  await fs.writeFile(pdfFullPath, Buffer.from(pdfBytes))
-                  pdfInlineGenerated++
-                  if (pdfOutdated) pdfsRegenerated += 1
-                  jobsRepo.completeByDedupeKey(
-                    db,
-                    jobsRepo.pdfJobDedupeKey(
-                      effectiveCompanyId,
-                      row.chaveAcesso,
-                      DFE_PDF_LAYOUT_PRODUCER,
-                    ),
-                  )
-                }
+              item = {
+                id: row.id,
+                rootPath,
+                chaveAcesso: row.chaveAcesso,
+                xmlPathAbsoluto,
+                fallbackAbsoluto,
+                canonicalRelPath,
+                xmlHashEsperado: row.xmlHash,
+                modelo: migModelo || null,
+                currentXmlPath: row.xmlPath,
+                desiredXmlAbsoluto: path.join(rootPath, desiredXmlRelPath),
+                desiredXmlRelPath,
+                desiredPdfAbsoluto: path.join(
+                  rootPath,
+                  migPdfSubDir,
+                  buildDfeFileName(migNumero, 'pdf', migModelo),
+                ),
+                ownerFolderRel: migFolder,
+                repairSubDirRelPath: migXmlSubDir,
+                repairFileName: buildDfeFileName(migNumero, 'xml', migModelo),
+                storageCompanyId: row.companyId,
+                ownershipChanged,
+                document: pickDfeVerifyDocumentSnapshot(row as unknown as Record<string, unknown>),
+                canonicalDoc: {
+                  chaveAcesso: row.chaveAcesso,
+                  emitenteCnpj: row.emitenteCnpj,
+                  emitenteNome: row.emitenteNome,
+                  valorTotal: row.valorTotal,
+                  dataEmissao: row.dataEmissao,
+                  status: row.status,
+                  rawResumoJson: row.rawResumoJson,
+                },
               }
             } catch (err) {
-              const msg = err instanceof Error ? err.message : String(err)
-              errors.push(`archive:${row.id}:${msg.slice(0, 160)}`)
+              prepError = sanitizeDfeErrorMessage(
+                err instanceof Error ? err.message : String(err),
+                rootPath,
+              ).slice(0, 160)
+              item = {
+                id: row.id,
+                rootPath,
+                chaveAcesso: row.chaveAcesso,
+                xmlPathAbsoluto,
+                fallbackAbsoluto,
+                canonicalRelPath,
+                xmlHashEsperado: row.xmlHash,
+                modelo: migModelo || null,
+                currentXmlPath: row.xmlPath,
+                desiredXmlAbsoluto: null,
+                desiredXmlRelPath: null,
+                desiredPdfAbsoluto: null,
+                ownerFolderRel: null,
+                repairSubDirRelPath: null,
+                repairFileName: null,
+                storageCompanyId: row.companyId,
+                ownershipChanged,
+                document: pickDfeVerifyDocumentSnapshot(row as unknown as Record<string, unknown>),
+                canonicalDoc: {
+                  chaveAcesso: row.chaveAcesso,
+                  emitenteCnpj: row.emitenteCnpj,
+                  emitenteNome: row.emitenteNome,
+                  valorTotal: row.valorTotal,
+                  dataEmissao: row.dataEmissao,
+                  status: row.status,
+                  rawResumoJson: row.rawResumoJson,
+                },
+              }
             }
+            // Contenção (defesa em profundidade com o worker): destino de
+            // escrita fora da raiz (segmento envenenado em pasta do cliente/
+            // competência/modelo) nunca é escrito; leitura relativa que
+            // escapa da raiz cai para o caminho canônico contido.
+            if (item.desiredXmlAbsoluto && !isDfePathContained(rootPath, item.desiredXmlAbsoluto)) {
+              item.desiredXmlAbsoluto = null
+            }
+            if (item.desiredPdfAbsoluto && !isDfePathContained(rootPath, item.desiredPdfAbsoluto)) {
+              item.desiredPdfAbsoluto = null
+            }
+            if (item.fallbackAbsoluto && !isDfePathContained(rootPath, item.fallbackAbsoluto)) {
+              item.fallbackAbsoluto = null
+            }
+            if (
+              !path.isAbsolute(targetRelPath) &&
+              !isDfePathContained(rootPath, item.xmlPathAbsoluto)
+            ) {
+              item.xmlPathAbsoluto = path.join(rootPath, canonicalRelPath)
+            }
+            prepared.push({ row, effectiveCompanyId, ownershipChanged, item, prepError })
+          } // fecha a preparação (ownership+DTO) do chunk
+
+          // Um destino estruturado por chunk (dois documentos com mesmo
+          // número/modelo/competência/empresa colidem no nome): só a última
+          // ocorrência escreve — determinístico como no loop sequencial.
+          {
+            const lastXmlDest = new Map<string, number>()
+            const lastPdfDest = new Map<string, number>()
+            prepared.forEach((prep, idx) => {
+              if (prep.item.desiredXmlAbsoluto) lastXmlDest.set(prep.item.desiredXmlAbsoluto, idx)
+              if (prep.item.desiredPdfAbsoluto) lastPdfDest.set(prep.item.desiredPdfAbsoluto, idx)
+            })
+            prepared.forEach((prep, idx) => {
+              if (
+                prep.item.desiredXmlAbsoluto &&
+                lastXmlDest.get(prep.item.desiredXmlAbsoluto) !== idx
+              ) {
+                prep.item.desiredXmlAbsoluto = null
+              }
+              if (
+                prep.item.desiredPdfAbsoluto &&
+                lastPdfDest.get(prep.item.desiredPdfAbsoluto) !== idx
+              ) {
+                prep.item.desiredPdfAbsoluto = null
+              }
+            })
           }
 
-          // -------------------------------------------------------------------
-          // 1D. Backfill Inteligente de Metadados (CFOP, Destinatário, Tomador, Número, Série)
-          // -------------------------------------------------------------------
-          const company = companyMap.get(row.companyId)
-          const needsMetadataBackfill =
-            !row.modelo ||
-            modeloFromChave(row.chaveAcesso) !== row.modelo ||
-            !row.cfop ||
-            !row.destinatarioCnpj ||
-            !row.destinatarioNome ||
-            !row.tomadorCnpj ||
-            !row.tomadorNome ||
-            !row.numero ||
-            !row.serie ||
-            !row.emitenteCnpj ||
-            !row.emitenteNome ||
-            !row.valorTotal ||
-            !row.dataEmissao
+          if (isStopped()) break
 
-          let nextEmitenteCnpj = row.emitenteCnpj
-          let nextEmitenteNome = row.emitenteNome
-          let nextDestinatarioCnpj = row.destinatarioCnpj
-          let nextDestinatarioNome = row.destinatarioNome
-          let nextTomadorCnpj = row.tomadorCnpj
-          let nextTomadorNome = row.tomadorNome
-          let nextCfop = row.cfop
-          let nextNumero = row.numero
-          let nextSerie = row.serie
-          let nextValorTotal = row.valorTotal
-          let nextDataEmissao = row.dataEmissao
-          let nextStatus = row.status
-          let nextModelo = row.modelo
+          // Lote A (verify) — worker, shadow seco+inline ou inline puro.
+          const resultsById = await fetchChunkResults(prepared)
+          const approvedPdfs: ApprovedPdfRender[] = []
 
-          if (needsMetadataBackfill || repairedThisDoc) {
-            const parsed = diskXml
-              ? ((isCompleteDfeXml(diskXml) ? parseProcNFe(diskXml) : parseResNFe(diskXml)) ??
-                parseProcNFe(diskXml) ??
-                parseResNFe(diskXml))
-              : null
+          // Aplicação na ordem do envio: contadores, auditoria, enqueue e
+          // UPDATEs continuam no main, com os mesmos prefixos de erro.
+          for (const prep of prepared) {
+            if (isStopped()) break
+            const row = prep.row
+            const result = resultsById.get(row.id)
+            if (!result) break
+            const repairedThisDoc = result.repaired === true
+            const currentXmlPath = result.currentXmlPath
+            const currentXmlHash = result.currentXmlHash
 
-            let rawObj: Record<string, unknown> | null = null
-            if (row.rawResumoJson) {
+            if (repairedThisDoc) {
+              xmlRepaired += 1
+              verifiedXmlCount += 1
               try {
-                rawObj = JSON.parse(row.rawResumoJson) as Record<string, unknown>
+                appendAuditEvent(db, {
+                  type: 'dfe.worker.xml_repaired',
+                  entity: 'dfe_document',
+                  entityId: row.id,
+                  metadata: {
+                    companyId: row.companyId,
+                    xmlHash: result.currentXmlHash,
+                    reason: 'missing_or_corrupted_on_disk',
+                  },
+                })
               } catch {
-                rawObj = null
+                // Auditoria não bloqueia autorreparo
+              }
+            } else if (result.errorStage === 'repair') {
+              errors.push(`xml-repair:${row.id}:${(result.errorMessage ?? '').slice(0, 160)}`)
+            } else if (result.missingServico) {
+              errors.push(`xml-missing-servico:${row.id}`)
+            } else if (result.verified) {
+              verifiedXmlCount += 1
+            }
+
+            if (result.archived) {
+              clientFoldersArchived += 1
+            }
+            if (prep.prepError) {
+              errors.push(`archive:${row.id}:${prep.prepError}`)
+            } else if (result.errorStage === 'archive') {
+              errors.push(`archive:${row.id}:${(result.errorMessage ?? '').slice(0, 160)}`)
+            }
+
+            // PDF irmão em duas fases: aqui só decide gerar (lote B) ou
+            // enfileirar, contando `pdfInlineGenerated` na ordem — o render
+            // aprovado acontece após o lote, com o mesmo teto da ronda.
+            if (
+              !prep.prepError &&
+              result.errorStage !== 'archive' &&
+              (result.pdf.state === 'ausente' || result.pdf.state === 'desatualizado')
+            ) {
+              if (pdfInlineGenerated + approvedPdfs.length >= WORKER_PDF_INLINE_BUDGET) {
+                enqueuePdfJob(
+                  db,
+                  { id: row.id, companyId: prep.effectiveCompanyId, chaveAcesso: row.chaveAcesso },
+                  { priority: 100 },
+                )
+              } else {
+                approvedPdfs.push({
+                  prep,
+                  outdated: result.pdf.state === 'desatualizado',
+                })
               }
             }
 
-            nextModelo = modeloFromChave(row.chaveAcesso) || nextModelo
+            // -------------------------------------------------------------------
+            // 1D. Backfill Inteligente de Metadados (CFOP, Destinatário, Tomador, Número, Série)
+            // -------------------------------------------------------------------
+            const company = companyMap.get(row.companyId)
+            const needsMetadataBackfill =
+              !row.modelo ||
+              modeloFromChave(row.chaveAcesso) !== row.modelo ||
+              !row.cfop ||
+              !row.destinatarioCnpj ||
+              !row.destinatarioNome ||
+              !row.tomadorCnpj ||
+              !row.tomadorNome ||
+              !row.numero ||
+              !row.serie ||
+              !row.emitenteCnpj ||
+              !row.emitenteNome ||
+              !row.valorTotal ||
+              !row.dataEmissao
 
-            nextEmitenteCnpj =
-              nextEmitenteCnpj ||
-              parsed?.emitenteCnpj ||
-              pickStr(rawObj?.cnpj) ||
-              emitenteCnpjFromChave(row.chaveAcesso)
-            nextEmitenteNome = nextEmitenteNome || parsed?.emitenteNome || pickStr(rawObj?.xNome)
-            nextDestinatarioCnpj =
-              nextDestinatarioCnpj || parsed?.destinatarioCnpj || pickStr(rawObj?.destinatarioCnpj)
-            nextDestinatarioNome =
-              nextDestinatarioNome || parsed?.destinatarioNome || pickStr(rawObj?.destinatarioNome)
-            nextTomadorCnpj = nextTomadorCnpj || parsed?.tomadorCnpj || pickStr(rawObj?.tomadorCnpj)
-            nextTomadorNome = nextTomadorNome || parsed?.tomadorNome || pickStr(rawObj?.tomadorNome)
-            nextCfop = nextCfop || parsed?.cfop || pickStr(rawObj?.cfop) || pickStr(rawObj?.CFOP)
-            nextNumero =
-              nextNumero ||
-              parsed?.numero ||
-              pickStr(rawObj?.numero) ||
-              numeroFromChave(row.chaveAcesso)
-            nextSerie =
-              nextSerie ||
-              parsed?.serie ||
-              pickStr(rawObj?.serie) ||
-              serieFromChave(row.chaveAcesso)
-            nextValorTotal = nextValorTotal || parsed?.valorTotal || pickStr(rawObj?.vNF)
-            nextDataEmissao = nextDataEmissao || parsed?.dataEmissao || pickStr(rawObj?.dhEmi)
+            let nextEmitenteCnpj = row.emitenteCnpj
+            let nextEmitenteNome = row.emitenteNome
+            let nextDestinatarioCnpj = row.destinatarioCnpj
+            let nextDestinatarioNome = row.destinatarioNome
+            let nextTomadorCnpj = row.tomadorCnpj
+            let nextTomadorNome = row.tomadorNome
+            let nextCfop = row.cfop
+            let nextNumero = row.numero
+            let nextSerie = row.serie
+            let nextValorTotal = row.valorTotal
+            let nextDataEmissao = row.dataEmissao
+            let nextStatus = row.status
+            let nextModelo = row.modelo
 
-            if (
-              diskXml &&
-              isCompleteDfeXml(diskXml) &&
-              (nextStatus === 'RESUMO' || nextStatus === 'AGUARDANDO_CIENCIA')
-            ) {
-              nextStatus = parsed?.status ?? 'COMPLETO'
-            } else if (
-              nextStatus === 'COMPLETO' &&
-              diskXml &&
-              !isCompleteDfeXml(diskXml) &&
-              parseResNFe(diskXml) !== null
-            ) {
-              // Se o disco contém apenas um <resNFe> (sem XML completo), o status
-              // não pode ficar como COMPLETO. Se já tem ciência/confirmação registrada
-              // em dfe_events, fica em AGUARDANDO_CIENCIA; senão, volta para RESUMO.
-              const hasManifestacao =
-                eventRepo.getByChaveAndTipo(db, row.chaveAcesso, '210210') !== null ||
-                eventRepo.getByChaveAndTipo(db, row.chaveAcesso, '210200') !== null
-              nextStatus = hasManifestacao ? 'AGUARDANDO_CIENCIA' : 'RESUMO'
-            }
+            if (needsMetadataBackfill || repairedThisDoc) {
+              // Parse do lote A (mesma seleção do loop original sobre o XML final).
+              const parsed = result.parsed
 
-            // Se o destinatário ainda estiver vazio em uma nota de entrada
-            // (onde emitenteCnpj !== client.document), preenche com os dados do cliente.
-            if (company) {
-              const clientDocDigits = onlyDigits(company.document)
-              const emitDigits = onlyDigits(nextEmitenteCnpj)
-              const isIncomingNote = Boolean(
-                clientDocDigits && (!emitDigits || emitDigits !== clientDocDigits),
-              )
-              if (isIncomingNote) {
-                if (!nextDestinatarioCnpj) {
-                  nextDestinatarioCnpj = clientDocDigits || company.document
+              let rawObj: Record<string, unknown> | null = null
+              if (row.rawResumoJson) {
+                try {
+                  rawObj = JSON.parse(row.rawResumoJson) as Record<string, unknown>
+                } catch {
+                  rawObj = null
                 }
-                if (!nextDestinatarioNome) {
+              }
+
+              nextModelo = modeloFromChave(row.chaveAcesso) || nextModelo
+
+              nextEmitenteCnpj =
+                nextEmitenteCnpj ||
+                parsed?.emitenteCnpj ||
+                pickStr(rawObj?.cnpj) ||
+                emitenteCnpjFromChave(row.chaveAcesso)
+              nextEmitenteNome = nextEmitenteNome || parsed?.emitenteNome || pickStr(rawObj?.xNome)
+              nextDestinatarioCnpj =
+                nextDestinatarioCnpj ||
+                parsed?.destinatarioCnpj ||
+                pickStr(rawObj?.destinatarioCnpj)
+              nextDestinatarioNome =
+                nextDestinatarioNome ||
+                parsed?.destinatarioNome ||
+                pickStr(rawObj?.destinatarioNome)
+              nextTomadorCnpj =
+                nextTomadorCnpj || parsed?.tomadorCnpj || pickStr(rawObj?.tomadorCnpj)
+              nextTomadorNome =
+                nextTomadorNome || parsed?.tomadorNome || pickStr(rawObj?.tomadorNome)
+              nextCfop = nextCfop || parsed?.cfop || pickStr(rawObj?.cfop) || pickStr(rawObj?.CFOP)
+              nextNumero =
+                nextNumero ||
+                parsed?.numero ||
+                pickStr(rawObj?.numero) ||
+                numeroFromChave(row.chaveAcesso)
+              nextSerie =
+                nextSerie ||
+                parsed?.serie ||
+                pickStr(rawObj?.serie) ||
+                serieFromChave(row.chaveAcesso)
+              nextValorTotal = nextValorTotal || parsed?.valorTotal || pickStr(rawObj?.vNF)
+              nextDataEmissao = nextDataEmissao || parsed?.dataEmissao || pickStr(rawObj?.dhEmi)
+
+              if (
+                result.hasFinalXml &&
+                result.completo &&
+                (nextStatus === 'RESUMO' || nextStatus === 'AGUARDANDO_CIENCIA')
+              ) {
+                nextStatus = parsed?.status ?? 'COMPLETO'
+              } else if (
+                nextStatus === 'COMPLETO' &&
+                result.hasFinalXml &&
+                !result.completo &&
+                result.resParseable === true
+              ) {
+                // Se o disco contém apenas um <resNFe> (sem XML completo), o status
+                // não pode ficar como COMPLETO. Se já tem ciência/confirmação registrada
+                // em dfe_events, fica em AGUARDANDO_CIENCIA; senão, volta para RESUMO.
+                const hasManifestacao =
+                  eventRepo.getByChaveAndTipo(db, row.chaveAcesso, '210210') !== null ||
+                  eventRepo.getByChaveAndTipo(db, row.chaveAcesso, '210200') !== null
+                nextStatus = hasManifestacao ? 'AGUARDANDO_CIENCIA' : 'RESUMO'
+              }
+
+              // Se o destinatário ainda estiver vazio em uma nota de entrada
+              // (onde emitenteCnpj !== client.document), preenche com os dados do cliente.
+              if (company) {
+                const clientDocDigits = onlyDigits(company.document)
+                const emitDigits = onlyDigits(nextEmitenteCnpj)
+                const isIncomingNote = Boolean(
+                  clientDocDigits && (!emitDigits || emitDigits !== clientDocDigits),
+                )
+                if (isIncomingNote) {
+                  if (!nextDestinatarioCnpj) {
+                    nextDestinatarioCnpj = clientDocDigits || company.document
+                  }
+                  if (!nextDestinatarioNome) {
+                    nextDestinatarioNome = company.name
+                  }
+                } else if (
+                  clientDocDigits &&
+                  onlyDigits(nextDestinatarioCnpj) === clientDocDigits &&
+                  !nextDestinatarioNome
+                ) {
                   nextDestinatarioNome = company.name
                 }
-              } else if (
-                clientDocDigits &&
-                onlyDigits(nextDestinatarioCnpj) === clientDocDigits &&
-                !nextDestinatarioNome
-              ) {
-                nextDestinatarioNome = company.name
+              }
+
+              if (!nextTomadorCnpj && nextDestinatarioCnpj) {
+                nextTomadorCnpj = nextDestinatarioCnpj
+              }
+              if (!nextTomadorNome && nextDestinatarioNome) {
+                nextTomadorNome = nextDestinatarioNome
               }
             }
 
-            if (!nextTomadorCnpj && nextDestinatarioCnpj) {
-              nextTomadorCnpj = nextDestinatarioCnpj
+            const metadataChanged =
+              nextModelo !== row.modelo ||
+              nextEmitenteCnpj !== row.emitenteCnpj ||
+              nextEmitenteNome !== row.emitenteNome ||
+              nextDestinatarioCnpj !== row.destinatarioCnpj ||
+              nextDestinatarioNome !== row.destinatarioNome ||
+              nextTomadorCnpj !== row.tomadorCnpj ||
+              nextTomadorNome !== row.tomadorNome ||
+              nextCfop !== row.cfop ||
+              nextNumero !== row.numero ||
+              nextSerie !== row.serie ||
+              nextValorTotal !== row.valorTotal ||
+              nextDataEmissao !== row.dataEmissao ||
+              nextStatus !== row.status
+
+            const pathOrHashChanged =
+              currentXmlPath !== row.xmlPath || currentXmlHash !== row.xmlHash
+
+            if ((metadataChanged || pathOrHashChanged || repairedThisDoc) && !isStopped()) {
+              const updatePatch: Partial<DfeDocumentRow> = {
+                modelo: nextModelo,
+                emitenteCnpj: nextEmitenteCnpj,
+                emitenteNome: nextEmitenteNome,
+                destinatarioCnpj: nextDestinatarioCnpj,
+                destinatarioNome: nextDestinatarioNome,
+                tomadorCnpj: nextTomadorCnpj,
+                tomadorNome: nextTomadorNome,
+                cfop: nextCfop,
+                numero: nextNumero,
+                serie: nextSerie,
+                valorTotal: nextValorTotal,
+                dataEmissao: nextDataEmissao,
+                status: nextStatus,
+                xmlPath: currentXmlPath,
+                xmlHash: currentXmlHash,
+                updatedAt: new Date(nowFn()).toISOString(),
+              }
+              db.update(dfeDocuments).set(updatePatch).where(eq(dfeDocuments.id, row.id)).run()
+
+              // Cópia na pasta da empresa anterior: removida só DEPOIS do
+              // UPDATE persistir (nunca antes — janela FS≠BD do worker).
+              if (result.archivedFromAbs) {
+                try {
+                  await assertSafeDfeWritePath(rootPath, result.archivedFromAbs)
+                  await fs.unlink(result.archivedFromAbs)
+                } catch {
+                  /* residual não bloqueia a ronda */
+                }
+              }
+
+              if (metadataChanged) {
+                metadataBackfilled += 1
+              }
             }
-            if (!nextTomadorNome && nextDestinatarioNome) {
-              nextTomadorNome = nextDestinatarioNome
+          } // fecha a aplicação do chunk
+
+          // -------------------------------------------------------------------
+          // Lote B: render dos PDFs aprovados (subconjunto dentro do teto
+          // inline). No modo `on` com executor, quem gera/escreve é o worker;
+          // a conclusão do job continua no main. Falha de lote inteiro cai
+          // para o render inline dos aprovados (log `dfe.worker_pool.fallback`).
+          // -------------------------------------------------------------------
+          if (approvedPdfs.length > 0 && !isStopped()) {
+            let renderedById: Map<string, DfeRenderPdfItemResult> | null = null
+            if (verifyMode === 'on' && verifyExecutor?.renderPdfs && !workerDegraded) {
+              try {
+                const renderItems: DfeRenderPdfJobItem[] = approvedPdfs.map((a) => ({
+                  id: a.prep.row.id,
+                  rootPath,
+                  chaveAcesso: a.prep.row.chaveAcesso,
+                  modelo: a.prep.item.modelo,
+                  xmlPathAbsoluto: a.prep.item.desiredXmlAbsoluto ?? '',
+                  pdfPathAbsoluto: a.prep.item.desiredPdfAbsoluto ?? '',
+                  document: a.prep.item.document,
+                }))
+                const rendered = await verifyExecutor.renderPdfs(renderItems, { isStopped })
+                renderedById = new Map(rendered.map((r) => [r.id, r]))
+              } catch (err) {
+                if (!isStopped()) {
+                  workerDegraded = true
+                  logger.warn('dfe.worker_pool.fallback', {
+                    message: (err instanceof Error ? err.message : String(err)).slice(0, 300),
+                    mode: 'render-pdf',
+                  })
+                }
+                renderedById = null
+              }
+            }
+            for (const approved of approvedPdfs) {
+              if (isStopped()) break
+              const approvedRow = approved.prep.row
+              try {
+                if (renderedById) {
+                  const rendered = renderedById.get(approvedRow.id)
+                  if (!rendered?.generated) {
+                    throw new Error(rendered?.errorMessage ?? 'Render do PDF nao concluido')
+                  }
+                } else {
+                  const xmlContent = await fs.readFile(
+                    approved.prep.item.desiredXmlAbsoluto ?? '',
+                    'utf8',
+                  )
+                  const pdfBytes = await generateDfePdf(
+                    approvedRow as unknown as Parameters<typeof generateDfePdf>[0],
+                    xmlContent,
+                  )
+                  await fs.mkdir(path.dirname(approved.prep.item.desiredPdfAbsoluto ?? ''), {
+                    recursive: true,
+                  })
+                  await fs.writeFile(
+                    approved.prep.item.desiredPdfAbsoluto ?? '',
+                    Buffer.from(pdfBytes),
+                  )
+                }
+                pdfInlineGenerated += 1
+                if (approved.outdated) pdfsRegenerated += 1
+                jobsRepo.completeByDedupeKey(
+                  db,
+                  jobsRepo.pdfJobDedupeKey(
+                    approved.prep.effectiveCompanyId,
+                    approvedRow.chaveAcesso,
+                    DFE_PDF_LAYOUT_PRODUCER,
+                  ),
+                )
+              } catch (err) {
+                const msg = err instanceof Error ? err.message : String(err)
+                errors.push(`archive:${approvedRow.id}:${msg.slice(0, 160)}`)
+              }
             }
           }
 
-          const metadataChanged =
-            nextModelo !== row.modelo ||
-            nextEmitenteCnpj !== row.emitenteCnpj ||
-            nextEmitenteNome !== row.emitenteNome ||
-            nextDestinatarioCnpj !== row.destinatarioCnpj ||
-            nextDestinatarioNome !== row.destinatarioNome ||
-            nextTomadorCnpj !== row.tomadorCnpj ||
-            nextTomadorNome !== row.tomadorNome ||
-            nextCfop !== row.cfop ||
-            nextNumero !== row.numero ||
-            nextSerie !== row.serie ||
-            nextValorTotal !== row.valorTotal ||
-            nextDataEmissao !== row.dataEmissao ||
-            nextStatus !== row.status
-
-          const pathOrHashChanged = currentXmlPath !== row.xmlPath || currentXmlHash !== row.xmlHash
-
-          if ((metadataChanged || pathOrHashChanged || repairedThisDoc) && !isStopped()) {
-            const updatePatch: Partial<DfeDocumentRow> = {
-              modelo: nextModelo,
-              emitenteCnpj: nextEmitenteCnpj,
-              emitenteNome: nextEmitenteNome,
-              destinatarioCnpj: nextDestinatarioCnpj,
-              destinatarioNome: nextDestinatarioNome,
-              tomadorCnpj: nextTomadorCnpj,
-              tomadorNome: nextTomadorNome,
-              cfop: nextCfop,
-              numero: nextNumero,
-              serie: nextSerie,
-              valorTotal: nextValorTotal,
-              dataEmissao: nextDataEmissao,
-              status: nextStatus,
-              xmlPath: currentXmlPath,
-              xmlHash: currentXmlHash,
-              updatedAt: new Date(nowFn()).toISOString(),
-            }
-            db.update(dfeDocuments).set(updatePatch).where(eq(dfeDocuments.id, row.id)).run()
-
-            if (metadataChanged) {
-              metadataBackfilled += 1
-            }
-          }
-        }
+          // Cooperativo: cede o event loop entre chunks (a fase pesada já
+          // saiu para os workers no modo `on`; no inline, leitura/parse por
+          // documento já intercala awaits e isto mantém o IPC responsivo).
+          await new Promise<void>((resolve) => setImmediate(resolve))
+        } // fecha o loop de chunks
       }
 
       // -----------------------------------------------------------------------
@@ -1462,6 +1721,9 @@ export async function runDfeIntegritySweep(
         try {
           const pdfRun = await processPdfJobs(db, rootPath, {
             limit: WORKER_PDF_JOBS_PER_SWEEP,
+            verifyExecutor:
+              verifyMode === 'on' && !workerDegraded && verifyExecutor ? verifyExecutor : undefined,
+            isStopped,
           })
           pdfJobsProcessed = pdfRun.completed
         } catch {
@@ -2055,7 +2317,7 @@ export async function runDfeIntegritySweepNow(
  * Retorna função `stop()` idempotente para encerrar imediatamente no `before-quit`
  * antes do fechamento do SQLite.
  */
-export function startDfeIntegrityWorker(deps: DfeIntegrityWorkerDeps): () => void {
+export function startDfeIntegrityWorker(deps: DfeIntegrityWorkerDeps): () => Promise<void> {
   if (runtimeState.stopFn) {
     runtimeState.stopFn()
   }
@@ -2248,7 +2510,17 @@ export function startDfeIntegrityWorker(deps: DfeIntegrityWorkerDeps): () => voi
   // Ronda inicial (catch-up no boot): coleta completa respeitando o cooldown
   // anti-656 de 60 min por CNPJ — recupera dias perdidos (app fechado na
   // janela diária) sem martelar a SEFAZ. A coleta agendada diária segue às 18h.
-  void (async () => {
+  // `bootDelayMs` adia a ronda para depois da primeira pintura/interação: a
+  // ronda roda neste processo e nenhum trabalho de fundo pode disputar o
+  // boot com a interface.
+  const bootDelayMs = Math.max(0, deps.bootDelayMs ?? 0)
+  const bootTimer =
+    bootDelayMs > 0
+      ? setTimeout(() => {
+          void runBootSweep()
+        }, bootDelayMs)
+      : null
+  async function runBootSweep(): Promise<void> {
     if (stopped) return
     try {
       const bootResult = await runDfeIntegritySweep(deps, () => stopped)
@@ -2260,13 +2532,25 @@ export function startDfeIntegrityWorker(deps: DfeIntegrityWorkerDeps): () => voi
         message: error instanceof Error ? error.message : String(error),
       })
     }
-  })()
+  }
+  if (bootDelayMs === 0) void runBootSweep()
 
   scheduleNext()
 
-  const stop = () => {
-    if (stopped) return
+  // Pool DF-e sob posse deste start: executor injetado ou pool default criado
+  // pelo modo env. O `stop()` abaixo o encerra (antes do fechamento do banco
+  // no `before-quit`, ordem já existente em index.ts).
+  const ownedVerifyExecutor: DfeVerifyExecutor | null =
+    deps.verifyExecutor ??
+    (resolveDfeVerifyWorkerMode(deps) !== 'off' && resolveDfeWorkerPoolSize(process.env) > 0
+      ? getDefaultDfeVerifyExecutor()
+      : null)
+
+  let stopPromise: Promise<void> | null = null
+  const stop = (): Promise<void> => {
+    if (stopPromise) return stopPromise
     stopped = true
+    if (bootTimer) clearTimeout(bootTimer)
     if (timer) {
       clearTimeout(timer as ReturnType<typeof setTimeout>)
       clearInterval(timer as ReturnType<typeof setInterval>)
@@ -2278,6 +2562,18 @@ export function startDfeIntegrityWorker(deps: DfeIntegrityWorkerDeps): () => voi
       runtimeState.stopFn = null
       runtimeState.deps = null
     }
+    // Aguardável: o chamador (before-quit) só fecha o banco depois desta
+    // promise — sweep em voo termina/cancela e o pool encerra de vez.
+    stopPromise = (async () => {
+      if (sweepInFlightPromise) {
+        await sweepInFlightPromise.catch(() => undefined)
+      }
+      if (ownedVerifyExecutor) {
+        await ownedVerifyExecutor.stop().catch(() => undefined)
+        forgetDefaultDfeVerifyExecutor(ownedVerifyExecutor)
+      }
+    })()
+    return stopPromise
   }
 
   runtimeState.stopFn = stop

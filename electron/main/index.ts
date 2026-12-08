@@ -5,6 +5,7 @@ import {
   nativeTheme as electronNativeTheme,
   protocol,
   session as electronSession,
+  type MessageBoxOptions,
 } from 'electron'
 import { readFile, rename as fsRename, cp as fsCp } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
@@ -29,12 +30,13 @@ import { TrustedContentsRegistry } from './ipc/trusted'
 import { registerIpcHandlers } from './ipc/index'
 import { releaseDocumentJobLeases } from './documents/automation'
 import { startDocumentWatcher } from './documents/watcher'
-import { verifyChain } from './files/audit'
+import { verifyChainChunked } from './files/audit'
 import { createFilesContainer, type FilesContainer } from './files/container'
 import { startPurgeScheduler } from './files/purge'
 import { startObligationReminderScheduler } from './notifications/obligations-scheduler'
 import { startNfseStatusWorker } from './nfse/application/status-worker'
 import { startDfeIntegrityWorker } from './dfe/dfe-integrity-worker'
+import { createDfeVerifyPool } from './dfe/dfe-worker-client'
 import { logger, initLogger } from './logger'
 import { redactUrl } from './security/redaction'
 
@@ -131,7 +133,8 @@ if (!singleInstance) {
   let askingToClose = false
   let stopObligationReminders: (() => void) | null = null
   let stopNfseStatusWorkerFn: (() => void) | null = null
-  let stopDfeIntegrityWorkerFn: (() => void) | null = null
+  let stopDfeIntegrityWorkerFn: (() => Promise<void>) | null = null
+  let shutdownCompleted = false
   let stopDocumentWatcherFn: (() => void) | null = null
   let stopPurgeSchedulerFn: (() => void) | null = null
   let filesContainer: FilesContainer | null = null
@@ -224,23 +227,43 @@ if (!singleInstance) {
         return
       }
     }
+    if (shutdownCompleted) return
+    // Encerramento em duas passagens: a 1ª defere o quit e aguarda o sweep
+    // DF-e em voo + o pool encerrarem (stop aguardável); só então o banco
+    // fecha — nenhum evento/escrita após o close. A 2ª passagem (app.quit
+    // interno, shutdownCompleted=true) segue direto.
+    event.preventDefault()
     quitting = true
-    stopObligationReminders?.()
-    stopObligationReminders = null
-    stopNfseStatusWorkerFn?.()
-    stopNfseStatusWorkerFn = null
-    stopDfeIntegrityWorkerFn?.()
-    stopDfeIntegrityWorkerFn = null
-    // Watcher, retenção e workers param ANTES do banco — nenhum evento pós-close.
-    stopDocumentWatcherFn?.()
-    stopDocumentWatcherFn = null
-    stopPurgeSchedulerFn?.()
-    stopPurgeSchedulerFn = null
-    filesContainer?.cancelActiveExtractions()
-    manager?.closeAll()
-    database?.close()
-    database = null
-    keyStore?.clearCache()
+    void (async () => {
+      stopObligationReminders?.()
+      stopObligationReminders = null
+      stopNfseStatusWorkerFn?.()
+      stopNfseStatusWorkerFn = null
+      const stopDfe = stopDfeIntegrityWorkerFn
+      stopDfeIntegrityWorkerFn = null
+      if (stopDfe) {
+        // Teto de segurança: encerrar nunca pode travar o quit do usuário.
+        await Promise.race([
+          stopDfe().catch(() => undefined),
+          new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, 10_000)
+            timer.unref?.()
+          }),
+        ])
+      }
+      // Watcher, retenção e workers param ANTES do banco — nenhum evento pós-close.
+      stopDocumentWatcherFn?.()
+      stopDocumentWatcherFn = null
+      stopPurgeSchedulerFn?.()
+      stopPurgeSchedulerFn = null
+      filesContainer?.cancelActiveExtractions()
+      manager?.closeAll()
+      database?.close()
+      database = null
+      keyStore?.clearCache()
+      shutdownCompleted = true
+      app.quit()
+    })()
   })
 
   registerAppProtocol()
@@ -255,27 +278,10 @@ if (!singleInstance) {
       database = createDatabase(databasePath)
       closeOrphanedSessions(database.db)
       seedBuiltins(database.db)
-      // Trilha aditiva (ADR 0009): verificação no boot NUNCA impede a abertura.
-      // Somente contagens/kinds entram na auditoria — nenhum caminho ou valor.
-      try {
-        const chain = verifyChain(database.db)
-        if (!chain.ok) {
-          const kinds: Record<string, number> = {}
-          for (const issue of chain.issues) kinds[issue.kind] = (kinds[issue.kind] ?? 0) + 1
-          appendAuditEvent(database.db, {
-            type: 'audit.chain_invalid',
-            entity: 'app',
-            entityId: null,
-            metadata: { checked: chain.checked, legacyCount: chain.legacyCount, kinds },
-          })
-          logger.warn('files.audit_chain_invalid', { checked: chain.checked, kinds })
-        }
-      } catch (error) {
-        // Banco recém-criado/sem tabelas da v12 não pode travar o boot.
-        logger.warn('files.audit_chain_check_failed', {
-          message: error instanceof Error ? error.message : String(error),
-        })
-      }
+      // Trilha aditiva (ADR 0009): a verificação da cadeia roda DEPOIS que a
+      // janela abriu (verifyChainChunked, cooperativo) — ela é O(itens da
+      // trilha) e nunca pode atrasar a primeira pintura. Ver o bloco
+      // "deferred boot tasks" após createMainWindow.
       releaseDocumentJobLeases(database.db)
       // Portais personalizados que repetem a URL de um nativo (ex.: dois
       // "Portal do Simples Nacional") são duplicatas: consolidam-se no nativo,
@@ -428,17 +434,36 @@ if (!singleInstance) {
         openNfseWindow,
       })
 
-      // C4 — avisa sobre gravação interrompida por crash/kill (nada foi salvo).
+      electronSession.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) =>
+        callback(false),
+      )
+      electronSession.defaultSession.setPermissionCheckHandler(() => false)
+
+      // A janela abre ANTES de qualquer trabalho de fundo: o processo
+      // principal é single-thread e atende todo IPC — nada que rode em
+      // segundo plano (workers, varreduras, diálogos) pode atrasar ou
+      // congelar a primeira pintura. Tudo abaixo é pós-janela.
+      await createMainWindow()
+      installMainWindowLifecycle()
+
+      // C4 — avisa sobre gravação interrompida por crash/kill (nada foi
+      // salvo). Diálogo assíncrono e pós-janela (era showMessageBoxSync
+      // antes da abertura, bloqueando o boot).
       const interrupted = manager?.interruptedRecordingIds() ?? []
       if (interrupted.length > 0) {
-        dialog.showMessageBoxSync({
+        const dialogOptions: MessageBoxOptions = {
           type: 'info',
           title: 'Gravação interrompida',
           message:
             'A última gravação foi interrompida antes de ser concluída. O que foi capturado não foi salvo.',
           buttons: ['Entendi'],
           noLink: true,
-        })
+        }
+        void (
+          mainWindow && !mainWindow.isDestroyed()
+            ? dialog.showMessageBox(mainWindow, dialogOptions)
+            : dialog.showMessageBox(dialogOptions)
+        ).catch(() => undefined)
         for (const wizardId of interrupted) {
           appendAuditEvent(db, {
             type: 'recipe.record_interrupted',
@@ -448,6 +473,7 @@ if (!singleInstance) {
           })
         }
       }
+
       stopObligationReminders = startObligationReminderScheduler({ db, broadcast })
       if (getSettings(db).nfseModuleEnabled === true) {
         stopNfseStatusWorkerFn = startNfseStatusWorker({
@@ -461,6 +487,8 @@ if (!singleInstance) {
           // O worker resolve o certificado por nota (cliente -> certificado válido),
           // com fallback para o certificado global informado aqui.
           certificateId: null,
+          // Primeiro ciclo adiado: fundo nunca disputa o boot com a UI.
+          bootDelayMs: 10_000,
         })
       }
       if (getSettings(db).dfeModuleEnabled !== false) {
@@ -473,16 +501,16 @@ if (!singleInstance) {
           ambiente: 'producao',
           runAtHour: 18,
           runAtMinute: 0,
+          // Catch-up de boot adiado (a ronda é longa e roda neste processo).
+          bootDelayMs: 20_000,
+          // Fase CPU-local do sweep (hash/parse/PDF) em pool de worker_threads:
+          // a presença do executor liga o modo 'on' (env AURUMBIT_DFE_WORKER_MODE
+          // =off|shadow continua podendo desligar/degradar; falha do pool cai
+          // para o caminho inline). O stop() do worker encerra o pool antes do
+          // fechamento do banco no before-quit.
+          verifyExecutor: createDfeVerifyPool(),
         })
       }
-
-      electronSession.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) =>
-        callback(false),
-      )
-      electronSession.defaultSession.setPermissionCheckHandler(() => false)
-
-      await createMainWindow()
-      installMainWindowLifecycle()
 
       // Watcher SOMENTE com a flag ligada (D18/F-18); `startDocumentWatcher`
       // devolve uma limpeza no-op quando desligada ou sem root configurado.
@@ -504,16 +532,45 @@ if (!singleInstance) {
         })
       }
 
-      void certificates
-        .refreshPresence()
-        .then((records) => {
-          if (records) broadcast(IPC.events.certificatesChanged, null)
+      // Verificação da trilha de auditoria (ADR 0009): pós-janela e em
+      // lotes cooperativos — NUNCA bloqueia a abertura. Somente
+      // contagens/kinds entram na auditoria — nenhum caminho ou valor.
+      void verifyChainChunked(db, { isStopped: () => quitting })
+        .then((chain) => {
+          if (quitting || chain.ok) return
+          const kinds: Record<string, number> = {}
+          for (const issue of chain.issues) kinds[issue.kind] = (kinds[issue.kind] ?? 0) + 1
+          appendAuditEvent(db, {
+            type: 'audit.chain_invalid',
+            entity: 'app',
+            entityId: null,
+            metadata: { checked: chain.checked, legacyCount: chain.legacyCount, kinds },
+          })
+          logger.warn('files.audit_chain_invalid', { checked: chain.checked, kinds })
         })
         .catch((error) => {
-          logger.warn('certificates.startup_presence_failed', {
+          // Banco recém-criado/sem tabelas da v12 não pode travar o boot.
+          logger.warn('files.audit_chain_check_failed', {
             message: error instanceof Error ? error.message : String(error),
           })
         })
+
+      // Presença de certificados no Windows (PowerShell + escrita no banco):
+      // alguns segundos após a abertura, fora do caminho da primeira pintura.
+      const presenceTimer = setTimeout(() => {
+        if (quitting) return
+        void certificates
+          .refreshPresence()
+          .then((records) => {
+            if (records && !quitting) broadcast(IPC.events.certificatesChanged, null)
+          })
+          .catch((error) => {
+            logger.warn('certificates.startup_presence_failed', {
+              message: error instanceof Error ? error.message : String(error),
+            })
+          })
+      }, 5_000)
+      presenceTimer.unref?.()
     })
     .catch((error) => {
       logger.error('app.startup_failed', {

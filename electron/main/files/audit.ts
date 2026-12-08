@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
-import { asc, desc } from 'drizzle-orm'
+import { asc, desc, inArray, sql } from 'drizzle-orm'
 import {
   AUDIT_TYPES,
   FILE_ERROR_CODES,
@@ -396,6 +396,117 @@ export function verifyChain(db: AppDatabase): AuditChainVerification {
   const legacyCount = events.filter((event) => !seenEvent.has(event.id)).length
 
   return { ok: issues.length === 0, checked: chains.length, legacyCount, issues }
+}
+
+/**
+ * Variante cooperativa de `verifyChain` para o boot: mesma verificação,
+ * mas paginada por `seq` e cedendo o event loop entre lotes. A versão
+ * síncrona carrega a trilha inteira e recalcula todos os hashes de uma
+ * vez — no boot isso bloqueava o processo principal (e, com ele, a
+ * primeira pintura e todo IPC) pelo tempo proporcional ao tamanho da
+ * trilha. Uso pretendido: boot do app, depois que a janela já abriu.
+ * `verifyChain` síncrona permanece para testes e chamadores pontuais.
+ */
+export async function verifyChainChunked(
+  db: AppDatabase,
+  options?: { chunkSize?: number; isStopped?: () => boolean },
+): Promise<AuditChainVerification> {
+  const chunkSize = Math.min(Math.max(Math.round(options?.chunkSize ?? 250) || 250, 1), 2000)
+  const isStopped = options?.isStopped ?? (() => false)
+  const issues: AuditChainIssue[] = []
+  const seenSeq = new Set<number>()
+  const seenEvent = new Set<string>()
+  const foundEventIds = new Set<string>()
+  let checked = 0
+  let prevSeq: number | null = null
+  let prevHash: string | null = null
+
+  const totalEventsRow = db
+    .select({ n: sql<number>`count(*)` })
+    .from(auditEvents)
+    .get()
+  const totalEvents = Number(totalEventsRow?.n ?? 0)
+
+  for (let offset = 0; ; offset += chunkSize) {
+    if (isStopped()) break
+    const chains = db
+      .select()
+      .from(auditChain)
+      .orderBy(asc(auditChain.seq))
+      .limit(chunkSize)
+      .offset(offset)
+      .all()
+    if (chains.length === 0) break
+
+    const ids = chains
+      .map((row) => row.eventId)
+      .filter((eventId) => eventId !== AUDIT_CHAIN_SENTINEL_ID)
+    const events =
+      ids.length > 0 ? db.select().from(auditEvents).where(inArray(auditEvents.id, ids)).all() : []
+    const metas =
+      ids.length > 0
+        ? db.select().from(auditEventMeta).where(inArray(auditEventMeta.eventId, ids)).all()
+        : []
+    const eventById = new Map(events.map((event) => [event.id, event]))
+    const metaById = new Map(metas.map((meta) => [meta.eventId, meta]))
+
+    for (const row of chains) {
+      const index = checked
+      checked += 1
+      if (seenSeq.has(row.seq)) {
+        issues.push({ kind: 'duplicate-seq', seq: row.seq, eventId: row.eventId })
+      }
+      if (seenEvent.has(row.eventId)) {
+        issues.push({ kind: 'duplicate-event', seq: row.seq, eventId: row.eventId })
+      }
+      seenSeq.add(row.seq)
+      seenEvent.add(row.eventId)
+
+      if (index === 0 && row.seq !== 0) {
+        issues.push({ kind: 'unexpected-first-seq', seq: row.seq, eventId: row.eventId })
+      } else if (index > 0 && prevSeq !== null && row.seq !== prevSeq + 1) {
+        issues.push({ kind: 'gap', seq: row.seq, eventId: row.eventId })
+      }
+
+      const expectedPrev = index === 0 ? null : prevHash
+      if (row.hashPrev !== expectedPrev) {
+        issues.push({ kind: 'prev-mismatch', seq: row.seq, eventId: row.eventId })
+      }
+
+      prevSeq = row.seq
+      prevHash = row.hash ?? null
+
+      if (row.eventId === AUDIT_CHAIN_SENTINEL_ID) {
+        if (!constantTimeEqualHex(row.hash, sentinelChainHash())) {
+          issues.push({ kind: 'hash-mismatch', seq: row.seq, eventId: row.eventId })
+        }
+        continue
+      }
+
+      const event = eventById.get(row.eventId)
+      if (!event) {
+        issues.push({ kind: 'missing-event', seq: row.seq, eventId: row.eventId })
+        continue
+      }
+      foundEventIds.add(event.id)
+      const meta = metaById.get(row.eventId)
+      if (!meta) {
+        issues.push({ kind: 'missing-meta', seq: row.seq, eventId: row.eventId })
+        continue
+      }
+
+      const expectedHash = canonicalFromRow(event, chainMetaOf(meta), row.hashPrev)
+      if (!constantTimeEqualHex(row.hash, expectedHash)) {
+        issues.push({ kind: 'hash-mismatch', seq: row.seq, eventId: row.eventId })
+      }
+    }
+
+    if (chains.length < chunkSize) break
+    // Cede o loop: o IPC da interface continua respondendo entre lotes.
+    await new Promise<void>((resolve) => setImmediate(resolve))
+  }
+
+  return { ok: issues.length === 0, checked, legacyCount: totalEvents - foundEventIds.size, issues }
 }
 
 /** Hash canônico do sentinela da migração v12 (seq 0, hashPrev null). */
