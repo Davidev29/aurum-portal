@@ -10,6 +10,7 @@ import {
   sentinelChainHash,
   stableStringify,
   verifyChain,
+  verifyChainChunked,
   type FileAuditEventInput,
 } from '../../electron/main/files/audit'
 import { generateMasterKey } from '../../electron/main/vault/crypto'
@@ -246,6 +247,24 @@ describe('encadeamento (F-17)', () => {
       for (const sentinel of SENTINELS) expect(serialized).not.toContain(sentinel)
       expect(appended.event.metadata.errorCode).toBe('ENCRYPTED_PDF')
       expect(verifyChain(db).ok).toBe(true)
+    } finally {
+      close()
+    }
+  })
+
+  it('verifyChainChunked equivale à síncrona em lotes pequenos (boot)', async () => {
+    const { db, close } = createDatabase(':memory:')
+    try {
+      for (let i = 0; i < 7; i += 1) {
+        appendFileAuditEvent(db, baseEvent({ entityId: `file-${i}` }), {
+          at: `2026-11-28T13:0${i}:00.000Z`,
+        })
+      }
+      const sync = verifyChain(db)
+      // chunkSize=2 força várias páginas + yields entre lotes.
+      const chunked = await verifyChainChunked(db, { chunkSize: 2 })
+      expect(chunked).toEqual(sync)
+      expect(chunked).toMatchObject({ ok: true, checked: 8, legacyCount: 0 })
     } finally {
       close()
     }
