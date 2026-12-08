@@ -22,6 +22,8 @@ export interface DfeResumo {
   proprietarioNome?: string | null
   /** Terceiros autorizados ao XML (`<autXML>` repetido) — CT-e/MDF-e. */
   autXmlCnpjs?: string[]
+  /** Alias de `autXmlCnpjs`: CNPJ/CPF de `<autXML>` em procNFe/resNFe, quando presente. */
+  autorizadosCnpj?: string[]
   cfop: string | null
   numero: string | null
   serie: string | null
@@ -238,11 +240,20 @@ function extractAutXml(doc: Document): string[] {
     ...byLocalName(doc, 'infCTeOS'),
     ...byLocalName(doc, 'infMDFe'),
   ]
-  const scopes: Array<Document | Element> = infBlocks.length ? infBlocks : [doc]
+  // Preferência pelo bloco de identificação (`infNFe`/`infCTe`/… — guarda de
+  // atribuição do sync por serviço); se nada aparecer lá, varre o documento
+  // (procNFe/resNFe com <autXML> fora do inf* ou resNFe sem bloco inf*).
+  const scopes: Array<Document | Element> = infBlocks.length ? [...infBlocks, doc] : [doc]
   const out: string[] = []
   for (const scope of scopes) {
     for (const block of byLocalName(scope, 'autXML')) {
-      const nested = getText(block, ['CNPJ', 'CPF'])
+      const attr = [
+        block.getAttribute('CNPJ'),
+        block.getAttribute('CPF'),
+        block.getAttribute('cnpj'),
+        block.getAttribute('cpf'),
+      ].find((v) => Boolean(v?.trim()))
+      const nested = getText(block, ['CNPJ', 'CPF']) ?? attr
       const val = (nested ?? block.textContent ?? '').replace(/\D/g, '')
       if ((val.length === 14 || val.length === 11) && !out.includes(val)) out.push(val)
     }
@@ -261,7 +272,10 @@ function extractCommonFields(doc: Document, ch: string) {
   const propBlock = extractPartyFromBlock(doc, ['prop'])
   const autXmlCnpjs = extractAutXml(doc)
 
-  const emitenteCnpj = emitBlock.cnpj ?? getText(doc, ['CNPJ', 'CPF']) ?? emitenteCnpjFromChave(ch)
+  // Emitente: bloco <emit>, depois a chave (pos. 7–20, sempre o emitente);
+  // o primeiro CNPJ/CPF genérico do documento é só o último recurso.
+  const emitenteCnpj =
+    emitBlock.cnpj ?? emitenteCnpjFromChave(ch) ?? getText(doc, ['CNPJ', 'CPF'])
   const emitenteNome = emitBlock.nome ?? getText(doc, ['xNome'])
   const destinatarioCnpj = destBlock.cnpj
   const destinatarioNome = destBlock.nome
@@ -309,6 +323,7 @@ function extractCommonFields(doc: Document, ch: string) {
     proprietarioCnpj: propBlock.cnpj,
     proprietarioNome: propBlock.nome,
     autXmlCnpjs,
+    autorizadosCnpj: autXmlCnpjs,
     cfop,
     numero,
     serie,
@@ -343,7 +358,10 @@ function withServicoPoles<T extends DfeResumo>(
     res.proprietarioCnpj = fields.proprietarioCnpj
     res.proprietarioNome = fields.proprietarioNome
   }
-  if (fields.autXmlCnpjs.length) res.autXmlCnpjs = fields.autXmlCnpjs
+  if (fields.autXmlCnpjs.length) {
+    res.autXmlCnpjs = fields.autXmlCnpjs
+    res.autorizadosCnpj = fields.autorizadosCnpj
+  }
   return res
 }
 
@@ -390,7 +408,9 @@ export function parseResNFe(xml: string): DfeResumo | null {
           ...(fields.recebedorCnpj ? { recebedorCnpj: fields.recebedorCnpj } : {}),
           ...(fields.recebedorNome ? { recebedorNome: fields.recebedorNome } : {}),
           ...(fields.proprietarioCnpj ? { proprietarioCnpj: fields.proprietarioCnpj } : {}),
-          ...(fields.autXmlCnpjs.length ? { autXmlCnpjs: fields.autXmlCnpjs } : {}),
+          ...(fields.autXmlCnpjs.length
+            ? { autXmlCnpjs: fields.autXmlCnpjs, autorizadosCnpj: fields.autorizadosCnpj }
+            : {}),
           cfop: fields.cfop,
           numero: fields.numero,
           serie: fields.serie,
@@ -459,6 +479,9 @@ export function parseProcNFe(xml: string): DfeResumo | null {
           destinatarioNome: fields.destinatarioNome,
           tomadorCnpj: fields.tomadorCnpj,
           tomadorNome: fields.tomadorNome,
+          ...(fields.autXmlCnpjs.length
+            ? { autXmlCnpjs: fields.autXmlCnpjs, autorizadosCnpj: fields.autorizadosCnpj }
+            : {}),
           cfop: fields.cfop,
           numero: fields.numero,
           serie: fields.serie,

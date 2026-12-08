@@ -24,6 +24,15 @@ export interface DfeDirecaoInput {
   tomadorCnpj?: string | null
   /** CNPJ da empresa consultada (companyId do registro). */
   companyCnpj?: string | null
+  /**
+   * CNPJ/CPF efetivamente consultado na distribuição DF-e que coletou o
+   * documento (proveniência real da coleta — empresa/PF via certificado).
+   * É a única base legítima para inferir o polo de entrada quando o XML não
+   * traz <dest>/tomador: nunca inferir `companyCnpj` quando a consulta difere.
+   */
+  consultaCnpj?: string | null
+  /** Terceiros autorizados ao XML (`<autXML>` do procNFe/resNFe), quando parseados. */
+  autXmlCnpjs?: Iterable<string | null | undefined>
 }
 
 export function onlyDfeDigits(value: string | null | undefined): string {
@@ -42,6 +51,19 @@ export function emitenteCnpjFromChaveDigits(chaveAcesso: string | null | undefin
   return /^\d{14}$/.test(cnpj) && cnpj !== '00000000000000' ? cnpj : ''
 }
 
+export type DfeDirecaoFonte =
+  | 'emitente-empresa'
+  | 'emitente-cliente'
+  | 'consulta-emitente'
+  | 'entrada-empresa'
+  | 'entrada-cliente'
+  | 'consulta-entrada'
+  | 'autxml'
+  | 'inferida-consulta'
+  | 'inferida-legado'
+  | 'ambos-polos'
+  | 'indeterminada'
+
 export interface ResolvedDirecao {
   direcao: DfeDirecao
   emitenteCnpj: string
@@ -51,6 +73,8 @@ export interface ResolvedDirecao {
   entradaEhCliente: boolean
   /** Destinatário inferido = empresa consultada (distribuição DF-e sem <dest>). */
   entradaInferida: boolean
+  /** Origem da decisão (polos reais, empresa, consulta ou inferência). */
+  direcaoFonte: DfeDirecaoFonte
 }
 
 export type ResolvedDfeDirecao = ResolvedDirecao
@@ -76,21 +100,87 @@ export function resolveDfeDirecao(
 
   const emitenteCnpj =
     onlyDfeDigits(input.emitenteCnpj) || emitenteCnpjFromChaveDigits(input.chaveAcesso)
+  const consultaCnpj = onlyDfeDigits(input.consultaCnpj)
+  const autXmlCnpjs: string[] = []
+  for (const v of input.autXmlCnpjs ?? []) {
+    const d = onlyDfeDigits(v)
+    if (d && !autXmlCnpjs.includes(d)) autXmlCnpjs.push(d)
+  }
   let entradaCnpj = onlyDfeDigits(input.destinatarioCnpj) || onlyDfeDigits(input.tomadorCnpj)
+  const entradaRealCnpj = entradaCnpj
   let entradaInferida = false
+  let entradaViaAutXml = false
 
-  // Na distribuição DF-e consultada pelo CNPJ da empresa, resumo sem <dest>
-  // tem como parte interessada a própria empresa consultada — mas apenas
-  // quando o emitente NÃO é a própria empresa (matriz ou filial vinculada):
-  // se o emitente é a empresa, a nota é de SAÍDA e o destinatário é terceiro.
-  const emitenteEhEmpresa = Boolean(emitenteCnpj) && companySet.has(emitenteCnpj)
-  if (!entradaCnpj && companyMain && !emitenteEhEmpresa) {
-    entradaCnpj = companyMain
+  // Filial (mesma raiz-8 dos primeiros 8 dígitos de um CNPJ de 14 dígitos de
+  // companySet/companyMain) é tratada como vinculada à empresa para fins de
+  // direção DESTE registro: nunca pode ter o polo de entrada inferido nem ser
+  // classificada como ENTRADA desta empresa. A segregação entre empresas
+  // distintas (matriz vs. filial de outro cliente) continua no companyId do
+  // registro — aqui só se decide SAÍDA/ENTRADA do ponto de vista de quem coletou.
+  const raiz8 = (d: string): string => (d.length === 14 ? d.slice(0, 8) : '')
+  const companyRoots = new Set<string>()
+  for (const d of companySet) {
+    const r = raiz8(d)
+    if (r) companyRoots.add(r)
+  }
+  const empresaLinked = (d: string): boolean => {
+    if (!d) return false
+    if (companySet.has(d)) return true
+    const r = raiz8(d)
+    return Boolean(r) && companyRoots.has(r)
+  }
+
+  // (a)+(b) Emitente é a empresa/consultada ⇒ SAÍDA; a inferência de entrada
+  // NUNCA pode disparar nesse caso. Emitente == consulta só conta como
+  // "consultado emitindo" quando a consulta ∈ companySet ou == companyMain.
+  const emitenteEhConsulta =
+    Boolean(consultaCnpj) &&
+    emitenteCnpj === consultaCnpj &&
+    (companySet.has(consultaCnpj) || consultaCnpj === companyMain)
+  const emitenteEhEmpresa = empresaLinked(emitenteCnpj) || emitenteEhConsulta
+
+  // (c) Polo de entrada real: dest/tomador/autXML == consulta ou vinculado
+  // (exato ou mesma raiz-8) à empresa ⇒ ENTRADA.
+  const entradaEhConsultaReal = Boolean(
+    consultaCnpj &&
+      (entradaRealCnpj === consultaCnpj || autXmlCnpjs.includes(consultaCnpj)),
+  )
+  const entradaEhEmpresaReal =
+    empresaLinked(entradaRealCnpj) || autXmlCnpjs.some((d) => empresaLinked(d))
+  if (!entradaCnpj && autXmlCnpjs.length) {
+    const autMatch = autXmlCnpjs.find(
+      (d) => (consultaCnpj && d === consultaCnpj) || empresaLinked(d),
+    )
+    if (autMatch) {
+      entradaCnpj = autMatch
+      entradaViaAutXml = true
+    }
+  }
+
+  // (d) Sem polo casando e sem <dest>: inferir entrada = consultaCnpj
+  // (proveniência real da coleta — empresa/PF consultada via certificado),
+  // nunca companyMain quando a consulta difere dela. Legado pré-migração
+  // (consulta_cnpj nula, sem backfill): a linha foi arquivada na empresa
+  // porque ela era a parte interessada — inferência sinalizada pela empresa
+  // do registro ('inferida-legado'), nunca persistida como polo real.
+  // Emitente == consulta também bloqueia a inferência (entrada inferida
+  // seria o próprio emitente).
+  const emitenteEhConsultada = Boolean(consultaCnpj) && emitenteCnpj === consultaCnpj
+  const inferidaCnpj = consultaCnpj || companyMain
+  if (!entradaCnpj && inferidaCnpj && !emitenteEhEmpresa && !emitenteEhConsultada) {
+    entradaCnpj = inferidaCnpj
     entradaInferida = true
   }
 
-  const emitenteEhCliente = Boolean(emitenteCnpj) && reference.has(emitenteCnpj)
-  const entradaEhCliente = Boolean(entradaCnpj) && reference.has(entradaCnpj)
+  const emitenteEhCliente =
+    Boolean(emitenteCnpj) && (reference.has(emitenteCnpj) || emitenteEhEmpresa)
+  const entradaEhCliente = Boolean(
+    entradaCnpj &&
+      (reference.has(entradaCnpj) ||
+        empresaLinked(entradaCnpj) ||
+        (consultaCnpj && entradaCnpj === consultaCnpj) ||
+        entradaInferida),
+  )
 
   let direcao: DfeDirecao
   if (emitenteEhCliente && entradaEhCliente && emitenteCnpj !== entradaCnpj) {
@@ -103,6 +193,28 @@ export function resolveDfeDirecao(
     direcao = 'INDETERMINADA'
   }
 
+  let direcaoFonte: DfeDirecaoFonte
+  if (direcao === 'AMBAS') direcaoFonte = 'ambos-polos'
+  else if (direcao === 'SAIDA')
+    direcaoFonte = emitenteEhConsulta
+      ? 'consulta-emitente'
+      : emitenteEhEmpresa
+        ? 'emitente-empresa'
+        : 'emitente-cliente'
+  else if (direcao === 'ENTRADA')
+    direcaoFonte = entradaInferida
+      ? consultaCnpj
+        ? 'inferida-consulta'
+        : 'inferida-legado'
+      : entradaViaAutXml
+        ? 'autxml'
+        : entradaEhConsultaReal
+          ? 'consulta-entrada'
+          : entradaEhEmpresaReal
+            ? 'entrada-empresa'
+            : 'entrada-cliente'
+  else direcaoFonte = 'indeterminada'
+
   return {
     direcao,
     emitenteCnpj,
@@ -110,6 +222,7 @@ export function resolveDfeDirecao(
     emitenteEhCliente,
     entradaEhCliente,
     entradaInferida,
+    direcaoFonte,
   }
 }
 

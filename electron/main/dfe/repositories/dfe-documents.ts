@@ -1,7 +1,14 @@
 import { eq, and, inArray, sql } from 'drizzle-orm'
 import { randomUUID } from 'node:crypto'
 import type { AppDatabase } from '../../db/database'
-import { clients, dfeDocuments, dfeNsuControl, dfeServiceNsuControl } from '../../db/schema'
+import {
+  certificateClients,
+  certificates,
+  clients,
+  dfeDocuments,
+  dfeNsuControl,
+  dfeServiceNsuControl,
+} from '../../db/schema'
 import type { DfeDocumentRow, NewDfeDocumentRow } from '../../db/schema'
 import {
   emitenteCnpjFromChave,
@@ -200,7 +207,8 @@ export function ensureListMetadata(db: AppDatabase): void {
   db.transaction((tx) => {
     for (const row of pending) {
       const company = companyMap.get(row.companyId) ?? null
-      const enriched = enrichDocument(map(row), company)
+      // Persistência: não gravar polos fabricados por inferência de direção.
+      const enriched = enrichDocument(map(row), company, undefined, { forPersistence: true })
       const meta = computeListMetadata(enriched, company?.name)
       tx.update(dfeDocuments)
         .set({
@@ -332,6 +340,45 @@ function loadDirecaoContext(db: AppDatabase): DirecaoContext {
   } catch {
     // tabela de serviço ainda não migrada — direção cai para as demais fontes
   }
+  try {
+    // Certificados vinculados à empresa (clientId direto do certificado):
+    // matriz/filiais que só aparecem emitindo entram no conjunto da empresa.
+    for (const r of db
+      .select({ clientId: certificates.clientId, document: certificates.document })
+      .from(certificates)
+      .all()) {
+      addTo(r.clientId, onlyDigits(r.document))
+    }
+  } catch {
+    // tabela de certificados indisponível — demais fontes seguem valendo
+  }
+  try {
+    // Vínculos certificado ↔ cliente (certificate_clients): mesmo documento
+    // do certificado passa a valer para cada cliente vinculado.
+    for (const r of db
+      .select({ clientId: certificateClients.clientId, document: certificates.document })
+      .from(certificateClients)
+      .innerJoin(certificates, eq(certificates.id, certificateClients.certificateId))
+      .all()) {
+      addTo(r.clientId, onlyDigits(r.document))
+    }
+  } catch {
+    // idem
+  }
+  try {
+    // ConsultaCnpj distinct já presente nos documentos da empresa: filial/PF
+    // que só aparece emitindo (e foi consultada) entra no conjunto mesmo sem
+    // certificado/NSU cadastrado.
+    for (const r of db
+      .select({ companyId: dfeDocuments.companyId, cnpj: dfeDocuments.consultaCnpj })
+      .from(dfeDocuments)
+      .groupBy(dfeDocuments.companyId, dfeDocuments.consultaCnpj)
+      .all()) {
+      addTo(r.companyId, onlyDigits(r.cnpj))
+    }
+  } catch {
+    // coluna ainda não migrada — direção cai para as demais fontes
+  }
   return { registered, byCompany }
 }
 
@@ -339,7 +386,12 @@ function enrichDocument(
   doc: DfeDocument,
   company?: CompanyBasic | null,
   direcaoCtx?: DirecaoContext,
+  options?: { forPersistence?: boolean },
 ): DfeDocument {
+  // Leitura (default): polos inferidos podem ser exibidos. Persistência
+  // (`forPersistence`): destinatario/tomador fabricados por inferência viram
+  // null no banco — a leitura recalcula a direção a cada exibição.
+  const forPersistence = Boolean(options?.forPersistence)
   let rawObj: Record<string, unknown> | null = null
   if (doc.rawResumoJson) {
     try {
@@ -379,6 +431,10 @@ function enrichDocument(
   // cliente emitente → SAIDA, ambos → AMBAS. O conjunto inclui todos os
   // clientes cadastrados e os CNPJ vinculados à empresa (matriz/filiais).
   const companyCnpjs = direcaoCtx?.byCompany.get(doc.companyId)
+  const rawAutXmlCnpjs = [
+    ...(Array.isArray(rawObj?.autXmlCnpjs) ? rawObj.autXmlCnpjs : []),
+    ...(Array.isArray(rawObj?.autorizadosCnpj) ? rawObj.autorizadosCnpj : []),
+  ].filter((v): v is string => typeof v === 'string')
   const resolvedDirecao = resolveDfeDirecao(
     {
       chaveAcesso: doc.chaveAcesso,
@@ -386,18 +442,35 @@ function enrichDocument(
       destinatarioCnpj,
       tomadorCnpj,
       companyCnpj,
+      // Proveniência real da coleta (nunca companyMain quando difere dela).
+      consultaCnpj: consultaCnpj ?? doc.consultaCnpj ?? null,
+      autXmlCnpjs: rawAutXmlCnpjs,
     },
     direcaoCtx?.registered,
     companyCnpjs,
   )
 
+  // Polos REAIS (parseados/gravados) — base única do tomador persistido.
+  const destRealCnpj = destinatarioCnpj
+  const destRealNome = destinatarioNome
+  const tomadorRealCnpj = tomadorCnpj
+  const tomadorRealNome = tomadorNome
+
   if (companyCnpj && companyName) {
-    // Resumo sem <dest>: a parte interessada é a empresa consultada — exceto
-    // quando o emitente é a própria empresa (matriz/filial), caso de SAÍDA.
-    if (!destinatarioCnpj && resolvedDirecao.entradaInferida) {
-      destinatarioCnpj = companyCnpj
-      destinatarioNome = destinatarioNome ?? companyName
-    } else if (onlyDigits(destinatarioCnpj) === companyCnpj && !destinatarioNome) {
+    // Resumo sem <dest>: a parte interessada é a consultada (consultaCnpj
+    // resolvido) — exibição de leitura apenas; na persistência fica null.
+    // Quando o emitente é a empresa (matriz/filial), a nota é de SAÍDA e
+    // `entradaInferida` é false: nenhum destinatário é fabricado.
+    if (!destRealCnpj && resolvedDirecao.entradaInferida && !forPersistence) {
+      destinatarioCnpj = resolvedDirecao.entradaCnpj || null
+      if (
+        !destinatarioNome &&
+        destinatarioCnpj &&
+        onlyDigits(destinatarioCnpj) === companyCnpj
+      ) {
+        destinatarioNome = companyName
+      }
+    } else if (onlyDigits(destRealCnpj) === companyCnpj && !destinatarioNome) {
       destinatarioNome = companyName
     }
     if (
@@ -409,11 +482,24 @@ function enrichDocument(
     }
   }
 
+  // Tomador: só de polos reais (tomador parseado ou dest parseado). Nunca
+  // fabricar a partir de company/emitente — em especial quando a direção é
+  // SAIDA ou o destinatário foi apenas inferido. Na leitura de entrada
+  // inferida, exibe o polo inferido (comportamento de resumo, sem persistir).
   if (!tomadorCnpj) {
-    tomadorCnpj = destinatarioCnpj ?? companyCnpj ?? emitenteCnpj ?? null
+    if (!forPersistence && resolvedDirecao.entradaInferida && !destRealCnpj) {
+      tomadorCnpj = destinatarioCnpj
+      tomadorNome = tomadorNome ?? destinatarioNome
+    } else if (destRealCnpj) {
+      tomadorCnpj = destRealCnpj
+      tomadorNome = tomadorNome ?? destRealNome ?? null
+    } else {
+      tomadorCnpj = null
+      tomadorNome = null
+    }
   }
-  if (!tomadorNome) {
-    tomadorNome = destinatarioNome ?? companyName ?? emitenteNome ?? null
+  if (!tomadorNome && tomadorCnpj && tomadorRealCnpj && onlyDigits(tomadorCnpj) === companyCnpj) {
+    tomadorNome = companyName
   }
 
   // Modelo derivado da chave de acesso (posições 21–22) quando o gravado está
@@ -610,12 +696,15 @@ interface PageCandidate {
   sortTs: number | null
   xmlPath: string | null
   xmlHash: string | null
+  consultaCnpj: string | null
   ownerDocument: string | null
   ownerName: string | null
   /** Blob/datas materializados (v35) para busca/período em memória sobre o candidato. */
   searchBlob: string | null
   emissionYmd: string | null
   direcao: DfeDirecao
+  entradaCnpj: string
+  entradaInferida: boolean
 }
 
 function dedupeCandidatesByChave(candidates: PageCandidate[]): PageCandidate[] {
@@ -715,6 +804,7 @@ function queryPageCandidates(
       sortTs: dfeDocuments.sortTs,
       xmlPath: dfeDocuments.xmlPath,
       xmlHash: dfeDocuments.xmlHash,
+      consultaCnpj: dfeDocuments.consultaCnpj,
       searchBlob: dfeDocuments.searchBlob,
       emissionYmd: dfeDocuments.emissionYmd,
       ownerDocument: clients.document,
@@ -729,6 +819,8 @@ function queryPageCandidates(
   let candidates: PageCandidate[] = rows.map((r) => ({
     ...r,
     direcao: 'INDETERMINADA' as DfeDirecao,
+    entradaCnpj: '',
+    entradaInferida: false,
   }))
   if (!companyId) candidates = dedupeCandidatesByChave(candidates)
 
@@ -740,11 +832,14 @@ function queryPageCandidates(
         destinatarioCnpj: cand.destinatarioCnpj,
         tomadorCnpj: cand.tomadorCnpj,
         companyCnpj: cand.ownerDocument,
+        consultaCnpj: cand.consultaCnpj,
       },
       direcaoCtx.registered,
       direcaoCtx.byCompany.get(cand.companyId),
     )
     cand.direcao = resolved.direcao
+    cand.entradaCnpj = resolved.entradaCnpj
+    cand.entradaInferida = resolved.entradaInferida
   }
   return { candidates, direcaoCtx }
 }
@@ -758,7 +853,11 @@ function candidateEmitenteName(cand: PageCandidate): string | null {
 
 function candidateDestName(cand: PageCandidate): string | null {
   if (cand.destinatarioNome) return cand.destinatarioNome
-  if (!digitsOnly(cand.destinatarioCnpj) && !digitsOnly(cand.tomadorCnpj)) return cand.ownerName
+  if (!digitsOnly(cand.destinatarioCnpj) && !digitsOnly(cand.tomadorCnpj)) {
+    // Sem polo real: só nomeia o dono quando a entrada foi inferida da consulta
+    // (SAIDA sem <dest> não tem destinatário da empresa para casar).
+    return cand.entradaInferida ? cand.ownerName : null
+  }
   return null
 }
 
@@ -784,9 +883,11 @@ function applyPartyAndDirecaoFilters(
       }
     }
     if (filter.destinatarioParty) {
+      const destCnpjEff =
+        cand.destinatarioCnpj || (cand.entradaInferida ? cand.entradaCnpj : null)
       const destOk = matchesSelectedParty(
         filter.destinatarioParty,
-        cand.destinatarioCnpj,
+        destCnpjEff,
         candidateDestName(cand),
       )
       const tomOk = matchesSelectedParty(
@@ -1071,25 +1172,25 @@ export function upsert(
 ): DfeDocument {
   const now = new Date().toISOString()
   const company = loadSingleCompany(db, input.companyId)
-  // Caminho rápido (sync em massa): existente sem enriquecimento completo
-  // (evita recarregar o contexto de direção 2× por documento). O retorno é o
-  // rascunho persistido — suficiente para os chamadores do sync (id/status/
-  // modelo/chave); listagens públicas seguem pelo caminho enriquecido.
-  const existing = options?.fast
-    ? (() => {
-        const row = db
-          .select()
-          .from(dfeDocuments)
-          .where(
-            and(
-              eq(dfeDocuments.companyId, input.companyId),
-              eq(dfeDocuments.chaveAcesso, input.chaveAcesso),
-            ),
-          )
-          .get()
-        return row ? map(row) : null
-      })()
-    : getByChave(db, input.companyId, input.chaveAcesso)
+  // Existente sempre em forma crua (map da linha), nunca enriquecida: polos
+  // exibidos por inferência de leitura não podem voltar ao banco como reais.
+  // O contexto de direção da leitura é carregado aqui e passado ao
+  // enriquecimento de persistência — mesmo contexto de listAllOrFiltered.
+  // `options.fast` só muda o retorno (rascunho persistido vs. releitura).
+  const existing = (() => {
+    const row = db
+      .select()
+      .from(dfeDocuments)
+      .where(
+        and(
+          eq(dfeDocuments.companyId, input.companyId),
+          eq(dfeDocuments.chaveAcesso, input.chaveAcesso),
+        ),
+      )
+      .get()
+    return row ? map(row) : null
+  })()
+  const direcaoCtx = loadDirecaoContext(db)
 
   const draft: DfeDocument = enrichDocument(
     {
@@ -1132,6 +1233,8 @@ export function upsert(
       updatedAt: now,
     },
     company,
+    direcaoCtx,
+    { forPersistence: true },
   )
 
   const listMeta = computeListMetadata(draft, company?.name)

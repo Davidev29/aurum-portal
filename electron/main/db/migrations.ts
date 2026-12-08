@@ -1294,4 +1294,85 @@ CREATE INDEX IF NOT EXISTS dfe_documents_sort_idx ON dfe_documents(sort_ts DESC)
 CREATE INDEX IF NOT EXISTS dfe_documents_emission_ymd_idx ON dfe_documents(emission_ymd);
 `,
   },
+  {
+    // Cursor NSU da NF-e por ambiente: PK tripla (company_id, cnpj, ambiente)
+    // espelhando dfe_service_nsu_control (v33) — cada Ambiente Nacional tem
+    // sequência própria; linhas existentes viram 'producao'. Rebuild seguro
+    // dentro da transação do runner: dfe_nsu_control é tabela-folha (nenhuma
+    // tabela a referencia via FK; ela referencia clients), logo DROP/RENAME
+    // não quebra FKs filhas. PRAGMA foreign_keys é no-op dentro de transação,
+    // por isso não é alternado aqui (banco roda com foreign_keys=ON).
+    // dfe_sync_logs ganha a trilha de coleta (ambiente/CNPJ consultado,
+    // qtd entradas/saídas, origem) e vira append-only via triggers — mesmo
+    // padrão de audit_events (v1). Só há INSERTs em dfe_sync_logs no código.
+    version: 36,
+    name: 'dfe_nsu_control_ambiente_sync_logs_trilha',
+    sql: `
+CREATE TABLE dfe_nsu_control_new (
+  company_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  cnpj TEXT NOT NULL,
+  ambiente TEXT NOT NULL DEFAULT 'producao' CHECK (ambiente IN ('producao', 'homologacao')),
+  ult_nsu TEXT NOT NULL DEFAULT '000000000000000',
+  max_nsu TEXT NOT NULL DEFAULT '000000000000000',
+  last_sync_at TEXT,
+  last_error TEXT,
+  status TEXT NOT NULL DEFAULT 'idle',
+  backoff_until TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (company_id, cnpj, ambiente)
+);
+INSERT INTO dfe_nsu_control_new (
+  company_id, cnpj, ambiente, ult_nsu, max_nsu, last_sync_at, last_error,
+  status, backoff_until, created_at, updated_at
+)
+SELECT company_id, cnpj, 'producao', ult_nsu, max_nsu, last_sync_at, last_error,
+  status, backoff_until, created_at, updated_at
+FROM dfe_nsu_control;
+DROP TABLE dfe_nsu_control;
+ALTER TABLE dfe_nsu_control_new RENAME TO dfe_nsu_control;
+CREATE INDEX IF NOT EXISTS dfe_nsu_control_company_idx ON dfe_nsu_control(company_id);
+
+ALTER TABLE dfe_sync_logs ADD COLUMN ambiente TEXT;
+ALTER TABLE dfe_sync_logs ADD COLUMN cnpj_consulta TEXT;
+ALTER TABLE dfe_sync_logs ADD COLUMN qtd_entradas INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE dfe_sync_logs ADD COLUMN qtd_saidas INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE dfe_sync_logs ADD COLUMN origem TEXT;
+CREATE INDEX IF NOT EXISTS dfe_sync_logs_company_cnpj_ambiente_idx
+  ON dfe_sync_logs(company_id, cnpj_consulta, ambiente);
+
+CREATE TRIGGER IF NOT EXISTS dfe_sync_logs_no_update
+BEFORE UPDATE ON dfe_sync_logs
+BEGIN
+  SELECT RAISE(ABORT, 'dfe_sync_logs é append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS dfe_sync_logs_no_delete
+BEFORE DELETE ON dfe_sync_logs
+BEGIN
+  SELECT RAISE(ABORT, 'dfe_sync_logs é append-only');
+END;
+`,
+  },
+  {
+    // Cursor NSU persistido das tomadas NFS-e (ADN/SEFIN): uma linha por
+    // (cliente, ambiente, CNPJ consultado) espelhando dfe_service_nsu_control
+    // (v33) — aditiva, tabela nova, nenhuma tabela existente é tocada.
+    version: 37,
+    name: 'nfse_nsu_control_cursor',
+    sql: `
+CREATE TABLE IF NOT EXISTS nfse_nsu_control (
+  client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  ambiente TEXT NOT NULL DEFAULT 'producao' CHECK (ambiente IN ('producao', 'homologacao')),
+  cnpj_consulta TEXT NOT NULL,
+  ult_nsu TEXT NOT NULL DEFAULT '0',
+  last_sync_at TEXT,
+  last_error TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (client_id, ambiente, cnpj_consulta)
+);
+CREATE INDEX IF NOT EXISTS nfse_nsu_control_client_idx ON nfse_nsu_control(client_id);
+`,
+  },
 ]

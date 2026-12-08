@@ -1,6 +1,7 @@
 import * as React from 'react'
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query'
 import * as dfeApi from './dfe-api'
+import { aurumBitPortal } from './api'
 
 export const dfeQueryKeys = {
   all: ['dfe'] as const,
@@ -189,6 +190,166 @@ export function useDfeWorkerRunSweep() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['dfe'] })
     },
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Observabilidade da coleta (Frente C1): saúde por empresa × CNPJ × ambiente
+// (NF-e) e quarentena aberta. Shapes espelham os handlers
+// `dfe:collectionHealth:list` / `dfe:quarantine:list`.
+// ---------------------------------------------------------------------------
+
+export interface DfeCollectionHealthLog {
+  id: string
+  createdAt: string
+  origem: string | null
+  cStat: string | null
+  ambiente: string | null
+  cnpjConsulta: string | null
+  service: string
+  qtdEntradas: number
+  qtdSaidas: number
+  qtdQuarentena: number
+  erro: string | null
+}
+
+export interface DfeCollectionHealthItem {
+  companyId: string
+  companyName: string | null
+  cnpj: string
+  ambiente: string
+  ultNsu: string
+  maxNsu: string
+  pendente: boolean
+  pendenteNsu: number
+  lastSyncAt: string | null
+  status: string
+  lastError: string | null
+  lastSyncLog: DfeCollectionHealthLog | null
+}
+
+export interface DfeCollectionHealthResult {
+  generatedAt: string
+  total: number
+  pendenteCount: number
+  items: DfeCollectionHealthItem[]
+}
+
+export interface DfeQuarantineReasonCount {
+  reasonCode: string
+  total: number
+}
+
+export interface DfeQuarantineCompanyCount {
+  companyId: string
+  companyName: string | null
+  total: number
+  byReasonCode: DfeQuarantineReasonCount[]
+}
+
+export interface DfeQuarantineItemView {
+  id: string
+  companyId: string
+  companyName: string | null
+  cnpjConsulta: string
+  service: string
+  ambiente: string
+  nsu: string | null
+  chaveAcesso: string | null
+  reasonCode: string
+  reasonMessage: string | null
+  status: string
+  attemptCount: number
+  createdAt: string
+}
+
+export interface DfeQuarantineResult {
+  generatedAt: string
+  total: number
+  limit: number
+  offset: number
+  hasMore: boolean
+  byReasonCode: DfeQuarantineReasonCount[]
+  byCompany: DfeQuarantineCompanyCount[]
+  items: DfeQuarantineItemView[]
+}
+
+type DfeObservabilityPortal = {
+  dfe?: {
+    collectionHealth?: (input?: { companyId?: string | null }) => Promise<unknown>
+    quarantine?: (input?: {
+      companyId?: string | null
+      limit?: number
+      offset?: number
+    }) => Promise<unknown>
+  }
+}
+
+function getDfeObservabilityApi(): NonNullable<DfeObservabilityPortal['dfe']> {
+  const portal = aurumBitPortal() as unknown as DfeObservabilityPortal
+  const dfe = portal.dfe
+  if (!dfe || typeof dfe.collectionHealth !== 'function' || typeof dfe.quarantine !== 'function') {
+    throw new Error('Observabilidade DF-e indisponível no preload')
+  }
+  return dfe
+}
+
+async function fetchDfeCollectionHealth(
+  companyId?: string | null,
+): Promise<DfeCollectionHealthResult> {
+  const normalized = companyId && companyId !== 'all' ? companyId : null
+  const raw = (await getDfeObservabilityApi().collectionHealth?.({
+    companyId: normalized,
+  })) as DfeCollectionHealthResult
+  return {
+    generatedAt: raw.generatedAt,
+    total: raw.total ?? 0,
+    pendenteCount: raw.pendenteCount ?? 0,
+    items: Array.isArray(raw.items) ? raw.items : [],
+  }
+}
+
+async function fetchDfeQuarantine(
+  companyId?: string | null,
+  limit = 50,
+): Promise<DfeQuarantineResult> {
+  const normalized = companyId && companyId !== 'all' ? companyId : null
+  const raw = (await getDfeObservabilityApi().quarantine?.({
+    companyId: normalized,
+    limit,
+    offset: 0,
+  })) as DfeQuarantineResult
+  return {
+    generatedAt: raw.generatedAt,
+    total: raw.total ?? 0,
+    limit: raw.limit ?? 50,
+    offset: raw.offset ?? 0,
+    hasMore: Boolean(raw.hasMore),
+    byReasonCode: Array.isArray(raw.byReasonCode) ? raw.byReasonCode : [],
+    byCompany: Array.isArray(raw.byCompany) ? raw.byCompany : [],
+    items: Array.isArray(raw.items) ? raw.items : [],
+  }
+}
+
+export function useDfeCollectionHealth(companyId?: string | null, enabled = true) {
+  const normalized = companyId && companyId !== 'all' ? companyId : 'all'
+  return useQuery({
+    queryKey: ['dfe', 'collectionHealth', normalized] as const,
+    queryFn: () => fetchDfeCollectionHealth(normalized),
+    enabled,
+    // Igual aos contadores: sem polling — o bridge invalida ['dfe'] a cada
+    // `dfeChanged` (coalescido) e a montagem refaz após o staleTime.
+    staleTime: 15_000,
+  })
+}
+
+export function useDfeQuarantine(companyId?: string | null, enabled = true, limit = 50) {
+  const normalized = companyId && companyId !== 'all' ? companyId : 'all'
+  return useQuery({
+    queryKey: ['dfe', 'quarantine', normalized, limit] as const,
+    queryFn: () => fetchDfeQuarantine(normalized, limit),
+    enabled,
+    staleTime: 15_000,
   })
 }
 

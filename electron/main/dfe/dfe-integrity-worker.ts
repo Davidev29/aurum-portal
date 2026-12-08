@@ -1,9 +1,10 @@
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { and, eq, sql } from 'drizzle-orm'
 import { IPC } from '../../../shared/contracts'
+import { resolveDfeDirecao } from '../../../shared/dfe-direcao'
 import type { AppSettings } from '../../../shared/types'
 import type { AppDatabase } from '../db/database'
 import {
@@ -60,6 +61,7 @@ import * as jobsRepo from './repositories/dfe-jobs'
 import { processPdfJobs, enqueuePdfJob } from './dfe-pdf-queue'
 import * as nsuRepo from './repositories/dfe-nsu-control'
 import * as serviceNsuRepo from './repositories/dfe-service-nsu-control'
+import { reconciliarColetaDfe, type DfeReconciliationKind } from './dfe-reconciliation'
 
 /** Intervalo padrão entre varreduras locais do Worker Bot (60s). */
 export const DEFAULT_DFE_WORKER_INTERVAL_MS = 60_000
@@ -124,6 +126,12 @@ export interface DfeIntegrityWorkerDeps {
   sefazPacingMs?: number
   orphanLockTtlMs?: number
   ambiente?: 'producao' | 'homologacao'
+  /**
+   * Origem da ronda p/ trilha das coletas (`syncCompany`): 'worker' nas
+   * rondas agendadas, 'boot' no catch-up inicial. Quem chama decide;
+   * ausente, a ronda usa 'worker'.
+   */
+  origem?: string
   now?: () => number
   resolveTransport?: (
     companyId: string,
@@ -183,6 +191,19 @@ export interface DfeIntegritySweepResult {
   inboxReceived?: number
   /** Itens em quarentena abertos (raw preservado, aguardando correção/replay). */
   quarantinedOpen?: number
+  /**
+   * Resumo aditivo da reconciliação NSU×persistidos ao fim da ronda
+   * (Frente C2): `findings` é o total de achados; `porKind`/`porEmpresa`
+   * agregam sem dump. Ausente quando a ronda não executou (early-return)
+   * ou quando a reconciliação falhou isolada.
+   */
+  reconciliation?: {
+    checked: number
+    findings: number
+    porKind: Partial<Record<DfeReconciliationKind, number>>
+    porEmpresa: Record<string, number>
+    generatedAtISO: string
+  }
   /** Jobs de PDF concluídos pela fila nesta ronda. */
   pdfJobsProcessed?: number
   /** Jobs mortos (DLQ) acumulados. */
@@ -495,6 +516,7 @@ export async function runDfeIntegritySweep(
     const sefazCooldownMs = deps.sefazCooldownMs ?? SEFAZ_MIN_POLL_COOLDOWN_MS
     const orphanLockTtlMs = deps.orphanLockTtlMs ?? ORPHAN_LOCK_TTL_MS
     const ambiente = deps.ambiente ?? 'producao'
+    const origemColeta = deps.origem ?? 'worker'
     const rootPath =
       deps.rootPath ??
       settings.filesRoot?.path ??
@@ -505,7 +527,9 @@ export async function runDfeIntegritySweep(
     let errorLocksCleared = 0
     let clientFoldersArchived = 0
     let ownershipRepaired = 0
-    const movedOutCompanies = new Set<string>()
+    // Reset de NSU por migração de titularidade: registrado por par
+    // (companyId, cnpj, serviço) efetivamente migrado logo abaixo (após o
+    // companyMap) — nunca por empresa inteira como efeito colateral.
     let documentsChecked = 0
     let verifiedXmlCount = 0
     let xmlRepaired = 0
@@ -535,6 +559,8 @@ export async function runDfeIntegritySweep(
       // -----------------------------------------------------------------------
       const currentMs = nowFn()
       const currentIso = new Date(currentMs).toISOString()
+      // Healing por LINHA (companyId+cnpj+ambiente): sem o ambiente no WHERE,
+      // um update afetaria o cursor do outro ambiente do mesmo CNPJ.
       const nsuRows = db.select().from(dfeNsuControl).all()
 
       for (const nsuRow of nsuRows) {
@@ -565,6 +591,7 @@ export async function runDfeIntegritySweep(
               and(
                 eq(dfeNsuControl.companyId, nsuRow.companyId),
                 eq(dfeNsuControl.cnpj, nsuRow.cnpj),
+                eq(dfeNsuControl.ambiente, nsuRow.ambiente),
               ),
             )
             .run()
@@ -584,6 +611,7 @@ export async function runDfeIntegritySweep(
                 and(
                   eq(dfeNsuControl.companyId, nsuRow.companyId),
                   eq(dfeNsuControl.cnpj, nsuRow.cnpj),
+                  eq(dfeNsuControl.ambiente, nsuRow.ambiente),
                 ),
               )
               .run()
@@ -624,6 +652,7 @@ export async function runDfeIntegritySweep(
                 and(
                   eq(dfeNsuControl.companyId, nsuRow.companyId),
                   eq(dfeNsuControl.cnpj, nsuRow.cnpj),
+                  eq(dfeNsuControl.ambiente, nsuRow.ambiente),
                 ),
               )
               .run()
@@ -642,6 +671,7 @@ export async function runDfeIntegritySweep(
               and(
                 eq(dfeNsuControl.companyId, nsuRow.companyId),
                 eq(dfeNsuControl.cnpj, nsuRow.cnpj),
+                eq(dfeNsuControl.ambiente, nsuRow.ambiente),
               ),
             )
             .run()
@@ -740,6 +770,132 @@ export async function runDfeIntegritySweep(
       }
 
       // -----------------------------------------------------------------------
+      // Conjunto de CNPJs de cada empresa (regra compartilhada de direção):
+      // documento do cliente + CNPJs vinculados (certificados e controle NSU
+      // NF-e/serviços). Mesma raiz-8 conta como mesma empresa (filial ×
+      // matriz) — ver `cnpjInCompanySet`. Cacheado por ronda/empresa.
+      // -----------------------------------------------------------------------
+      const companyCertCnpjCache = new Map<string, Set<string>>()
+      const certCnpjsForCompany = (companyId: string): Set<string> => {
+        const cached = companyCertCnpjCache.get(companyId)
+        if (cached) return cached
+        const set = new Set<string>()
+        try {
+          for (const cert of listDfeCertificateCandidates(db, companyId, nowFn())) {
+            const d = onlyDigits(certificateCnpjOf(cert))
+            if (d) set.add(d)
+          }
+        } catch {
+          // Sem candidatos de certificado: o conjunto segue com os demais vínculos.
+        }
+        companyCertCnpjCache.set(companyId, set)
+        return set
+      }
+      const companyCnpjSetCache = new Map<string, Set<string>>()
+      const companyCnpjSetFor = (companyId: string): Set<string> => {
+        const cached = companyCnpjSetCache.get(companyId)
+        if (cached) return cached
+        const set = new Set<string>()
+        const docDigits = onlyDigits(companyMap.get(companyId)?.document)
+        if (docDigits) set.add(docDigits)
+        for (const d of certCnpjsForCompany(companyId)) set.add(d)
+        try {
+          const rows = db
+            .select({ cnpj: dfeNsuControl.cnpj })
+            .from(dfeNsuControl)
+            .where(eq(dfeNsuControl.companyId, companyId))
+            .all()
+          for (const r of rows) {
+            const d = onlyDigits(r.cnpj)
+            if (d) set.add(d)
+          }
+        } catch {
+          // Sem controle NSU consultável nesta ronda: documento/certificados bastam.
+        }
+        try {
+          for (const r of serviceNsuRepo.listAll(db)) {
+            if (r.companyId !== companyId) continue
+            const d = onlyDigits(r.cnpj)
+            if (d) set.add(d)
+          }
+        } catch {
+          // Banco pré-v33 (sem a tabela de serviço): conjunto da NF-e já montado.
+        }
+        companyCnpjSetCache.set(companyId, set)
+        return set
+      }
+      const cnpjInCompanySet = (digits: string, set: Set<string>): boolean => {
+        if (!digits) return false
+        if (set.has(digits)) return true
+        if (digits.length !== 14) return false
+        const root = digits.slice(0, 8)
+        for (const candidate of set) {
+          if (candidate.length === 14 && candidate.slice(0, 8) === root) return true
+        }
+        return false
+      }
+      const companyIdByDocumentCnpj = new Map<string, string>()
+      for (const c of companyMap.values()) {
+        const d = onlyDigits(c.document)
+        if (d.length === 14 && !companyIdByDocumentCnpj.has(d)) {
+          companyIdByDocumentCnpj.set(d, c.id)
+        }
+      }
+      const findCompanyIdByCnpj = (digits: string): string | undefined => {
+        if (!digits) return undefined
+        const byDocument = companyIdByDocumentCnpj.get(digits)
+        if (byDocument) return byDocument
+        for (const companyId of companyMap.keys()) {
+          if (companyCnpjSetFor(companyId).has(digits)) return companyId
+        }
+        // Raiz-8: filial sem documento/certificado próprio mapeado à empresa-mãe.
+        for (const companyId of companyMap.keys()) {
+          if (cnpjInCompanySet(digits, companyCnpjSetFor(companyId))) return companyId
+        }
+        return undefined
+      }
+
+      // Migrações de titularidade que autorizam reset de NSU: chaveadas pelo
+      // par (companyId, cnpj, serviço) EFETIVAMENTE migrado. O reset (seção
+      // 1D3) só toca esses pares — nunca outra empresa/CNPJ/serviço.
+      type NsuResetService = 'nfe' | 'cte' | 'mdfe'
+      interface NsuResetMigration {
+        companyId: string
+        cnpj: string
+        service: NsuResetService
+        toCnpjs: Set<string>
+        toCompanyIds: Set<string>
+        reasons: Set<string>
+      }
+      const nsuResetMigrations = new Map<string, NsuResetMigration>()
+      const recordNsuResetMigration = (args: {
+        fromCompanyId: string
+        fromCnpj: string
+        toCompanyId: string
+        toCnpj: string
+        service: NsuResetService
+        reason: string
+      }): void => {
+        if (!args.fromCompanyId || !args.fromCnpj) return
+        const key = `${args.fromCompanyId}|${args.fromCnpj}|${args.service}`
+        let mig = nsuResetMigrations.get(key)
+        if (!mig) {
+          mig = {
+            companyId: args.fromCompanyId,
+            cnpj: args.fromCnpj,
+            service: args.service,
+            toCnpjs: new Set<string>(),
+            toCompanyIds: new Set<string>(),
+            reasons: new Set<string>(),
+          }
+          nsuResetMigrations.set(key, mig)
+        }
+        if (args.toCnpj) mig.toCnpjs.add(args.toCnpj)
+        if (args.toCompanyId) mig.toCompanyIds.add(args.toCompanyId)
+        if (args.reason) mig.reasons.add(args.reason)
+      }
+
+      // -----------------------------------------------------------------------
       // 1F. Coleta Automática Nativa com Throttling SEFAZ (anti-656: 60 min)
       // -----------------------------------------------------------------------
       if (deps.enableAutoSync !== false && !isStopped()) {
@@ -835,7 +991,7 @@ export async function runDfeIntegritySweep(
               if (isStopped()) break
               const ctrl =
                 servicoSweep === 'nfe'
-                  ? nsuRepo.get(db, company.id, transportCnpj)
+                  ? nsuRepo.get(db, company.id, transportCnpj, ambiente)
                   : serviceNsuRepo.get(db, company.id, transportCnpj, servicoSweep, ambiente)
               const pollNowMs = nowFn()
 
@@ -909,6 +1065,7 @@ export async function runDfeIntegritySweep(
                           now: () => nowFn(),
                           maxBatches: WORKER_MAX_BATCHES_PER_COMPANY,
                           pdfJobsPerSync: 100,
+                          origem: origemColeta,
                         },
                       )
                     : await syncServiceCompany(
@@ -936,12 +1093,18 @@ export async function runDfeIntegritySweep(
                 if (throttled) {
                   const cooldownUntilIso = new Date(nowFn() + sefazCooldownMs).toISOString()
                   if (servicoSweep === 'nfe') {
-                    nsuRepo.upsert(db, company.id, transportCnpj, {
-                      status: 'backoff',
-                      lastError: '656 consumo indevido',
-                      lastSyncAt: new Date(nowFn()).toISOString(),
-                      backoffUntil: cooldownUntilIso,
-                    })
+                    nsuRepo.upsert(
+                      db,
+                      company.id,
+                      transportCnpj,
+                      {
+                        status: 'backoff',
+                        lastError: '656 consumo indevido',
+                        lastSyncAt: new Date(nowFn()).toISOString(),
+                        backoffUntil: cooldownUntilIso,
+                      },
+                      ambiente,
+                    )
                   } else {
                     serviceNsuRepo.upsert(db, company.id, transportCnpj, servicoSweep, ambiente, {
                       status: 'backoff',
@@ -995,12 +1158,8 @@ export async function runDfeIntegritySweep(
       // 1C & 1D. Verificação de Integridade de XML no Disco + Autorreparo + Backfill
       // -----------------------------------------------------------------------
       if (!isStopped()) {
-        const companyIdByCnpj = new Map<string, string>()
-        for (const c of clientRows) {
-          const d = onlyDigits(c.document)
-          if (d.length === 14) companyIdByCnpj.set(d, c.id)
-        }
-        const certCnpjsByCompanyCache = new Map<string, Set<string>>()
+        // companyIdByCnpj/certCnpjs: ver helpers de conjunto da empresa acima
+        // (`companyCnpjSetFor`/`findCompanyIdByCnpj`, cacheados por ronda).
         const docRows = db.select().from(dfeDocuments).all()
 
         const resultsByIdOrThrow = (
@@ -1096,9 +1255,13 @@ export async function runDfeIntegritySweep(
             if (isStopped()) break
             documentsChecked += 1
 
-            // Reconciliação de propriedade: se a empresa arquivada não é nenhum dos
-            // polos (emitente/destinatário/tomador), o documento foi coletado com o
-            // certificado/CNPJ de outra empresa — move para a empresa correta.
+            // Reconciliação de propriedade PRESERVANDO cópias por empresa
+            // (unique é companyId+chave): uma linha por empresa quando cada
+            // polo pertence a um cliente cadastrado. Nunca apagar a cópia do
+            // destinatário ao atribuir ao emitente (ou vice-versa): cria-se
+            // cópia (registro + arquivo XML) na empresa do polo oposto e a
+            // origem só sai quando comprovadamente errônea (nenhum polo ∈
+            // conjunto da empresa de origem), com motivo no log/auditoria.
             let effectiveCompanyId = row.companyId
             let ownershipChanged = false
             {
@@ -1109,27 +1272,15 @@ export async function runDfeIntegritySweep(
               const expedD = onlyDigits(row.expedidorCnpj)
               const recebD = onlyDigits(row.recebedorCnpj)
               const currentCnpj = onlyDigits(companyMap.get(row.companyId)?.document)
+              const originSet = companyCnpjSetFor(row.companyId)
               // Proveniência da distribuição: se o CNPJ que consultou o documento
-              // pertence à empresa arquivada (cadastro ou certificado vinculado),
-              // o documento é dela por definição — nunca mover/apagar (MDF-e autXML).
+              // pertence à empresa arquivada (documento, certificados/controlos
+              // NSU vinculados ou mesma raiz-8), o documento é dela por definição
+              // — nunca mover/apagar/copiar nesta reconciliação (MDF-e autXML).
               const consultaD = onlyDigits(row.consultaCnpj)
-              let consultaEhEmpresa = false
-              if (consultaD) {
-                if (consultaD === currentCnpj) {
-                  consultaEhEmpresa = true
-                } else {
-                  let ownedCerts = certCnpjsByCompanyCache.get(row.companyId)
-                  if (!ownedCerts) {
-                    ownedCerts = new Set(
-                      listDfeCertificateCandidates(db, row.companyId, nowFn())
-                        .map((c) => certificateCnpjOf(c))
-                        .filter((d) => d.length === 14),
-                    )
-                    certCnpjsByCompanyCache.set(row.companyId, ownedCerts)
-                  }
-                  consultaEhEmpresa = ownedCerts.has(consultaD)
-                }
-              }
+              const consultaEhEmpresa = Boolean(
+                consultaD && cnpjInCompanySet(consultaD, originSet),
+              )
               // Legado CT-e/MDF-e sem proveniência: fail-closed (não mover).
               const modeloRow = modeloFromChave(row.chaveAcesso) || row.modelo
               const legadoProtegido =
@@ -1138,23 +1289,136 @@ export async function runDfeIntegritySweep(
                   modeloRow === '58' ||
                   modeloRow === '64') &&
                 !consultaD
-              const involved =
-                legadoProtegido ||
-                consultaEhEmpresa ||
-                (!!currentCnpj &&
-                  (emitD === currentCnpj ||
-                    destD === currentCnpj ||
-                    tomD === currentCnpj ||
-                    remD === currentCnpj ||
-                    expedD === currentCnpj ||
-                    recebD === currentCnpj))
-              if (!involved && (emitD || destD)) {
-                const targetId =
-                  (emitD ? companyIdByCnpj.get(emitD) : undefined) ??
-                  (destD ? companyIdByCnpj.get(destD) : undefined)
-                if (targetId && targetId !== row.companyId) {
-                  const dup = db
-                    .select({ id: dfeDocuments.id })
+              const protectedByProvenance = legadoProtegido || consultaEhEmpresa
+              const originHasPole =
+                protectedByProvenance ||
+                [emitD, destD, tomD, remD, expedD, recebD].some(
+                  (d) => d && cnpjInCompanySet(d, originSet),
+                )
+              const serviceOfModelo: NsuResetService =
+                modeloRow === '57' || modeloRow === '67'
+                  ? 'cte'
+                  : modeloRow === '58' || modeloRow === '64'
+                    ? 'mdfe'
+                    : 'nfe'
+              const sourceXmlAbs = (): string =>
+                row.xmlPath
+                  ? path.isAbsolute(row.xmlPath)
+                    ? row.xmlPath
+                    : path.join(rootPath, row.xmlPath)
+                  : path.join(rootPath, 'dfe', row.companyId, `${row.chaveAcesso}.xml`)
+              // Cópia preservadora para outra empresa: insere registro novo
+              // (companyId distinto) com cópia física do XML quando possível;
+              // se já existe linha na empresa de destino, mantém AMBAS.
+              const ensureCopyForCompany = async (
+                targetId: string,
+                action: string,
+                reason: string,
+              ): Promise<boolean> => {
+                const dup = db
+                  .select({ id: dfeDocuments.id })
+                  .from(dfeDocuments)
+                  .where(
+                    and(
+                      eq(dfeDocuments.companyId, targetId),
+                      eq(dfeDocuments.chaveAcesso, row.chaveAcesso),
+                    ),
+                  )
+                  .get()
+                if (dup) return false
+                const targetRelPath = path.join('dfe', targetId, `${row.chaveAcesso}.xml`)
+                const targetAbsPath = path.join(rootPath, targetRelPath)
+                let copiedXmlRelPath = row.xmlPath ?? null
+                if (row.xmlPath && isDfePathContained(rootPath, targetAbsPath)) {
+                  try {
+                    await fs.mkdir(path.dirname(targetAbsPath), { recursive: true })
+                    await fs.copyFile(sourceXmlAbs(), targetAbsPath)
+                    copiedXmlRelPath = targetRelPath
+                  } catch {
+                    copiedXmlRelPath = row.xmlPath ?? null
+                  }
+                }
+                try {
+                  db.insert(dfeDocuments)
+                    .values({
+                      ...row,
+                      id: randomUUID(),
+                      companyId: targetId,
+                      xmlPath: copiedXmlRelPath,
+                      updatedAt: currentIso,
+                    })
+                    .run()
+                } catch {
+                  return false
+                }
+                ownershipRepaired += 1
+                try {
+                  appendAuditEvent(db, {
+                    type: 'dfe.worker.ownership_repaired',
+                    entity: 'dfe_document',
+                    entityId: row.id,
+                    metadata: {
+                      chave_hash: createHash('sha256').update(row.chaveAcesso).digest('hex'),
+                      from_company_id: row.companyId,
+                      to_company_id: targetId,
+                      action,
+                      reason,
+                    },
+                  })
+                } catch {
+                  /* auditoria não bloqueia o reparo */
+                }
+                logger.warn('dfe.worker.ownership_repaired', {
+                  documentId: row.id,
+                  fromCompanyId: row.companyId,
+                  toCompanyId: targetId,
+                  action,
+                  reason,
+                })
+                return true
+              }
+              if (!protectedByProvenance && (emitD || destD || tomD)) {
+                // Empresas cadastradas dos polos emitente/destinatário-tomador
+                // (únicas, na ordem emitente → destinatário/tomador), ≠ origem.
+                const poleCompanyIds: string[] = []
+                const addPoleCompany = (digits: string): void => {
+                  if (!digits) return
+                  const cid = findCompanyIdByCnpj(digits)
+                  if (cid && cid !== row.companyId && !poleCompanyIds.includes(cid)) {
+                    poleCompanyIds.push(cid)
+                  }
+                }
+                addPoleCompany(emitD)
+                addPoleCompany(destD)
+                if (!destD) addPoleCompany(tomD)
+                if (originHasPole && poleCompanyIds.length > 0) {
+                  // Origem tem polo válido (ex.: cópia do destinatário) e o polo
+                  // oposto também é cliente: PRESERVA a origem e garante cópia
+                  // na outra empresa. Se já existe lá, mantém ambas as linhas
+                  // (nunca deleta linha/XML do polo válido).
+                  for (const targetId of poleCompanyIds) {
+                    await ensureCopyForCompany(
+                      targetId,
+                      'copy_preserve_origin',
+                      'polo_oposto_empresa_cadastrada',
+                    )
+                  }
+                } else if (!originHasPole && poleCompanyIds.length > 0) {
+                  // Erro de atribuição comprovado: nenhum polo ∈ origem.
+                  const targetId = poleCompanyIds[0]!
+                  const toCnpjForRecord =
+                    onlyDigits(companyMap.get(targetId)?.document) || emitD || destD || tomD
+                  // Par (empresa, CNPJ) cujo cursor NSU foi efetivamente
+                  // avançado pela consulta errônea: a proveniência quando ela
+                  // é da origem; sem proveniência (legado), o documento da
+                  // origem. Nunca outra empresa/CNPJ como efeito colateral.
+                  const migratedCnpj = consultaD
+                    ? cnpjInCompanySet(consultaD, originSet)
+                      ? consultaD
+                      : ''
+                    : currentCnpj
+                  let dupFull = db
+                    .select()
                     .from(dfeDocuments)
                     .where(
                       and(
@@ -1163,7 +1427,35 @@ export async function runDfeIntegritySweep(
                       ),
                     )
                     .get()
-                  if (dup) {
+                  if (dupFull) {
+                    // Duplicata exata no destino + origem sem polo válido:
+                    // deduplica removendo SÓ a origem (motivo no log), após
+                    // garantir referência de XML no destino quando faltar.
+                    if (!dupFull.xmlPath && row.xmlPath) {
+                      const targetRelPath = path.join(
+                        'dfe',
+                        targetId,
+                        `${row.chaveAcesso}.xml`,
+                      )
+                      const targetAbsPath = path.join(rootPath, targetRelPath)
+                      if (isDfePathContained(rootPath, targetAbsPath)) {
+                        try {
+                          await fs.mkdir(path.dirname(targetAbsPath), { recursive: true })
+                          await fs.copyFile(sourceXmlAbs(), targetAbsPath)
+                          db.update(dfeDocuments)
+                            .set({
+                              xmlPath: targetRelPath,
+                              xmlHash: row.xmlHash ?? dupFull.xmlHash,
+                              updatedAt: currentIso,
+                            })
+                            .where(eq(dfeDocuments.id, dupFull.id))
+                            .run()
+                          dupFull = { ...dupFull, xmlPath: targetRelPath }
+                        } catch {
+                          // Sem garantia de cópia no destino: mantém o arquivo da origem.
+                        }
+                      }
+                    }
                     try {
                       appendAuditEvent(db, {
                         type: 'dfe.worker.duplicate_removed',
@@ -1173,19 +1465,36 @@ export async function runDfeIntegritySweep(
                           chave_hash: createHash('sha256').update(row.chaveAcesso).digest('hex'),
                           from_company_id: row.companyId,
                           to_company_id: targetId,
+                          action: 'duplicate_removed_erroneous_origin',
+                          reason: 'origem_sem_polo_valido_duplicata_no_destino',
                         },
                       })
                     } catch {
                       /* auditoria não bloqueia o reparo */
                     }
+                    logger.warn('dfe.worker.duplicate_removed', {
+                      documentId: row.id,
+                      fromCompanyId: row.companyId,
+                      toCompanyId: targetId,
+                      reason: 'origem_sem_polo_valido_duplicata_no_destino',
+                    })
                     db.delete(dfeDocuments).where(eq(dfeDocuments.id, row.id)).run()
                     ownershipRepaired += 1
-                    movedOutCompanies.add(row.companyId)
-                    if (row.xmlPath) {
-                      const dupFull = path.isAbsolute(row.xmlPath)
-                        ? row.xmlPath
-                        : path.join(rootPath, row.xmlPath)
-                      await fs.unlink(dupFull).catch(() => undefined)
+                    recordNsuResetMigration({
+                      fromCompanyId: row.companyId,
+                      fromCnpj: migratedCnpj,
+                      toCompanyId: targetId,
+                      toCnpj: toCnpjForRecord,
+                      service: serviceOfModelo,
+                      reason: 'origem_sem_polo_valido_duplicata_no_destino',
+                    })
+                    if (row.xmlPath && dupFull.xmlPath) {
+                      const dupAbs = path.isAbsolute(dupFull.xmlPath)
+                        ? dupFull.xmlPath
+                        : path.join(rootPath, dupFull.xmlPath)
+                      if (sourceXmlAbs() !== dupAbs) {
+                        await fs.unlink(sourceXmlAbs()).catch(() => undefined)
+                      }
                     }
                     continue
                   }
@@ -1195,7 +1504,14 @@ export async function runDfeIntegritySweep(
                     .run()
                   effectiveCompanyId = targetId
                   ownershipChanged = true
-                  movedOutCompanies.add(row.companyId)
+                  recordNsuResetMigration({
+                    fromCompanyId: row.companyId,
+                    fromCnpj: migratedCnpj,
+                    toCompanyId: targetId,
+                    toCnpj: toCnpjForRecord,
+                    service: serviceOfModelo,
+                    reason: 'origem_sem_polo_valido',
+                  })
                   ownershipRepaired += 1
                   try {
                     appendAuditEvent(db, {
@@ -1206,6 +1522,8 @@ export async function runDfeIntegritySweep(
                         chave_hash: createHash('sha256').update(row.chaveAcesso).digest('hex'),
                         from_company_id: row.companyId,
                         to_company_id: targetId,
+                        action: 'move_erroneous_origin',
+                        reason: 'origem_sem_polo_valido',
                       },
                     })
                   } catch {
@@ -1215,7 +1533,19 @@ export async function runDfeIntegritySweep(
                     documentId: row.id,
                     fromCompanyId: row.companyId,
                     toCompanyId: targetId,
+                    action: 'move_erroneous_origin',
+                    reason: 'origem_sem_polo_valido',
                   })
+                  // Polo oposto também cliente: cópia preservadora na mesma
+                  // ronda (o arquivo-fonte ainda existe; a fase DTO arquiva a
+                  // linha movida e só então remove a cópia antiga).
+                  for (const otherId of poleCompanyIds.slice(1)) {
+                    await ensureCopyForCompany(
+                      otherId,
+                      'copy_other_pole_after_move',
+                      'ambos_polos_empresas_cadastradas_origem_invalida',
+                    )
+                  }
                 }
               }
             }
@@ -1445,7 +1775,8 @@ export async function runDfeIntegritySweep(
             // -------------------------------------------------------------------
             // 1D. Backfill Inteligente de Metadados (CFOP, Destinatário, Tomador, Número, Série)
             // -------------------------------------------------------------------
-            const company = companyMap.get(row.companyId)
+            const company =
+              companyMap.get(prep.effectiveCompanyId) ?? companyMap.get(row.companyId)
             const needsMetadataBackfill =
               !row.modelo ||
               modeloFromChave(row.chaveAcesso) !== row.modelo ||
@@ -1543,28 +1874,58 @@ export async function runDfeIntegritySweep(
                 nextStatus = hasManifestacao ? 'AGUARDANDO_CIENCIA' : 'RESUMO'
               }
 
-              // Se o destinatário ainda estiver vazio em uma nota de entrada
-              // (onde emitenteCnpj !== client.document), preenche com os dados do cliente.
+              // Direção pela regra compartilhada (shared/dfe-direcao.ts):
+              // NUNCA fabricar destinatarioCnpj a partir do cliente. Emitente
+              // ∈ {documento, vinculados/certificados/NSU, mesma raiz-8} da
+              // empresa OU emitente == consultaCnpj ⇒ SAÍDA (não preencher);
+              // dest/tomador ∈ conjunto ⇒ ENTRADA já representada pelo campo
+              // real; sem polo da empresa e sem dest ⇒ deixa null (a leitura
+              // infere com consultaCnpj/companyCnpj). Só se completa o NOME
+              // quando o destinatário real já é exatamente o documento do
+              // cliente. `consultaCnpj` é passado defensivamente: a frente de
+              // direção pode ainda não tê-lo na input compartilhada.
               if (company) {
                 const clientDocDigits = onlyDigits(company.document)
-                const emitDigits = onlyDigits(nextEmitenteCnpj)
-                const isIncomingNote = Boolean(
-                  clientDocDigits && (!emitDigits || emitDigits !== clientDocDigits),
+                const companySet = companyCnpjSetFor(prep.effectiveCompanyId)
+                const consultaD = onlyDigits(row.consultaCnpj)
+                const direcaoInput = {
+                  chaveAcesso: row.chaveAcesso,
+                  emitenteCnpj: nextEmitenteCnpj,
+                  destinatarioCnpj: nextDestinatarioCnpj,
+                  tomadorCnpj: nextTomadorCnpj,
+                  companyCnpj: clientDocDigits || null,
+                  ...(consultaD ? { consultaCnpj: consultaD } : {}),
+                } as Parameters<typeof resolveDfeDirecao>[0] & { consultaCnpj?: string }
+                const resolved = resolveDfeDirecao(
+                  direcaoInput,
+                  companyIdByDocumentCnpj.keys(),
+                  companySet,
                 )
-                if (isIncomingNote) {
-                  if (!nextDestinatarioCnpj) {
-                    nextDestinatarioCnpj = clientDocDigits || company.document
-                  }
-                  if (!nextDestinatarioNome) {
+                const emitDigits = onlyDigits(resolved.emitenteCnpj)
+                const emitenteEhEmpresa = Boolean(
+                  emitDigits &&
+                    (cnpjInCompanySet(emitDigits, companySet) || emitDigits === consultaD),
+                )
+                const entradaEhEmpresa = Boolean(
+                  (onlyDigits(nextDestinatarioCnpj) &&
+                    cnpjInCompanySet(onlyDigits(nextDestinatarioCnpj), companySet)) ||
+                    (onlyDigits(nextTomadorCnpj) &&
+                      cnpjInCompanySet(onlyDigits(nextTomadorCnpj), companySet)),
+                )
+                if (emitenteEhEmpresa || entradaEhEmpresa) {
+                  // SAÍDA (emitente da empresa) ou ENTRADA com campo real:
+                  // não fabrica CNPJ; só nomeia o destinatário já existente
+                  // quando ele é exatamente o documento do cliente.
+                  if (
+                    clientDocDigits &&
+                    onlyDigits(nextDestinatarioCnpj) === clientDocDigits &&
+                    !nextDestinatarioNome
+                  ) {
                     nextDestinatarioNome = company.name
                   }
-                } else if (
-                  clientDocDigits &&
-                  onlyDigits(nextDestinatarioCnpj) === clientDocDigits &&
-                  !nextDestinatarioNome
-                ) {
-                  nextDestinatarioNome = company.name
                 }
+                // Sem polo da empresa no dest/tomador (e sem dest real):
+                // destinatarioCnpj permanece null — nada é fabricado aqui.
               }
 
               if (!nextTomadorCnpj && nextDestinatarioCnpj) {
@@ -1731,48 +2092,118 @@ export async function runDfeIntegritySweep(
         }
       }
 
-      // Empresas que perderam todos os documentos na reconciliação de propriedade
-      // tiveram o NSU avançado pela consulta de OUTRA empresa — zera para recoletar
-      // corretamente (primeira coleta) na próxima ronda/manual.
-      for (const cid of movedOutCompanies) {
+      // Reset de NSU por migração de titularidade RESTRITO: só o par
+      // (companyId, cnpj, serviço) efetivamente migrado na reconciliação
+      // (registrado em `nsuResetMigrations`) e só quando a empresa de origem
+      // ficou sem documentos (gate histórico: cursor avançado por documentos
+      // alheios; com documentos próprios restantes o cursor é legítimo).
+      // Nunca zera cursor de outra empresa/CNPJ/serviço como efeito colateral,
+      // e o lastError estruturado traz motivo + CNPJs anterior/novo — sem
+      // chave completa ou segredo.
+      for (const mig of nsuResetMigrations.values()) {
         try {
           const remaining = db
             .select({ id: dfeDocuments.id })
             .from(dfeDocuments)
-            .where(eq(dfeDocuments.companyId, cid))
+            .where(eq(dfeDocuments.companyId, mig.companyId))
             .all().length
-          if (remaining === 0) {
-            const rows = db
-              .select()
-              .from(dfeNsuControl)
-              .where(eq(dfeNsuControl.companyId, cid))
-              .all()
-            for (const r of rows) {
-              nsuRepo.upsert(db, cid, r.cnpj, {
-                ultNsu: '000000000000000',
-                status: 'idle',
-                backoffUntil: null,
-                lastError: 'NSU resetado: documentos migrados para a empresa correta',
-              })
+          if (remaining !== 0) continue
+          const lastError =
+            `NSU resetado: migracao_titularidade ` +
+            `de_empresa=${mig.companyId} de_cnpj=${mig.cnpj} ` +
+            `para_empresa=${[...mig.toCompanyIds].join(',')} ` +
+            `para_cnpj=${[...mig.toCnpjs].join(',')} ` +
+            `motivo=${[...mig.reasons].join(',')}`
+          let resetDone = false
+          const ambientesResetados: Array<'producao' | 'homologacao'> = []
+          if (mig.service === 'nfe') {
+            // NF-e: zera TODAS as linhas de ambiente existentes DESTE par
+            // (companyId, cnpj). Linha presente basta como critério (mesmo
+            // com ultNsu/lastSyncAt ainda zerados, o reset carimba o
+            // lastError estruturado no ambiente certo); ambiente sem linha
+            // NÃO é criado como efeito colateral. CT-e/MDF-e ficam no ramo
+            // de serviço abaixo, intocados por esta lógica.
+            for (const ambienteReset of ['producao', 'homologacao'] as const) {
+              if (!nsuRepo.get(db, mig.companyId, mig.cnpj, ambienteReset)) continue
+              nsuRepo.upsert(
+                db,
+                mig.companyId,
+                mig.cnpj,
+                {
+                  ultNsu: '000000000000000',
+                  status: 'idle',
+                  backoffUntil: null,
+                  lastError: `${lastError} ambiente=${ambienteReset}`,
+                },
+                ambienteReset,
+              )
+              ambientesResetados.push(ambienteReset)
+              resetDone = true
             }
+          } else {
+            let svcRows: ReturnType<typeof serviceNsuRepo.listAll> = []
             try {
-              for (const r of serviceNsuRepo.listAll(db).filter((x) => x.companyId === cid)) {
-                serviceNsuRepo.upsert(
-                  db,
-                  cid,
-                  r.cnpj,
-                  r.service as 'cte' | 'mdfe',
-                  r.ambiente as 'producao' | 'homologacao',
-                  {
-                    ultNsu: '000000000000000',
-                    status: 'idle',
-                    backoffUntil: null,
-                    lastError: 'NSU resetado: documentos migrados para a empresa correta',
-                  },
-                )
-              }
+              svcRows = serviceNsuRepo.listAll(db)
             } catch {
-              // tabela de serviço pré-v33 — reset da NF-e acima já ocorreu
+              svcRows = []
+            }
+            for (const r of svcRows) {
+              if (
+                r.companyId !== mig.companyId ||
+                r.cnpj !== mig.cnpj ||
+                r.service !== mig.service
+              ) {
+                continue
+              }
+              serviceNsuRepo.upsert(
+                db,
+                mig.companyId,
+                r.cnpj,
+                r.service as 'cte' | 'mdfe',
+                r.ambiente as 'producao' | 'homologacao',
+                {
+                  ultNsu: '000000000000000',
+                  status: 'idle',
+                  backoffUntil: null,
+                  lastError,
+                },
+              )
+              resetDone = true
+            }
+          }
+          if (resetDone) {
+            logger.warn('dfe.worker.nsu_reset_ownership_migration', {
+              companyId: mig.companyId,
+              cnpj: mig.cnpj,
+              service: mig.service,
+              ambientes: [...ambientesResetados],
+              toCnpjs: [...mig.toCnpjs],
+              reasons: [...mig.reasons],
+            })
+            // Auditoria por LINHA resetada: na NF-e, 1 evento por ambiente
+            // (com `ambiente=` também no metadata, espelhando o lastError);
+            // nos serviços, mantém o evento único histórico.
+            const ambientesParaAuditoria: Array<string | null> =
+              mig.service === 'nfe' ? [...ambientesResetados] : [null]
+            for (const ambienteAudit of ambientesParaAuditoria) {
+              try {
+                appendAuditEvent(db, {
+                  type: 'dfe.worker.nsu_reset_ownership_migration',
+                  entity: 'dfe_nsu_control',
+                  entityId: mig.companyId,
+                  metadata: {
+                    company_id: mig.companyId,
+                    cnpj: mig.cnpj,
+                    service: mig.service,
+                    ambiente: ambienteAudit,
+                    to_company_ids: [...mig.toCompanyIds],
+                    to_cnpjs: [...mig.toCnpjs],
+                    reasons: [...mig.reasons],
+                  },
+                })
+              } catch {
+                /* auditoria não bloqueia a reconciliação */
+              }
             }
           }
         } catch {
@@ -1866,7 +2297,7 @@ export async function runDfeIntegritySweep(
             for (const t of transportsC) {
               if (isStopped()) break
               const tCnpj = t.cnpj || cnpj
-              const ctrlNow = nsuRepo.get(db, companyId, tCnpj)
+              const ctrlNow = nsuRepo.get(db, companyId, tCnpj, ambiente)
               const hasPendingBatches =
                 Boolean(ctrlNow?.maxNsu) &&
                 ctrlNow!.maxNsu !== '000000000000000' &&
@@ -1890,6 +2321,7 @@ export async function runDfeIntegritySweep(
                     now: () => nowFn(),
                     maxBatches: WORKER_MAX_BATCHES_PER_COMPANY,
                     pdfJobsPerSync: 100,
+                    origem: origemColeta,
                   },
                 )
                 documentsCollected += again.qtdDocumentos
@@ -1932,16 +2364,66 @@ export async function runDfeIntegritySweep(
           let porChaveDone = 0
           for (const doc of remaining) {
             if (isStopped() || porChaveDone >= MAX_POR_CHAVE_POR_EMPRESA) break
-            const poles = new Set(
-              [doc.emitenteCnpj, doc.destinatarioCnpj, doc.tomadorCnpj]
-                .map((v) => onlyDigits(v))
-                .filter(Boolean),
+            // Transporte escolhido PELO POLO (nunca `transports[0]` cego):
+            // saída ⇒ certificado do emitente; entrada ⇒ dest/tomador/
+            // proveniência (consulta/autXML). Transporte sem CNPJ explícito
+            // vale o CNPJ principal da empresa (mesmo fallback dos demais
+            // loops desta ronda). Sem match por polo/raiz: falha nomeada no
+            // canal de erros da ronda + log — nunca sucesso silencioso.
+            const companySetCompleto = companyCnpjSetFor(companyId)
+            const emitDCompleto =
+              onlyDigits(doc.emitenteCnpj) || onlyDigits(emitenteCnpjFromChave(doc.chaveAcesso))
+            const destDCompleto = onlyDigits(doc.destinatarioCnpj)
+            const tomDCompleto = onlyDigits(doc.tomadorCnpj)
+            const consultaDCompleto = onlyDigits(doc.consultaCnpj)
+            const emitenteEhEmpresaCompleto = Boolean(
+              emitDCompleto &&
+                (cnpjInCompanySet(emitDCompleto, companySetCompleto) ||
+                  emitDCompleto === consultaDCompleto),
             )
-            const chosenTransport =
-              transportsC.find((t) => poles.has(onlyDigits(t.cnpj))) ?? transportsC[0]!
-            const chosenCnpj = chosenTransport.cnpj || cnpj
+            const entradaEhEmpresaCompleto = Boolean(
+              (destDCompleto && cnpjInCompanySet(destDCompleto, companySetCompleto)) ||
+                (tomDCompleto && cnpjInCompanySet(tomDCompleto, companySetCompleto)) ||
+                (consultaDCompleto &&
+                  cnpjInCompanySet(consultaDCompleto, companySetCompleto)),
+            )
+            const preferredPolesCompleto = (
+              emitenteEhEmpresaCompleto && !entradaEhEmpresaCompleto
+                ? [emitDCompleto]
+                : entradaEhEmpresaCompleto && !emitenteEhEmpresaCompleto
+                  ? [destDCompleto, tomDCompleto, consultaDCompleto]
+                  : [emitDCompleto, destDCompleto, tomDCompleto, consultaDCompleto]
+            ).filter((v, idx, arr) => Boolean(v) && arr.indexOf(v) === idx)
+            const effectiveTransportCnpj = (t: CienciaT): string =>
+              onlyDigits(t.cnpj) || cnpj
+            let chosenTransport = preferredPolesCompleto
+              .map((pole) => transportsC.find((t) => effectiveTransportCnpj(t) === pole))
+              .find((t) => t !== undefined)
+            if (!chosenTransport) {
+              chosenTransport = transportsC.find((t) => {
+                const eff = effectiveTransportCnpj(t)
+                return preferredPolesCompleto.some(
+                  (pole) =>
+                    cnpjInCompanySet(pole, companySetCompleto) &&
+                    eff.length === 14 &&
+                    pole.length === 14 &&
+                    eff.slice(0, 8) === pole.slice(0, 8),
+                )
+              })
+            }
+            if (!chosenTransport) {
+              errors.push(`completude-por-chave-sem-transporte-polo:${doc.id}`)
+              logger.warn('dfe.worker.completude_sem_transporte_polo', {
+                documentId: doc.id,
+                companyId,
+                emitenteEhEmpresa: emitenteEhEmpresaCompleto,
+                entradaEhEmpresa: entradaEhEmpresaCompleto,
+              })
+              continue
+            }
+            const chosenCnpj = effectiveTransportCnpj(chosenTransport)
             // Proteção anti-656: se o CNPJ está em backoff ativo, interrompe.
-            const ctrlNow = nsuRepo.get(db, companyId, chosenCnpj)
+            const ctrlNow = nsuRepo.get(db, companyId, chosenCnpj, ambiente)
             if (ctrlNow?.backoffUntil) {
               const untilMs = Date.parse(ctrlNow.backoffUntil)
               if (Number.isFinite(untilMs) && untilMs > nowFn()) break
@@ -2034,6 +2516,54 @@ export async function runDfeIntegritySweep(
         /* banco pré-v34 em testes parciais: contadores opcionais */
       }
 
+      // Reconciliação NSU×persistidos (Frente C2): leitura pura ao fim da
+      // ronda, isolada em try/catch — observabilidade nunca derruba o sweep.
+      // Com achados: UM logger.warn agregado (totais por kind/empresa, sem
+      // dump de findings) + UM evento de auditoria agregado.
+      let reconciliationSummary: DfeIntegritySweepResult['reconciliation']
+      try {
+        const reconciliationReport = reconciliarColetaDfe(db, { nowMs: finishedMs })
+        const porKind: Partial<Record<DfeReconciliationKind, number>> = {}
+        const porEmpresa: Record<string, number> = {}
+        for (const finding of reconciliationReport.findings) {
+          porKind[finding.kind] = (porKind[finding.kind] ?? 0) + 1
+          porEmpresa[finding.companyId] = (porEmpresa[finding.companyId] ?? 0) + 1
+        }
+        reconciliationSummary = {
+          checked: reconciliationReport.checked,
+          findings: reconciliationReport.findings.length,
+          porKind,
+          porEmpresa,
+          generatedAtISO: reconciliationReport.generatedAtISO,
+        }
+        if (reconciliationReport.findings.length > 0) {
+          logger.warn('dfe.reconciliation.findings', {
+            checked: reconciliationReport.checked,
+            findings: reconciliationReport.findings.length,
+            porKind,
+            porEmpresa,
+          })
+          try {
+            appendAuditEvent(db, {
+              type: 'dfe.reconciliation.findings',
+              entity: 'dfe_reconciliation',
+              entityId: null,
+              metadata: {
+                checked: reconciliationReport.checked,
+                findings: reconciliationReport.findings.length,
+                porKind,
+                porEmpresa,
+                generatedAtISO: reconciliationReport.generatedAtISO,
+              },
+            })
+          } catch {
+            // Auditoria é evidência, mas nunca bloqueia o retorno da ronda.
+          }
+        }
+      } catch {
+        // Reconciliação falhou (ex.: banco parcial): ronda segue sem o resumo.
+      }
+
       const result: DfeIntegritySweepResult = {
         ok: true,
         ranAt: finishedIso,
@@ -2049,6 +2579,7 @@ export async function runDfeIntegritySweep(
         pendingCienciaCount: pendingResumoAfter,
         inboxReceived: inboxReceivedCount,
         quarantinedOpen: quarantinedOpenCount,
+        reconciliation: reconciliationSummary,
         pdfJobsProcessed,
         deadJobs: deadJobsCount,
         documentsChecked,
@@ -2523,7 +3054,7 @@ export function startDfeIntegrityWorker(deps: DfeIntegrityWorkerDeps): () => Pro
   async function runBootSweep(): Promise<void> {
     if (stopped) return
     try {
-      const bootResult = await runDfeIntegritySweep(deps, () => stopped)
+      const bootResult = await runDfeIntegritySweep({ ...deps, origem: 'boot' }, () => stopped)
       if (!stopped && useDaily && needsFollowUp(bootResult)) {
         scheduleNext(computeAdaptiveFollowUpMs(bootResult))
       }

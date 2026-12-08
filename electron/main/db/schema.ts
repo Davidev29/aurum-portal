@@ -1132,6 +1132,34 @@ export const nfseCollectedNotes = sqliteTable(
   ],
 )
 
+/**
+ * Cursor NSU persistido da distribuição ADN/SEFIN de NFS-e tomadas
+ * (v37) — espelha `dfe_service_nsu_control`: uma linha por
+ * (cliente, ambiente, CNPJ consultado) com o maior NSU já persistido.
+ * Sem esta tabela a coleta sempre recomeçava do NSU inicial digitado.
+ * O CHECK de ambiente é aplicado na migração v37 (mesmo padrão de
+ * `dfe_nsu_control` v36, que não declara o check no Drizzle).
+ */
+export const nfseNsuControl = sqliteTable(
+  'nfse_nsu_control',
+  {
+    clientId: text('client_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    ambiente: text('ambiente').notNull().default('producao'),
+    cnpjConsulta: text('cnpj_consulta').notNull(),
+    ultNsu: text('ult_nsu').notNull().default('0'),
+    lastSyncAt: text('last_sync_at'),
+    lastError: text('last_error'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.clientId, table.ambiente, table.cnpjConsulta] }),
+    index('nfse_nsu_control_client_idx').on(table.clientId),
+  ],
+)
+
 export const dfeNsuControl = sqliteTable(
   'dfe_nsu_control',
   {
@@ -1139,6 +1167,9 @@ export const dfeNsuControl = sqliteTable(
       .notNull()
       .references(() => clients.id, { onDelete: 'cascade' }),
     cnpj: text('cnpj').notNull(),
+    // Cursor por ambiente (v36): cada Ambiente Nacional tem sequência NSU
+    // própria — espelha `dfe_service_nsu_control` (CT-e/MDF-e).
+    ambiente: text('ambiente').notNull().default('producao'),
     ultNsu: text('ult_nsu').notNull().default('000000000000000'),
     maxNsu: text('max_nsu').notNull().default('000000000000000'),
     lastSyncAt: text('last_sync_at'),
@@ -1149,7 +1180,7 @@ export const dfeNsuControl = sqliteTable(
     updatedAt: text('updated_at').notNull(),
   },
   (table) => [
-    primaryKey({ columns: [table.companyId, table.cnpj] }),
+    primaryKey({ columns: [table.companyId, table.cnpj, table.ambiente] }),
     index('dfe_nsu_control_company_idx').on(table.companyId),
   ],
 )
@@ -1280,9 +1311,23 @@ export const dfeSyncLogs = sqliteTable(
     cstat: text('cstat'),
     erro: text('erro'),
     duracaoMs: integer('duracao_ms'),
+    // Trilha de coleta por ambiente/CNPJ consultado (v36, append-only):
+    // quantos documentos entraram/saíram na distribuição e quem originou a rodada.
+    ambiente: text('ambiente'),
+    cnpjConsulta: text('cnpj_consulta'),
+    qtdEntradas: integer('qtd_entradas').notNull().default(0),
+    qtdSaidas: integer('qtd_saidas').notNull().default(0),
+    origem: text('origem'),
     createdAt: text('created_at').notNull(),
   },
-  (table) => [index('dfe_sync_logs_company_idx').on(table.companyId)],
+  (table) => [
+    index('dfe_sync_logs_company_idx').on(table.companyId),
+    index('dfe_sync_logs_company_cnpj_ambiente_idx').on(
+      table.companyId,
+      table.cnpjConsulta,
+      table.ambiente,
+    ),
+  ],
 )
 
 /**
@@ -1535,6 +1580,9 @@ export type DfeNsuControlRow = typeof dfeNsuControl.$inferSelect
 export type NewDfeNsuControlRow = typeof dfeNsuControl.$inferInsert
 export type DfeServiceNsuControlRow = typeof dfeServiceNsuControl.$inferSelect
 export type NewDfeServiceNsuControlRow = typeof dfeServiceNsuControl.$inferInsert
+
+export type NfseNsuControlRow = typeof nfseNsuControl.$inferSelect
+export type NewNfseNsuControlRow = typeof nfseNsuControl.$inferInsert
 export type DfeDocumentRow = typeof dfeDocuments.$inferSelect
 export type NewDfeDocumentRow = typeof dfeDocuments.$inferInsert
 export type DfeEventRow = typeof dfeEvents.$inferSelect

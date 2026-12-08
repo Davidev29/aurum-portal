@@ -1,4 +1,4 @@
-import { and, asc, eq, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, sql } from 'drizzle-orm'
 import { randomUUID } from 'node:crypto'
 import type { AppDatabase } from '../../db/database'
 import { dfeInboxItems, dfeQuarantine } from '../../db/schema'
@@ -307,6 +307,65 @@ export function listQuarantined(
     .limit(limit)
     .all()
     .map(mapQuarantine)
+}
+
+/**
+ * Itens de quarentena **abertos** mais recentes primeiro (desc por `createdAt`),
+ * com `offset` para paginação leve. Leitor aditivo para a observabilidade na
+ * Central — `listQuarantined` (asc, fila de processamento) permanece intacto.
+ */
+export function listQuarantineRecent(
+  db: AppDatabase,
+  filter: { companyId?: string | null; limit?: number; offset?: number } = {},
+): DfeQuarantineItem[] {
+  const limit = Math.min(Math.max(Math.round(filter.limit ?? 50) || 50, 1), 200)
+  const offset = Math.max(Math.round(filter.offset ?? 0) || 0, 0)
+  const conditions = [eq(dfeQuarantine.status, 'open')]
+  if (filter.companyId) conditions.push(eq(dfeQuarantine.companyId, filter.companyId))
+  return db
+    .select()
+    .from(dfeQuarantine)
+    .where(and(...conditions))
+    .orderBy(desc(dfeQuarantine.createdAt), desc(dfeQuarantine.id))
+    .limit(limit)
+    .offset(offset)
+    .all()
+    .map(mapQuarantine)
+}
+
+export interface DfeQuarantineReasonCount {
+  companyId: string
+  reasonCode: string
+  total: number
+}
+
+/**
+ * Contagem de itens de quarentena **abertos** agrupada por empresa ×
+ * `reasonCode` (GROUP BY no banco — total exato, sem depender de limite de
+ * lista). Com `companyId`, restringe à empresa.
+ */
+export function countQuarantineByReasonCode(
+  db: AppDatabase,
+  companyId?: string | null,
+): DfeQuarantineReasonCount[] {
+  const conditions = [eq(dfeQuarantine.status, 'open')]
+  if (companyId) conditions.push(eq(dfeQuarantine.companyId, companyId))
+  const rows = db
+    .select({
+      companyId: dfeQuarantine.companyId,
+      reasonCode: dfeQuarantine.reasonCode,
+      total: sql<number>`count(*)`,
+    })
+    .from(dfeQuarantine)
+    .where(and(...conditions))
+    .groupBy(dfeQuarantine.companyId, dfeQuarantine.reasonCode)
+    .orderBy(asc(dfeQuarantine.companyId), asc(dfeQuarantine.reasonCode))
+    .all()
+  return rows.map((r) => ({
+    companyId: r.companyId,
+    reasonCode: r.reasonCode,
+    total: Number(r.total),
+  }))
 }
 
 export interface DfeInboxCounts {

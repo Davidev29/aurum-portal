@@ -272,6 +272,72 @@ describe('DF-e paginação server-side — paridade com listAllOrFiltered', () =
     }
   })
 
+  it('sem dest: SAIDA emitente=empresa e ENTRADA inferida da consulta na paginação', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'dfe-pag-semdest-'))
+    const { db, close } = createDatabase(path.join(dir, 'test.db'))
+    try {
+      const a = createClient(db, { name: 'ALPHA LTDA', document: CNPJ_A, type: 'PJ' })
+      // SAIDA sem <dest>: emitente = empresa; consulta = empresa
+      const saida = docRepo.upsert(db, {
+        companyId: a.id,
+        chaveAcesso: chave('55', CNPJ_A, 501),
+        modelo: '55',
+        tipo: 'NF-e',
+        status: 'COMPLETO',
+        emitenteCnpj: CNPJ_A,
+        emitenteNome: 'ALPHA LTDA',
+        consultaCnpj: CNPJ_A,
+        numero: '501',
+        serie: '1',
+        valorTotal: '10.00',
+        dataEmissao: '2026-11-21T10:00:00-03:00',
+      })
+      // ENTRADA inferida: sem <dest>, consulta = PF (≠ document PJ da empresa)
+      const CPF_PF = '12345678901'
+      const entrada = docRepo.upsert(db, {
+        companyId: a.id,
+        chaveAcesso: chave('55', EMIT_X, 502),
+        modelo: '55',
+        tipo: 'NF-e',
+        status: 'RESUMO',
+        emitenteCnpj: EMIT_X,
+        emitenteNome: 'FORNECEDOR X LTDA',
+        consultaCnpj: CPF_PF,
+        numero: '502',
+        serie: '1',
+        valorTotal: '20.00',
+        dataEmissao: '2026-11-22T10:00:00-03:00',
+      })
+
+      const pageSaida = docRepo.listPaged(db, {
+        companyId: a.id,
+        direcao: 'SAIDA',
+        pageSize: 100,
+      })
+      expect(pageSaida.items.map((d) => d.id)).toEqual([saida.id])
+      expect(pageSaida.items[0]?.destinatarioCnpj).toBeNull()
+      expect(pageSaida.items[0]?.tomadorCnpj).toBeNull()
+      expect(pageSaida.saidaCount).toBe(1)
+
+      const pageEntrada = docRepo.listPaged(db, {
+        companyId: a.id,
+        direcao: 'ENTRADA',
+        pageSize: 100,
+      })
+      expect(pageEntrada.items.map((d) => d.id)).toEqual([entrada.id])
+      expect(pageEntrada.entradaCount).toBe(1)
+      // paridade com o oráculo não-paginado
+      expect(
+        docRepo.listAllOrFiltered(db, { companyId: a.id, direcao: 'ENTRADA' }).map((d) => d.id),
+      ).toEqual([entrada.id])
+      expect(
+        docRepo.listAllOrFiltered(db, { companyId: a.id, direcao: 'SAIDA' }).map((d) => d.id),
+      ).toEqual([saida.id])
+    } finally {
+      close()
+    }
+  })
+
   it('opções de contraparte do servidor (busca + selecionada sempre presente)', () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'dfe-pag-party-'))
     const { db, close } = createDatabase(path.join(dir, 'test.db'))

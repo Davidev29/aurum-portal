@@ -31,6 +31,44 @@ export interface ProcessarCienciaOptions {
   now?: () => number
 }
 
+function digitsOnly(v: string | null | undefined): string {
+  return (v ?? '').replace(/\D/g, '')
+}
+
+/**
+ * Ciência (210210/210200) só existe para quem é destinatário/tomador (ou
+ * autorizado) da operação. Resumo de SAÍDA (emitente == CNPJ da consulta)
+ * nunca é manifestado: vai direto à completude por chave.
+ * - dest/tomador == CNPJ do transporte → elegível;
+ * - sem dest/tomador e emitente != CNPJ, com consultaCnpj == CNPJ → resumo de
+ *   entrada inferida → elegível.
+ */
+export function isCienciaEligibleDoc(
+  doc: {
+    emitenteCnpj?: string | null
+    destinatarioCnpj?: string | null
+    tomadorCnpj?: string | null
+    consultaCnpj?: string | null
+  },
+  cnpj: string,
+): boolean {
+  const emp = digitsOnly(cnpj)
+  if (!emp) return false
+  const destD = digitsOnly(doc.destinatarioCnpj)
+  const tomD = digitsOnly(doc.tomadorCnpj)
+  if (destD || tomD) return destD === emp || tomD === emp
+  const emitD = digitsOnly(doc.emitenteCnpj)
+  if (emitD === emp) return false
+  const consultaD = digitsOnly(doc.consultaCnpj)
+  if (consultaD) return consultaD === emp
+  // Legado sem proveniência (consulta_cnpj nula em linhas pré-migração): o
+  // resumo foi arquivado na empresa pela coleta; elegível como entrada, salvo
+  // emitente filial de mesma raiz (saída da própria empresa).
+  const raizEmp = emp.length === 14 ? emp.slice(0, 8) : ''
+  const raizEmit = emitD.length === 14 ? emitD.slice(0, 8) : ''
+  return !(raizEmp && raizEmit && raizEmit === raizEmp)
+}
+
 function sanitize(text: string): string {
   return text
     .replace(/\b\d{44}\b/g, '[CHAVE]')
@@ -61,7 +99,11 @@ export async function processarCiencia(
     .listByCompanyAndModelo(db, companyId)
     .filter(
       (d) =>
-        d.status === 'RESUMO' && (modeloFromChave(d.chaveAcesso) === '55' || d.modelo === '55'),
+        d.status === 'RESUMO' &&
+        (modeloFromChave(d.chaveAcesso) === '55' || d.modelo === '55') &&
+        // Defesa em profundidade: resumo de saída (emitente == transporte) sai
+        // deste lote — ciência é só do destinatário/tomador/autorizado.
+        isCienciaEligibleDoc(d, cnpj),
     )
     .sort((a, b) => {
       // 1) Banda da janela de 10 dias primeiro (ciência direta libera o XML

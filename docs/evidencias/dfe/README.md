@@ -61,3 +61,20 @@ npx tsx scripts/verify-dfe-flow.ts
 
 O script salva o resumo em `docs/evidencias/dfe/` e nunca imprime senha, PFX, chave completa
 ou XML.
+
+## 5. Evidência pós-correção (cursor/log/direção) e critérios de aceite
+
+Arquivo: `criterios-aceite-pos-correcao.md`
+
+- Além dos campos legados acima, o script agora emite `empresas[0]` (instantâneo
+  após a 1ª coleta): cursor por `(cnpj, ambiente)` com `pendente`, último log de
+  coleta v36 (`cStat`, `origem`, `qtdEntradas`, `qtdSaidas`, `qtdQuarentena`),
+  documentos locais por direção/modelo/status, `porSchema: "nao-persistido"`
+  (schema XSD não é persistido em `dfe_documents`), quarentena aberta por
+  `reasonCode`, amostras mascaradas de entrada/saída e as equações de checagem
+  (`recebidos` × soma das direções locais; `pendente>0` destacado com alerta).
+- Critérios de aceite, protocolo de prova antes/depois em empresa mista real,
+  checklist QA-03/05/07/10 e a definição GO / GO COM RESSALVAS / NO-GO estão em
+  `criterios-aceite-pos-correcao.md`. Recomendação atual: **NO-GO para produção
+  real até executar o protocolo** (nesta fase o script foi validado só em
+  sintaxe/transform, sem consulta à SEFAZ).

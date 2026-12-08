@@ -11,6 +11,8 @@ export interface DistribuicaoResult {
   xMotivo: string
   ultNsu: string
   maxNsu: string
+  /** `NSUMin` da resposta (cStat 730: ultNSU anterior à janela disponível) — recovery igual ao CT-e/MDF-e. */
+  nsuMin?: string
   documentos: DfeDocZip[]
   /** XML bruto da resposta SOAP — uso exclusivo em memória/temporário. */
   raw?: string
@@ -70,6 +72,7 @@ export function parseDistribuicaoXml(text: string, ultNsuFallback: string): Dist
   const xMotivoMatch = text.match(/<(?:\w+:)?xMotivo>([^<]+)<\/(?:\w+:)?xMotivo>/)
   const ultNsuMatch = text.match(/<(?:\w+:)?ultNSU>([^<]+)<\/(?:\w+:)?ultNSU>/)
   const maxNsuMatch = text.match(/<(?:\w+:)?maxNSU>([^<]+)<\/(?:\w+:)?maxNSU>/)
+  const nsuMinMatch = text.match(/<(?:\w+:)?NSUMin>([^<]+)<\/(?:\w+:)?NSUMin>/i)
   const cStat = cStatMatch?.[1]?.trim() ?? ''
   const xMotivo = xMotivoMatch?.[1]?.trim() ?? ''
   const ult = ultNsuMatch?.[1]?.trim() ?? ultNsuFallback
@@ -104,7 +107,15 @@ export function parseDistribuicaoXml(text: string, ultNsuFallback: string): Dist
     documentos.push({ nsu, schema, xml })
   }
 
-  return { cStat, xMotivo, ultNsu: ult, maxNsu: max, documentos, raw: text }
+  return {
+    cStat,
+    xMotivo,
+    ultNsu: ult,
+    maxNsu: max,
+    ...(nsuMinMatch?.[1] ? { nsuMin: nsuMinMatch[1].trim() } : {}),
+    documentos,
+    raw: text,
+  }
 }
 
 /** Envelope de consulta por chave de acesso (consChNFe) — NT 2014.002, §3.7. */

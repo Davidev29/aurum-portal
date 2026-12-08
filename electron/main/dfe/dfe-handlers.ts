@@ -10,6 +10,8 @@ import type { AppDatabase } from '../db/database'
 import { AppError } from '../errors'
 import * as docRepo from './repositories/dfe-documents'
 import * as nsuRepo from './repositories/dfe-nsu-control'
+import * as syncLogRepo from './repositories/dfe-sync-logs'
+import * as inboxRepo from './repositories/dfe-inbox'
 import { syncCompany, syncAllCompanies } from './dfe-sync'
 import { syncServiceCompany } from './dfe-sync-servico'
 import { ufCodigoIbge } from './dfe-servico-distribuicao'
@@ -50,6 +52,35 @@ function assertEnabled(deps: DfeHandlerDeps): void {
   }
   if (!deps.isVaultUnlocked()) {
     throw new AppError('FORBIDDEN', 'Cofre bloqueado')
+  }
+}
+
+// Canais aditivos de observabilidade da coleta (Frente C1) — naming `dfe:*`
+// existente, sem alterar nenhum canal atual.
+const COLLECTION_HEALTH_CHANNEL = 'dfe:collectionHealth:list'
+const QUARANTINE_CHANNEL = 'dfe:quarantine:list'
+
+/** Resumo de erro para exibição: trunca textos longos vindos do log/SEFAZ. */
+function summarizeLongText(value: string | null | undefined, max = 240): string | null {
+  if (!value) return null
+  const trimmed = value.trim()
+  if (!trimmed) return null
+  return trimmed.length > max ? `${trimmed.slice(0, max)}…` : trimmed
+}
+
+/**
+ * Cauda do cursor NSU: `pendente` quando `ultNsu < maxNsu`.
+ * NSUs são sequências zero-padded, mas a diferença é calculada via BigInt
+ * (15 dígitos) para não depender de comparação lexicográfica.
+ */
+function nsuPending(ultNsu: string, maxNsu: string): { pendente: boolean; pendenteNsu: number } {
+  try {
+    const diff = BigInt(maxNsu) - BigInt(ultNsu)
+    return diff > 0n
+      ? { pendente: true, pendenteNsu: Number(diff) }
+      : { pendente: false, pendenteNsu: 0 }
+  } catch {
+    return { pendente: ultNsu < maxNsu, pendenteNsu: 0 }
   }
 }
 
@@ -460,8 +491,22 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
       // Reset de primeira consulta vale SOMENTE para a NF-e (serviço default):
       // um sync de CT-e/MDF-e jamais pode zerar o cursor de outro serviço.
       if (servico === 'nfe' && existingDocs.length === 0) {
+        // Decisão (reset pré-sync genérico de primeira consulta): zera os
+        // cursores dos DOIS ambientes explicitamente, e não só o `ambiente`
+        // desta invocação. Motivo: nenhum documento existe ainda (logo,
+        // zerar nenhum dos ambientes perde coleta) e, após a coleta em um
+        // ambiente popular os documentos — a condição de reset não volta a
+        // ocorrer para o outro ambiente, que ficaria com cursor órfão.
         for (const t of transports) {
-          nsuRepo.upsert(db, input.companyId, t.cnpj, { ultNsu: '000000000000000' })
+          for (const ambienteReset of ['producao', 'homologacao'] as const) {
+            nsuRepo.upsert(
+              db,
+              input.companyId,
+              t.cnpj,
+              { ultNsu: '000000000000000' },
+              ambienteReset,
+            )
+          }
         }
       }
       const rootPath = getRootPath(deps)
@@ -537,6 +582,7 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
           fetchImpl,
           rootPath,
           {
+            origem: 'manual',
             onBatchLocated: (count, cStat) => {
               located += count
               deps.broadcast?.(IPC.events.dfeProgress, {
@@ -591,7 +637,7 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
         if (cienciaCount > 0) {
           // Completude: se ainda há lotes pendentes (ultNsu < maxNsu), recoleta imediata
           // via DistDFe; caso contrário, o fallback consChNFe logo abaixo faz a tentativa.
-          const ctrlNow = nsuRepo.get(db, input.companyId, transportCnpj)
+          const ctrlNow = nsuRepo.get(db, input.companyId, transportCnpj, ambiente)
           const hasPendingBatches =
             Boolean(ctrlNow?.maxNsu) &&
             ctrlNow!.maxNsu !== '000000000000000' &&
@@ -605,7 +651,7 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
                 ambiente,
                 transport.fetchImpl,
                 rootPath,
-                { maxBatches: 40 },
+                { maxBatches: 40, origem: 'manual' },
               )
               aggregatedDocs += again.qtdDocumentos
               aggregatedEvents += again.qtdEventos
@@ -631,7 +677,7 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
             .sort((a, b) => String(a.updatedAt).localeCompare(String(b.updatedAt)))
             .slice(0, 20)
           for (const doc of remaining) {
-            const ctrlNow = nsuRepo.get(db, input.companyId, transportCnpj)
+            const ctrlNow = nsuRepo.get(db, input.companyId, transportCnpj, ambiente)
             if (ctrlNow?.status === 'backoff' && ctrlNow.backoffUntil) {
               const untilMs = Date.parse(ctrlNow.backoffUntil)
               if (Number.isFinite(untilMs) && untilMs > Date.now()) break
@@ -692,6 +738,7 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
       const result = await syncAllCompanies(db, deps.vault, {
         companyId: input?.companyId,
         ambiente,
+        origem: 'manual-all',
         rootPath,
         maxBatchesPerCompany: 40,
         onProgress: (ev) => {
@@ -725,6 +772,170 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
     async (input) => {
       assertEnabled(deps)
       return nsuRepo.get(db, input.companyId, input.cnpj)
+    },
+  )
+
+  // Saúde da coleta (NF-e): um item por empresa × CNPJ × ambiente a partir de
+  // `dfe_nsu_control`, com o último registro de `dfe_sync_logs` da mesma
+  // empresa/CNPJ/ambiente (origem, cStat, entradas/saídas, quarentena, erro).
+  handle(
+    COLLECTION_HEALTH_CHANNEL,
+    z.object({ companyId: z.string().optional().nullable() }).optional(),
+    async (input) => {
+      assertEnabled(deps)
+      const companyId = input?.companyId ?? null
+      const controls = nsuRepo.listAll(db, companyId)
+      const { getClient } = await import('../db/repositories/clients')
+      const companyNames = new Map<string, string | null>()
+      const resolveCompanyName = (id: string): string | null => {
+        if (!companyNames.has(id)) {
+          let name: string | null = null
+          try {
+            name = getClient(db, id)?.name ?? null
+          } catch {
+            name = null
+          }
+          companyNames.set(id, name)
+        }
+        return companyNames.get(id) ?? null
+      }
+      let pendenteCount = 0
+      const items = controls.map((ctrl) => {
+        const { pendente, pendenteNsu } = nsuPending(ctrl.ultNsu, ctrl.maxNsu)
+        if (pendente) pendenteCount += 1
+        const ambiente =
+          ctrl.ambiente === 'homologacao' ? 'homologacao' : 'producao'
+        const log = syncLogRepo.getLatestByCompanyCnpjAmbiente(
+          db,
+          ctrl.companyId,
+          ctrl.cnpj,
+          ambiente,
+        )
+        return {
+          companyId: ctrl.companyId,
+          companyName: resolveCompanyName(ctrl.companyId),
+          cnpj: ctrl.cnpj,
+          ambiente: ctrl.ambiente,
+          ultNsu: ctrl.ultNsu,
+          maxNsu: ctrl.maxNsu,
+          pendente,
+          pendenteNsu,
+          lastSyncAt: ctrl.lastSyncAt,
+          status: ctrl.status,
+          lastError: summarizeLongText(ctrl.lastError),
+          lastSyncLog: log
+            ? {
+                id: log.id,
+                createdAt: log.createdAt,
+                origem: log.origem,
+                cStat: log.cstat,
+                ambiente: log.ambiente,
+                cnpjConsulta: log.cnpjConsulta,
+                service: log.service,
+                qtdEntradas: log.qtdEntradas,
+                qtdSaidas: log.qtdSaidas,
+                qtdQuarentena: log.quarentena,
+                erro: summarizeLongText(log.erro),
+              }
+            : null,
+        }
+      })
+      return {
+        generatedAt: new Date().toISOString(),
+        total: items.length,
+        pendenteCount,
+        items,
+      }
+    },
+  )
+
+  // Quarentena aberta: totais agrupados por reasonCode (geral e por empresa,
+  // GROUP BY no banco) + lista recente paginada por limit/offset.
+  handle(
+    QUARANTINE_CHANNEL,
+    z
+      .object({
+        companyId: z.string().optional().nullable(),
+        limit: z.number().int().min(1).max(200).optional(),
+        offset: z.number().int().min(0).optional(),
+      })
+      .optional(),
+    async (input) => {
+      assertEnabled(deps)
+      const companyId = input?.companyId ?? null
+      const limit = Math.min(Math.max(Math.round(input?.limit ?? 50) || 50, 1), 200)
+      const offset = Math.max(Math.round(input?.offset ?? 0) || 0, 0)
+      const { getClient } = await import('../db/repositories/clients')
+      const companyNames = new Map<string, string | null>()
+      const resolveCompanyName = (id: string): string | null => {
+        if (!companyNames.has(id)) {
+          let name: string | null = null
+          try {
+            name = getClient(db, id)?.name ?? null
+          } catch {
+            name = null
+          }
+          companyNames.set(id, name)
+        }
+        return companyNames.get(id) ?? null
+      }
+
+      const groups = inboxRepo.countQuarantineByReasonCode(db, companyId)
+      const byReasonMap = new Map<string, number>()
+      const byCompanyMap = new Map<
+        string,
+        { companyId: string; total: number; byReason: Map<string, number> }
+      >()
+      let total = 0
+      for (const g of groups) {
+        total += g.total
+        byReasonMap.set(g.reasonCode, (byReasonMap.get(g.reasonCode) ?? 0) + g.total)
+        const entry =
+          byCompanyMap.get(g.companyId) ??
+          { companyId: g.companyId, total: 0, byReason: new Map<string, number>() }
+        entry.total += g.total
+        entry.byReason.set(g.reasonCode, (entry.byReason.get(g.reasonCode) ?? 0) + g.total)
+        byCompanyMap.set(g.companyId, entry)
+      }
+
+      const rawItems = inboxRepo.listQuarantineRecent(db, { companyId, limit, offset })
+      const items = rawItems.map((item) => ({
+        id: item.id,
+        companyId: item.companyId,
+        companyName: resolveCompanyName(item.companyId),
+        cnpjConsulta: item.cnpjConsulta,
+        service: item.service,
+        ambiente: item.ambiente,
+        nsu: item.nsu,
+        chaveAcesso: item.chaveAcesso,
+        reasonCode: item.reasonCode,
+        reasonMessage: summarizeLongText(item.reasonMessage),
+        status: item.status,
+        attemptCount: item.attemptCount,
+        createdAt: item.createdAt,
+      }))
+
+      return {
+        generatedAt: new Date().toISOString(),
+        total,
+        limit,
+        offset,
+        hasMore: offset + items.length < total,
+        byReasonCode: [...byReasonMap.entries()]
+          .map(([reasonCode, reasonTotal]) => ({ reasonCode, total: reasonTotal }))
+          .sort((a, b) => b.total - a.total || a.reasonCode.localeCompare(b.reasonCode)),
+        byCompany: [...byCompanyMap.values()]
+          .map((entry) => ({
+            companyId: entry.companyId,
+            companyName: resolveCompanyName(entry.companyId),
+            total: entry.total,
+            byReasonCode: [...entry.byReason.entries()]
+              .map(([reasonCode, reasonTotal]) => ({ reasonCode, total: reasonTotal }))
+              .sort((a, b) => b.total - a.total || a.reasonCode.localeCompare(b.reasonCode)),
+          }))
+          .sort((a, b) => b.total - a.total),
+        items,
+      }
     },
   )
 

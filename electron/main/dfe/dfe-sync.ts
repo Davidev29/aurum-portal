@@ -12,15 +12,16 @@ import {
   resolveDfeTransportsAsync,
   type DfeTransport,
 } from './dfe-transport'
-import { processarCiencia } from './dfe-manifestacao-job'
+import { processarCiencia, isCienciaEligibleDoc } from './dfe-manifestacao-job'
 import * as nsuRepo from './repositories/dfe-nsu-control'
 import * as docRepo from './repositories/dfe-documents'
 import * as eventRepo from './repositories/dfe-events'
 import * as logRepo from './repositories/dfe-sync-logs'
 import type { AppDatabase } from '../db/database'
 import { eq } from 'drizzle-orm'
-import { clients, clientFolders } from '../db/schema'
+import { clients, clientFolders, dfeNsuControl } from '../db/schema'
 import { CLIENT_FOLDER_NAMES } from '../../../shared/client-folders'
+import type { DfeDirecao } from '../../../shared/dfe-direcao'
 import { sanitizeFileName } from '../files/storage'
 
 export interface SyncResult {
@@ -65,6 +66,12 @@ export interface SyncOptions {
   maxBatches?: number
   /** Jobs de PDF processados ao fim do sync (default 100). */
   pdfJobsPerSync?: number
+  /**
+   * Origem da coleta p/ trilha em `dfe_sync_logs` (ex.: 'manual', 'manual-all',
+   * 'worker', 'boot'). Retrocompatível/opcional: quem chama decide; o núcleo
+   * só usa 'desconhecida' quando ninguém passa.
+   */
+  origem?: string
 }
 
 export interface DfeProgressEvent {
@@ -118,6 +125,8 @@ export interface SyncAllOptions {
   /** Fatia por empresa nesta ronda (lotes `distNSU`); o restante continua nas rondas seguintes. */
   maxBatchesPerCompany?: number
   pdfJobsPerSync?: number
+  /** Origem propagada a cada `syncCompany` e aos logs de desfecho (ex.: 'manual-all'). Default 'desconhecida'. */
+  origem?: string
 }
 
 const RUNNING_LOCKS = new Set<string>()
@@ -128,6 +137,157 @@ function sanitizeError(err: unknown, cnpj: string): string {
   if (digits) msg = msg.split(digits).join('[REDACTED]')
   msg = msg.replace(/\b\d{14}\b/g, '[REDACTED]')
   return msg.slice(0, 1000)
+}
+
+function onlyDigits(v: string | null | undefined): string {
+  return (v ?? '').replace(/\D/g, '')
+}
+
+/** NSU normalizado para comparação numérica (pad-15). */
+function padNsu15(v: string | null | undefined): string {
+  return onlyDigits(v).padStart(15, '0')
+}
+
+function cmpNsu(a: string | null | undefined, b: string | null | undefined): number {
+  const x = BigInt(padNsu15(a))
+  const y = BigInt(padNsu15(b))
+  return x < y ? -1 : x > y ? 1 : 0
+}
+
+/** Raiz-8 de um CNPJ (14 dígitos) — identifica o titular (matriz/filiais). */
+function raiz8Cnpj(digits: string): string | null {
+  return digits.length === 14 ? digits.slice(0, 8) : null
+}
+
+/**
+ * Direção usada SOMENTE para contar a coleta (qtdEntradas/qtdSaidas do log):
+ * 1) se o upsert retornou `savedDoc.direcao` enriquecida, ela prevalece;
+ * 2) sem direção enriquecida no retorno, deduz dos polos parseados + CNPJ
+ *    consultado: emitente == consultado, emitente filial (mesma raiz-8) do
+ *    consultado ou emitente ∈ CNPJs da empresa ⇒ polo de SAÍDA;
+ *    destinatário/tomador/autXML == consultado/empresa (ou mesma raiz-8)
+ *    ⇒ polo de ENTRADA; emitente-empresa sem polo de entrada ⇒ SAÍDA;
+ *    nos demais casos alcançados após a guarda de atribuição o vínculo é de
+ *    ENTRADA (inclusive resumo sem `<dest>`: entrada inferida pela consulta).
+ */
+function direcaoParaContagem(args: {
+  direcao?: string | null
+  emitenteD: string
+  destinatarioD: string
+  tomadorD: string
+  autXmlD: string[]
+  consultedDigits: string
+  companyCnpjs: Set<string>
+}): DfeDirecao {
+  const d = args.direcao
+  if (d === 'ENTRADA' || d === 'SAIDA' || d === 'AMBAS' || d === 'INDETERMINADA') return d
+  const mesmoTitular = (a: string, b: string): boolean => {
+    const ra = raiz8Cnpj(a)
+    const rb = raiz8Cnpj(b)
+    return Boolean(ra && rb && ra === rb)
+  }
+  const emitenteEhEmpresa = Boolean(
+    args.emitenteD &&
+      (args.emitenteD === args.consultedDigits ||
+        args.companyCnpjs.has(args.emitenteD) ||
+        mesmoTitular(args.emitenteD, args.consultedDigits)),
+  )
+  const entradaD = args.destinatarioD || args.tomadorD
+  const entradaEhEmpresa = Boolean(
+    (entradaD &&
+      (entradaD === args.consultedDigits ||
+        args.companyCnpjs.has(entradaD) ||
+        mesmoTitular(entradaD, args.consultedDigits))) ||
+      args.autXmlD.some(
+        (x) =>
+          x === args.consultedDigits ||
+          args.companyCnpjs.has(x) ||
+          mesmoTitular(x, args.consultedDigits),
+      ),
+  )
+  if (emitenteEhEmpresa && entradaEhEmpresa) return 'AMBAS'
+  if (emitenteEhEmpresa) return 'SAIDA'
+  return 'ENTRADA'
+}
+
+/**
+ * Terceiros autorizados (`<autXML>` CNPJ/CPF) extraídos do XML por regex —
+ * sem depender do parser. O bloco pode trazer o texto direto (CT-e/MDF-e) ou
+ * `<CNPJ>/<CPF>` dentro (NF-e).
+ */
+function extractAutXmlDigits(xml: string): string[] {
+  const out = new Set<string>()
+  const re = /<(?:\w+:)?autXML\b[^>]*>([\s\S]*?)<\/(?:\w+:)?autXML>/gi
+  let m: RegExpExecArray | null
+  while ((m = re.exec(xml)) !== null) {
+    const d = onlyDigits(m[1] ?? '')
+    if (d.length === 11 || d.length === 14) out.add(d)
+  }
+  return [...out]
+}
+
+/** CNPJs conhecidos da empresa: `clients.document` + CNPJs já consultados (`dfe_nsu_control`). */
+function companyCnpjSet(db: AppDatabase, companyId: string): Set<string> {
+  const set = new Set<string>()
+  try {
+    const c = db.select().from(clients).where(eq(clients.id, companyId)).get()
+    const d = onlyDigits(c?.document)
+    if (d) set.add(d)
+  } catch {
+    /* base mínima: raiz-8 do consultado ainda cobre filial do mesmo titular */
+  }
+  try {
+    const rows = db
+      .select()
+      .from(dfeNsuControl)
+      .where(eq(dfeNsuControl.companyId, companyId))
+      .all()
+    for (const r of rows) {
+      const d = onlyDigits(r.cnpj)
+      if (d) set.add(d)
+    }
+  } catch {
+    /* idem */
+  }
+  return set
+}
+
+/**
+ * Guarda de atribuição: o documento é aceito se QUALQUER polo casar com a
+ * empresa consultada — emitente/destinatário/tomador/autXML == CNPJ consultado,
+ * qualquer polo ∈ CNPJs da empresa, ou emitente filial do mesmo titular
+ * (mesma raiz-8 do CNPJ consultado). Terceiro total → `attribution_mismatch`.
+ * Aceito por filial/autXML, arquiva na companyId consultada (o worker de
+ * integridade reatribui se for outro cliente).
+ */
+function isDocAttributable(args: {
+  emitenteD: string
+  destinatarioD: string
+  tomadorD: string
+  autXmlD: string[]
+  consultedDigits: string
+  companyCnpjs: Set<string>
+}): boolean {
+  const { emitenteD, destinatarioD, tomadorD, autXmlD, consultedDigits, companyCnpjs } = args
+  if (emitenteD && emitenteD === consultedDigits) return true
+  if (destinatarioD && destinatarioD === consultedDigits) return true
+  if (tomadorD && tomadorD === consultedDigits) return true
+  if (autXmlD.includes(consultedDigits)) return true
+  if (emitenteD && companyCnpjs.has(emitenteD)) return true
+  if (destinatarioD && companyCnpjs.has(destinatarioD)) return true
+  if (tomadorD && companyCnpjs.has(tomadorD)) return true
+  if (autXmlD.some((d) => companyCnpjs.has(d))) return true
+  const rEmit = raiz8Cnpj(emitenteD)
+  const rCons = raiz8Cnpj(consultedDigits)
+  if (rEmit && rCons && rEmit === rCons) return true
+  return false
+}
+
+/** Máscara de chave para logs (nunca a chave completa). */
+function maskChave(chaveAcesso: string): string {
+  const d = onlyDigits(chaveAcesso)
+  if (d.length < 8) return '[CHAVE]'
+  return `${d.slice(0, 6)}...${d.slice(-4)}`
 }
 
 const URLS = {
@@ -225,7 +385,13 @@ export function enqueueFollowupJobs(
       priority: 60,
     })
   }
-  if (doc.status === 'RESUMO' && doc.modelo === '55') {
+  // Ciência só para destinatário/tomador/autorizado (nunca resumo de SAÍDA:
+  // esse vai direto à completude por chave, enfileirada acima).
+  if (
+    doc.status === 'RESUMO' &&
+    doc.modelo === '55' &&
+    isCienciaEligibleDoc(doc, doc.consultaCnpj ?? '')
+  ) {
     const issuedMs = doc.dataEmissao ? Date.parse(doc.dataEmissao) : NaN
     const ageDays = Number.isFinite(issuedMs)
       ? (Date.now() - issuedMs) / 86_400_000
@@ -258,6 +424,10 @@ export async function syncCompany(
   const intervalMs = options?.intervalMs ?? 1000
   const backoffMs = options?.backoffMs ?? 60 * 60_000
   const now = () => nowMs(options?.now)
+  // Origem da trilha: decisão do chamador (handlers/worker); o núcleo nunca
+  // inventa outra além deste default quando ninguém passa.
+  const origemColeta = options?.origem ?? 'desconhecida'
+  const cnpjConsultaLog = onlyDigits(cnpj) || cnpj
   const key = `${companyId}::${cnpj}`
 
   if (RUNNING_LOCKS.has(key)) {
@@ -272,20 +442,26 @@ export async function syncCompany(
   try {
     await Promise.resolve()
     const started = now()
-    // Garante a linha de controle antes de tentar o claim atômico.
-    if (!nsuRepo.get(db, companyId, cnpj)) {
-      nsuRepo.upsert(db, companyId, cnpj, { status: 'idle' })
+    // Garante a linha de controle (no ambiente DESTA coleta) antes do claim.
+    if (!nsuRepo.get(db, companyId, cnpj, ambiente)) {
+      nsuRepo.upsert(db, companyId, cnpj, { status: 'idle' }, ambiente)
     }
-    const ctrl = nsuRepo.get(db, companyId, cnpj)!
+    const ctrl = nsuRepo.get(db, companyId, cnpj, ambiente)!
     if (ctrl.status === 'running') {
       // Cura lock preso se estiver velho (TTL 10 min) — antes de desistir.
       const updatedMs = Date.parse(ctrl.updatedAt)
       const ttl = 10 * 60 * 1000
       if (!Number.isFinite(updatedMs) || now() - updatedMs >= ttl) {
-        nsuRepo.upsert(db, companyId, cnpj, {
-          status: 'idle',
-          lastError: 'lock orfao curado no syncCompany',
-        })
+        nsuRepo.upsert(
+          db,
+          companyId,
+          cnpj,
+          {
+            status: 'idle',
+            lastError: 'lock orfao curado no syncCompany',
+          },
+          ambiente,
+        )
       } else {
         return {
           cStat: '999',
@@ -302,7 +478,7 @@ export async function syncCompany(
       }
     }
 
-    nsuRepo.upsert(db, companyId, cnpj, { status: 'running' })
+    nsuRepo.upsert(db, companyId, cnpj, { status: 'running' }, ambiente)
 
     const ultInicio = ctrl.ultNsu
     let ultNsu = ctrl.ultNsu
@@ -317,6 +493,29 @@ export async function syncCompany(
     let qtdQuarentena = 0
     let batchesProcessed = 0
     let hasMoreBatches = false
+    // Contadores por direção da coleta (eventos NÃO contam). ENTRADA→entradas,
+    // SAIDA→saidas, AMBAS→ambos (contador próprio), INDETERMINADA→nenhum.
+    // Os campos persistidos qtdEntradas/qtdSaidas incluem AMBAS nos DOIS
+    // totais (espelha matchesDfeDirecao/entradaCount/saidaCount: AMBAS cai no
+    // filtro de entrada e no de saída), mas o documento continua 1 distinto
+    // em qtdDocumentos — ver qtdsDirecaoLog().
+    let qtdEntradas = 0
+    let qtdSaidas = 0
+    let qtdAmbas = 0
+    const contarDirecaoColeta = (direcao: DfeDirecao): void => {
+      if (direcao === 'ENTRADA') qtdEntradas++
+      else if (direcao === 'SAIDA') qtdSaidas++
+      else if (direcao === 'AMBAS') qtdAmbas++
+      // INDETERMINADA: nenhum contador
+    }
+    const qtdsDirecaoLog = () => ({
+      qtdEntradas: qtdEntradas + qtdAmbas,
+      qtdSaidas: qtdSaidas + qtdAmbas,
+    })
+    // Drenagem: `drainedViaPending` = já continuou uma rodada por ultNSU<maxNSU;
+    // `confirmationDone` = a consulta final de confirmação (esperando 137) já foi feita.
+    let drainedViaPending = false
+    let confirmationDone = false
     let infraError: string | undefined
     let lastCStat = ''
     let lastRaw: string | undefined
@@ -340,9 +539,13 @@ export async function syncCompany(
 
     // Pasta do cliente resolvida uma vez por invocação (caminho quente por documento).
     const clientFolderCached = resolveClientFolder(db, companyId)
+    // CNPJs da empresa (documento + já consultados) para a guarda de atribuição.
+    const companyCnpjs = companyCnpjSet(db, companyId)
+    companyCnpjs.add(onlyDigits(cnpj))
     try {
       let loop = true
       while (loop) {
+        const sentUltNsu = ultNsu
         const res = await consultarDistribuicao(
           URLS[ambiente],
           cnpj,
@@ -353,18 +556,31 @@ export async function syncCompany(
         lastCStat = res.cStat
         lastRaw = res.raw
         if (res.cStat === '656') {
-          // consumo indevido -> backoff (padrão NT 2014.002: 60 min), não avançar
-          nsuRepo.upsert(db, companyId, cnpj, {
-            lastError: '656 consumo indevido',
-            status: 'backoff',
-            backoffUntil: new Date(now() + backoffMs).toISOString(),
-          })
+          // consumo indevido -> backoff (padrão NT 2014.002: 60 min), não avançar.
+          // Não regredir ultNSU/maxNSU: persiste só os valores efetivos atuais.
+          nsuRepo.upsert(
+            db,
+            companyId,
+            cnpj,
+            {
+              ultNsu,
+              maxNsu,
+              lastError: '656 consumo indevido',
+              status: 'backoff',
+              backoffUntil: new Date(now() + backoffMs).toISOString(),
+            },
+            ambiente,
+          )
           logRepo.create(db, {
             companyId,
+            ambiente,
+            cnpjConsulta: cnpjConsultaLog,
+            origem: origemColeta,
             ultNsuInicio: ultInicio,
             ultNsuFim: ultNsu,
             qtdDocumentos: qtdDocs,
             qtdEventos: qtdEv,
+            ...qtdsDirecaoLog(),
             ...accounting(),
             cstat: res.cStat,
             erro: '656 consumo indevido',
@@ -378,22 +594,89 @@ export async function syncCompany(
             ...syncResultAccounting(),
           }
         }
-        if (res.cStat === '137') {
-          // sem documentos
-          nsuRepo.upsert(db, companyId, cnpj, {
-            ultNsu: res.ultNsu,
-            maxNsu: res.maxNsu,
-            lastSyncAt: new Date(now()).toISOString(),
-            lastError: null,
-            status: 'idle',
-            backoffUntil: null,
-          })
+        if (res.cStat === '730') {
+          // ultNSU anterior à janela disponível: espelha o recovery do CT-e/MDF-e
+          // (dfe-sync-servico.ts: reposiciona para NSUMin-1), mas retorna após
+          // reposicionar — a próxima ronda retoma do cursor reposicionado, sem
+          // martelar a SEFAZ na mesma invocação. Nunca avança além do reposicionado.
+          const minDigits = onlyDigits(res.nsuMin ?? '')
+          const target =
+            minDigits && BigInt(minDigits) > 0n
+              ? (BigInt(minDigits) - 1n).toString().padStart(15, '0')
+              : '000000000000000'
+          const effMax730 = cmpNsu(maxNsu, res.maxNsu) >= 0 ? maxNsu : res.maxNsu
+          const msg730 = sanitizeError(
+            new Error(
+              `cStat 730: reset NSU para ${target} (NSUMin-1${minDigits ? '' : ', sem NSUMin na resposta: faixa inicial'}): ${res.xMotivo || 'ultNSU anterior à janela disponível'}`,
+            ),
+            cnpj,
+          )
+          nsuRepo.upsert(
+            db,
+            companyId,
+            cnpj,
+            {
+              ultNsu: target,
+              maxNsu: effMax730,
+              lastError: msg730,
+              status: 'error',
+            },
+            ambiente,
+          )
           logRepo.create(db, {
             companyId,
+            ambiente,
+            cnpjConsulta: cnpjConsultaLog,
+            origem: origemColeta,
             ultNsuInicio: ultInicio,
-            ultNsuFim: res.ultNsu,
+            ultNsuFim: target,
             qtdDocumentos: qtdDocs,
             qtdEventos: qtdEv,
+            ...qtdsDirecaoLog(),
+            ...accounting(),
+            cstat: res.cStat,
+            erro: msg730,
+            duracaoMs: now() - started,
+          })
+          return {
+            cStat: res.cStat,
+            qtdDocumentos: qtdDocs,
+            qtdEventos: qtdEv,
+            erro: msg730,
+            ...syncResultAccounting(),
+          }
+        }
+        if (res.cStat === '137') {
+          // sem documentos — guarda anti-regressão ANTES de persistir:
+          // ultNsu efetivo = max(atual, resposta); idem maxNsu.
+          const effUlt137 = cmpNsu(res.ultNsu, ultNsu) >= 0 ? res.ultNsu : ultNsu
+          const effMax137 = cmpNsu(res.maxNsu, maxNsu) >= 0 ? res.maxNsu : maxNsu
+          ultNsu = effUlt137
+          maxNsu = effMax137
+          nsuRepo.upsert(
+            db,
+            companyId,
+            cnpj,
+            {
+              ultNsu: effUlt137,
+              maxNsu: effMax137,
+              lastSyncAt: new Date(now()).toISOString(),
+              lastError: null,
+              status: 'idle',
+              backoffUntil: null,
+            },
+            ambiente,
+          )
+          logRepo.create(db, {
+            companyId,
+            ambiente,
+            cnpjConsulta: cnpjConsultaLog,
+            origem: origemColeta,
+            ultNsuInicio: ultInicio,
+            ultNsuFim: effUlt137,
+            qtdDocumentos: qtdDocs,
+            qtdEventos: qtdEv,
+            ...qtdsDirecaoLog(),
             ...accounting(),
             cstat: res.cStat,
             erro: null,
@@ -412,13 +695,17 @@ export async function syncCompany(
           // Rejeição da SEFAZ (ex.: 472 certificado divergente) NÃO é sucesso:
           // não avança o NSU, registra o erro e permite retry na próxima ronda.
           const msg = `SEFAZ rejeitou a consulta (cStat ${res.cStat || 'sem-cStat'}): ${res.xMotivo || 'sem detalhe'}`
-          nsuRepo.upsert(db, companyId, cnpj, { lastError: msg, status: 'error' })
+          nsuRepo.upsert(db, companyId, cnpj, { lastError: msg, status: 'error' }, ambiente)
           logRepo.create(db, {
             companyId,
+            ambiente,
+            cnpjConsulta: cnpjConsultaLog,
+            origem: origemColeta,
             ultNsuInicio: ultInicio,
             ultNsuFim: ultNsu,
             qtdDocumentos: qtdDocs,
             qtdEventos: qtdEv,
+            ...qtdsDirecaoLog(),
             ...accounting(),
             cstat: res.cStat,
             erro: msg,
@@ -433,16 +720,20 @@ export async function syncCompany(
           }
         }
 
-        if (res.ultNsu && ultNsu && res.ultNsu < ultNsu) {
+        if (res.ultNsu && ultNsu && cmpNsu(res.ultNsu, ultNsu) < 0) {
           // NSU regressivo/poison da SEFAZ: nunca retroceder o cursor (espelha o serviço).
           const msg = `ultNSU regressivo ignorado (${res.ultNsu} < ${ultNsu}) na consulta NF-e`
-          nsuRepo.upsert(db, companyId, cnpj, { lastError: msg, status: 'error' })
+          nsuRepo.upsert(db, companyId, cnpj, { lastError: msg, status: 'error' }, ambiente)
           logRepo.create(db, {
             companyId,
+            ambiente,
+            cnpjConsulta: cnpjConsultaLog,
+            origem: origemColeta,
             ultNsuInicio: ultInicio,
             ultNsuFim: ultNsu,
             qtdDocumentos: qtdDocs,
             qtdEventos: qtdEv,
+            ...qtdsDirecaoLog(),
             ...accounting(),
             cstat: res.cStat,
             erro: msg,
@@ -534,19 +825,33 @@ export async function syncCompany(
                 )
               }
               if (parsed) {
-                // Guarda de atribuição: resumo recebido não traz <dest> no XML
-                // (aceito pela confiança na consulta por CNPJ do certificado);
-                // com destinatário presente, emitente/destinatário/tomador precisa
-                // ser o CNPJ consultado — senão é vazamento de outro contribuinte.
+                // Guarda de atribuição (resumo): sem <dest> no XML, aceita pela
+                // confiança na consulta por CNPJ do certificado — entrada
+                // inferida (emitente terceiro) ou SAÍDA (emitente == consultado,
+                // inclusive filial/autXML idem). Com destinatário presente,
+                // exige vínculo: qualquer polo (emitente/destinatário/tomador/
+                // autXML) casando com o consultado, emitente ∈ CNPJs da empresa
+                // ou emitente filial (mesma raiz-8) — senão é de outro contribuinte.
                 const consultedDigits = cnpj.replace(/\D/g, '')
                 const emitD = (parsed.emitenteCnpj ?? '').replace(/\D/g, '')
                 const destD = (parsed.destinatarioCnpj ?? '').replace(/\D/g, '')
                 const tomD = (parsed.tomadorCnpj ?? '').replace(/\D/g, '')
+                const autXmlD = [
+                  ...extractAutXmlDigits(d.xml),
+                  ...(((parsed as { autXmlCnpjs?: string[] | null }).autXmlCnpjs ?? []).map(
+                    onlyDigits,
+                  )),
+                ]
                 if (
                   destD &&
-                  emitD !== consultedDigits &&
-                  destD !== consultedDigits &&
-                  tomD !== consultedDigits
+                  !isDocAttributable({
+                    emitenteD: emitD,
+                    destinatarioD: destD,
+                    tomadorD: tomD,
+                    autXmlD,
+                    consultedDigits,
+                    companyCnpjs,
+                  })
                 ) {
                   throw new DfeQuarantineError(
                     'attribution_mismatch',
@@ -603,6 +908,17 @@ export async function syncCompany(
                 qtdDocs++
                 if (existedBefore) qtdDocsUpgrade++
                 else qtdDocsNovos++
+                contarDirecaoColeta(
+                  direcaoParaContagem({
+                    direcao: savedDoc.direcao,
+                    emitenteD: emitD,
+                    destinatarioD: destD,
+                    tomadorD: tomD,
+                    autXmlD,
+                    consultedDigits,
+                    companyCnpjs,
+                  }),
+                )
                 enqueueFollowupJobs(db, savedDoc, ambiente)
                 options?.onDocumentSaved?.(savedDoc)
               }
@@ -616,17 +932,30 @@ export async function syncCompany(
                 )
               }
               if (parsed) {
-                // Guarda de atribuição (completo): algum dos polos precisa ser o
-                // CNPJ consultado; senão o documento é de outro contribuinte e
-                // NÃO pode ser arquivado na empresa consultada.
+                // Guarda de atribuição (completo): algum polo (emitente/
+                // destinatário/tomador/autXML) precisa casar com o consultado,
+                // o emitente precisa ser CNPJ da empresa ou filial (raiz-8);
+                // senão o documento é de terceiro total e NÃO pode ser
+                // arquivado na empresa consultada (quarentena).
                 const consultedDigits = cnpj.replace(/\D/g, '')
                 const emitD = (parsed.emitenteCnpj ?? '').replace(/\D/g, '')
                 const destD = (parsed.destinatarioCnpj ?? '').replace(/\D/g, '')
                 const tomD = (parsed.tomadorCnpj ?? '').replace(/\D/g, '')
+                const autXmlD = [
+                  ...extractAutXmlDigits(d.xml),
+                  ...(((parsed as { autXmlCnpjs?: string[] | null }).autXmlCnpjs ?? []).map(
+                    onlyDigits,
+                  )),
+                ]
                 if (
-                  emitD !== consultedDigits &&
-                  destD !== consultedDigits &&
-                  tomD !== consultedDigits
+                  !isDocAttributable({
+                    emitenteD: emitD,
+                    destinatarioD: destD,
+                    tomadorD: tomD,
+                    autXmlD,
+                    consultedDigits,
+                    companyCnpjs,
+                  })
                 ) {
                   throw new DfeQuarantineError(
                     'attribution_mismatch',
@@ -683,6 +1012,17 @@ export async function syncCompany(
                 qtdDocs++
                 if (existing) qtdDocsUpgrade++
                 else qtdDocsNovos++
+                contarDirecaoColeta(
+                  direcaoParaContagem({
+                    direcao: savedDoc.direcao,
+                    emitenteD: emitD,
+                    destinatarioD: destD,
+                    tomadorD: tomD,
+                    autXmlD,
+                    consultedDigits,
+                    companyCnpjs,
+                  }),
+                )
                 enqueueFollowupJobs(db, savedDoc, ambiente)
                 options?.onDocumentSaved?.(savedDoc)
               }
@@ -715,6 +1055,11 @@ export async function syncCompany(
                     dataEvento: null,
                   })
                   qtdEv++
+                }
+                // Cancelamento (110111, mesmo código do serviço CT-e/MDF-e):
+                // o documento interno passa a CANCELADO (espelha dfe-sync-servico.ts).
+                if (ddoc && ev.tpEvento === '110111') {
+                  docRepo.updateStatus(db, ddoc.id, 'CANCELADO')
                 }
                 inboxRepo.markApplied(db, inboxItem.id)
               }
@@ -754,30 +1099,53 @@ export async function syncCompany(
         if (failedDocs > 0) {
           infraError =
             infraError ?? `${failedDocs} documento(s) falharam (infra); NSU mantido para retry`
-          nsuRepo.upsert(db, companyId, cnpj, {
-            lastError: infraError,
-            status: 'error',
-          })
+          nsuRepo.upsert(
+            db,
+            companyId,
+            cnpj,
+            {
+              lastError: infraError,
+              status: 'error',
+            },
+            ambiente,
+          )
           loop = false
         } else {
           ultNsu = res.ultNsu || ultNsu
           maxNsu = res.maxNsu || maxNsu
-          nsuRepo.upsert(db, companyId, cnpj, {
-            ultNsu,
-            maxNsu,
-          })
+          nsuRepo.upsert(db, companyId, cnpj, { ultNsu, maxNsu }, ambiente)
           batchesProcessed++
 
           // controle de requisição: pequeno intervalo para não sobrecarregar SEFAZ
           await sleep(intervalMs)
-          // continuar se recebeu 50 docs (respeitando a fatia da invocação)
-          if (res.documentos.length < 50) {
+          // Drenagem por NSU (não por tamanho de lote): continua enquanto
+          // ultNSU < maxNSU (comparação numérica pad-15), qualquer que seja o
+          // tamanho do lote (lote pequeno com ult<max ainda tem pendentes;
+          // lote cheio com ult==max é fim de fila). Para em 137 (acima), em
+          // ult>=max ou em lote vazio sem progresso.
+          const reachedEnd = cmpNsu(ultNsu, maxNsu) >= 0
+          // Sem progresso de ultNSU: lote vazio travado ou reentrega idêntica —
+          // parar em vez de redesenhar a mesma consulta para sempre.
+          const noProgress = cmpNsu(ultNsu, sentUltNsu) <= 0
+          const sliceCeilingHit =
+            (options?.maxBatches ?? 0) > 0 && batchesProcessed >= (options?.maxBatches ?? 0)
+          if (noProgress) {
             loop = false
-          } else if (
-            (options?.maxBatches ?? 0) > 0 &&
-            batchesProcessed >= (options?.maxBatches ?? 0)
-          ) {
-            hasMoreBatches = true
+          } else if (!reachedEnd) {
+            if (sliceCeilingHit) {
+              // Teto da fatia com ult<max: há mais lotes — sinaliza retomada
+              // sem marcar fim de fila.
+              hasMoreBatches = true
+              loop = false
+            } else {
+              drainedViaPending = true
+            }
+          } else if (drainedViaPending && !confirmationDone) {
+            // Drenagem multi-lote chegou ao fim nesta invocação: uma última
+            // consulta para obter o cStat 137 final (zera o erro no ramo 137).
+            // Não é lote de dados: o teto da fatia não se aplica a ela.
+            confirmationDone = true
+          } else {
             loop = false
           }
         }
@@ -786,26 +1154,42 @@ export async function syncCompany(
       if (failedDocs > 0) {
         infraError =
           infraError ?? `${failedDocs} documento(s) falharam (infra); NSU mantido para retry`
-        nsuRepo.upsert(db, companyId, cnpj, {
-          lastError: infraError,
-          status: 'error',
-        })
+        nsuRepo.upsert(
+          db,
+          companyId,
+          cnpj,
+          {
+            lastError: infraError,
+            status: 'error',
+          },
+          ambiente,
+        )
       } else {
-        nsuRepo.upsert(db, companyId, cnpj, {
-          ultNsu,
-          maxNsu,
-          lastSyncAt: new Date(now()).toISOString(),
-          lastError: null,
-          status: 'idle',
-          backoffUntil: null,
-        })
+        nsuRepo.upsert(
+          db,
+          companyId,
+          cnpj,
+          {
+            ultNsu,
+            maxNsu,
+            lastSyncAt: new Date(now()).toISOString(),
+            lastError: null,
+            status: 'idle',
+            backoffUntil: null,
+          },
+          ambiente,
+        )
       }
       logRepo.create(db, {
         companyId,
+        ambiente,
+        cnpjConsulta: cnpjConsultaLog,
+        origem: origemColeta,
         ultNsuInicio: ultInicio,
         ultNsuFim: ultNsu,
         qtdDocumentos: qtdDocs,
         qtdEventos: qtdEv,
+        ...qtdsDirecaoLog(),
         ...accounting(),
         cstat: lastCStat || '138',
         erro: failedDocs > 0 ? (infraError ?? 'failed_docs') : null,
@@ -840,17 +1224,21 @@ export async function syncCompany(
     } catch (e) {
       erro = sanitizeError(e, cnpj)
       try {
-        nsuRepo.upsert(db, companyId, cnpj, { lastError: erro, status: 'error' })
+        nsuRepo.upsert(db, companyId, cnpj, { lastError: erro, status: 'error' }, ambiente)
       } catch {
         /* ignore */
       }
       try {
         logRepo.create(db, {
           companyId,
+          ambiente,
+          cnpjConsulta: cnpjConsultaLog,
+          origem: origemColeta,
           ultNsuInicio: ultInicio,
           ultNsuFim: ultNsu,
           qtdDocumentos: qtdDocs,
           qtdEventos: qtdEv,
+          ...qtdsDirecaoLog(),
           ...accounting(),
           cstat: lastCStat,
           erro,
@@ -904,11 +1292,17 @@ export async function fetchCompleteXmlByChave(
     // Consumo indevido também na consulta por chave: backoff de 1h por CNPJ
     // (o worker interrompe o laço de completude ao ver o backoff ativo).
     try {
-      nsuRepo.upsert(db, companyId, cnpj, {
-        lastError: '656 consumo indevido (consulta por chave)',
-        status: 'backoff',
-        backoffUntil: new Date(Date.now() + 60 * 60_000).toISOString(),
-      })
+      nsuRepo.upsert(
+        db,
+        companyId,
+        cnpj,
+        {
+          lastError: '656 consumo indevido (consulta por chave)',
+          status: 'backoff',
+          backoffUntil: new Date(Date.now() + 60 * 60_000).toISOString(),
+        },
+        ambiente,
+      )
     } catch {
       // proteção anti-656 não deve bloquear o retorno
     }
@@ -916,6 +1310,30 @@ export async function fetchCompleteXmlByChave(
   }
   if (res.documentos.length === 0) return false
   const consulted = cnpj.replace(/\D/g, '')
+  const companyCnpjsChave = companyCnpjSet(db, companyId)
+  companyCnpjsChave.add(consulted)
+  const logCompletudeFalha = (erro: string) => {
+    try {
+      logRepo.create(db, {
+        companyId,
+        ambiente,
+        cnpjConsulta: consulted,
+        // Origem não chega a esta função (completude dirigida por chave):
+        // default honesto do núcleo, sem inventar manual/worker aqui.
+        origem: 'desconhecida',
+        ultNsuFim: null,
+        qtdDocumentos: 0,
+        qtdEventos: 0,
+        qtdEntradas: 0,
+        qtdSaidas: 0,
+        cstat: res.cStat || null,
+        erro: erro.slice(0, 1000),
+        duracaoMs: null,
+      })
+    } catch {
+      /* log nunca bloqueia o retorno */
+    }
+  }
   let saved = false
   for (const d of res.documentos) {
     try {
@@ -924,11 +1342,36 @@ export async function fetchCompleteXmlByChave(
       // são aceitos aqui.
       if (!isCompleteDfeXml(d.xml)) continue
       const parsed = parseProcNFe(d.xml)
-      if (!parsed) continue
+      if (!parsed) {
+        logCompletudeFalha(
+          `completude por chave: parse nulo (chave ${maskChave(chaveAcesso)})`,
+        )
+        continue
+      }
       const emitD = (parsed.emitenteCnpj ?? '').replace(/\D/g, '')
       const destD = (parsed.destinatarioCnpj ?? '').replace(/\D/g, '')
       const tomD = (parsed.tomadorCnpj ?? '').replace(/\D/g, '')
-      if (emitD !== consulted && destD !== consulted && tomD !== consulted) continue
+      const autXmlD = [
+        ...extractAutXmlDigits(d.xml),
+        ...(((parsed as { autXmlCnpjs?: string[] | null }).autXmlCnpjs ?? []).map(onlyDigits)),
+      ]
+      if (
+        !isDocAttributable({
+          emitenteD: emitD,
+          destinatarioD: destD,
+          tomadorD: tomD,
+          autXmlD,
+          consultedDigits: consulted,
+          companyCnpjs: companyCnpjsChave,
+        })
+      ) {
+        // SEFAZ respondeu documento de terceiro para a chave: erro nomeado e
+        // visível (nunca sucesso falso, nunca descarte silencioso).
+        logCompletudeFalha(
+          `completude por chave: documento de terceiro sem vínculo com o CNPJ consultado (chave ${maskChave(chaveAcesso)})`,
+        )
+        continue
+      }
       const clientFolder = resolveClientFolder(db, companyId)
       const xmlSubDir = buildDfeSubDir(
         clientFolder,
@@ -990,7 +1433,10 @@ export async function fetchCompleteXmlByChave(
         /* PDF pendente é drenado pelo Worker Bot */
       }
       saved = true
-    } catch {
+    } catch (err) {
+      logCompletudeFalha(
+        `completude por chave falhou (chave ${maskChave(chaveAcesso)}): ${sanitizeError(err, cnpj)}`,
+      )
       continue
     }
   }
@@ -1006,6 +1452,7 @@ export async function syncAllCompanies(
     options?.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
   const now = () => nowMs(options?.now)
   const ambiente = options?.ambiente ?? 'producao'
+  const origemSyncAll = options?.origem ?? 'desconhecida'
   const rootPath = options?.rootPath ?? path.join(os.homedir(), 'AurumBit', 'dfe-storage')
   const intervalMs = options?.intervalMs ?? 1000
   const companyDelayMs = options?.companyDelayMs ?? 2000
@@ -1118,7 +1565,7 @@ export async function syncAllCompanies(
     for (let ti = 0; ti < transports.length; ti++) {
       const transport = transports[ti]!
       const transportCnpj = transport.cnpj
-      const ctrl = nsuRepo.get(db, client.id, transportCnpj)
+      const ctrl = nsuRepo.get(db, client.id, transportCnpj, ambiente)
       if (ctrl?.status === 'backoff' && ctrl.backoffUntil) {
         const until = Date.parse(ctrl.backoffUntil)
         if (Number.isFinite(until) && until > now()) {
@@ -1178,6 +1625,7 @@ export async function syncAllCompanies(
           intervalMs,
           maxBatches: options?.maxBatchesPerCompany ?? 0,
           pdfJobsPerSync: options?.pdfJobsPerSync ?? 100,
+          origem: origemSyncAll,
           onBatchLocated: (batchCount, cStat) => {
             locatedCount += batchCount
             options?.onProgress?.({
@@ -1262,7 +1710,7 @@ export async function syncAllCompanies(
           // recoleta imediata busca os XMLs completos. Se já bateu em 137 (ultNsu >= maxNsu),
           // o fallback por chave consChNFe logo abaixo faz a tentativa direcionada.
           for (const t of transports) {
-            const ctrlNow = nsuRepo.get(db, client.id, t.cnpj)
+            const ctrlNow = nsuRepo.get(db, client.id, t.cnpj, ambiente)
             const hasPendingBatches =
               Boolean(ctrlNow?.maxNsu) &&
               ctrlNow!.maxNsu !== '000000000000000' &&
@@ -1280,6 +1728,7 @@ export async function syncAllCompanies(
                   sleep,
                   now,
                   intervalMs,
+                  origem: origemSyncAll,
                 },
               )
               companySaved += again.qtdDocumentos
@@ -1316,15 +1765,57 @@ export async function syncAllCompanies(
         .sort((a, b) => String(a.updatedAt).localeCompare(String(b.updatedAt)))
         .slice(0, 20)
       for (const doc of remaining) {
-        const poles = new Set(
-          [doc.emitenteCnpj, doc.destinatarioCnpj, doc.tomadorCnpj]
-            .map((v) => (v ?? '').replace(/\D/g, ''))
-            .filter(Boolean),
-        )
+        // Transporte pelo polo: emitida → emitente == CNPJ do transporte;
+        // recebida → destinatário/tomador == CNPJ do transporte. Filial do
+        // mesmo titular (mesma raiz-8) também resolve. Sem polo correspondente:
+        // falha visível nomeada — nunca fallback silencioso para transports[0].
+        const emitD = onlyDigits(doc.emitenteCnpj)
+        const destD = onlyDigits(doc.destinatarioCnpj)
+        const tomD = onlyDigits(doc.tomadorCnpj)
+        const exactTransport = transports.find((t) => {
+          const tc = onlyDigits(t.cnpj)
+          return (
+            Boolean(tc) &&
+            ((emitD !== '' && emitD === tc) ||
+              (destD !== '' && destD === tc) ||
+              (tomD !== '' && tomD === tc))
+          )
+        })
         const porChaveTransport =
-          transports.find((t) => poles.has((t.cnpj ?? '').replace(/\D/g, ''))) ?? transports[0]!
+          exactTransport ??
+          transports.find((t) => {
+            const rTc = raiz8Cnpj(onlyDigits(t.cnpj))
+            if (!rTc) return false
+            return [emitD, destD, tomD].some((p) => {
+              const rp = raiz8Cnpj(p)
+              return rp !== null && rp === rTc
+            })
+          })
+        if (!porChaveTransport) {
+          const msgSemTransporte = `completude por chave sem transporte por polo (chave ${maskChave(doc.chaveAcesso)})`
+          try {
+            logRepo.create(db, {
+              companyId: client.id,
+              ambiente,
+              ...(primaryCnpj ? { cnpjConsulta: primaryCnpj } : {}),
+              origem: origemSyncAll,
+              qtdDocumentos: 0,
+              qtdEventos: 0,
+              qtdEntradas: 0,
+              qtdSaidas: 0,
+              cstat: '',
+              erro: msgSemTransporte,
+              duracaoMs: null,
+            })
+          } catch {
+            /* log nunca bloqueia o lote */
+          }
+          companyHadError = true
+          companyLastError = companyLastError ?? msgSemTransporte
+          continue
+        }
         // Respeita backoff 656 se a SEFAZ sinalizou consumo indevido para este CNPJ.
-        const ctrlNow = nsuRepo.get(db, client.id, porChaveTransport.cnpj)
+        const ctrlNow = nsuRepo.get(db, client.id, porChaveTransport.cnpj, ambiente)
         if (ctrlNow?.status === 'backoff' && ctrlNow.backoffUntil) {
           const untilMs = Date.parse(ctrlNow.backoffUntil)
           if (Number.isFinite(untilMs) && untilMs > now()) break
@@ -1358,7 +1849,37 @@ export async function syncAllCompanies(
     // garantir locatedCount >= savedCount
     if (locatedCount < savedCount) locatedCount = savedCount
 
+    // Desfechos com erro persistem 1 log por empresa/ronda (antes viviam só
+    // em memória): completed NÃO ganha log extra aqui — syncCompany já loga
+    // a coleta por CNPJ/ambiente. Ronda horária ⇒ 1 linha auditável por
+    // empresa em erro, sem spam intra-ronda. Qtds 0 de propósito: é marcador
+    // de desfecho, não coleta (coleta real já foi logada por syncCompany).
+    const persistirDesfechoErro = (status: string, cStatLog: string, erroLog: string): void => {
+      try {
+        logRepo.create(db, {
+          companyId: client.id,
+          ambiente,
+          ...(primaryCnpj ? { cnpjConsulta: primaryCnpj } : {}),
+          origem: origemSyncAll,
+          qtdDocumentos: 0,
+          qtdEventos: 0,
+          qtdEntradas: 0,
+          qtdSaidas: 0,
+          cstat: cStatLog || null,
+          erro: `${status}: ${erroLog}`.slice(0, 1000),
+          duracaoMs: 0,
+        })
+      } catch {
+        /* log de desfecho nunca bloqueia o lote */
+      }
+    }
+
     if (companyNoCert) {
+      persistirDesfechoErro(
+        'no_certificate',
+        companyCStat,
+        'Certificado A1 (e-CNPJ) nao disponivel no cofre para esta empresa',
+      )
       results.push({
         companyId: client.id,
         companyName: client.name,
@@ -1384,6 +1905,7 @@ export async function syncAllCompanies(
         cStat: '656',
         message: `${client.name}: SEFAZ solicitou intervalo (cStat 656). Cooldown ativado.`,
       })
+      persistirDesfechoErro('throttled', companyCStat || '656', companyLastError ?? 'backoff')
       results.push({
         companyId: client.id,
         companyName: client.name,
@@ -1395,6 +1917,7 @@ export async function syncAllCompanies(
         erro: companyLastError,
       })
     } else if (companyHadError && !anyCompleted) {
+      persistirDesfechoErro('error', companyCStat, companyLastError ?? 'erro')
       results.push({
         companyId: client.id,
         companyName: client.name,

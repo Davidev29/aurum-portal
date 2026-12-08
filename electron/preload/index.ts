@@ -50,7 +50,18 @@ const events: AurumBitPortalEvents = {
   onDfeChanged: (callback) => subscribe('dfe:changed', callback),
 }
 
-const api: AurumBitPortalApi = {
+// Observabilidade da coleta DF-e (Frente C1): métodos aditivos do namespace
+// `dfe`, tipados localmente para não alterar o contrato compartilhado.
+type DfeWithObservability = AurumBitPortalApi['dfe'] & {
+  collectionHealth: (input?: { companyId?: string | null }) => Promise<unknown>
+  quarantine: (input?: {
+    companyId?: string | null
+    limit?: number
+    offset?: number
+  }) => Promise<unknown>
+}
+
+const api: Omit<AurumBitPortalApi, 'dfe'> & { dfe: DfeWithObservability } = {
   clients: {
     list: (filter) => call('clients:list', filter),
     get: (id) => call('clients:get', { id }),
@@ -359,6 +370,8 @@ const api: AurumBitPortalApi = {
     nsu: (companyId, cnpj) => call('dfe:nsu:get', { companyId, cnpj }),
     workerStatus: () => call('dfe:worker:status'),
     workerRunSweep: () => call('dfe:worker:runSweep'),
+    collectionHealth: (input) => call('dfe:collectionHealth:list', input),
+    quarantine: (input) => call('dfe:quarantine:list', input),
   },
   app: {
     info: () => call('app:info'),

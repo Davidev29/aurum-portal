@@ -254,7 +254,7 @@ describe('DF-e Worker Bot de Coleta e Integridade', () => {
     }
   })
 
-  it('executa backfill automático de destinatarioCnpj/destinatarioNome, cfop, numero e serie a partir do XML e cliente', async () => {
+  it('executa backfill de cfop, numero e serie a partir do XML; sem <dest> não fabrica destinatário/tomador', async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'dfe-worker-backfill-'))
     const { db, close } = createDatabase(path.join(dir, 'test.db'))
     try {
@@ -312,10 +312,12 @@ describe('DF-e Worker Bot de Coleta e Integridade', () => {
       const rawRow = db.select().from(dfeDocuments).where(eq(dfeDocuments.id, docId)).get()
 
       expect(rawRow?.cfop).toBe('5102')
-      expect(rawRow?.destinatarioCnpj).toBe('11222333000181')
-      expect(rawRow?.destinatarioNome).toBe('AURUMBIT CONTABILIDADE LTDA')
-      expect(rawRow?.tomadorCnpj).toBe('11222333000181')
-      expect(rawRow?.tomadorNome).toBe('AURUMBIT CONTABILIDADE LTDA')
+      // XML sem <dest>: o backfill não fabrica destinatário/tomador — a
+      // leitura pode exibir entrada inferida, mas a linha crua fica nula.
+      expect(rawRow?.destinatarioCnpj).toBeNull()
+      expect(rawRow?.destinatarioNome).toBeNull()
+      expect(rawRow?.tomadorCnpj).toBeNull()
+      expect(rawRow?.tomadorNome).toBeNull()
       expect(rawRow?.numero).toBe('456')
       expect(rawRow?.serie).toBe('2')
     } finally {
@@ -552,6 +554,7 @@ describe('DF-e Worker Bot de Coleta e Integridade', () => {
         emitenteNome: 'FORNECEDOR TESTE S/A',
         valorTotal: '890.50',
         dataEmissao: '2026-01-20T09:15:00-03:00',
+        consultaCnpj: '11222333000181',
       })
       docRepo.upsert(db, {
         companyId: client.id,

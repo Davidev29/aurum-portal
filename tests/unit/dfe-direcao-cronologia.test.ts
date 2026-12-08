@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { createDatabase } from '../../electron/main/db/database'
+import { dfeDocuments } from '../../electron/main/db/schema'
 import { createClient } from '../../electron/main/db/repositories/clients'
 import {
   extractEmissionYmd,
@@ -77,9 +78,163 @@ describe('DF-e direção — cliente destinatário=ENTRADA, cliente emitente=SAI
     expect(filial.entradaInferida).toBe(false)
 
     // Resumo sem <dest> consultado pela empresa: entrada inferida da consultada
-    const inferida = resolveDfeDirecao({ emitenteCnpj: EXTERNO, companyCnpj: ALPHA }, registered)
+    // (proveniência = consultaCnpj; sem ela não se inventa companyCnpj)
+    const inferida = resolveDfeDirecao(
+      { emitenteCnpj: EXTERNO, companyCnpj: ALPHA, consultaCnpj: ALPHA },
+      registered,
+    )
     expect(inferida.direcao).toBe('ENTRADA')
     expect(inferida.entradaInferida).toBe(true)
+    expect(inferida.entradaCnpj).toBe(ALPHA)
+    expect(inferida.direcaoFonte).toBe('inferida-consulta')
+
+    // Legado pré-migração (consultaCnpj nula) sem polo casando: entrada
+    // inferida sinalizada pela empresa do registro — nunca persistida.
+    const semConsulta = resolveDfeDirecao(
+      { emitenteCnpj: EXTERNO, companyCnpj: ALPHA },
+      registered,
+    )
+    expect(semConsulta.direcao).toBe('ENTRADA')
+    expect(semConsulta.entradaInferida).toBe(true)
+    expect(semConsulta.entradaCnpj).toBe(ALPHA)
+    expect(semConsulta.direcaoFonte).toBe('inferida-legado')
+  })
+
+  it('saída sem dest, filial raiz-8, PF consultada, dest CPF e autXML', () => {
+    const registered = [ALPHA]
+    const CPF_PF = '12345678901'
+    const CPF_DEST = '98765432100'
+
+    // (a) SAÍDA sem <dest>: emitente = empresa — inferência de entrada nunca dispara
+    const saidaSemDest = resolveDfeDirecao(
+      { emitenteCnpj: ALPHA, companyCnpj: ALPHA, consultaCnpj: ALPHA },
+      registered,
+    )
+    expect(saidaSemDest.direcao).toBe('SAIDA')
+    expect(saidaSemDest.entradaInferida).toBe(false)
+    expect(saidaSemDest.entradaCnpj).not.toBe(ALPHA)
+
+    // (e) Filial mesma raiz-8 sem <dest>: vinculada à empresa ⇒ SAIDA, sem entrada inferida
+    const filialRaiz = resolveDfeDirecao(
+      { emitenteCnpj: FILIAL_ALPHA, companyCnpj: ALPHA, consultaCnpj: ALPHA },
+      registered,
+    )
+    expect(filialRaiz.direcao).toBe('SAIDA')
+    expect(filialRaiz.entradaInferida).toBe(false)
+    expect(filialRaiz.direcaoFonte).toBe('emitente-empresa')
+
+    // (b) Emitente == consultaCnpj ∈ companySet, sem <dest> ⇒ SAIDA
+    const consultaEmitindo = resolveDfeDirecao(
+      { emitenteCnpj: FILIAL_ALPHA, companyCnpj: ALPHA, consultaCnpj: FILIAL_ALPHA },
+      registered,
+      [ALPHA, FILIAL_ALPHA],
+    )
+    expect(consultaEmitindo.direcao).toBe('SAIDA')
+    expect(consultaEmitindo.direcaoFonte).toBe('consulta-emitente')
+
+    // (d) PF: consultaCnpj (CPF) ≠ clients.document (PJ) — entrada sem <dest>
+    // inferida da consulta (PF), nunca da empresa (PJ).
+    const pf = resolveDfeDirecao(
+      { emitenteCnpj: EXTERNO, companyCnpj: ALPHA, consultaCnpj: CPF_PF },
+      registered,
+    )
+    expect(pf.direcao).toBe('ENTRADA')
+    expect(pf.entradaInferida).toBe(true)
+    expect(pf.entradaCnpj).toBe(CPF_PF)
+    expect(pf.entradaCnpj).not.toBe(ALPHA)
+
+    // SAÍDA com destinatário PF (CPF real do <dest>)
+    const saidaDestCpf = resolveDfeDirecao(
+      { emitenteCnpj: ALPHA, destinatarioCnpj: CPF_DEST, companyCnpj: ALPHA },
+      registered,
+    )
+    expect(saidaDestCpf.direcao).toBe('SAIDA')
+    expect(saidaDestCpf.entradaCnpj).toBe(CPF_DEST)
+
+    // (c) autXML == empresa consultada, sem <dest> ⇒ ENTRADA (polo real, não inferido)
+    const autXml = resolveDfeDirecao(
+      { emitenteCnpj: EXTERNO, companyCnpj: ALPHA, autXmlCnpjs: [ALPHA] },
+      registered,
+    )
+    expect(autXml.direcao).toBe('ENTRADA')
+    expect(autXml.entradaInferida).toBe(false)
+    expect(autXml.direcaoFonte).toBe('autxml')
+
+    // Ambos os polos da empresa distintos (filial → matriz) ⇒ AMBAS
+    const ambasFilial = resolveDfeDirecao(
+      { emitenteCnpj: FILIAL_ALPHA, destinatarioCnpj: ALPHA, companyCnpj: ALPHA },
+      registered,
+    )
+    expect(ambasFilial.direcao).toBe('AMBAS')
+  })
+
+  it('repositório: saída sem dest e entrada inferida PF não persistem polos fabricados', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'dfe-direcao-persist-'))
+    const { db, close } = createDatabase(path.join(dir, 'test.db'))
+    try {
+      const alpha = createClient(db, {
+        name: 'ALPHA INDUSTRIA LTDA',
+        document: ALPHA,
+        type: 'PJ',
+      })
+      const CPF_PF = '12345678901'
+      const base = { companyId: alpha.id, modelo: '55', tipo: 'NF-e', status: 'COMPLETO' }
+
+      // SAÍDA sem <dest> (emitente = empresa): leitura SAIDA, polos null
+      const saida = docRepo.upsert(db, {
+        ...base,
+        chaveAcesso: makeChave(ALPHA, 201),
+        emitenteCnpj: ALPHA,
+        emitenteNome: 'ALPHA INDUSTRIA LTDA',
+        consultaCnpj: ALPHA,
+        valorTotal: '10.00',
+        dataEmissao: '2026-12-05T10:00:00-03:00',
+      })
+
+      // ENTRADA inferida PF: consultaCnpj (CPF) ≠ documento PJ da empresa
+      const entradaPf = docRepo.upsert(db, {
+        ...base,
+        status: 'RESUMO',
+        chaveAcesso: makeChave(EXTERNO, 202),
+        emitenteCnpj: EXTERNO,
+        emitenteNome: 'FORNECEDOR EXTERNO LTDA',
+        consultaCnpj: CPF_PF,
+        valorTotal: '20.00',
+        dataEmissao: '2026-12-06T10:00:00-03:00',
+      })
+
+      // Persistido no banco: nenhum destinatario/tomador fabricado por inferência
+      const rows = db.select().from(dfeDocuments).all()
+      const rowSaida = rows.find((r) => r.id === saida.id)
+      const rowEntrada = rows.find((r) => r.id === entradaPf.id)
+      expect(rowSaida?.destinatarioCnpj).toBeNull()
+      expect(rowSaida?.tomadorCnpj).toBeNull()
+      expect(rowEntrada?.destinatarioCnpj).toBeNull()
+      expect(rowEntrada?.tomadorCnpj).toBeNull()
+      expect(rowEntrada?.consultaCnpj).toBe(CPF_PF)
+
+      const persisted = new Map(
+        docRepo
+          .listAllOrFiltered(db, { companyId: alpha.id })
+          .map((d) => [d.id, d] as const),
+      )
+      expect(persisted.get(saida.id)?.direcao).toBe('SAIDA')
+      expect(persisted.get(saida.id)?.destinatarioCnpj).toBeNull()
+      expect(persisted.get(saida.id)?.tomadorCnpj).toBeNull()
+      expect(persisted.get(entradaPf.id)?.direcao).toBe('ENTRADA')
+      // leitura exibe a PF inferida; o banco guarda null (recalculado na leitura)
+      expect(persisted.get(entradaPf.id)?.destinatarioCnpj).toBe(CPF_PF)
+
+      const onlySaida = docRepo.listAllOrFiltered(db, { companyId: alpha.id, direcao: 'SAIDA' })
+      expect(onlySaida.map((d) => d.id)).toEqual([saida.id])
+      const onlyEntrada = docRepo.listAllOrFiltered(db, {
+        companyId: alpha.id,
+        direcao: 'ENTRADA',
+      })
+      expect(onlyEntrada.map((d) => d.id)).toEqual([entradaPf.id])
+    } finally {
+      close()
+    }
   })
 
   it('extractEmissionYmd não desloca o dia fiscal (offset SEFAZ e UTC)', () => {

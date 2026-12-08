@@ -17,6 +17,7 @@ import {
   DfeSyncProgressPanel,
   type DfeCnpjSyncTrackerItem,
 } from '@/components/dfe/dfe-sync-progress-panel'
+import { DfeCollectionHealthPanel } from '@/components/dfe/dfe-collection-health-panel'
 import { DfeDocumentsTable } from '@/components/dfe/dfe-documents-table'
 import { DfeCombobox } from '@/components/dfe/dfe-combobox'
 import { formatCnpjFull } from '@/components/dfe/dfe-pdf-preview-dialog'
@@ -601,6 +602,8 @@ export default function CentralNotasFiscaisPage() {
               {selectedClient ? 'Trocar empresa' : 'Filtrar empresa'}
             </Button>
           </Link>
+
+          <DfeCollectionHealthPanel companyId={clientId || null} />
         </div>
       }
     />

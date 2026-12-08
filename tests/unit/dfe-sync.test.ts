@@ -48,7 +48,7 @@ describe('DF-e sync — backoff, intervalo e lock', () => {
     nsuRepo.upsert(db, client.id, cnpj, {
       status: 'backoff',
       backoffUntil: new Date(now() + 60_000).toISOString(),
-    })
+    }, 'homologacao')
     const res2 = await syncCompany(db, client.id, cnpj, 'homologacao', fetchImpl, dir, {
       sleep,
       now,
@@ -64,7 +64,7 @@ describe('DF-e sync — backoff, intervalo e lock', () => {
       return new Response('<cStat>137</cStat><ultNSU>1</ultNSU><maxNSU>1</maxNSU>')
     }) as typeof fetch
     const p = syncCompany(db, client.id, cnpj, 'homologacao', slowFetch, dir, { sleep, now })
-    nsuRepo.upsert(db, client.id, cnpj, { status: 'idle', backoffUntil: null })
+    nsuRepo.upsert(db, client.id, cnpj, { status: 'idle', backoffUntil: null }, 'homologacao')
     const res3 = await syncCompany(db, client.id, cnpj, 'homologacao', fetchImpl, dir, {
       sleep,
       now,
