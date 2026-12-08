@@ -7,6 +7,7 @@ import { AppError } from '../../errors'
 import { getClient } from '../../db/repositories/clients'
 import * as certificatesRepo from '../../db/repositories/certificates'
 import * as coletasRepo from '../../db/repositories/nfse-collected-notes'
+import * as nsuControlRepo from '../infrastructure/nfse-nsu-control'
 import {
   buildNfseRelativePath,
   parseNfseDirecaoFromPath,
@@ -57,8 +58,16 @@ export interface BuscarTomadasInput {
   competencia?: string
   periodoInicio?: string
   periodoFim?: string
+  /**
+   * Teto TOTAL de itens desta coleta (segurança, não estrutural): a coleta
+   * pagina até esgotar o lote ou atingir este teto. Default 500.
+   */
   limite?: number
-  /** NSU inicial do ADN Contribuintes (0 = desde o início do acervo). */
+  /**
+   * NSU inicial manual (0 = desde o início do acervo). Só vale na 1ª coleta
+   * sem cursor persistido: havendo linha em `nfse_nsu_control`, a coleta
+   * parte do cursor e este parâmetro é ignorado.
+   */
   nsu?: number
   /** PFX do titular (opcional). Sem ele, homologação = simulado; produção = fail-closed. */
   certificateId?: string | null
@@ -69,6 +78,23 @@ export interface BuscarTomadasResult {
   encontradas: number
   novas: number
   atualizadas: number
+  /** NSU em que esta coleta efetivamente começou (cursor persistido ou manual na 1ª coleta). */
+  nsuInicial: number
+  /** Maior NSU persistido ao fim da coleta (cursor salvo; igual a `nsuInicial` se nada avançou). */
+  nsuFinal: number
+  /**
+   * true quando a coleta parou pelo teto `limite` (ou pelo limitador de
+   * páginas) com sinal de continuação do portal: a próxima coleta retoma
+   * do cursor e continua de onde parou. false = lote esgotado
+   * (semDados/resposta vazia) ou parada segura sem sinal de NSU.
+   */
+  hasMore: boolean
+  /**
+   * Itens consumidos do lote sem `ArquivoXml` (ignorados para persistência
+   * de documento). O cursor avança também por eles: NSU consumido não é
+   * rebuscado para sempre só por vir sem XML.
+   */
+  ignoradosSemXml: number
   /** true quando o portal respondeu em modo simulado (sem transporte real). */
   simulado: boolean
   /** Certificado usado no mTLS (resolvido automaticamente quando não informado). */
@@ -77,6 +103,8 @@ export interface BuscarTomadasResult {
   ambiente: SefinAmbiente
   /** Classificação fiscal das notas encontradas na distribuição. */
   direcoes: Record<NfseDirecaoFiscal, number>
+  /** Alias aditivo de `direcoes` (mesma contagem) para consumidores novos. */
+  direcaoContagens: Record<NfseDirecaoFiscal, number>
   tomadas: ReturnType<typeof coletasRepo.listByClient>
 }
 
@@ -95,6 +123,42 @@ function numeroParaArquivo(tomada: Pick<TomadaConsultada, 'chaveAcesso' | 'numer
   const n = (tomada.numero ?? '').trim()
   if (n && n.length <= 60) return n
   return `tomada-${tomada.chaveAcesso.slice(-12)}`
+}
+
+/** Converte um NSU vindo do portal/cursor (número ou dígitos) ou devolve null. */
+function parseNsu(value: unknown): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) ? Math.floor(value) : null
+  if (typeof value === 'string' && /^\d+$/.test(value.trim())) {
+    const n = Number(value.trim())
+    return Number.isFinite(n) ? n : null
+  }
+  return null
+}
+
+/** Maior NSU numérico entre os valores dados (ignora null/undefined/não numéricos). */
+function maiorNsu(...valores: Array<unknown>): number | null {
+  let maior: number | null = null
+  for (const v of valores) {
+    const n = parseNsu(v)
+    if (n !== null && (maior === null || n > maior)) maior = n
+  }
+  return maior
+}
+
+/**
+ * Maior NSU presente num lote cru (`LoteDFe`) quando o gateway injetado
+ * expõe o shape do ADN em `raw` sem passar pelo adapter. O adapter real
+ * já normaliza isso em `raw.ultimoNSU/maiorNSU` e no `nsu` por item.
+ */
+function maiorNsuDoLoteCru(raw: Record<string, unknown>): number | null {
+  const lote = raw['LoteDFe'] ?? raw['loteDFe']
+  if (!Array.isArray(lote)) return null
+  let maior: number | null = null
+  for (const item of lote as Array<Record<string, unknown>>) {
+    const n = maiorNsu(item['NSU'], item['nsu'], item['Nsu'])
+    if (n !== null && (maior === null || n > maior)) maior = n
+  }
+  return maior
 }
 
 function decodeBase64(input: string | null | undefined): Buffer | null {
@@ -207,41 +271,22 @@ export async function buscarTomadas(
         }),
       )
 
-  const limite = input.limite ?? 50
-  const nsuInicial = Number.isFinite(input.nsu) ? Math.max(0, Number(input.nsu ?? 0)) : 0
-  let nsuAtual = nsuInicial
-  const todas: TomadaConsultada[] = []
-  let simulado = false
-  // O ADN devolve lotes a partir de um NSU; percorre as páginas até esgotar
-  // (ou atingir o limite) em vez de depender de um endpoint único de "tomadas".
-  for (let pagina = 0; pagina < 20; pagina += 1) {
-    const resposta = await gateway.consultarTomadas({
-      tomadorDocumento,
-      competencia: input.competencia,
-      periodoInicio: input.periodoInicio,
-      periodoFim: input.periodoFim,
-      limite,
-      nsu: nsuAtual,
-      cnpjConsulta: tomadorDocumento,
-    })
-    if (resposta.status < 200 || resposta.status >= 300) {
-      throw new AppError('UNAVAILABLE', `Busca de tomadas recusada: HTTP ${resposta.status}`)
-    }
-    const raw = (resposta.raw ?? {}) as Record<string, unknown>
-    if (raw.simulado === true) simulado = true
-    todas.push(...resposta.tomadas)
-    const proximoNsu = Number(raw.ultimoNSU ?? raw.MaiorNSU ?? raw.maiorNSU)
-    if (
-      raw.semDados === true ||
-      resposta.tomadas.length === 0 ||
-      todas.length >= limite ||
-      !Number.isFinite(proximoNsu) ||
-      proximoNsu <= nsuAtual
-    ) {
-      break
-    }
-    nsuAtual = proximoNsu
-  }
+  // Teto TOTAL desta coleta (segurança, não estrutural): a coleta pagina
+  // até esgotar o lote ou atingir este teto. Default 500 (antes era 50, teto
+  // que cortava o acervo sempre nos primeiros itens).
+  const limite =
+    Number.isFinite(input.limite) && (input.limite as number) > 0
+      ? Math.floor(input.limite as number)
+      : 500
+
+  // Cursor persistido (v37, tabela `nfse_nsu_control`): havendo linha para
+  // (cliente, ambiente, CNPJ consultado), a coleta parte dela e o NSU manual
+  // da tela é ignorado; o manual só vale na 1ª coleta, sem cursor. O cursor
+  // é gravado APÓS cada página persistida (ver loop de paginação abaixo),
+  // então uma falha no meio não rebusca páginas boas nem pula não paginadas.
+  const cursorAnterior = nsuControlRepo.get(db, input.clientId, tomadorDocumento, ambiente)
+  const nsuManual = Number.isFinite(input.nsu) ? Math.max(0, Math.floor(Number(input.nsu))) : 0
+  const nsuInicial = cursorAnterior ? (parseNsu(cursorAnterior.ultNsu) ?? nsuManual) : nsuManual
 
   const root = deps.getSettings().filesRoot?.path
   let novas = 0
@@ -252,7 +297,28 @@ export async function buscarTomadas(
     indefinida: 0,
   }
 
-  for (const tomada of todas.slice(0, limite)) {
+  let simulado = false
+  let encontradas = 0
+  let ignoradosSemXml = 0
+  let nsuFinal = nsuInicial
+  let hasMore = false
+
+  // Persiste UMA página do lote. Itens sem ArquivoXml são ignorados para
+  // persistência de documento (não criam linha fantasma sem par fiscal),
+  // mas são contados em `ignoradosSemXmlPagina` — quem chama avança o
+  // cursor também por eles.
+  const persistirPagina = async (
+    itens: TomadaConsultada[],
+  ): Promise<{ ignoradosSemXml: number }> => {
+    let ignoradosSemXmlPagina = 0
+    for (const tomada of itens) {
+    // Espelha o adapter real (que já filtra sem-xml e só expõe a contagem):
+    // sem ArquivoXml decodificável não há persistência de documento, mas o
+    // NSU é consumido — a contagem volta para o retorno e o cursor avança.
+    if (!decodeBase64(tomada.xmlBase64)) {
+      ignoradosSemXmlPagina += 1
+      continue
+    }
     if (!tomada.chaveAcesso || tomada.chaveAcesso.length < 20) continue
     const competencia = sanitizeCompetencia(
       tomada.competencia,
@@ -395,10 +461,135 @@ export async function buscarTomadas(
       coletasRepo.upsert(db, payload)
       novas += 1
     }
+    }
+    return { ignoradosSemXml: ignoradosSemXmlPagina }
+  }
+
+  // Paginação do lote ADN a partir do cursor `nsuAtual`: busca UMA página,
+  // persiste a página, só então grava o cursor dessa página e avança.
+  // Termina em `semDados`/resposta vazia (fim do lote, `hasMore=false`) ou
+  // no teto total `limite` (fim com `hasMore=true`: há mais a partir do
+  // cursor). O limitador de páginas é só um circuito anti-loop.
+  //
+  // NSU final da página (shape real inspecionado no adapter): o adapter NÃO
+  // expunha NSU por item; expõe `raw.ultimoNSU`/`raw.maiorNSU` (top-level do
+  // lote ADN) e, desde a frente do cursor, também `nsu` por item quando o
+  // `LoteDFe` o traz. O candidato é o maior entre os sinais disponíveis.
+  // Página truncada pelo teto NÃO usa o sinal top-level (é do lote inteiro,
+  // avançaria por cima de itens não persistidos): sem NSU por item nos itens
+  // consumidos, o cursor não avança — a próxima coleta rebusca a página e
+  // deduplica por chave, o que é preferível a pular item não persistido.
+  let nsuAtual = nsuInicial
+  let restantes = limite
+  const MAX_PAGINAS = 1000
+  for (let pagina = 0; pagina < MAX_PAGINAS; pagina += 1) {
+    if (restantes <= 0) {
+      hasMore = true
+      break
+    }
+    let resposta: Awaited<ReturnType<typeof gateway.consultarTomadas>>
+    try {
+      resposta = await gateway.consultarTomadas({
+        tomadorDocumento,
+        competencia: input.competencia,
+        periodoInicio: input.periodoInicio,
+        periodoFim: input.periodoFim,
+        limite: restantes,
+        nsu: nsuAtual,
+        cnpjConsulta: tomadorDocumento,
+      })
+    } catch (err) {
+      // Falha de transporte no meio da coleta: registra o erro sem avançar
+      // o cursor além do já persistido (páginas boas ficam no cursor).
+      if (cursorAnterior || nsuFinal > nsuInicial) {
+        nsuControlRepo.upsert(db, {
+          clientId: input.clientId,
+          cnpjConsulta: tomadorDocumento,
+          ambiente,
+          ultNsu: String(nsuFinal),
+          lastError: (err instanceof Error ? err.message : String(err)).slice(0, 500),
+        })
+      }
+      throw err
+    }
+    if (resposta.status < 200 || resposta.status >= 300) {
+      if (cursorAnterior || nsuFinal > nsuInicial) {
+        nsuControlRepo.upsert(db, {
+          clientId: input.clientId,
+          cnpjConsulta: tomadorDocumento,
+          ambiente,
+          ultNsu: String(nsuFinal),
+          lastError: `Busca de tomadas recusada: HTTP ${resposta.status}`,
+        })
+      }
+      throw new AppError('UNAVAILABLE', `Busca de tomadas recusada: HTTP ${resposta.status}`)
+    }
+    const raw = (resposta.raw ?? {}) as Record<string, unknown>
+    if (raw.simulado === true) simulado = true
+    const itensPagina = resposta.tomadas ?? []
+    const truncada = itensPagina.length > restantes
+    const consumidos = truncada ? itensPagina.slice(0, restantes) : itensPagina
+
+    const persistida = await persistirPagina(consumidos)
+    encontradas += consumidos.length
+    restantes -= consumidos.length
+    // Sem-xml vindo filtrado pelo adapter real chega só na contagem do raw
+    // (vale para a página inteira; em página truncada não dá para atribuir
+    // a contagem à fatia consumida, então ela não entra). Sem-xml que
+    // chega no array é contado dentro de `persistirPagina`.
+    const ignoradosRaw =
+      !truncada &&
+      Number.isFinite(Number(raw.ignoradosSemXml)) &&
+      raw.ignoradosSemXml !== undefined
+        ? Math.max(0, Math.floor(Number(raw.ignoradosSemXml)))
+        : 0
+    ignoradosSemXml += ignoradosRaw + persistida.ignoradosSemXml
+
+    const maiorItemPagina = consumidos.reduce<number | null>((maior, t) => {
+      const n = parseNsu(t.nsu)
+      return n !== null && (maior === null || n > maior) ? n : maior
+    }, null)
+    const candidatoPagina = truncada
+      ? maiorItemPagina
+      : maiorNsu(raw.ultimoNSU, raw.MaiorNSU, raw.maiorNSU, maiorNsuDoLoteCru(raw), maiorItemPagina)
+
+    if (candidatoPagina !== null && candidatoPagina > nsuFinal) {
+      nsuControlRepo.upsert(db, {
+        clientId: input.clientId,
+        cnpjConsulta: tomadorDocumento,
+        ambiente,
+        ultNsu: String(candidatoPagina),
+        lastSyncAt: new Date().toISOString(),
+        lastError: null,
+      })
+      nsuFinal = candidatoPagina
+    }
+
+    if (raw.semDados === true) break
+    if (itensPagina.length === 0) {
+      // Lote só de itens sem-xml volta como lista vazia com contagem no raw:
+      // havendo candidato avançando, continua paginando a partir dele.
+      // Vazia sem sinal de NSU (fim do lote ou simulado) encerra aqui.
+      if (
+        candidatoPagina !== null &&
+        candidatoPagina > nsuAtual &&
+        (ignoradosRaw > 0 || persistida.ignoradosSemXml > 0)
+      ) {
+        nsuAtual = candidatoPagina
+        continue
+      }
+      break
+    }
+    if (truncada || restantes <= 0) {
+      hasMore = true
+      break
+    }
+    if (candidatoPagina === null || candidatoPagina <= nsuAtual) break
+    nsuAtual = candidatoPagina
+    if (pagina === MAX_PAGINAS - 1) hasMore = true
   }
 
   const tomadas = coletasRepo.listByClient(db, input.clientId)
-  const encontradas = todas.length
   deps.audit('nfse.tomadas_buscadas', 'client', input.clientId, {
     encontradas,
     novas,
@@ -406,7 +597,11 @@ export async function buscarTomadas(
     simulado,
     ambiente,
     nsuInicial,
-    nsuFinal: nsuAtual,
+    nsuFinal,
+    hasMore,
+    ignoradosSemXml,
+    limite,
+    cursorPersistidoAnterior: Boolean(cursorAnterior),
     certificateId,
     direcoes,
     competencia: input.competencia ?? null,
@@ -415,11 +610,16 @@ export async function buscarTomadas(
     encontradas,
     novas,
     atualizadas,
+    nsuInicial,
+    nsuFinal,
+    hasMore,
+    ignoradosSemXml,
     simulado,
     certificateId,
     certificateLabel,
     ambiente,
     direcoes,
+    direcaoContagens: direcoes,
     tomadas,
   }
 }

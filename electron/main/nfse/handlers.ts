@@ -583,10 +583,25 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
         .optional(),
       periodoInicio: z.string().max(10).optional(),
       periodoFim: z.string().max(10).optional(),
-      limite: z.number().int().min(1).max(200).optional(),
-      /** NSU inicial do ADN Contribuintes (0 = desde o início). */
+      /**
+       * Teto TOTAL de itens desta coleta (default 500 no serviço). O max
+       * aqui é só o teto de segurança da chamada — a coleta pagina até
+       * esgotar o lote ou atingir este valor.
+       */
+      limite: z.number().int().min(1).max(5000).optional(),
+      /**
+       * NSU inicial manual (0 = desde o início). Só vale na 1ª coleta sem
+       * cursor persistido; havendo cursor, a coleta parte dele.
+       */
       nsu: z.union([z.number().int().min(0), z.string().regex(/^\d{1,18}$/)]).optional(),
       certificateId: z.string().min(1).optional(),
+      /**
+       * Ambiente opcional repassado ao serviço. Omitido, o serviço resolve
+       * pelas flags (producao só com produção+transporte ligados; senão
+       * homologacao — nunca força produção sem mTLS) e o cursor é gravado
+       * nesse ambiente resolvido. Chamadas diretas ao repositório de
+       * cursor usam 'producao' como default.
+       */
       ambiente: z.enum(['homologacao', 'producao']).optional(),
     }),
     async (input) => {

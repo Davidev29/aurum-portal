@@ -146,6 +146,13 @@ export default function NfseEmpresaDashboardPage() {
   const removerColeta = useNfseColetasRemove()
   const [buscando, setBuscando] = React.useState(false)
   const [nsuBusca, setNsuBusca] = React.useState('0')
+  // Cursor da última coleta (retorno aditivo do serviço): a próxima coleta
+  // retoma de `nsuFinal` no servidor — o campo manual só vale na 1ª coleta.
+  const [ultimaColetaNsu, setUltimaColetaNsu] = React.useState<{
+    nsuInicial: number
+    nsuFinal: number
+    hasMore: boolean
+  } | null>(null)
   const [coletaFiltro, setColetaFiltro] = React.useState<'todas' | 'entrada' | 'saida'>('todas')
   const [previewColeta, setPreviewColeta] = React.useState<ColetaRow | null>(null)
   const [previewData, setPreviewData] = React.useState<{
@@ -183,11 +190,17 @@ export default function NfseEmpresaDashboardPage() {
   const todasColetas = (coletas ?? data?.coletas ?? []) as ColetaRow[]
   const coletaRows = todasColetas.filter((c) => {
     if (coletaFiltro === 'todas') return true
-    const direcao = c.direcao ?? 'entrada'
+    // Direção nula/ausente é "indefinida" — nunca tratada como entrada.
+    const direcao = c.direcao ?? 'indefinida'
     return direcao === coletaFiltro
   })
-  const coletasEntrada = todasColetas.filter((c) => (c.direcao ?? 'entrada') === 'entrada').length
+  const coletasEntrada = todasColetas.filter(
+    (c) => (c.direcao ?? 'indefinida') === 'entrada',
+  ).length
   const coletasSaida = todasColetas.filter((c) => c.direcao === 'saida').length
+  const coletasIndefinidas = todasColetas.filter(
+    (c) => !c.direcao || c.direcao === 'indefinida',
+  ).length
   const profileRows = (profiles ?? []) as ProfileRow[]
   const tomadorRows = (tomadores ?? []) as TomadorRow[]
 
@@ -267,23 +280,46 @@ export default function NfseEmpresaDashboardPage() {
         certificateLabel?: string | null
         ambiente?: string
         direcoes?: { entrada: number; saida: number; indefinida: number }
+        // Retorno aditivo do cursor persistido (v37): o NSU manual acima só
+        // vale na 1ª coleta; havendo cursor, `nsuInicial` é o cursor salvo.
+        nsuInicial?: number
+        nsuFinal?: number
+        hasMore?: boolean
+        ignoradosSemXml?: number
+        direcaoContagens?: { entrada: number; saida: number; indefinida: number }
       }
+      if (typeof result.nsuFinal === 'number') {
+        setUltimaColetaNsu({
+          nsuInicial: result.nsuInicial ?? nsu,
+          nsuFinal: result.nsuFinal,
+          hasMore: result.hasMore === true,
+        })
+      }
+      const cursorTexto =
+        typeof result.nsuFinal === 'number'
+          ? ` Cursor ADN até o NSU ${result.nsuFinal} (próxima coleta retoma daí)${
+              result.hasMore ? ' — há mais no ADN: busque novamente para continuar.' : '.'
+            }`
+          : ''
+      const ignoradosTexto = result.ignoradosSemXml
+        ? ` ${result.ignoradosSemXml} item(ns) sem XML foram ignorados (cursor avançou por eles).`
+        : ''
       if (result.simulado) {
         toast.warning(
           'Nenhuma nota foi consultada no governo: o gateway está em modo simulado. Confira em Integração e flags se o transporte real está ligado e se há certificado A1 com PFX vinculado à empresa.',
         )
       } else if (result.encontradas === 0) {
         toast.info(
-          `ADN (${result.ambiente ?? 'produção'}): nenhuma nota tomada a partir do NSU ${nsu}${
+          `ADN (${result.ambiente ?? 'produção'}): nenhuma nota tomada a partir do NSU ${result.nsuInicial ?? nsu}${
             result.certificateLabel ? ` — certificado: ${result.certificateLabel}` : ''
-          }.`,
+          }.${cursorTexto}${ignoradosTexto}`,
         )
       } else {
-        const d = result.direcoes
+        const d = result.direcaoContagens ?? result.direcoes
         toast.success(
           `ADN (${result.ambiente ?? 'produção'}): ${result.encontradas} nota(s) — ${d?.entrada ?? 0} entrada(s), ${d?.saida ?? 0} saída(s)${
             d?.indefinida ? `, ${d.indefinida} indefinida(s)` : ''
-          }. ${result.novas} nova(s), ${result.atualizadas} atualizada(s). Arquivadas conforme a direção (Entradas/Saídas).`,
+          }. ${result.novas} nova(s), ${result.atualizadas} atualizada(s). Arquivadas conforme a direção (Entradas/Saídas).${cursorTexto}${ignoradosTexto}`,
         )
       }
     } catch (caught) {
@@ -501,15 +537,24 @@ export default function NfseEmpresaDashboardPage() {
         <>
           <div className="mb-5 flex flex-wrap items-center gap-2 rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-3">
             <label className="flex items-center gap-2 text-xs text-[var(--pv-muted)]">
-              NSU inicial
+              NSU inicial (só 1ª coleta)
               <Input
-                aria-label="NSU inicial (ADN)"
+                aria-label="NSU inicial (só 1ª coleta) (ADN)"
                 value={nsuBusca}
                 onChange={(e) => setNsuBusca(e.target.value.replace(/\D/g, '').slice(0, 18))}
                 inputMode="numeric"
                 className="h-9 w-28"
               />
             </label>
+            {ultimaColetaNsu ? (
+              <span className="text-xs text-[var(--pv-muted)]" role="status">
+                Cursor ADN: última coleta do NSU {ultimaColetaNsu.nsuInicial} até o{' '}
+                {ultimaColetaNsu.nsuFinal}
+                {ultimaColetaNsu.hasMore
+                  ? ' — há mais no ADN, busque novamente para continuar.'
+                  : ' — a próxima coleta retoma daí.'}
+              </span>
+            ) : null}
             <Button
               variant="secondary"
               size="sm"
@@ -551,7 +596,9 @@ export default function NfseEmpresaDashboardPage() {
             <StatCard
               label="Central de notas"
               value={todasColetas.length || resumo?.coletas || 0}
-              hint={`${coletasEntrada} entrada(s) · ${coletasSaida} saída(s)`}
+              hint={`${coletasEntrada} entrada(s) · ${coletasSaida} saída(s)${
+                coletasIndefinidas ? ` · ${coletasIndefinidas} indefinida(s)` : ''
+              }`}
             />
           </div>
         </>
@@ -748,9 +795,9 @@ export default function NfseEmpresaDashboardPage() {
               </div>
               <div className="ml-auto flex flex-wrap items-center gap-2">
                 <label className="flex items-center gap-2 text-xs text-[var(--pv-muted)]">
-                  NSU inicial
+                  NSU inicial (só 1ª coleta)
                   <Input
-                    aria-label="NSU inicial (ADN)"
+                    aria-label="NSU inicial (só 1ª coleta) (ADN)"
                     value={nsuBusca}
                     onChange={(e) => setNsuBusca(e.target.value.replace(/\D/g, '').slice(0, 18))}
                     inputMode="numeric"
@@ -791,7 +838,7 @@ export default function NfseEmpresaDashboardPage() {
                         variant={
                           coleta.direcao === 'saida'
                             ? 'warning'
-                            : coleta.direcao === 'indefinida'
+                            : !coleta.direcao || coleta.direcao === 'indefinida'
                               ? 'secondary'
                               : 'success'
                         }
@@ -799,7 +846,7 @@ export default function NfseEmpresaDashboardPage() {
                       >
                         {coleta.direcao === 'saida'
                           ? 'Saída (emitida)'
-                          : coleta.direcao === 'indefinida'
+                          : !coleta.direcao || coleta.direcao === 'indefinida'
                             ? 'Indefinida'
                             : 'Entrada (tomada)'}
                       </Badge>
@@ -1150,7 +1197,11 @@ export default function NfseEmpresaDashboardPage() {
           <DialogHeader>
             <DialogTitle className="truncate">
               {previewColeta?.numero ?? 'Nota'} ·{' '}
-              {previewColeta?.direcao === 'saida' ? 'Saída (emitida)' : 'Entrada (tomada)'}
+              {previewColeta?.direcao === 'saida'
+                ? 'Saída (emitida)'
+                : previewColeta?.direcao === 'entrada'
+                  ? 'Entrada (tomada)'
+                  : 'Indefinida'}
             </DialogTitle>
             <DialogDescription>
               Visualização interna — o arquivo permanece no acervo canônico.

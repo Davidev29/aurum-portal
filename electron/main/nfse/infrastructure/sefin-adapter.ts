@@ -48,6 +48,13 @@ export interface NfseGatewayResponse {
  */
 export interface TomadaConsultada {
   chaveAcesso: string
+  /**
+   * NSU deste item no lote do ADN quando o portal o expõe por item
+   * (`NSU`/`nsu`/`Nsu` em `LoteDFe`). Nem todo lote traz NSU por item —
+   * nesse caso o cursor da coleta usa o `ultimoNSU`/`maiorNSU` do lote
+   * (top-level). Ver `nfse-nsu-control.ts`.
+   */
+  nsu?: number | string | null
   numero?: string | null
   competencia?: string | null
   emitenteNome?: string | null
@@ -64,7 +71,7 @@ export interface TomadasFiltro {
   competencia?: string
   periodoInicio?: string
   periodoFim?: string
-  /** Teto de itens por busca (portal pagina; default 50). */
+  /** Dica de teto por chamada ao portal; o teto TOTAL da coleta (default 500) é do serviço de tomadas. */
   limite?: number
   /** NSU inicial do ADN Contribuintes (0 = desde o início do acervo). */
   nsu?: number | string
@@ -443,13 +450,26 @@ export class SefinNacionalAdapter implements NfseGateway {
           ? (obj['loteDFe'] as Record<string, unknown>[])
           : []
       const tomadas: TomadaConsultada[] = []
+      // Itens sem ArquivoXml decodificável são ignorados para persistência
+      // (sem documento fiscal não há o que arquivar), mas são CONTADOS:
+      // o serviço de coletas soma este contador em `ignoradosSemXml` e
+      // avança o cursor por cima deles (o NSU consumido não pode ser
+      // rebuscado para sempre só por vir sem XML).
+      let ignoradosSemXml = 0
       for (const item of lote) {
         const xml = decodeXmlDoAdn(item['ArquivoXml'] ?? item['arquivoXml'] ?? item['xmlBase64'])
-        if (!xml) continue
+        if (!xml) {
+          ignoradosSemXml += 1
+          continue
+        }
         const meta = metadataDoXml(xml, item)
         if (!meta.chaveAcesso || meta.chaveAcesso.length < 20) continue
         tomadas.push({
           chaveAcesso: meta.chaveAcesso,
+          nsu: (item['NSU'] ?? item['nsu'] ?? item['Nsu'] ?? null) as
+            | number
+            | string
+            | null,
           numero: meta.numero ?? null,
           competencia: meta.competencia ?? filtro.competencia ?? null,
           emitenteNome: meta.emitenteNome ?? null,
@@ -465,7 +485,15 @@ export class SefinNacionalAdapter implements NfseGateway {
       return {
         status: res.status,
         tomadas,
-        raw: { ...obj, ultimoNSU, maiorNSU, nsu, simulado: false, origem: 'adn' },
+        raw: {
+          ...obj,
+          ultimoNSU,
+          maiorNSU,
+          ignoradosSemXml,
+          nsu,
+          simulado: false,
+          origem: 'adn',
+        },
       }
     } finally {
       clearTimeout(t)
