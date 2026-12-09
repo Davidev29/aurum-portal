@@ -110,7 +110,7 @@ describe('watcher (adaptador chokidar)', () => {
       if (typeof ignored === 'function') {
         expect(ignored('C:\\Arquivos\\.robot-templates\\template-id\\source.pdf')).toBe(true)
         expect(ignored('C:\\Arquivos\\.quarantine\\old\\doc.pdf')).toBe(true)
-        expect(ignored('C:\\Arquivos\\staging\\doc.pdf')).toBe(false)
+        expect(ignored('C:\\Arquivos\\staging\\doc.pdf')).toBe(true)
       }
       fake.instance.handlers.get('add')?.(
         'C:\\Arquivos\\.robot-templates\\template-id\\source.pdf',
@@ -118,7 +118,7 @@ describe('watcher (adaptador chokidar)', () => {
       )
       expect(listJobs(context.db, { status: 'queued' })).toHaveLength(0)
 
-      const absolute = 'C:\\Arquivos\\staging\\doc.pdf'
+      const absolute = 'C:\\Arquivos\\cliente-a\\doc.pdf'
       const stats: WatchStatsLike = { size: 100, mtimeMs: 1000 }
       fake.instance.handlers.get('add')?.(absolute, stats)
       await Promise.resolve()
@@ -167,6 +167,70 @@ describe('watcher (adaptador chokidar)', () => {
       stop()
     } finally {
       await fs.rm(root, { recursive: true, force: true })
+      context.close()
+    }
+  })
+
+  it('ignora storage interno (dfe, dfe-inbox, staging, .quarantine, .robot-templates) sem job/auditoria/evento', async () => {
+    const context = setup(true)
+    const fake = fakeFactory()
+    const flush = async () => {
+      for (let i = 0; i < 5; i += 1) await Promise.resolve()
+    }
+    try {
+      const stop = startDocumentWatcher({ ...context.deps, watch: fake.factory })
+      const ignored = fake.instance.options.ignored
+      expect(typeof ignored).toBe('function')
+      if (typeof ignored === 'function') {
+        for (const dir of [
+          'dfe',
+          'dfe-inbox',
+          'staging',
+          '.quarantine',
+          '.robot-templates',
+          'DFE',
+          'Dfe-Inbox',
+        ]) {
+          expect(ignored(`C:\\Arquivos\\${dir}\\nota.xml`)).toBe(true)
+        }
+        expect(ignored('C:\\Arquivos\\dfe-inbox\\empresa-1\\nfe\\producao\\nota.xml')).toBe(true)
+        // Regra antiga preservada: quarentena/templates aninhados também são ignorados.
+        expect(ignored('C:\\Arquivos\\cliente-a\\.quarantine\\doc.pdf')).toBe(true)
+        expect(ignored('C:\\Arquivos\\cliente-a\\.robot-templates\\template-1\\source.pdf')).toBe(
+          true,
+        )
+        // Filtro por SEGMENTO, não substring: nome contendo "dfe" na raiz é documento.
+        expect(ignored('C:\\Arquivos\\dfe-relatorio.xml')).toBe(false)
+      }
+
+      const internalPaths = [
+        'C:\\Arquivos\\dfe\\empresa-1\\35260100000000000000000000000000000000000001.xml',
+        'C:\\Arquivos\\dfe-inbox\\empresa-1\\nfe\\producao\\12345678901234\\0001-deadbeef.xml',
+        'C:\\Arquivos\\staging\\upload.pdf',
+        'C:\\Arquivos\\.quarantine\\corrompido.xml',
+        'C:\\Arquivos\\cliente-a\\.quarantine\\doc.pdf',
+        'C:\\Arquivos\\.robot-templates\\template-1\\source.pdf',
+      ]
+      for (const absolute of internalPaths) {
+        fake.instance.handlers.get('add')?.(absolute, { size: 100, mtimeMs: 1000 })
+        await flush()
+      }
+      expect(listJobs(context.db)).toHaveLength(0)
+      expect(context.audits).toHaveLength(0)
+      expect(context.events).toHaveLength(0)
+
+      fake.instance.handlers.get('add')?.('C:\\Arquivos\\dfe-relatorio.xml', {
+        size: 100,
+        mtimeMs: 1000,
+      })
+      await flush()
+      expect(listJobs(context.db)).toHaveLength(1)
+      expect(context.audits.filter((event) => event.type === 'file.detected')).toHaveLength(1)
+      expect(
+        context.events.filter((event) => event.channel === 'files:watcherDetected'),
+      ).toHaveLength(1)
+      stop()
+    } finally {
       context.close()
     }
   })
