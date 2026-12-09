@@ -1,257 +1,155 @@
-# Padrão atual — Módulo NFS-e (Notas Fiscais)
+# Padrão atual — Módulo NFS-e (somente coleta)
 
-> Documento canônico do padrão vigente do módulo de notas fiscais (NFS-e).
-> Atualizado em 06/12/2026, após a reorganização da coleta (Central de notas)
-> e da estrutura de pastas (`NFS-e/<AAAA>/<COMP>/{ENTRADA|SAIDA}`).
-> Complementa: `docs/NFSE_TOMADAS_ENTRADAS_SAIDAS.md`, `docs/adr/0018-nfse-tomadas-entradas-saidas.md`,
-> `design/ux/nfse-central-de-notas.md`, `design/ux/nfse-empresas-dashboard.md`.
+> Documento canônico do padrão vigente do módulo NFS-e após o fim da emissão
+> (ADR 0019/0020). Atualizado em 09/12/2026.
+> Complementa: `docs/adr/0016-nfse-armazenamento-canonico.md`,
+> `docs/adr/0018-nfse-tomadas-entradas-saidas.md`,
+> `docs/adr/0020-nfse-coleta-worker-central.md`,
+> `design/ux/nfse-central-de-notas.md`.
 
 ---
 
 ## 1. Escopo e visão geral
 
-O módulo NFS-e trata de **dois fluxos distintos**:
+O módulo NFS-e **não emite mais notas**. Ele faz três coisas:
 
-1. **Saídas (emitidas)** — NFS-e prestadas pelo cliente (emissor), geradas
-   pelo próprio sistema (`nfse_notes`), com DPS, chave, situação e reemissão.
-2. **Central de notas** — acervo de **documentos fiscais coletados** (ADN
-   Contribuintes e importação manual), classificados como **entrada**
-   (tomada), **saída** (emitida em outra fonte) ou **indefinida**. Exposto
-   na UI como "Central de notas" com filtros por direção.
+1. **Coleta** documentos fiscais NFS-e do **ADN Contribuintes** (XML) e arquiva o par
+   **XML + PDF/DANFSe** no acervo canônico.
+2. **Importa** manualmente XML/PDF avulsos.
+3. **Consulta** o acervo na **Central de notas fiscais** e o gerencia em
+   `/nfse/coletas`.
 
-A coleta **busca saídas e entradas** (comportamento correto e desejado), pois
-o ADN distribui todos os documentos em que o contribuinte aparece como
-emitente, tomador ou intermediário. A UI diferencia a direção de cada nota.
+A coleta traz documentos em que o contribuinte aparece como **emitente, tomador ou
+intermediário**; a direção de cada nota é classificada pela participação do cliente no
+XML (§3).
 
 ---
 
-## 2. Direção fiscal
+## 2. Distribuição no ADN Contribuintes
 
-Toda NFS-e do acervo canônico carrega uma **direção**:
+- Rota oficial: `GET {adn}/contribuintes/DFe/{NSU}?cnpjConsulta=<documento>&lote=true`
+  (para pessoa física, `cpfConsulta`) com **mTLS ICP-Brasil**.
+- Implementação: `NfseGateway.consultarTomadas` em
+  `electron/main/nfse/infrastructure/sefin-adapter.ts`.
+- Resposta JSON: `LoteDFe[]` (itens com `NSU` e `ArquivoXml`), `UltimoNSU`, `MaiorNSU`,
+  `StatusProcessamento`. `E2220/E2230/E2240`/`SEM_DADOS` significam **sem documentos**,
+  não erro.
+- Itens sem `ArquivoXml` decodificável são ignorados para persistência, mas **contam**
+  (`ignoradosSemXml`) e o cursor avança por eles.
+- PDF oficial: `obterDocumento(chave, 'pdf')` quando disponível. A API oficial de DANFSe do
+  ADN foi desativada em 10/08/2026; o renderer local (NT 008) fecha o par quando o PDF
+  oficial não existe.
+- Sem transporte real o gateway opera em **modo simulado explícito** (lista vazia +
+  `simulado: true`) — nunca inventa chave ou nota.
 
-| Direção (banco) | Significado | Quem é o cliente | Segmento no disco |
+---
+
+## 3. Cursor NSU e paginação
+
+- Tabela `nfse_nsu_control`: PK `(client_id, ambiente, cnpj_consulta)`; guarda `ult_nsu`,
+  `last_sync_at`, `last_error`, `backoff_until`, `error_count`.
+- **Dono único:** só `buscarTomadas()` grava o cursor. Worker e botão manual compartilham
+  o mesmo lock (`coleta-lock.ts`) por (empresa, ambiente).
+- O cursor **nunca regride** e só avança **após a página ser persistida**. Página truncada
+  pelo teto avança apenas pelo maior NSU efetivamente consumido.
+- Falha de transporte no meio da coleta mantém o cursor na última página boa.
+- Teto por coleta: 500 itens por padrão (`limite`), com circuito anti-loop de páginas.
+
+---
+
+## 4. Direção fiscal
+
+| Direção | Significado | Quem é o cliente | Pasta |
 |---|---|---|---|
-| `saida` | NFS-e **prestada/emitida** | prestador (emissor) | `.../NFS-e/<AAAA>/<COMP>/SAIDA/` |
-| `entrada` | NFS-e **tomada/recebida** | tomador | `.../NFS-e/<AAAA>/<COMP>/ENTRADA/` |
-| `indefinida` | participação não determinável | — | `.../NFS-e/<AAAA>/<COMP>/ENTRADA/` (lado conservador) |
+| `entrada` | NFS-e tomada/recebida | tomador | `.../ENTRADA/` |
+| `saida` | NFS-e prestada (cliente é o prestador) | prestador | `.../SAIDA/` |
+| `indefinida` | participação não determinável | — | `.../ENTRADA/` (conservador) |
 
-- Disco usa `SAIDA`/`ENTRADA` (singular, ASCII-safe); rótulos de UI usam
-  "Saídas"/"Entradas" (com acento).
-- A classificação é feita por `electron/main/nfse/domain/direcao-policy.ts`:
-  compara os documentos de `<prest>`/`<toma>` do XML com o documento do
-  cliente. **Só afirma entrada/saída com evidência**; caso contrário
-  `indefinida` (nunca inventa).
+- Classificação por `electron/main/nfse/domain/direcao-policy.ts`, comparando
+  `<prest>`/`<toma>` do XML com o documento do cliente. **Só afirma com evidência.**
+- `saida` **não significa** “emitida pelo sistema”: após o fim da emissão, significa
+  “prestada pelo cliente”, venha ela do ADN ou de importação.
 
 ---
 
-## 3. Coleta de documentos fiscais
-
-### 3.1 Busca automatizada — ADN Contribuintes
-
-- Entrada: `nfse:coletas:buscar` (IPC) → `buscarTomadas()` em
-  `electron/main/nfse/application/tomadas-service.ts`.
-- Portal: `NfseGateway.consultarTomadas` → ADN Contribuintes
-  (`GET /contribuintes/DFe/{NSU}`), com paginação por NSU até esgotar o lote
-  ou atingir o limite.
-- Para cada tomada:
-  - `upsert` em `nfse_collected_notes` (`origem='api'`);
-  - arquiva o par PDF+XML na pasta correta conforme a direção.
-- Ambiente padrão deriva das flags (produção quando `nfseProductionEnabled`
-  e `nfseRealTransportEnabled`); homologação caso contrário.
-- Sem transporte real: retorna lista vazia + `simulado: true` (fail-closed,
-  nunca chave fictícia).
-
-### 3.2 Importação manual
-
-- Entrada: `nfse:coletas:import` → `importarArquivo()`.
-- Aceita XML ou PDF.
-  - XML com chave de 44 dígitos → `situacao='coletada'`;
-  - XML sem chave válida → `situacao='rascunho_nao_fiscal'`;
-  - PDF avulso → destinado explicitamente a `ENTRADA`.
-- Classifica a direção pelo XML (emitente vs. cliente); PDF assume `entrada`.
-- Fecha o par: XML importado sem PDF recebe o DANFSe auxiliar (NT 008).
-
-### 3.3 Classificação (direcao-policy)
-
-- `entrada` / `saida` apenas com evidência documental.
-- `indefinida` quando não há evidência suficiente (nunca inventa).
-- Indefinidas são arquivadas em `ENTRADA` (lado conservador) mas ficam
-  sinalizadas no banco (`direcao='indefinida'`).
-
----
-
-## 4. Arquivamento canônico
-
-### 4.1 Layout de pastas (padrão atual)
+## 5. Acervo canônico
 
 ```
 <filesRoot>\<Cliente>\DEPARTAMENTOS\FISCAL\NFS-e\<AAAA>\<MM.AAAA>\{ENTRADA|SAIDA}\NFS-E N° <numero>.{xml|pdf}
 ```
 
-Exemplos:
-```
-…\NFS-e\2026\06.2026\SAIDA\NFS-E N° 49.xml
-…\NFS-e\2026\06.2026\SAIDA\NFS-E N° 49.pdf
-…\NFS-e\2026\12.2026\ENTRADA\NFS-E N° tomada-020371018033.xml
-…\NFS-e\2026\12.2026\ENTRADA\NFS-E N° tomada-020371018033.pdf
-```
-
-- `filesRoot` é a pasta raiz configurada nas configurações do módulo de
-  arquivos.
-- Disco usa `ENTRADA`/`SAIDA` (singular, ASCII-safe); UI usa "Entradas"/
-  "Saídas".
-- Construtor: `buildNfseRelativePath({ ..., direcao })` em
-  `electron/main/nfse/infrastructure/canonical-file-store.ts`. Default
-  `saidas` por compatibilidade.
-- `parseNfseDirecaoFromPath()` identifica a direção a partir do
-  `relativePath`; retorna `null` para o **layout legado**
-  (`NFS-e/<AAAA>/<COMP>/` sem segmento de direção), que continua legível.
-  Reconhece também o layout anterior (`Entradas`/`Saidas` no topo) para
-  compatibilidade.
-
-### 4.2 Par XML + PDF
-
-- XML é o documento fiscal (imutável, nunca fabricado).
-- Quando só o XML existe, o DANFSe auxiliar é renderizado localmente
-  (`renderDanfsePdf`, NT 008) para fechar o par.
-- PDF avulso sem XML é arquivado sozinho — o XML nunca é inventado.
-- `pdfOrigem` distingue `oficial` (portal/ADN) de `auxiliar` (local).
-
-### 4.3 PDF oficial vs. auxiliar
-
-- O sistema tenta primeiro o **DANFSe oficial do ADN**
-  (`obterDocumento(chave, 'pdf')`).
-- Na indisponibilidade (esperada hoje), cai no renderer local (NT 008), que
-  gera o DANFSe no layout padrão nacional (A4, chave, QR Code, emitente/
-  tomador, serviço, valores, IBS/CBS, protocolo).
-- PDFs auxiliares antigos ("em branco") são regenerados sob demanda via
-  `nfse:coletas:regenerarPdf`.
-
-### 4.4 Integridade e segurança
-
-- Staging → rename atômico; `writeUniqueFile` (nunca sobrescreve, sufixo
-  ` (2)` em colisão).
-- `relativePath` + `sha256` persistidos no banco; caminho absoluto nunca
-  cruza o IPC nem a auditoria.
-- `resolveVerified()` valida o caminho antes de qualquer leitura.
-
----
-
-## 5. Central de notas (UI)
-
-### 5.1 Menu e navegação
-
-- Menu lateral do emissor: item **Central de notas** (ícone `Inbox`),
-  substituindo o antigo "Entradas (tomadas)".
-- Aba `Saídas (emitidas)` permanece separada para notas emitidas pelo
-  próprio sistema (com Reemitir).
-
-### 5.2 Filtros e tabela
-
-- Filtros (chips): **Todas (N)**, **Entradas (E)**, **Saídas (S)**, com
-  contagens dinâmicas.
-- Tabela: Número, Emitente, Competência, Direção (badge com texto),
-  Situação, Origem (`SEFIN (API)` / `Importado`), Chave, ações.
-- Badge de direção:
-  - `Saída (emitida)` (warning)
-  - `Entrada (tomada)` (success)
-  - `Indefinida` (secondary)
-
-### 5.3 Ações
-
-- **Visualizar** — prévia PDF (iframe) ou XML (texto), via
-  `files:explorer:read` auditado.
-- **XML** / **PDF** — download do acervo.
-- **Remover** — remove do índice (arquivos canônicos preservados).
-- Buscar no ADN + Importar (barra de ações).
-
-### 5.4 Estados vazios
-
-- Acervo vazio: "Nenhuma nota na central" + CTAs Buscar no ADN / Importar.
-- Filtro sem resultado: "Nenhuma nota de entrada/saída neste filtro."
-
-### 5.5 Resumo (Visão geral)
-
-- StatCard "Central de notas" = total coletado, hint
-  "E entrada(s) · S saída(s)".
+- Staging → rename atômico; `writeUniqueFile` nunca sobrescreve (sufixo ` (2)`).
+- `relativePath` + `sha256` persistidos em `nfse_collected_notes`; caminho absoluto nunca
+  cruza o IPC.
+- XML é o documento fiscal imutável; PDF é oficial (ADN) ou auxiliar (NT 008 local) e
+  `pdf_origem` registra qual.
+- Layouts legados continuam legíveis (`parseNfseDirecaoFromPath → null`); nada antigo é
+  movido automaticamente.
 
 ---
 
 ## 6. Banco de dados
 
-### 6.1 `nfse_collected_notes`
-
-Colunas relevantes:
-- `id`, `client_id`, `chave_acesso`, `numero`, `competencia`,
-  `emitente_nome`, `emitente_documento`, `valor_centavos`, `situacao`,
-  `xml_relative_path`, `pdf_relative_path`, `xml_sha256`, `pdf_sha256`,
-  `origem` (`api` | `import`), `direcao` (`entrada` | `saida` |
-  `indefinida`), `pdf_origem` (`oficial` | `auxiliar` | null),
-  `created_at`, `updated_at`.
-
-### 6.2 `nfse_notes` (Saídas emitidas)
-
-Notas emitidas pelo sistema (DPS, chave, situação, protocolo). Documentos
-físicos via `nfse_note_documents` (quando presentes).
-
-### 6.3 `nfse_note_documents`
-
-`id`, `note_id`, `kind` (`xml` | `pdf`), `relative_path`, `sha256`,
-`canonicalized`, timestamps.
-
----
-
-## 7. Auditoria
-
-| Evento | Quando |
+| Tabela | Papel |
 |---|---|
-| `nfse.tomadas_buscadas` | cada busca ADN (`encontradas/novas/atualizadas/simulado/ambiente/competencia/direcoes`) |
-| `nfse.coleta_imported` | cada importação (`kind/situacao/direcao/parCompleto`) |
-| `nfse.coleta_removed` | remoção do índice |
-| `nfse.coleta_pdf_regenerated` | regeneração de PDF auxiliar |
+| `nfse_collected_notes` | Acervo indexado: chave, número, competência, emitente, valor, situação, XML/PDF relativos + hashes, direção, origem (`api`/`import`), `pdf_origem` |
+| `nfse_nsu_control` | Cursor NSU + backoff por (cliente, ambiente, CNPJ consultado) |
 
-Sem PII além do `clientId`; chaves de acesso circulam por hash em outros
-eventos.
-
----
-
-## 8. Legado e migração
-
-- Arquivos no layout antigo (`NFS-e/Entradas/...`, `NFS-e/Saidas/...` ou
-  `NFS-e/<AAAA>/<COMP>/` sem segmento) **não são movidos automaticamente**
-  pelo código; a migração física é operação explícita (já executada no
-  acervo de dev).
-- Leitura compatível via `parseNfseDirecaoFromPath() → null` para o layout
-  mais antigo (sem segmento de direção).
-- Novas emissões gravam em `SAIDA`; novas tomadas/importações em
-  `ENTRADA` (ou `SAIDA` conforme classificação).
+As tabelas de emissão e os dados tributários do prestador foram removidos nas
+migrações **v40** e **v41**. A v40 importou o histórico de notas emitidas para
+`nfse_collected_notes` (mesmos arquivos do disco, direção `saida`) e removeu as colunas de
+emissor de `clients`; a v41 removeu `nfse_tax_settings` (D3).
 
 ---
 
-## 9. Testes e verificação
+## 7. Worker DF-e
 
-- `tests/unit/nfse-tomadas.test.ts` — acervo separado, busca/importação,
-  paths, PDF auxiliar.
-- `tests/unit/nfse-gate-e-coletas.test.ts` — classificação entrada/saída/
-  indefinida, arquivamento em pastas distintas, realocação, PDF oficial.
-- `tests/e2e/nfse-emissor-visual.spec.ts` — navegação da Central de notas
-  sem `pageerror`.
-
-Verificações atuais: typecheck OK, lint 0 erros, 114 arquivos / 1174 testes
-passando, build OK.
+- Passo NFS-e ao fim de cada ronda do sweep (`electron/main/dfe/dfe-integrity-worker.ts`
+  → `runNfseColetaRound` em `electron/main/nfse/application/coleta-worker.ts`).
+- Gate fail-closed: `dfeModuleEnabled && dfeNfseEnabled && nfseModuleEnabled &&
+  nfseRealTransportEnabled` (+ cofre desbloqueado); produção exige também
+  `nfseProductionEnabled`.
+- Cooldown de 60 min por empresa; backoff de 1 h → 6 h → 24 h em falha; teto de 500
+  documentos e 25 empresas por ronda.
+- Falha de uma empresa nunca derruba as outras nem a ronda DF-e.
+- Auditoria `nfse.tomadas_buscadas` (sem PII, chaves via hash).
 
 ---
 
-## 10. Critérios de aceite
+## 8. Superfícies
 
-- [x] Menu "Entradas (tomadas)" renomeado para "Central de notas".
-- [x] Filtros Todas / Entradas / Saídas com contagens dinâmicas.
-- [x] Coluna Direção com badge textual (entrada/saída/indefinida).
-- [x] XML e PDF arquivados em `ENTRADA/` ou `SAIDA/` conforme classificação.
-- [x] PDF oficial preferido; auxiliar (NT 008) fecha o par quando necessário.
-- [x] Estados vazios contextuais.
-- [x] Sem `pageerror` nos viewports 1440/1024/768/390.
-- [x] Acervo de dev migrado para o novo layout (94 arquivos, 0 órfãos).
+| Superfície | Papel |
+|---|---|
+| `/central-notas-fiscais?tipo=nfse` | Consulta **somente leitura** de TODAS as empresas (sem seleção obrigatória): tabela, filtros Todas/Entradas/Saídas/Indefinidas, prévia, download XML/PDF |
+| `/nfse` | Lista de empresas ativas → abrir coletas / Central (sem item no menu lateral) |
+| `/nfse/coletas` | Gestão: buscar no ADN, importar, remover do índice, regenerar PDF, saúde do cursor |
+| `/nfse/integracao` | Flags: módulo, transporte real, produção |
+| `/clients` (+ detalhe) | Cadastro do cliente (sem flag de emissor e sem dados tributários do prestador) |
+
+A janela exclusiva do emissor (`?emitter=1`, `nfse:window:open`) foi removida.
+
+---
+
+## 9. Configurações
+
+| Flag | Efeito |
+|---|---|
+| `nfseModuleEnabled` | Liga o módulo NFS-e (coleta) |
+| `dfeNfseEnabled` | Kill-switch do passo NFS-e no Worker |
+| `nfseRealTransportEnabled` | mTLS real com o PFX do cofre |
+| `nfseProductionEnabled` | Segunda trava de produção (exige transporte real) |
+
+---
+
+## 10. Testes e verificação
+
+- `tests/unit/nfse-tomadas.test.ts` — busca/importação, paths, PDF auxiliar.
+- `tests/unit/nfse-tomadas-cursor.test.ts` — cursor NSU, paginação, sem-xml, adapter ADN.
+- `tests/unit/nfse-gate-e-coletas.test.ts` — coleta ADN, certificado, direção, realocação.
+- `tests/unit/nfse-coleta-worker.test.ts` — passo do Worker (flags, lock, backoff, cooldown).
+- `tests/unit/nfse-canonical-acervo-guardrail.test.ts` — acervo canônico.
+- `tests/unit/nfse-legado-migration.test.ts` — migração v40.
+- `npm run verify` (typecheck + lint + format + suíte completa) é o gate.
 
 ---
 
@@ -259,13 +157,86 @@ passando, build OK.
 
 | Arquivo | Responsabilidade |
 |---|---|
-| `electron/main/nfse/infrastructure/canonical-file-store.ts` | `buildNfseRelativePath`, `parseNfseDirecaoFromPath`, `NFSE_DIRECAO_FOLDER` |
-| `electron/main/nfse/domain/direcao-policy.ts` | classificação entrada/saída/indefinida |
-| `electron/main/nfse/application/tomadas-service.ts` | `buscarTomadas`, `importarArquivo`, `regenerarPdfColeta` |
-| `electron/main/nfse/infrastructure/sefin-adapter.ts` | ADN Contribuintes, `obterDocumento` |
-| `electron/main/nfse/handlers.ts` | canais IPC `nfse:coletas:*` |
-| `src/app/nfse/painel/page.tsx` | UI da Central de notas |
-| `src/components/nfse/nfse-emitter-shell.tsx` | menu lateral (Central de notas) |
-| `src/lib/nfse-queries.ts` / `src/lib/nfse-api.ts` | wrappers e queries |
-| `electron/main/db/repositories/nfse-collected-notes.ts` | repositório do acervo |
-| `electron/main/nfse/infrastructure/danfse-renderer*` | DANFSe auxiliar (NT 008) |
+| `electron/main/nfse/application/tomadas-service.ts` | `buscarTomadas`, `importarArquivo`, `regenerarPdfColeta`, `resolverAmbienteNfse` |
+| `electron/main/nfse/application/coleta-worker.ts` | Passo NFS-e do Worker DF-e |
+| `electron/main/nfse/application/coleta-lock.ts` | Lock único por empresa/ambiente |
+| `electron/main/nfse/infrastructure/sefin-adapter.ts` | ADN Contribuintes + mTLS + DANFSe oficial |
+| `electron/main/nfse/infrastructure/canonical-file-store.ts` | Caminho canônico e escrita única |
+| `electron/main/nfse/infrastructure/nfse-nsu-control.ts` | Cursor NSU |
+| `electron/main/nfse/domain/direcao-policy.ts` | Classificação de direção |
+| `electron/main/nfse/infrastructure/danfse-renderer.ts` (+ `danfse-nacional/**`) | DANFSe auxiliar (NT 008) |
+| `electron/main/nfse/handlers.ts` | Canais `nfse:coletas:*`, `nfse:status`, `nfse:taxSettings:*` |
+| `electron/main/db/repositories/nfse-collected-notes.ts` | Repositório do acervo |
+| `src/components/nfse/nfse-coletas-manage-panel.tsx` | Gestão das coletas |
+| `src/components/central/nfse-coletas-read-panel.tsx` | Aba NFS-e da Central (leitura) |
+
+---
+
+## 12. Fluxo operacional fim a fim (o fluxo validado)
+
+### 12.1 Coleta automática (Worker DF-e)
+
+```
+sweep DF-e (main)
+  └─ runNfseColetaRound
+       ├─ gate: dfeModuleEnabled && dfeNfseEnabled && nfseModuleEnabled
+       │        && nfseRealTransportEnabled && cofre desbloqueado
+       ├─ para cada empresa ativa:
+       │    ├─ lock (empresa, ambiente) ocupado? → pula
+       │    ├─ backoff vigente? → pula
+       │    ├─ cooldown de 60 min desde lastSyncAt? → pula
+       │    └─ buscarTomadas({ clientId, limite })
+       │         ├─ resolve certificado A1 (PFX do cofre)
+       │         ├─ mTLS ADN: GET /contribuintes/DFe/{NSU}
+       │         │   ?cnpjConsulta=<CNPJ> | cpfConsulta=<CPF>&lote=true
+       │         ├─ LoteDFe: NSU + ArquivoXml (base64)
+       │         ├─ classifica direção (prestador/tomador × cliente)
+       │         ├─ arquiva XML + PDF (oficial ADN → auxiliar NT 008)
+       │         ├─ upsert nfse_collected_notes
+       │         ├─ cursor nfse_nsu_control SÓ após persistir a página
+       │         └─ auditoria nfse.tomadas_buscadas (origem=worker)
+       ├─ sucesso: lastSyncAt, zera backoff
+       ├─ erro: backoff 1h → 6h → 24h (isolado por empresa)
+       └─ novas/atualizadas > 0 → broadcast nfse:changed
+```
+
+Regras: produção exige `nfseProductionEnabled && nfseRealTransportEnabled`; o cursor
+nunca regride; falha de uma empresa não afeta as demais.
+
+### 12.2 Coleta manual (mesma implementação, mesmo lock)
+
+```
+Central → aba NFS-e → Gerenciar (/nfse/coletas?clientId=…)
+  ├─ Buscar no ADN   → nfse:coletas:buscar → withColeta(lock) → buscarTomadas
+  ├─ Importar        → nfse:coletas:import  → arquiva XML/PDF e fecha o par
+  ├─ Remover         → nfse:coletas:remove  → remove do índice (arquivos ficam)
+  └─ Regenerar PDF   → nfse:coletas:regenerarPdf → DANFSe auxiliar NT 008
+```
+
+### 12.3 Consulta (somente leitura)
+
+```
+Central → aba NFS-e (default TODAS as empresas; seletor apenas filtra)
+  ├─ nfse:coletas:list ({ clientId? } → listByClient | listAll com clientName)
+  ├─ filtros Todas / Entradas / Saídas / Indefinidas
+  ├─ prévia: files:explorer:read   (sem regenerar nada)
+  └─ download: files:explorer:download (XML / PDF)
+```
+
+### 12.4 Matriz de flags
+
+| Cenário | Coleta automática | Coleta manual |
+|---|---|---|
+| `nfseModuleEnabled=false` | não | não (UNAVAILABLE) |
+| `dfeNfseEnabled=false` | não | sim |
+| `nfseRealTransportEnabled=false` | não (nada a buscar) | sim, modo simulado explícito |
+| `nfseProductionEnabled=false` | homologação | homologação |
+| transporte real + produção | produção (mTLS) | produção (mTLS) |
+
+### 12.5 Comportamento em falha
+
+- Sem certificado/PFX com transporte real: erro claro por empresa, backoff; demais seguem.
+- HTTP/transporte no meio da coleta: cursor fica na última página persistida.
+- Lote sem documentos (`E2220/E2230/E2240`/`SEM_DADOS`): fim da ronda, sem erro.
+- Item sem XML: não persiste documento, mas o cursor avança (contado em `ignoradosSemXml`).
+

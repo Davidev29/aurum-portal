@@ -1,5 +1,8 @@
 # Conferência de implementação — Módulo NFS-e (AurumBit Portal)
 
+> **Histórico:** a emissão de NFS-e foi descontinuada (ADR 0019). Para a coleta
+> vigente, ver `docs/NFSE_PADRAO_ATUAL.md`.
+
 **Data:** 02/dez/2026
 **Branch:** `nfse_emissor`
 **Escopo:** implementação completa do plano `docs/ESTUDO_MODULO_NFSE_EMISSAO.md` (P0–P2) + UX spec `design/ux/nfse-emissao.md`.

@@ -29,4 +29,3 @@ tests/e2e/.certs/
 media/
 # Artefatos oficiais (swagger/xsd) preservam formatação original.
 docs/estudos/nfse/artefatos-oficiais/**/*.json
-resources/nfse-xsd/

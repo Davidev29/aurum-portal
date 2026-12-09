@@ -1,7 +1,7 @@
 # NFS-e — Entradas × Saídas e bloco de tomadas
 
-> Estado do código: branch `nfse_emissor`. Decisão: ADR 0018.
-> Spec de UI: `design/ux/nfse-empresas-dashboard.md`.
+> Documento de coleta. O fim da emissão está nos ADRs 0019/0020 e o padrão vigente em
+> `docs/NFSE_PADRAO_ATUAL.md`. Spec de UI histórica: `design/ux/nfse-empresas-dashboard.md`.
 
 ## 1. Direção fiscal e acervo em disco
 

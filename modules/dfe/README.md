@@ -10,7 +10,7 @@ seguindo os padrões existentes:
 
 - Backend: `electron/main/dfe/` (handlers, repos, sync, parser, storage, clients)
 - Frontend: `src/app/central-notas-fiscais/` (rota raiz, menu primário), `src/components/dfe/`, `src/lib/dfe-api.ts`, `src/lib/dfe-queries.ts`
-- A Central raiz é somente leitura (consulta/conferência/relatórios). O módulo NFS-e permanece isolado em `src/app/nfse/` (sem alterações).
+- A Central raiz é somente leitura (consulta/conferência/relatórios). A **NFS-e coletada** aparece na Central como modelo próprio (aba NFS-e), lida por adaptador somente leitura; a gestão da coleta fica em `src/app/nfse/coletas/`.
 - Banco: migration v31 (`dfe_nsu_control`, `dfe_documents`, `dfe_events`, `dfe_sync_logs`)
 - IPC: canais `dfe:*` em `shared/contracts.ts` e preload
 - Settings: `dfeModuleEnabled` (default true). CT-e (57/67) e MDF-e (58) são
@@ -18,8 +18,10 @@ seguindo os padrões existentes:
   (NSU próprio por serviço); `dfeCteEnabled`/`dfeMdfeEnabled` nascem `true`
   (kill-switch opcional por serviço em Configurações).
 
-A NFS-e via ADN permanece intocada. Com `dfeModuleEnabled=false`, a NFS-e
-continua funcionando 100% igual.
+A NFS-e via ADN é coletada pelo **mesmo Worker** (passo NFS-e, flag
+`dfeNfseEnabled`) chamando o serviço NFS-e existente, que segue como **dono único**
+do cursor `nfse_nsu_control` e do acervo `nfse_collected_notes`. Com
+`dfeModuleEnabled=false`, a NFS-e manual continua funcionando.
 
 ## Fluxo NSU
 
@@ -84,7 +86,7 @@ Confirmação/Desconhecimento/Operação não realizada são manuais via UI.
   dedupe todas-empresas e opções de contraparte.
 - `tests/stress/dfe-pagination-20k.test.ts` — primeira página, página profunda
   e filtros sobre 20.000 linhas semeadas.
-- Suite NFS-e existente deve permanecer verde (1188 testes).
+- A suíte de coleta NFS-e (`nfse-tomadas`, cursor NSU, acervo canônico) deve permanecer verde.
 
 ## Certificado
 

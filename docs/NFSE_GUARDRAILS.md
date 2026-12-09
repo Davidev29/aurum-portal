@@ -1,65 +1,66 @@
-# Guardrails — Módulo NFS-e (Portal Nacional)
+# Guardrails — Módulo NFS-e (somente coleta)
 
-> Documento de proteção. Define as **invariantes** que não podem ser quebradas por
-> futuras alterações, e os **testes** que as protegem. Atualizado em 05/12/2026.
+> Documento de proteção do módulo após o fim da emissão (ADR 0019/0020).
+> Define as **invariantes da coleta** que não podem ser quebradas por futuras
+> alterações, e os **testes** que as protegem. Atualizado em 09/12/2026.
 
 ## 1. Regras de ouro (não quebrar)
 
-1. **A emissão é direta com o certificado digital do próprio cliente.** Não reintroduzir procuração/mandato/autorização intermediária sem decisão explícita. A tabela `nfse_authorizations` e o repositório foram removidos.
-2. **Toda DPS gerada deve validar 100% contra `DPS_v1.01.xsd`** (`resources/nfse-xsd/v1.01/`). Protegido por `tests/unit/nfse-xsd-golden.test.ts` (9 cenários).
-3. **Produção é fail-closed em 4 travas:** sem `fetchImpl` o adapter aborta; sem assinatura real o `vault-signer` aborta; resposta simulada em produção aborta; sem certificado válido a emissão nem começa. Protegido por `nfse-mtls-transport.test.ts` e `nfse-conformidade.test.ts`.
-4. **Modo simulado nunca é confundido com real:** toda resposta simulada carrega `raw.simulado = true` e protocolo/chave com prefixo `SIM-`. O "teste de conexão" retorna `simulated: true` nesse modo.
-5. **ISS na nota é a alíquota municipal (2% a 5%).** A alíquota efetiva do Simples é apenas informativa (DAS). Protegido por `nfse-regimes.test.ts` e `fiscal-values-policy.ts`.
-6. **Alíquota do ISS nunca fora de 2%–5%** (LC 116/2003). Protegido por `validateValores`.
-7. **Idempotência:** mesma `idempotencyKey` retorna o mesmo job/nota; reenvio não duplica número. Protegido por `nfse-emissao-e2e.test.ts` e `nfse-conformidade.test.ts`.
-8. **Numeração nunca retrocede:** `sincronizarComPortal` usa `Math.max(local, portal)`. Protegido por `nfse-emissao-integridade.test.ts`.
-9. **Lease de certificado:** 1 emissão por (certificado, cliente) por vez; segundo cliente é bloqueado (throws CONFLICT). Protegido por `nfse-concurrency.test.ts`.
-10. **Duplo clique não processa duas vezes:** `jobs.acquire` retorna null na segunda chamada. Protegido por `nfse-concurrency.test.ts`.
-11. **Acervo canônico:** XML e PDF classificados em `ENTRADA`/`SAIDA` no layout `<AAAA>/<MM.AAAA>/<ENTRADA|SAIDA>/` (central de notas), nunca sobrescreve (`writeUniqueFile`), hash SHA-256 persistido. Compatibilidade com layout legado `Entradas/`/`Saidas/` mantida em `parseNfseDirecaoFromPath`. Protegido por `nfse-tomadas.test.ts` e `nfse-canonical-acervo-guardrail.test.ts`.
-12. **Tomador não identificado usa `<cNaoNIF>`** (não `<indNaoIdentificado>`). Protegido por `nfse-xsd-golden.test.ts`.
-13. **Obra (cTribNac 07.x) exige `cObra` ou `end` (choice, não ambos) + `xBairro`.** Protegido por `nfse-xsd-golden.test.ts`.
-14. **CNPJ alfanumérico preserva letras** (não usar `.replace(/\D/g)` no documento). Protegido por correção em `emitir/page.tsx`.
-15. **Prévia fiscal usa `/\D/g` (não `/\\D/g`)**. Protegido por correção.
+1. **Nunca fabricar dado fiscal.** Sem XML do portal não há nota; sem PDF, o par fecha com
+   DANFSe auxiliar ou fica incompleto. Chave fictícia nunca.
+2. **Modo simulado nunca se confunde com real:** resposta simulada carrega
+   `raw.simulado = true` e a busca retorna lista vazia quando não há transporte real.
+3. **Produção é fail-closed em duas travas:** `nfseProductionEnabled` **e**
+   `nfseRealTransportEnabled`; sem PFX válido a coleta em transporte real falha com
+   mensagem clara.
+4. **Dono único do cursor:** só `buscarTomadas()` grava `nfse_nsu_control`. Worker e
+   gatilho manual compartilham `coleta-lock.ts` (uma consulta por empresa/ambiente).
+5. **Cursor nunca regride** e só avança **depois** de persistir a página. Página truncada
+   avança apenas pelo maior NSU consumido.
+6. **Acervo canônico:** XML/PDF classificados em `ENTRADA`/`SAIDA`, nunca sobrescreve
+   (`writeUniqueFile`), SHA-256 persistido. Layouts legados continuam legíveis.
+7. **Direção só com evidência:** `entrada`/`saida` só quando o XML prova a participação;
+   caso contrário `indefinida` (nunca inventa).
+8. **Chave NFS-e é alfanumérica (50 posições):** nunca aplicar `.replace(/\D/g, '')` à
+    chave de acesso; o documento do cliente (CNPJ/CPF) é que é normalizado para consulta.
+9. **Sem PII em log/auditoria:** chaves de acesso via hash; PFX/senha/PEM/XML cru nunca
+    vazam para log, auditoria ou UI.
+9. **PDF oficial primeiro:** DANFSe do ADN quando disponível; auxiliar local (NT 008) como
+    fallback; `pdf_origem` registra a origem.
+10. **Dados tributários do prestador não fazem parte do produto:** `nfse_tax_settings` foi
+    removido (D3). A coleta nunca depende de dados fiscais do cadastro.
 
 ## 2. Arquivos protegidos (não alterar sem testes)
 
-- `electron/main/nfse/infrastructure/dps-builder.ts` — geração do XML do DPS. Qualquer mudança deve manter os 9 cenários golden passando.
-- `electron/main/nfse/infrastructure/xsd-validator.ts` — validação XSD real. Não desabilitar em produção.
-- `electron/main/nfse/infrastructure/sefin-adapter.ts` — endpoints e transporte. Não inventar chaves/notas em modo simulado.
-- `electron/main/nfse/infrastructure/vault-signer.ts` — assinatura. Nunca retornar "assinado" falso em produção.
-- `electron/main/nfse/domain/fiscal-values-policy.ts` — validações fiscais. ISS entre 2% e 5%.
-- `electron/main/nfse/application/emission-service.ts` — orquestração. Ordem: gates → competência → perfil → série → tomador → fiscal → valores → XSD → assinatura → envio → persistência → acervo.
-- `shared/nfse-catalogo.ts` + `shared/catalogos/*` — catálogos oficiais. Atualizar `catalog-manifest.json` ao mudar.
-- `electron/main/nfse/infrastructure/canonical-file-store.ts` — acervo. Nunca sobrescrever.
+- `electron/main/nfse/application/tomadas-service.ts` — orquestração da coleta.
+- `electron/main/nfse/application/coleta-worker.ts` e `coleta-lock.ts` — Worker e lock.
+- `electron/main/nfse/infrastructure/sefin-adapter.ts` — rota ADN e transporte; não
+  inventar chaves/notas em modo simulado.
+- `electron/main/nfse/infrastructure/nfse-nsu-control.ts` — cursor/backoff.
+- `electron/main/nfse/infrastructure/canonical-file-store.ts` — acervo; nunca sobrescreve.
+- `electron/main/nfse/domain/direcao-policy.ts` — classificação de direção.
+- `electron/main/nfse/infrastructure/mtls-transport.ts` e `xml-dsig.ts` (`pfxToPem`) —
+  compartilhados com o módulo DF-e; não remover junto com NFS-e.
+- `electron/main/db/repositories/nfse-collected-notes.ts`.
 
 ## 3. Testes de proteção (executar antes de merge)
 
 ```powershell
 npm run typecheck
-npx vitest run tests/unit/nfse
+npx vitest run tests/unit/nfse-tomadas.test.ts tests/unit/nfse-tomadas-cursor.test.ts `
+  tests/unit/nfse-gate-e-coletas.test.ts tests/unit/nfse-coleta-worker.test.ts `
+  tests/unit/nfse-canonical-acervo-guardrail.test.ts tests/unit/nfse-legado-migration.test.ts
 ```
 
-Todos os testes abaixo devem passar:
-
-- `nfse-xsd-golden.test.ts` (9) — conformidade XSD real
-- `nfse-emissao-e2e.test.ts` (2) — emissão + idempotência
-- `nfse-conformidade.test.ts` (14) — validação + idempotência + imutabilidade
-- `nfse-concurrency.test.ts` (3) — lease + duplo clique
-- `nfse-regimes.test.ts` (12) — múltiplos regimes
-- `nfse-mtls-transport.test.ts` (9) — transporte mTLS
-- `nfse-xmldsig.test.ts` (7) — assinatura
-- `nfse-tomadas.test.ts` (4) — coleta
-- `nfse-status-worker.test.ts` (3) — worker
-- `nfse-handlers-extra.test.ts` (9) — handlers
+E o gate completo da suíte: `npm run verify`.
 
 ## 4. Checklist antes de alterar o módulo NFS-e
 
 - [ ] Rodou `npm run typecheck` (0 erros)?
-- [ ] Rodou `npx vitest run tests/unit/nfse` (todos verdes)?
-- [ ] Se alterou `dps-builder.ts`, os 9 golden XSD passam?
-- [ ] Se alterou `fiscal-values-policy.ts`, os regimes passam?
-- [ ] Se alterou catálogos, atualizou `catalog-manifest.json`?
-- [ ] Se alterou `emission-service.ts`, a ordem de gates está preservada?
-- [ ] Não reintroduziu procuração/mandato sem decisão explícita?
-- [ ] Não desabilitou o validador XSD em produção?
-- [ ] Não confundiu modo simulado com real (prefixo SIM-/MOCK-)?
+- [ ] Rodou os testes de coleta acima (todos verdes)?
+- [ ] Se alterou o cursor, a regra “nunca regride / só avança após persistir” continua?
+- [ ] Se alterou o Worker, o lock continua único com o gatilho manual?
+- [ ] Se alterou o acervo, continua sem sobrescrever com hash persistido?
+- [ ] Não confundiu modo simulado com real (sem chave fictícia)?
+- [ ] Não removeu infraestrutura compartilhada com o DF-e (mTLS, `pfxToPem`)?
+- [ ] Chave alfanumérica preservada (sem `\D`)?

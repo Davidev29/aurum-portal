@@ -109,19 +109,17 @@ O app é organizado em três grupos na barra lateral — **Operação**, **Traba
 
 ---
 
-## NFS-e — emissor nacional
+## NFS-e — coleta de documentos fiscais
 
-O módulo mais novo — e o que mais merece uma explicação franca.
+O módulo NFS-e **não emite mais notas**: a emissão foi descontinuada e o produto passou a cobrir apenas a **coleta de documentos fiscais NFS-e** (XML e PDF) do ADN Contribuintes. O acervo vai para o caminho canônico (`DEPARTAMENTOS/FISCAL/NFS-e/AAAA/MM.AAAA/{ENTRADA|SAIDA}/`) sem nunca sobrescrever arquivo.
 
-O app ganhou um **emissor de NFS-e integrado ao padrão nacional (SNNFS-e/SEFIN)**: você habilita a empresa como emissora, cadastra tomadores e perfis tributários versionados, emite a DPS, acompanha a fila com retry, reemite, consulta tomadas (entradas × saídas) e exporta lotes. O acervo vai para o caminho canônico (`DEPARTAMENTOS/FISCAL/NFS-e/ANO/COMPETENCIA/…`) sem nunca sobrescrever arquivo.
+- A coleta roda por **NSU** com cursor persistido, **mTLS ICP-Brasil** e certificado A1 do próprio cliente. O **Worker DF-e** a agenda e o botão manual compartilha o mesmo lock — nunca há duas consultas ao ADN para a mesma empresa/ambiente.
+- Cada documento é classificado como **entrada (tomada)**, **saída (prestada)** ou **indefinida** pela participação da empresa no XML — nunca por suposição.
+- **PDF** oficial do ADN quando disponível; senão DANFSe auxiliar no padrão nacional (NT 008).
+- A **Central de notas fiscais** exibe a NFS-e coletada como um modelo (somente leitura); importar, remover e regenerar PDF ficam em `/nfse/coletas`.
+- Produção continua **fail-closed**: exige transporte mTLS real e as flags de produção.
 
-**Onde ele está hoje, sem enfeite:**
-
-- ✅ Estrutura completa funcionando localmente: habilitação por empresa, tomadores, perfis com NBS/cTribNac/CST/cClassTrib/cIndOp, série da DPS nas faixas oficiais, competência canônica, fila persistente com lease e idempotência, mandato e auditoria com hash.
-- ?? **Integração com o Portal Nacional pronta em código (homologação pendente).** O adaptador SEFIN usa mTLS com o PFX do cofre, assinatura XMLDSig real (RSA-SHA256, exc-c14n), validação XSD v1.01, DPS com IBSCBS/Release 2, parametrização municipal via ADN e DANFSe local com QR code. Em homologação sem certificado real, o fluxo opera em modo simulado explícito (`simulado: true`).
-- ?? **Veredito atual: não ir para produção.** O código está completo; emitir nota válida no SEFIN real ainda depende de homologação com certificado ICP-Brasil de teste (Fase 4), validação de municípios aderentes e parecer jurídico sobre procuração NFS-e e "acesso intermediado".
-
-Se você vai mexer nesse módulo, comece por `docs/INTEGRACAO_PORTAL_NACIONAL.md` (como a integração funciona e onde ela para hoje), `docs/ESTUDO_MODULO_NFSE_EMISSAO.md` (regras fiscais) e `docs/relatorio-auditoria-nfse-2026-12-02.md` (o que falta, item por item). As decisões estão nos ADRs 0011 a 0018.
+As decisões estão nos ADRs 0011 e 0016–0020. O padrão de coleta está em `docs/NFSE_PADRAO_ATUAL.md`.
 
 ---
 
