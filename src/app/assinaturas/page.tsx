@@ -59,7 +59,6 @@ import { Alert } from '@/components/ui/alert'
 import { useDebouncedValue } from '@/lib/hooks'
 import { CertificateImportWizard } from '@/components/certificates/certificate-import-wizard'
 import { WindowsCertificateDialog } from '@/components/certificates/windows-certificate-dialog'
-import { toDataURL as qrcodeToDataURL } from 'qrcode'
 import { formatBytes, formatDate, formatDateTime, initials } from '@/lib/utils'
 
 // Fluxo: 1) Documento (PDF) -> 2) Certificado -> 3) Onde assinar -> 4) Revisar/assinar/concluir
@@ -499,6 +498,7 @@ export default function AssinaturasPage() {
     let cancelled = false
     void (async () => {
       try {
+        const { toDataURL: qrcodeToDataURL } = await import('qrcode')
         const url = await qrcodeToDataURL(VALIDATE_ITI_URL, {
           errorCorrectionLevel: 'M',
           margin: 0,

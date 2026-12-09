@@ -3,7 +3,17 @@
 import * as React from 'react'
 import Link from 'next/link'
 import dynamic from 'next/dynamic'
-import { Building2, FileText, Inbox, Loader2, RefreshCw, ShieldCheck } from 'lucide-react'
+import {
+  Building2,
+  Download,
+  FileText,
+  Inbox,
+  Loader2,
+  RefreshCw,
+  Send,
+  ShieldCheck,
+  Upload,
+} from 'lucide-react'
 import { toast } from 'sonner'
 import { AppShell } from '@/components/app-shell'
 import { PageHeader } from '@/components/page-header'
@@ -12,7 +22,6 @@ import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
 import { ScreenSkeleton } from '@/components/ui/primitives'
 import { ErrorBoundary } from '@/components/error-boundary'
-import { DfeWorkerStatusBar } from '@/components/dfe/dfe-worker-status-bar'
 import {
   DfeSyncProgressPanel,
   type DfeCnpjSyncTrackerItem,
@@ -22,7 +31,12 @@ import { DfeDocumentsTable } from '@/components/dfe/dfe-documents-table'
 import { DfeCombobox } from '@/components/dfe/dfe-combobox'
 import { formatCnpjFull } from '@/components/dfe/dfe-pdf-preview-dialog'
 import { aurumBitPortal } from '@/lib/api'
-import type { DfeProgressEvent } from '@/lib/dfe-api'
+import {
+  dfeSaidasBaixarPortal,
+  dfeSaidasImportar,
+  dfeSaidasSolicitarPortal,
+  type DfeProgressEvent,
+} from '@/lib/dfe-api'
 import { useDfeCounts, useDfeRealtimeBridge, useDfeSync, useDfeSyncAll } from '@/lib/dfe-queries'
 import { setSearchParams, useSearchParam } from '@/lib/hooks'
 import { useClients, useSettings } from '@/lib/queries'
@@ -88,7 +102,6 @@ export default function CentralNotasFiscaisPage() {
   const { data: settings } = useSettings()
   const dfeAvailable = useDfePreloadAvailable()
 
-  const [totalDocsCount, setTotalDocsCount] = React.useState(0)
   const [liveProgress, setLiveProgress] = React.useState<DfeProgressEvent | null>(null)
   const [syncPanelVisible, setSyncPanelVisible] = React.useState(false)
   const [cnpjTrackers, setCnpjTrackers] = React.useState<DfeCnpjSyncTrackerItem[]>([])
@@ -224,6 +237,98 @@ export default function CentralNotasFiscaisPage() {
     [clients],
   )
   const pjClientsCount = pjClients.length
+
+  // Notas EMITIDAS (SAÍDA): a distribuição nacional não entrega a NF-e ao
+  // emitente (NT 2014.002) — coleta pelo portal SEFAZ/DT-e ou importação.
+  const [saidaCompetencia, setSaidaCompetencia] = React.useState(() =>
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Sao_Paulo',
+      year: 'numeric',
+      month: '2-digit',
+    }).format(new Date()),
+  )
+  const [saidasBusy, setSaidasBusy] = React.useState<'importar' | 'solicitar' | 'baixar' | null>(
+    null,
+  )
+
+  const requireSelectedCompany = React.useCallback((): string | null => {
+    if (!selectedClient) {
+      toast.warning('Selecione uma empresa no filtro', {
+        description:
+          'A coleta de notas emitidas é por empresa (certificado da própria emitente). Use "Filtrar empresa" e escolha o cliente.',
+      })
+      return null
+    }
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(saidaCompetencia)) {
+      toast.warning('Competência inválida', { description: 'Informe o mês no formato AAAA-MM.' })
+      return null
+    }
+    return selectedClient.id
+  }, [selectedClient, saidaCompetencia])
+
+  const handleImportSaidas = React.useCallback(async () => {
+    const companyId = requireSelectedCompany()
+    if (!companyId) return
+    setSaidasBusy('importar')
+    try {
+      const res = await dfeSaidasImportar(companyId)
+      if (res.cancelado) return
+      const total = res.importados + res.atualizados
+      toast.success('Notas emitidas importadas', {
+        description: `${total} nota(s) de saída incorporada(s) · ${res.duplicados} duplicada(s) · ${res.rejeitados.length} rejeitada(s) (emitente divergente/inválida).`,
+      })
+    } catch (err) {
+      toast.error('Falha ao importar notas emitidas', {
+        description: (err as Error)?.message ?? 'Tente novamente.',
+      })
+    } finally {
+      setSaidasBusy(null)
+    }
+  }, [requireSelectedCompany])
+
+  const handleSolicitarSaidasPortal = React.useCallback(async () => {
+    const companyId = requireSelectedCompany()
+    if (!companyId) return
+    setSaidasBusy('solicitar')
+    try {
+      const res = await dfeSaidasSolicitarPortal({ companyId, competencia: saidaCompetencia })
+      if (res.ok) {
+        toast.success('Solicitação enviada à SEFAZ', { description: res.message })
+      } else {
+        toast.warning('Robô pausado no portal — conclua manualmente', {
+          description: res.message,
+        })
+      }
+    } catch (err) {
+      toast.error('Falha ao solicitar no portal', {
+        description: (err as Error)?.message ?? 'Tente novamente.',
+      })
+    } finally {
+      setSaidasBusy(null)
+    }
+  }, [requireSelectedCompany, saidaCompetencia])
+
+  const handleBaixarSaidasPortal = React.useCallback(async () => {
+    const companyId = requireSelectedCompany()
+    if (!companyId) return
+    setSaidasBusy('baixar')
+    try {
+      const res = await dfeSaidasBaixarPortal({ companyId, competencia: saidaCompetencia })
+      if (res.ok) {
+        toast.success('Download das emitidas iniciado', { description: res.message })
+      } else {
+        toast.warning('Nenhum download iniciado — verifique o portal', {
+          description: res.message,
+        })
+      }
+    } catch (err) {
+      toast.error('Falha ao baixar do portal', {
+        description: (err as Error)?.message ?? 'Tente novamente.',
+      })
+    } finally {
+      setSaidasBusy(null)
+    }
+  }, [requireSelectedCompany, saidaCompetencia])
 
   const schedulePanelAutoDismiss = React.useCallback((delayMs = 9000) => {
     if (autoDismissTimerRef.current) {
@@ -587,6 +692,58 @@ export default function CentralNotasFiscaisPage() {
             )}
           </Button>
 
+          <div
+            className="flex max-w-full flex-wrap items-center gap-1.5"
+            title="Notas emitidas (SAÍDA): a SEFAZ não entrega a NF-e ao emitente pela distribuição — a coleta é pelo portal SEFAZ/DT-e ou por importação dos XMLs."
+          >
+            <input
+              type="month"
+              value={saidaCompetencia}
+              onChange={(ev) => setSaidaCompetencia(ev.target.value)}
+              aria-label="Competência das notas emitidas"
+              className="h-9 rounded-md border border-[var(--pv-border-subtle)] bg-[var(--pv-surface)] px-2 text-sm text-[var(--pv-text)]"
+            />
+            <Button
+              variant="secondary"
+              disabled={saidasBusy !== null || dfeAvailable !== true}
+              onClick={handleSolicitarSaidasPortal}
+              title="Abre o DT-e/SIGET com o e-CNPJ da empresa e solicita os XMLs das NF-e emitidas na competência"
+            >
+              {saidasBusy === 'solicitar' ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Send className="h-4 w-4" />
+              )}
+              <span className="truncate">Solicitar emitidas no portal</span>
+            </Button>
+            <Button
+              variant="secondary"
+              disabled={saidasBusy !== null || dfeAvailable !== true}
+              onClick={handleBaixarSaidasPortal}
+              title="Baixa os XMLs já processados pela SEFAZ e incorpora como SAÍDA automaticamente"
+            >
+              {saidasBusy === 'baixar' ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Download className="h-4 w-4" />
+              )}
+              <span className="truncate">Baixar emitidas solicitadas</span>
+            </Button>
+            <Button
+              variant="secondary"
+              disabled={saidasBusy !== null || dfeAvailable !== true}
+              onClick={handleImportSaidas}
+              title="Importa XML/ZIP de NF-e emitidas (baixados do portal ou exportados do emissor) para a empresa selecionada"
+            >
+              {saidasBusy === 'importar' ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Upload className="h-4 w-4" />
+              )}
+              <span className="truncate">Importar notas emitidas</span>
+            </Button>
+          </div>
+
           {selectedClient ? (
             <Button
               variant="secondary"
@@ -637,14 +794,7 @@ export default function CentralNotasFiscaisPage() {
   } else {
     content = (
       <>
-        {/* 1. Barra de Status do Worker Bot Nativo de Coleta & Integridade */}
-        <DfeWorkerStatusBar
-          totalDocumentsCount={totalDocsCount}
-          liveProgress={liveProgress}
-          isSyncingAll={isAnySyncRunning}
-        />
-
-        {/* 2. Painel Animado de Pipeline por CNPJ em Tempo Real */}
+        {/* 1. Painel Animado de Pipeline por CNPJ em Tempo Real */}
         <DfeSyncProgressPanel
           visible={syncPanelVisible || isAnySyncRunning}
           isRunning={isAnySyncRunning}
@@ -657,7 +807,7 @@ export default function CentralNotasFiscaisPage() {
           onDismiss={() => setSyncPanelVisible(false)}
         />
 
-        {/* 3. Barra de Abas de Modelo Fiscal + Seletor de Escopo de Empresa */}
+        {/* 2. Barra de Abas de Modelo Fiscal + Seletor de Escopo de Empresa */}
         <div className="mb-4 flex min-w-0 flex-col justify-between gap-3 border-b border-[var(--pv-border)] pb-3 sm:flex-row sm:items-center">
           <div
             role="tablist"
@@ -745,14 +895,13 @@ export default function CentralNotasFiscaisPage() {
           </div>
         </div>
 
-        {/* 4. Tabela Unificada / por Aba */}
+        {/* 3. Tabela Unificada / por Aba */}
         <ErrorBoundary>
           {ActiveTabComponent ? (
             <ActiveTabComponent
               key={`${tipo}-${clientId || 'all'}`}
               clientId={clientId || 'all'}
               isActive
-              onTotalCountChange={setTotalDocsCount}
               onRequestManualSync={
                 tipo === 'cte' || tipo === 'cte-os'
                   ? () => void handleManualSyncCompany('cte')
@@ -768,7 +917,6 @@ export default function CentralNotasFiscaisPage() {
               companyId={clientId || 'all'}
               modelo={undefined}
               enabled
-              onTotalCountChange={setTotalDocsCount}
               onRequestManualSync={handleManualSyncAll}
               acervoTotalCount={acervoTotalCount}
             />

@@ -107,7 +107,6 @@ export default function AuditPage() {
     [type, debouncedEntity, fromIso, toIso, page],
   )
 
-  const { data, isLoading, isFetching, refetch, isError, error } = useAudit(filter)
   const { data: settings } = useSettings()
   const [pdfBusy, setPdfBusy] = React.useState(false)
 
@@ -122,7 +121,6 @@ export default function AuditPage() {
     }),
     [debouncedArtifactSearch, artifactKind, artifactFrom, artifactTo, artifactPage],
   )
-  const artifactsQuery = useGeneratedArtifacts(artifactFilter)
 
   React.useEffect(() => {
     setArtifactPage(0)
@@ -224,11 +222,6 @@ export default function AuditPage() {
     }
   }
 
-  const total = data?.total ?? 0
-  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE))
-  const artifactTotal = artifactsQuery.data?.total ?? 0
-  const artifactPageCount = Math.max(1, Math.ceil(artifactTotal / PAGE_SIZE))
-
   return (
     <AppShell>
       <PageHeader
@@ -269,346 +262,382 @@ export default function AuditPage() {
         </TabsList>
 
         <TabsContent value="events" className="space-y-4">
-          <div className="mb-5 flex flex-wrap items-end gap-2 rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-3 shadow-[var(--pv-shadow)]">
-            <div className="relative min-w-0 flex-1 basis-full sm:basis-auto">
-              <Search
-                className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--pv-muted)]"
-                aria-hidden="true"
-              />
-              <Input
-                value={entity}
-                onChange={(event) => setEntity(event.target.value)}
-                placeholder="Filtrar por entidade ou tipo…"
-                className="pl-10"
-                aria-label="Filtrar por entidade"
-              />
-            </div>
-            <Select
-              value={type}
-              onChange={(event) => setType(event.target.value)}
-              className="w-full sm:w-[260px]"
-              aria-label="Filtrar por tipo"
-            >
-              <option value="">Todos os tipos</option>
-              {AUDIT_TYPES.map((item) => (
-                <option key={item} value={item}>
-                  {item}
-                </option>
-              ))}
-            </Select>
-            <Field label="De">
-              <Input type="date" value={from} onChange={(event) => setFrom(event.target.value)} />
-            </Field>
-            <Field label="Até">
-              <Input type="date" value={to} onChange={(event) => setTo(event.target.value)} />
-            </Field>
-            <Button
-              variant="secondary"
-              size="icon"
-              onClick={() => void refetch()}
-              title="Atualizar"
-              aria-label="Atualizar auditoria"
-            >
-              <RefreshCw className={isFetching ? 'h-4 w-4 animate-spin' : 'h-4 w-4'} />
-            </Button>
-          </div>
+          <AuditQuery filter={filter}>
+            {(query) => {
+              const { data, isLoading, isFetching, refetch, isError, error } = query
+              const total = data?.total ?? 0
+              const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE))
+              return (
+                <>
+                  <div className="mb-5 flex flex-wrap items-end gap-2 rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-3 shadow-[var(--pv-shadow)]">
+                    <div className="relative min-w-0 flex-1 basis-full sm:basis-auto">
+                      <Search
+                        className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--pv-muted)]"
+                        aria-hidden="true"
+                      />
+                      <Input
+                        value={entity}
+                        onChange={(event) => setEntity(event.target.value)}
+                        placeholder="Filtrar por entidade ou tipo…"
+                        className="pl-10"
+                        aria-label="Filtrar por entidade"
+                      />
+                    </div>
+                    <Select
+                      value={type}
+                      onChange={(event) => setType(event.target.value)}
+                      className="w-full sm:w-[260px]"
+                      aria-label="Filtrar por tipo"
+                    >
+                      <option value="">Todos os tipos</option>
+                      {AUDIT_TYPES.map((item) => (
+                        <option key={item} value={item}>
+                          {item}
+                        </option>
+                      ))}
+                    </Select>
+                    <Field label="De">
+                      <Input
+                        type="date"
+                        value={from}
+                        onChange={(event) => setFrom(event.target.value)}
+                      />
+                    </Field>
+                    <Field label="Até">
+                      <Input
+                        type="date"
+                        value={to}
+                        onChange={(event) => setTo(event.target.value)}
+                      />
+                    </Field>
+                    <Button
+                      variant="secondary"
+                      size="icon"
+                      onClick={() => void refetch()}
+                      title="Atualizar"
+                      aria-label="Atualizar auditoria"
+                    >
+                      <RefreshCw className={isFetching ? 'h-4 w-4 animate-spin' : 'h-4 w-4'} />
+                    </Button>
+                  </div>
 
-          {isLoading ? (
-            <ScreenSkeleton variant="table" />
-          ) : isError ? (
-            <div
-              className="rounded-2xl border border-[var(--pv-danger-border)] bg-[var(--pv-danger-soft)] p-6 text-center"
-              role="alert"
-            >
-              <p className="text-sm font-semibold">Não foi possível carregar a auditoria</p>
-              <p className="mx-auto mt-1 max-w-md text-xs text-[var(--pv-muted)]">
-                {error ? errorMessage(error) : 'Falha desconhecida.'} Verifique o filtro de período
-                e tente de novo.
-              </p>
-              <Button variant="secondary" className="mt-3" onClick={() => void refetch()}>
-                <RefreshCw className="h-4 w-4" aria-hidden="true" />
-                Tentar novamente
-              </Button>
-            </div>
-          ) : !data || data.events.length === 0 ? (
-            <EmptyState
-              icon={<FileClock className="h-5 w-5" />}
-              title="Nenhum evento encontrado"
-              description="Ajuste os filtros. A auditoria e criada automaticamente pelo aplicativo e nunca e editavel pela interface."
-            />
-          ) : (
-            <>
-              <div className="overflow-hidden rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] shadow-[var(--pv-shadow)]">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Data</TableHead>
-                      <TableHead>Tipo</TableHead>
-                      <TableHead>Entidade</TableHead>
-                      <TableHead className="hidden lg:table-cell">ID</TableHead>
-                      <TableHead className="hidden xl:table-cell">Metadados</TableHead>
-                      <TableHead className="w-[72px] text-right">
-                        <span className="sr-only">Detalhes</span>
-                      </TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {data.events.map((event) => (
-                      <TableRow
-                        key={event.id}
-                        className="cursor-pointer"
-                        onClick={() =>
-                          setDetail({
-                            type: event.type,
-                            entity: event.entity,
-                            createdAt: event.createdAt,
-                            metadata: event.metadata,
-                          })
-                        }
-                      >
-                        <TableCell className="whitespace-nowrap text-xs text-[var(--pv-muted)]">
-                          {formatDateTime(event.createdAt)}
-                        </TableCell>
-                        <TableCell>
-                          <Badge variant="outline" className="font-mono">
-                            {event.type}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="text-xs">{event.entity}</TableCell>
-                        <TableCell className="hidden lg:table-cell max-w-[160px] truncate font-mono text-[10px] text-[var(--pv-muted)]">
-                          {event.entityId ?? '—'}
-                        </TableCell>
-                        <TableCell className="hidden xl:table-cell max-w-[420px] truncate text-xs text-[var(--pv-muted)]">
-                          {JSON.stringify(event.metadata)}
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex items-center justify-end">
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon-sm"
-                              title="Ver detalhes"
-                              aria-label={`Ver detalhes do evento ${event.type}`}
-                              onClick={(clickEvent) => {
-                                clickEvent.stopPropagation()
-                                setDetail({
-                                  type: event.type,
-                                  entity: event.entity,
-                                  createdAt: event.createdAt,
-                                  metadata: event.metadata,
-                                })
-                              }}
-                            >
-                              <Eye className="h-4 w-4" />
-                            </Button>
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
+                  {isLoading ? (
+                    <ScreenSkeleton variant="table" />
+                  ) : isError ? (
+                    <div
+                      className="rounded-2xl border border-[var(--pv-danger-border)] bg-[var(--pv-danger-soft)] p-6 text-center"
+                      role="alert"
+                    >
+                      <p className="text-sm font-semibold">Não foi possível carregar a auditoria</p>
+                      <p className="mx-auto mt-1 max-w-md text-xs text-[var(--pv-muted)]">
+                        {error ? errorMessage(error) : 'Falha desconhecida.'} Verifique o filtro de
+                        período e tente de novo.
+                      </p>
+                      <Button variant="secondary" className="mt-3" onClick={() => void refetch()}>
+                        <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                        Tentar novamente
+                      </Button>
+                    </div>
+                  ) : !data || data.events.length === 0 ? (
+                    <EmptyState
+                      icon={<FileClock className="h-5 w-5" />}
+                      title="Nenhum evento encontrado"
+                      description="Ajuste os filtros. A auditoria e criada automaticamente pelo aplicativo e nunca e editavel pela interface."
+                    />
+                  ) : (
+                    <>
+                      <div className="overflow-hidden rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] shadow-[var(--pv-shadow)]">
+                        <Table>
+                          <TableHeader>
+                            <TableRow>
+                              <TableHead>Data</TableHead>
+                              <TableHead>Tipo</TableHead>
+                              <TableHead>Entidade</TableHead>
+                              <TableHead className="hidden lg:table-cell">ID</TableHead>
+                              <TableHead className="hidden xl:table-cell">Metadados</TableHead>
+                              <TableHead className="w-[72px] text-right">
+                                <span className="sr-only">Detalhes</span>
+                              </TableHead>
+                            </TableRow>
+                          </TableHeader>
+                          <TableBody>
+                            {data.events.map((event) => (
+                              <TableRow
+                                key={event.id}
+                                className="cursor-pointer"
+                                onClick={() =>
+                                  setDetail({
+                                    type: event.type,
+                                    entity: event.entity,
+                                    createdAt: event.createdAt,
+                                    metadata: event.metadata,
+                                  })
+                                }
+                              >
+                                <TableCell className="whitespace-nowrap text-xs text-[var(--pv-muted)]">
+                                  {formatDateTime(event.createdAt)}
+                                </TableCell>
+                                <TableCell>
+                                  <Badge variant="outline" className="font-mono">
+                                    {event.type}
+                                  </Badge>
+                                </TableCell>
+                                <TableCell className="text-xs">{event.entity}</TableCell>
+                                <TableCell className="hidden lg:table-cell max-w-[160px] truncate font-mono text-[10px] text-[var(--pv-muted)]">
+                                  {event.entityId ?? '—'}
+                                </TableCell>
+                                <TableCell className="hidden xl:table-cell max-w-[420px] truncate text-xs text-[var(--pv-muted)]">
+                                  {JSON.stringify(event.metadata)}
+                                </TableCell>
+                                <TableCell>
+                                  <div className="flex items-center justify-end">
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="icon-sm"
+                                      title="Ver detalhes"
+                                      aria-label={`Ver detalhes do evento ${event.type}`}
+                                      onClick={(clickEvent) => {
+                                        clickEvent.stopPropagation()
+                                        setDetail({
+                                          type: event.type,
+                                          entity: event.entity,
+                                          createdAt: event.createdAt,
+                                          metadata: event.metadata,
+                                        })
+                                      }}
+                                    >
+                                      <Eye className="h-4 w-4" />
+                                    </Button>
+                                  </div>
+                                </TableCell>
+                              </TableRow>
+                            ))}
+                          </TableBody>
+                        </Table>
+                      </div>
 
-              <div className="mt-3 flex items-center justify-between text-xs text-[var(--pv-muted)]">
-                <span>
-                  {total} evento(s) • pagina {page + 1} de {pageCount}
-                </span>
-                <div className="flex gap-2">
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    disabled={page === 0}
-                    onClick={() => setPage((current) => Math.max(0, current - 1))}
-                  >
-                    <ChevronLeft className="h-3.5 w-3.5" />
-                    Anterior
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    disabled={page + 1 >= pageCount}
-                    onClick={() => setPage((current) => current + 1)}
-                  >
-                    Próxima
-                    <ChevronRight className="h-3.5 w-3.5" />
-                  </Button>
-                </div>
-              </div>
-            </>
-          )}
+                      <div className="mt-3 flex items-center justify-between text-xs text-[var(--pv-muted)]">
+                        <span>
+                          {total} evento(s) • pagina {page + 1} de {pageCount}
+                        </span>
+                        <div className="flex gap-2">
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            disabled={page === 0}
+                            onClick={() => setPage((current) => Math.max(0, current - 1))}
+                          >
+                            <ChevronLeft className="h-3.5 w-3.5" />
+                            Anterior
+                          </Button>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            disabled={page + 1 >= pageCount}
+                            onClick={() => setPage((current) => current + 1)}
+                          >
+                            Próxima
+                            <ChevronRight className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </>
+              )
+            }}
+          </AuditQuery>
         </TabsContent>
 
         <TabsContent value="artifacts" className="space-y-4">
-          <div className="mb-5 flex flex-wrap items-end gap-2 rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-3 shadow-[var(--pv-shadow)]">
-            <div className="relative min-w-0 flex-1 basis-full sm:basis-auto">
-              <Search
-                className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--pv-muted)]"
-                aria-hidden="true"
-              />
-              <Input
-                value={artifactSearch}
-                onChange={(event) => setArtifactSearch(event.target.value)}
-                placeholder="Buscar por código PV-, título ou arquivo…"
-                className="pl-10 font-mono"
-                aria-label="Buscar código de rastreio"
-              />
-            </div>
-            <Select
-              value={artifactKind}
-              onChange={(event) => setArtifactKind(event.target.value)}
-              className="w-full sm:w-[160px]"
-              aria-label="Filtrar tipo de saída"
-            >
-              <option value="all">Todos os tipos</option>
-              <option value="pdf">PDF</option>
-              <option value="csv">CSV</option>
-              <option value="json">JSON</option>
-            </Select>
-            <Field label="De">
-              <Input
-                type="date"
-                value={artifactFrom}
-                onChange={(event) => setArtifactFrom(event.target.value)}
-              />
-            </Field>
-            <Field label="Até">
-              <Input
-                type="date"
-                value={artifactTo}
-                onChange={(event) => setArtifactTo(event.target.value)}
-              />
-            </Field>
-            <Button
-              variant="secondary"
-              size="icon"
-              onClick={() => void artifactsQuery.refetch()}
-              title="Atualizar"
-              aria-label="Atualizar arquivos gerados"
-            >
-              <RefreshCw
-                className={artifactsQuery.isFetching ? 'h-4 w-4 animate-spin' : 'h-4 w-4'}
-              />
-            </Button>
-          </div>
+          <ArtifactsQuery filter={artifactFilter}>
+            {(artifactsQuery) => {
+              const artifactTotal = artifactsQuery.data?.total ?? 0
+              const artifactPageCount = Math.max(1, Math.ceil(artifactTotal / PAGE_SIZE))
+              return (
+                <>
+                  <div className="mb-5 flex flex-wrap items-end gap-2 rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-3 shadow-[var(--pv-shadow)]">
+                    <div className="relative min-w-0 flex-1 basis-full sm:basis-auto">
+                      <Search
+                        className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--pv-muted)]"
+                        aria-hidden="true"
+                      />
+                      <Input
+                        value={artifactSearch}
+                        onChange={(event) => setArtifactSearch(event.target.value)}
+                        placeholder="Buscar por código PV-, título ou arquivo…"
+                        className="pl-10 font-mono"
+                        aria-label="Buscar código de rastreio"
+                      />
+                    </div>
+                    <Select
+                      value={artifactKind}
+                      onChange={(event) => setArtifactKind(event.target.value)}
+                      className="w-full sm:w-[160px]"
+                      aria-label="Filtrar tipo de saída"
+                    >
+                      <option value="all">Todos os tipos</option>
+                      <option value="pdf">PDF</option>
+                      <option value="csv">CSV</option>
+                      <option value="json">JSON</option>
+                    </Select>
+                    <Field label="De">
+                      <Input
+                        type="date"
+                        value={artifactFrom}
+                        onChange={(event) => setArtifactFrom(event.target.value)}
+                      />
+                    </Field>
+                    <Field label="Até">
+                      <Input
+                        type="date"
+                        value={artifactTo}
+                        onChange={(event) => setArtifactTo(event.target.value)}
+                      />
+                    </Field>
+                    <Button
+                      variant="secondary"
+                      size="icon"
+                      onClick={() => void artifactsQuery.refetch()}
+                      title="Atualizar"
+                      aria-label="Atualizar arquivos gerados"
+                    >
+                      <RefreshCw
+                        className={artifactsQuery.isFetching ? 'h-4 w-4 animate-spin' : 'h-4 w-4'}
+                      />
+                    </Button>
+                  </div>
 
-          {artifactsQuery.isLoading ? (
-            <ScreenSkeleton variant="table" />
-          ) : artifactsQuery.isError ? (
-            <div
-              className="rounded-2xl border border-[var(--pv-danger-border)] bg-[var(--pv-danger-soft)] p-6 text-center"
-              role="alert"
-            >
-              <p className="text-sm font-semibold">Não foi possível carregar os arquivos gerados</p>
-              <p className="mx-auto mt-1 max-w-md text-xs text-[var(--pv-muted)]">
-                {artifactsQuery.error ? errorMessage(artifactsQuery.error) : 'Falha desconhecida.'}
-              </p>
-              <Button
-                variant="secondary"
-                className="mt-3"
-                onClick={() => void artifactsQuery.refetch()}
-              >
-                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                Tentar novamente
-              </Button>
-            </div>
-          ) : !artifactsQuery.data || artifactsQuery.data.items.length === 0 ? (
-            <EmptyState
-              icon={<FolderOpen className="h-5 w-5" />}
-              title="Nenhum arquivo gerado encontrado"
-              description="PDFs timbrados e listagens exportadas aparecem aqui com o código de rastreio. Ajuste a busca ou o filtro."
-            />
-          ) : (
-            <>
-              <div className="overflow-hidden rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] shadow-[var(--pv-shadow)]">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Código de rastreio</TableHead>
-                      <TableHead>Tipo</TableHead>
-                      <TableHead>Título</TableHead>
-                      <TableHead className="hidden lg:table-cell">Arquivo</TableHead>
-                      <TableHead className="hidden xl:table-cell">Tamanho</TableHead>
-                      <TableHead className="whitespace-nowrap">Gerado em</TableHead>
-                      <TableHead className="w-[72px] text-right">
-                        <span className="sr-only">Ações</span>
-                      </TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {artifactsQuery.data.items.map((artifact) => (
-                      <TableRow
-                        key={artifact.id}
-                        className="cursor-pointer"
-                        onClick={() => setArtifactDetail(artifact)}
+                  {artifactsQuery.isLoading ? (
+                    <ScreenSkeleton variant="table" />
+                  ) : artifactsQuery.isError ? (
+                    <div
+                      className="rounded-2xl border border-[var(--pv-danger-border)] bg-[var(--pv-danger-soft)] p-6 text-center"
+                      role="alert"
+                    >
+                      <p className="text-sm font-semibold">
+                        Não foi possível carregar os arquivos gerados
+                      </p>
+                      <p className="mx-auto mt-1 max-w-md text-xs text-[var(--pv-muted)]">
+                        {artifactsQuery.error
+                          ? errorMessage(artifactsQuery.error)
+                          : 'Falha desconhecida.'}
+                      </p>
+                      <Button
+                        variant="secondary"
+                        className="mt-3"
+                        onClick={() => void artifactsQuery.refetch()}
                       >
-                        <TableCell className="font-mono text-xs">{artifact.trackingCode}</TableCell>
-                        <TableCell>
-                          <Badge variant="outline" className="font-mono uppercase">
-                            {artifact.kind}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="max-w-[220px] truncate text-xs">
-                          {artifact.title}
-                        </TableCell>
-                        <TableCell className="hidden max-w-[220px] truncate font-mono text-xs text-[var(--pv-muted)] lg:table-cell">
-                          {artifact.fileName}
-                        </TableCell>
-                        <TableCell className="hidden whitespace-nowrap text-xs text-[var(--pv-muted)] xl:table-cell">
-                          {(artifact.sizeBytes / 1024).toFixed(1)} KB
-                        </TableCell>
-                        <TableCell className="whitespace-nowrap text-xs text-[var(--pv-muted)]">
-                          {formatDateTime(artifact.createdAt)}
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex items-center justify-end">
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon-sm"
-                              title="Abrir pasta do arquivo"
-                              aria-label={`Abrir pasta de ${artifact.trackingCode}`}
-                              onClick={(clickEvent) => {
-                                clickEvent.stopPropagation()
-                                void revealArtifact(artifact)
-                              }}
-                            >
-                              <FolderOpen className="h-4 w-4" />
-                            </Button>
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
+                        <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                        Tentar novamente
+                      </Button>
+                    </div>
+                  ) : !artifactsQuery.data || artifactsQuery.data.items.length === 0 ? (
+                    <EmptyState
+                      icon={<FolderOpen className="h-5 w-5" />}
+                      title="Nenhum arquivo gerado encontrado"
+                      description="PDFs timbrados e listagens exportadas aparecem aqui com o código de rastreio. Ajuste a busca ou o filtro."
+                    />
+                  ) : (
+                    <>
+                      <div className="overflow-hidden rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] shadow-[var(--pv-shadow)]">
+                        <Table>
+                          <TableHeader>
+                            <TableRow>
+                              <TableHead>Código de rastreio</TableHead>
+                              <TableHead>Tipo</TableHead>
+                              <TableHead>Título</TableHead>
+                              <TableHead className="hidden lg:table-cell">Arquivo</TableHead>
+                              <TableHead className="hidden xl:table-cell">Tamanho</TableHead>
+                              <TableHead className="whitespace-nowrap">Gerado em</TableHead>
+                              <TableHead className="w-[72px] text-right">
+                                <span className="sr-only">Ações</span>
+                              </TableHead>
+                            </TableRow>
+                          </TableHeader>
+                          <TableBody>
+                            {artifactsQuery.data.items.map((artifact) => (
+                              <TableRow
+                                key={artifact.id}
+                                className="cursor-pointer"
+                                onClick={() => setArtifactDetail(artifact)}
+                              >
+                                <TableCell className="font-mono text-xs">
+                                  {artifact.trackingCode}
+                                </TableCell>
+                                <TableCell>
+                                  <Badge variant="outline" className="font-mono uppercase">
+                                    {artifact.kind}
+                                  </Badge>
+                                </TableCell>
+                                <TableCell className="max-w-[220px] truncate text-xs">
+                                  {artifact.title}
+                                </TableCell>
+                                <TableCell className="hidden max-w-[220px] truncate font-mono text-xs text-[var(--pv-muted)] lg:table-cell">
+                                  {artifact.fileName}
+                                </TableCell>
+                                <TableCell className="hidden whitespace-nowrap text-xs text-[var(--pv-muted)] xl:table-cell">
+                                  {(artifact.sizeBytes / 1024).toFixed(1)} KB
+                                </TableCell>
+                                <TableCell className="whitespace-nowrap text-xs text-[var(--pv-muted)]">
+                                  {formatDateTime(artifact.createdAt)}
+                                </TableCell>
+                                <TableCell>
+                                  <div className="flex items-center justify-end">
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="icon-sm"
+                                      title="Abrir pasta do arquivo"
+                                      aria-label={`Abrir pasta de ${artifact.trackingCode}`}
+                                      onClick={(clickEvent) => {
+                                        clickEvent.stopPropagation()
+                                        void revealArtifact(artifact)
+                                      }}
+                                    >
+                                      <FolderOpen className="h-4 w-4" />
+                                    </Button>
+                                  </div>
+                                </TableCell>
+                              </TableRow>
+                            ))}
+                          </TableBody>
+                        </Table>
+                      </div>
 
-              <div className="mt-3 flex items-center justify-between text-xs text-[var(--pv-muted)]">
-                <span>
-                  {artifactTotal} arquivo(s) • página {artifactPage + 1} de {artifactPageCount}
-                </span>
-                <div className="flex gap-2">
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    disabled={artifactPage === 0}
-                    onClick={() => setArtifactPage((current) => Math.max(0, current - 1))}
-                  >
-                    <ChevronLeft className="h-3.5 w-3.5" />
-                    Anterior
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    disabled={artifactPage + 1 >= artifactPageCount}
-                    onClick={() => setArtifactPage((current) => current + 1)}
-                  >
-                    Próxima
-                    <ChevronRight className="h-3.5 w-3.5" />
-                  </Button>
-                </div>
-              </div>
-            </>
-          )}
+                      <div className="mt-3 flex items-center justify-between text-xs text-[var(--pv-muted)]">
+                        <span>
+                          {artifactTotal} arquivo(s) • página {artifactPage + 1} de{' '}
+                          {artifactPageCount}
+                        </span>
+                        <div className="flex gap-2">
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            disabled={artifactPage === 0}
+                            onClick={() => setArtifactPage((current) => Math.max(0, current - 1))}
+                          >
+                            <ChevronLeft className="h-3.5 w-3.5" />
+                            Anterior
+                          </Button>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            disabled={artifactPage + 1 >= artifactPageCount}
+                            onClick={() => setArtifactPage((current) => current + 1)}
+                          >
+                            Próxima
+                            <ChevronRight className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </>
+              )
+            }}
+          </ArtifactsQuery>
         </TabsContent>
       </Tabs>
 
@@ -689,4 +718,29 @@ export default function AuditPage() {
       </Dialog>
     </AppShell>
   )
+}
+
+/**
+ * Query montada junto com o painel da aba: o Radix Tabs desmonta painéis
+ * inativos, então a consulta roda apenas quando a aba correspondente está
+ * aberta (antes Eventos e Arquivos gerados rodavam no mount da página).
+ */
+function AuditQuery({
+  filter,
+  children,
+}: {
+  filter: AuditFilter
+  children: (query: ReturnType<typeof useAudit>) => React.ReactNode
+}) {
+  return <>{children(useAudit(filter))}</>
+}
+
+function ArtifactsQuery({
+  filter,
+  children,
+}: {
+  filter: GeneratedArtifactFilter
+  children: (query: ReturnType<typeof useGeneratedArtifacts>) => React.ReactNode
+}) {
+  return <>{children(useGeneratedArtifacts(filter))}</>
 }

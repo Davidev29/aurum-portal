@@ -1159,11 +1159,19 @@ function Section({
   defaultOpen?: boolean
 }) {
   const [open, setOpen] = React.useState(defaultOpen)
+  // Filhos montados só a partir da primeira abertura: seções fechadas não
+  // custam queries/render dos componentes internos. Uma vez abertos, ficam
+  // montados para preservar o estado ao fechar/reabrir.
+  const [hasOpened, setHasOpened] = React.useState(defaultOpen)
+  const toggle = () => {
+    if (!open) setHasOpened(true)
+    setOpen((value) => !value)
+  }
   return (
     <Card className="overflow-hidden">
       <button
         type="button"
-        onClick={() => setOpen((value) => !value)}
+        onClick={toggle}
         aria-expanded={open}
         className="flex w-full items-center gap-3 px-6 py-5 text-left focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-600/40"
       >
@@ -1191,7 +1199,7 @@ function Section({
         )}
       >
         <div className={cn('overflow-hidden', !open && 'invisible')}>
-          <div className="space-y-6 px-6 pb-6">{children}</div>
+          <div className="space-y-6 px-6 pb-6">{hasOpened ? children : null}</div>
         </div>
       </div>
     </Card>

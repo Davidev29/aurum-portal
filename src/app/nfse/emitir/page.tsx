@@ -53,7 +53,6 @@ import type {
 import { profileToDraftUpdates } from '@shared/nfse-emissao'
 import { erroSerieForaDaFaixa, formatarSerie, isSerieApi } from '@shared/nfse-series'
 import { formatDocumentMasked } from '@/lib/utils'
-import { toDataURL as qrcodeToDataURL } from 'qrcode'
 import { PageHeader } from '@/components/page-header'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -660,6 +659,7 @@ export default function NfseEmitirPage() {
       const chave = previewChaveGerada
       setPreviewChave(chave)
       try {
+        const { toDataURL: qrcodeToDataURL } = await import('qrcode')
         const qr = await qrcodeToDataURL(`https://www.nfse.gov.br/ConsultaPublica?chave=${chave}`, {
           width: 104,
           margin: 1,

@@ -73,7 +73,30 @@ export interface DfeDocumentsTableProps {
   acervoTotalCount?: number
 }
 
-function getIsoDateOffset(daysOffset: number): string {
+const fiscalDateFmt =
+  typeof Intl !== 'undefined'
+    ? new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/Sao_Paulo',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      })
+    : null
+
+/**
+ * Hoje no fuso fiscal (America/Sao_Paulo), não no fuso do navegador.
+ * O backend compara `emission_ymd` (dia fiscal do `dhEmi`); usar a data local
+ * do renderer fazia o preset "Hoje" pedir o dia errado em máquinas fora de SP.
+ */
+export function getIsoDateOffset(daysOffset: number): string {
+  const formatted = fiscalDateFmt?.format(new Date())
+  const today = formatted && /^\d{4}-\d{2}-\d{2}$/.test(formatted) ? formatted : ''
+  if (today) {
+    // Meio-dia UTC evita virar o dia ao somar/subtrair dias em qualquer fuso.
+    const shifted = new Date(`${today}T12:00:00Z`)
+    shifted.setUTCDate(shifted.getUTCDate() + daysOffset)
+    return shifted.toISOString().slice(0, 10)
+  }
   const d = new Date()
   d.setDate(d.getDate() + daysOffset)
   const year = d.getFullYear()
@@ -205,9 +228,12 @@ export function DfeDocumentsTable({
           destinatarioCnpj: doc.destinatarioCnpj,
           tomadorCnpj: doc.tomadorCnpj,
           companyCnpj: ownerCnpj,
+          // Proveniência real da coleta: sem ela, nota emitida pelo CNPJ
+          // consultado (cadastro PF/CPF) era exibida como ENTRADA.
+          consultaCnpj: doc.consultaCnpj,
         },
         registeredCnpjs,
-        [ownerCnpj],
+        [ownerCnpj, doc.consultaCnpj],
       )
       const backendDirection =
         doc.direcao === 'ENTRADA' ||
@@ -229,7 +255,8 @@ export function DfeDocumentsTable({
 
       const cleanDestCnpj = (doc.destinatarioCnpj ?? '').replace(/\D+/g, '')
       const destMatchClient = cleanDestCnpj ? clientsByCnpj.get(cleanDestCnpj) : undefined
-      const resolvedDestinatarioCnpj = cleanDestCnpj || (local.entradaInferida ? ownerCnpj : '')
+      const resolvedDestinatarioCnpj =
+        cleanDestCnpj || (local.entradaInferida ? local.entradaCnpj : '')
       const resolvedDestinatarioNome =
         doc.destinatarioNome ||
         destMatchClient?.name ||

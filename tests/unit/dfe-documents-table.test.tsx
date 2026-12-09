@@ -65,9 +65,28 @@ vi.mock('../../src/lib/dfe-queries', () => ({
   useDfeDocumentXml: () => ({ data: undefined }),
 }))
 
-import { DfeDocumentsTable } from '../../src/components/dfe/dfe-documents-table'
+import { DfeDocumentsTable, getIsoDateOffset } from '../../src/components/dfe/dfe-documents-table'
 
 describe('DfeDocumentsTable — envelope paginado', () => {
+  it('preset Hoje usa o dia fiscal de America/Sao_Paulo, não o fuso da máquina', () => {
+    const anterior = process.env.TZ
+    try {
+      process.env.TZ = 'Pacific/Honolulu'
+      const fiscal = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/Sao_Paulo',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(new Date())
+      expect(getIsoDateOffset(0)).toBe(fiscal)
+      expect(getIsoDateOffset(-1)).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+      expect(getIsoDateOffset(-1) < getIsoDateOffset(0)).toBe(true)
+    } finally {
+      if (anterior === undefined) delete process.env.TZ
+      else process.env.TZ = anterior
+    }
+  })
+
   it('exibe os itens de data.items (não trata o envelope como array)', () => {
     const html = renderToStaticMarkup(<DfeDocumentsTable companyId="all" enabled />)
     expect(html).toContain(CHAVE)

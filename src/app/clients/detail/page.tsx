@@ -2,6 +2,7 @@
 
 import * as React from 'react'
 import Link from 'next/link'
+import dynamic from 'next/dynamic'
 import { toast } from 'sonner'
 import {
   ArrowLeft,
@@ -73,8 +74,14 @@ import { CredentialFormDialog } from '@/components/credentials/credential-form-d
 import { CredentialRevealDialog } from '@/components/credentials/credential-reveal-dialog'
 import { CertificateImportWizard } from '@/components/certificates/certificate-import-wizard'
 import { ConfirmDialog } from '@/components/confirm-dialog'
-import { LaunchDialog } from '@/components/sessions/launch-dialog'
 import { ClientDocumentsDialog } from '@/components/files/client-documents-dialog'
+
+// Diálogo sob demanda: o chunk só carrega (e parseia) quando uma sessão é
+// aberta a partir desta página.
+const LaunchDialog = dynamic(
+  () => import('@/components/sessions/launch-dialog').then((m) => m.LaunchDialog),
+  { ssr: false },
+)
 
 export default function ClientDetailPage() {
   const id = useSearchParam('id')
@@ -97,10 +104,6 @@ export default function ClientDetailPage() {
   )
   const { data: credentials } = useCredentials(id ? { clientId: id } : undefined)
   const { data: services } = useServices({ enabledOnly: true })
-  // Eventos do cliente: filtragem client-side (o IPC filtra por um único
-  // entity/entityId; eventos de certificado/credencial do cliente chegam com
-  // metadata.clientId). Limitado a 500 — suficiente para a aba.
-  const { data: auditPage } = useAudit({ limit: 500 })
 
   const [editOpen, setEditOpen] = React.useState(false)
   const [reportOpen, setReportOpen] = React.useState(false)
@@ -116,10 +119,6 @@ export default function ClientDetailPage() {
   const [documentsOpen, setDocumentsOpen] = React.useState(false)
   const { data: settings } = useSettings()
   const [busy, setBusy] = React.useState(false)
-
-  const events = (auditPage?.events ?? []).filter(
-    (event) => event.entityId === client?.id || event.metadata.clientId === client?.id,
-  )
 
   React.useEffect(() => {
     if (editParam === '1') setEditOpen(true)
@@ -690,40 +689,7 @@ export default function ClientDetailPage() {
         </TabsContent>
 
         <TabsContent value="history">
-          {events.length === 0 ? (
-            <EmptyState
-              icon={<FileClock className="h-5 w-5" />}
-              title="Nenhum evento registrado"
-              description="Aberturas de sessão, certificados, credenciais e alterações aparecem aqui."
-            />
-          ) : (
-            <div className="overflow-hidden rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] shadow-[var(--pv-shadow)]">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Data</TableHead>
-                    <TableHead>Evento</TableHead>
-                    <TableHead>Entidade</TableHead>
-                    <TableHead>Detalhes</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {events.slice(0, 100).map((event) => (
-                    <TableRow key={event.id}>
-                      <TableCell className="whitespace-nowrap text-xs text-[var(--pv-muted)]">
-                        {formatDateTime(event.createdAt)}
-                      </TableCell>
-                      <TableCell className="font-mono text-xs">{event.type}</TableCell>
-                      <TableCell className="text-xs">{event.entity}</TableCell>
-                      <TableCell className="max-w-[420px] truncate text-xs text-[var(--pv-muted)]">
-                        {JSON.stringify(event.metadata)}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          )}
+          <ClientHistoryTab clientId={client.id} />
         </TabsContent>
       </Tabs>
 
@@ -767,14 +733,16 @@ export default function ClientDetailPage() {
         }}
         onSelectCertificate={setDetailCertificate}
       />
-      <LaunchDialog
-        open={Boolean(launchService)}
-        onOpenChange={(open) => {
-          if (!open) setLaunchService(null)
-        }}
-        service={launchService}
-        presetClientId={client.id}
-      />
+      {launchService ? (
+        <LaunchDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setLaunchService(null)
+          }}
+          service={launchService}
+          presetClientId={client.id}
+        />
+      ) : null}
       <ClientDocumentsDialog
         open={documentsOpen}
         onOpenChange={setDocumentsOpen}
@@ -858,6 +826,60 @@ function Row({ label, value }: { label: string; value: string }) {
     <div className="flex items-start justify-between gap-3 border-b border-[var(--pv-border)] pb-2 last:border-0 last:pb-0">
       <span className="text-[var(--pv-muted)]">{label}</span>
       <span className="text-right font-medium">{value}</span>
+    </div>
+  )
+}
+
+/**
+ * Aba Histórico. O Radix Tabs desmonta painéis inativos por padrão, então a
+ * query da auditoria (limit 500) só dispara quando a aba é aberta — antes ela
+ * rodava no mount da página, junto com tudo o mais.
+ */
+function ClientHistoryTab({ clientId }: { clientId: string }) {
+  // Eventos do cliente: filtragem client-side (o IPC filtra por um único
+  // entity/entityId; eventos de certificado/credencial do cliente chegam com
+  // metadata.clientId). Limitado a 500 — suficiente para a aba.
+  const { data: auditPage } = useAudit({ limit: 500 })
+  const events = (auditPage?.events ?? []).filter(
+    (event) => event.entityId === clientId || event.metadata.clientId === clientId,
+  )
+
+  if (events.length === 0) {
+    return (
+      <EmptyState
+        icon={<FileClock className="h-5 w-5" />}
+        title="Nenhum evento registrado"
+        description="Aberturas de sessão, certificados, credenciais e alterações aparecem aqui."
+      />
+    )
+  }
+
+  return (
+    <div className="overflow-hidden rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] shadow-[var(--pv-shadow)]">
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Data</TableHead>
+            <TableHead>Evento</TableHead>
+            <TableHead>Entidade</TableHead>
+            <TableHead>Detalhes</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {events.slice(0, 100).map((event) => (
+            <TableRow key={event.id}>
+              <TableCell className="whitespace-nowrap text-xs text-[var(--pv-muted)]">
+                {formatDateTime(event.createdAt)}
+              </TableCell>
+              <TableCell className="font-mono text-xs">{event.type}</TableCell>
+              <TableCell className="text-xs">{event.entity}</TableCell>
+              <TableCell className="max-w-[420px] truncate text-xs text-[var(--pv-muted)]">
+                {JSON.stringify(event.metadata)}
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
     </div>
   )
 }

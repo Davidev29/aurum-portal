@@ -1,6 +1,7 @@
 'use client'
 
 import * as React from 'react'
+import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { RotateCcw, Loader2, Receipt } from 'lucide-react'
 import { aurumBitPortal, errorMessage } from '@/lib/api'
@@ -16,6 +17,7 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { Alert } from '@/components/ui/alert'
 
 export default function NfseFilaPage() {
+  const router = useRouter()
   const clientId = useSearchParam('clientId') ?? ''
   const emitter = useIsEmitter()
   const { data, isLoading, isError, error, refetch } = useNfseFila()
@@ -44,7 +46,11 @@ export default function NfseFilaPage() {
   const reabrir = (note: (typeof rejeicoes)[number]) => {
     try {
       sessionStorage.setItem(`nfse:reprocessar:${note.id}`, JSON.stringify(note.draft ?? null))
-      window.location.href = `/nfse/emitir?clientId=${encodeURIComponent(clientId)}&reprocessar=${encodeURIComponent(note.id)}`
+      // Navegação interna (router) em vez de window.location.href: mantém o
+      // sessionStorage do rascunho e evita recarregar o app inteiro.
+      router.push(
+        `/nfse/emitir?clientId=${encodeURIComponent(clientId)}&reprocessar=${encodeURIComponent(note.id)}`,
+      )
     } catch {
       toast.info('Não foi possível preparar a reabertura.')
     }

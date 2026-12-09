@@ -135,12 +135,32 @@ type TabId = (typeof TABS)[number]['id']
 
 export default function NfseEmpresaDashboardPage() {
   const clientId = useSearchParam('clientId') ?? ''
+  const emitter = useIsEmitter()
+  const viewParam = useSearchParam('view')
+  const tab: TabId = React.useMemo(() => {
+    if (viewParam && TABS.some((item) => item.id === viewParam)) {
+      return viewParam as TabId
+    }
+    return 'overview'
+  }, [viewParam])
   const { data: client, isLoading: clientLoading } = useClient(clientId || null)
-  const { data: dashboard, isLoading: dashLoading, error } = useNfseDashboard(clientId || null)
-  const { data: notes } = useNfseNotes(clientId || null)
-  const { data: coletas } = useNfseColetas(clientId || null)
-  const { data: profiles } = useNfseProfiles(clientId || null)
-  const { data: tomadores } = useNfseTomadores(clientId || null)
+  // Queries por aba: cada consulta só roda quando a aba ativa (ou o
+  // cabeçalho de resumo, sempre visível no portal e só na visão geral do
+  // emissor) realmente exibe o dado. Os hooks já desabilitam com clientId nulo.
+  const headerVisible = !emitter || tab === 'overview'
+  const {
+    data: dashboard,
+    isLoading: dashLoading,
+    error,
+  } = useNfseDashboard(
+    headerVisible || tab === 'notas' || tab === 'coletas' ? clientId || null : null,
+  )
+  const { data: notes } = useNfseNotes(tab === 'notas' ? clientId || null : null)
+  const { data: coletas } = useNfseColetas(
+    headerVisible || tab === 'coletas' ? clientId || null : null,
+  )
+  const { data: profiles } = useNfseProfiles(tab === 'perfis' ? clientId || null : null)
+  const { data: tomadores } = useNfseTomadores(tab === 'tomadores' ? clientId || null : null)
   const importar = useNfseColetasImport()
   const buscarTomadas = useNfseColetasBuscar()
   const removerColeta = useNfseColetasRemove()
@@ -161,15 +181,7 @@ export default function NfseEmpresaDashboardPage() {
     truncated: boolean
     name: string
   } | null>(null)
-  const emitter = useIsEmitter()
   const emitterQuery = emitter ? '&emitter=1' : ''
-  const viewParam = useSearchParam('view')
-  const tab: TabId = React.useMemo(() => {
-    if (viewParam && TABS.some((item) => item.id === viewParam)) {
-      return viewParam as TabId
-    }
-    return 'overview'
-  }, [viewParam])
   const selectTab = React.useCallback((nextTab: TabId) => {
     setSearchParams({ view: nextTab, subview: null }, 'replace')
   }, [])

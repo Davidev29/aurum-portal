@@ -1,12 +1,19 @@
 'use client'
 
 import Link from 'next/link'
+import dynamic from 'next/dynamic'
 import { AppShell } from '@/components/app-shell'
 import { FILES_UI_STRINGS } from '@/lib/files-api'
 import { useSettings } from '@/lib/queries'
 import { useFoldersTree } from '@/lib/files-queries'
-import { DiskExplorer } from '@/components/files/disk-explorer'
 import { ScreenSkeleton } from '@/components/ui/primitives'
+
+// Explorador sob demanda: o chunk (e o seu bundle pesado) só carrega quando o
+// módulo Arquivos está realmente habilitado.
+const DiskExplorer = dynamic(
+  () => import('@/components/files/disk-explorer').then((m) => m.DiskExplorer),
+  { ssr: false },
+)
 
 /**
  * Página Arquivos: só o explorador, sem scroll de página — apenas a área das

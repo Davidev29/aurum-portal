@@ -23,6 +23,7 @@ import { useIsEmitter } from '@/lib/hooks'
 import { navMark, navMeasure } from '@/lib/nav-perf'
 import { useSessions, useSettings } from '@/lib/queries'
 import { Badge } from './ui/badge'
+import { DfeBotCenter } from './dfe/dfe-bot-center'
 import { LiveClock } from './live-clock'
 import { NotificationCenter } from './notification-center'
 import { ThemeToggle } from './theme-toggle'
@@ -90,9 +91,17 @@ function PageTransition({
     if (!el) return
     navMark('ab.nav.commit')
     navMark('ab.nav.reflow.start')
-    // Reinicia a animação CSS sem trocar a key (o DOM não é destruído).
+    // Reinicia a animação CSS sem trocar a key (o DOM não é destruído) e sem
+    // forçar layout síncrono: remove a classe, deixa o navegador atualizar só
+    // o estilo (getAnimations), cancela a animação vigente e reaplica a
+    // classe — a animação começa do zero no próximo frame.
     el.classList.remove('pv-page-transition')
-    void el.offsetWidth
+    if (typeof el.getAnimations === 'function') {
+      for (const animation of el.getAnimations({ subtree: false })) animation.cancel()
+    } else {
+      // Fallback: força apenas o recálculo de estilo (nunca o layout).
+      void getComputedStyle(el).animationName
+    }
     navMark('ab.nav.reflow.end')
     el.classList.add('pv-page-transition')
     if (typeof requestAnimationFrame !== 'undefined') {
@@ -268,6 +277,7 @@ export function AppShell({
             <LiveClock />
           </div>
           <div className="flex shrink-0 items-center gap-2">
+            {dfeEnabled ? <DfeBotCenter /> : null}
             <ThemeToggle />
             <NotificationCenter />
             {openSessions > 0 ? (
