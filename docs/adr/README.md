@@ -22,6 +22,8 @@ Registro das decisões estruturantes do AurumBit Portal.
 | [0016](0016-nfse-armazenamento-canonico.md) | Caminho canônico e PDF local NT 008 | Aceita |
 | [0017](0017-nfse-fail-closed-auditoria.md) | Fail-closed e auditoria bloqueante | Aceita |
 | [0018](0018-nfse-tomadas-entradas-saidas.md) | Entradas × Saídas; tomadas com PDF+XML via API | Aceita |
+| [0019](0019-nfse-somente-coleta.md) | NFS-e somente coleta; fim do módulo de emissão | Aceita |
+| [0020](0020-nfse-coleta-worker-central.md) | Coleta NFS-e no Worker DF-e e na Central de notas | Aceita |
 
 ## Quando criar um novo ADR
 
