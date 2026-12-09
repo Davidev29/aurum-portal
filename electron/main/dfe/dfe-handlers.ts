@@ -10,6 +10,7 @@ import type { AppDatabase } from '../db/database'
 import { AppError } from '../errors'
 import * as docRepo from './repositories/dfe-documents'
 import * as nsuRepo from './repositories/dfe-nsu-control'
+import * as serviceNsuRepo from './repositories/dfe-service-nsu-control'
 import * as syncLogRepo from './repositories/dfe-sync-logs'
 import * as inboxRepo from './repositories/dfe-inbox'
 import { syncCompany, syncAllCompanies } from './dfe-sync'
@@ -17,7 +18,22 @@ import { syncServiceCompany } from './dfe-sync-servico'
 import { ufCodigoIbge } from './dfe-servico-distribuicao'
 import { enviarManifestacao } from './dfe-manifestacao-client'
 import { processarCiencia } from './dfe-manifestacao-job'
-import { resolveDfeTransportsAsync } from './dfe-transport'
+import { readFile } from 'node:fs/promises'
+import { getClient } from '../db/repositories/clients'
+import type { SessionOpenRequest, SessionOpenResult } from '../../../shared/types'
+import {
+  certificateCnpjOf,
+  listDfeCertificateCandidates,
+  resolveDfeTransportsAsync,
+} from './dfe-transport'
+import { ingestEmittedBatch } from './dfe-saida-ingest'
+import {
+  beginSaidaPortalCollection,
+  executeSaidaPortalStep,
+  getPendingSaidaCollection,
+  type DfeSaidaPortalStage,
+} from './dfe-saida-portal'
+import * as coverageRepo from './repositories/dfe-saida-coverage'
 import { isCompleteDfeXml, readStoredXml } from './dfe-storage'
 import { generateDfePdf, reconstructDfeXml } from './dfe-pdf'
 import { getDfeWorkerStatus, runDfeIntegritySweepNow } from './dfe-integrity-worker'
@@ -43,6 +59,27 @@ export interface DfeHandlerDeps {
   ) => void
   vault?: unknown
   broadcast?: (channel: string, payload: unknown) => void
+  /**
+   * Sessões de portal (SessionManager) para a coleta de emitidas no DT-e.
+   * Opcional: sem ele, os canais de portal retornam UNAVAILABLE orientando
+   * o uso da importação manual de XML/ZIP.
+   */
+  sessions?: {
+    open(input: SessionOpenRequest): Promise<SessionOpenResult>
+    executeInSession(id: string, script: string, timeoutMs?: number): Promise<unknown>
+    list(): Array<{ id: string; status: string }>
+    reveal?(id: string): void
+    focus?(id: string): void
+  }
+  /** Diálogo de arquivos injetado pelo registro IPC (janela pai correta). */
+  showOpenDialog?: (
+    event: IpcMainInvokeEvent,
+    options: {
+      title?: string
+      properties?: Array<'openFile' | 'openDirectory' | 'multiSelections'>
+      filters?: Array<{ name: string; extensions: string[] }>
+    },
+  ) => Promise<{ canceled: boolean; filePaths: string[] }>
 }
 
 function assertEnabled(deps: DfeHandlerDeps): void {
@@ -488,6 +525,50 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
       // (janela de ~3 meses do Ambiente Nacional). Com documentos existentes,
       // o sync segue incremental a partir do último NSU salvo, sem reprocessar.
       const existingDocs = docRepo.listAllOrFiltered(db, { companyId: input.companyId })
+
+      /**
+       * Preflight anti-656: o botão manual consulta a MESMA SEFAZ que o Worker.
+       * Sem esta trava, um clique após um 656 (que não salvou documento) zerava
+       * o NSU e disparava nova consulta dentro da janela de 1h — renovando o
+       * bloqueio da Receita para a empresa. Pulo local NÃO é cStat 656.
+       */
+      const nowMs = Date.now()
+      const checkJanela = (cnpjConsultado: string, svc: 'nfe' | 'cte' | 'mdfe'): void => {
+        const ctrl =
+          svc === 'nfe'
+            ? nsuRepo.get(db, input.companyId, cnpjConsultado, ambiente)
+            : serviceNsuRepo.get(db, input.companyId, cnpjConsultado, svc, ambiente)
+        if (!ctrl) return
+        const backoffMs = ctrl.backoffUntil ? Date.parse(ctrl.backoffUntil) : 0
+        if (Number.isFinite(backoffMs) && backoffMs > nowMs) {
+          throw new AppError(
+            'UNAVAILABLE',
+            `[backoff-local] CNPJ em backoff até ${new Date(backoffMs).toLocaleString('pt-BR')}. ` +
+              'Não reenvie a consulta: aguarde a janela ou use o status do Worker.',
+          )
+        }
+        const hasPendingBatches =
+          Boolean(ctrl.maxNsu) && ctrl.maxNsu !== '000000000000000' && ctrl.ultNsu < ctrl.maxNsu
+        if (hasPendingBatches) return
+        const lastSyncMs = ctrl.lastSyncAt ? Date.parse(ctrl.lastSyncAt) : 0
+        if (Number.isFinite(lastSyncMs) && nowMs - lastSyncMs < 60 * 60_000) {
+          throw new AppError(
+            'UNAVAILABLE',
+            `[cooldown-local] CNPJ consultado há menos de 1 hora. ` +
+              `Próxima consulta permitida após ${new Date(lastSyncMs + 60 * 60_000).toLocaleString('pt-BR')}.`,
+          )
+        }
+        const erroMs = ctrl.lastError?.includes('656') ? Date.parse(ctrl.updatedAt) : 0
+        if (Number.isFinite(erroMs) && erroMs > 0 && nowMs - erroMs < 60 * 60_000) {
+          throw new AppError(
+            'UNAVAILABLE',
+            `[recuo-apos-656] A SEFAZ rejeitou a última consulta deste CNPJ. ` +
+              `Aguardar até ${new Date(erroMs + 60 * 60_000).toLocaleString('pt-BR')} antes de tentar novamente.`,
+          )
+        }
+      }
+      for (const t of transports) checkJanela(t.cnpj, servico)
+
       // Reset de primeira consulta vale SOMENTE para a NF-e (serviço default):
       // um sync de CT-e/MDF-e jamais pode zerar o cursor de outro serviço.
       if (servico === 'nfe' && existingDocs.length === 0) {
@@ -803,8 +884,7 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
       const items = controls.map((ctrl) => {
         const { pendente, pendenteNsu } = nsuPending(ctrl.ultNsu, ctrl.maxNsu)
         if (pendente) pendenteCount += 1
-        const ambiente =
-          ctrl.ambiente === 'homologacao' ? 'homologacao' : 'producao'
+        const ambiente = ctrl.ambiente === 'homologacao' ? 'homologacao' : 'producao'
         const log = syncLogRepo.getLatestByCompanyCnpjAmbiente(
           db,
           ctrl.companyId,
@@ -890,9 +970,11 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
       for (const g of groups) {
         total += g.total
         byReasonMap.set(g.reasonCode, (byReasonMap.get(g.reasonCode) ?? 0) + g.total)
-        const entry =
-          byCompanyMap.get(g.companyId) ??
-          { companyId: g.companyId, total: 0, byReason: new Map<string, number>() }
+        const entry = byCompanyMap.get(g.companyId) ?? {
+          companyId: g.companyId,
+          total: 0,
+          byReason: new Map<string, number>(),
+        }
         entry.total += g.total
         entry.byReason.set(g.reasonCode, (entry.byReason.get(g.reasonCode) ?? 0) + g.total)
         byCompanyMap.set(g.companyId, entry)
@@ -939,6 +1021,105 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
     },
   )
 
+  // ---------------------------------------------------------------------------
+  // Notas EMITIDAS (SAÍDA) — portal SEFAZ/DT-e + importação de XML/ZIP.
+  // A distribuição nacional não entrega a NF-e ao emitente (NT 2014.002).
+  // ---------------------------------------------------------------------------
+  const competenciaCorrente = (): string => {
+    try {
+      const fmt = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/Sao_Paulo',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(new Date())
+      if (/^\d{4}-\d{2}-\d{2}$/.test(fmt)) return fmt.slice(0, 7)
+    } catch {
+      /* cai no fallback abaixo */
+    }
+    return new Date().toISOString().slice(0, 7)
+  }
+
+  const runSaidaPortalStep = async (args: {
+    companyId: string
+    competencia: string
+    etapa: DfeSaidaPortalStage
+  }) => {
+    assertEnabled(deps)
+    if (!deps.sessions) {
+      throw new AppError(
+        'UNAVAILABLE',
+        'Sessoes de portal indisponiveis neste momento. Use "Importar notas emitidas" com os XMLs/ZIP baixados do portal.',
+      )
+    }
+    if (getPendingSaidaCollection()) {
+      throw new AppError(
+        'CONFLICT',
+        'Ja existe uma coleta de notas emitidas pendente. Baixe os XMLs solicitados antes de iniciar outra.',
+      )
+    }
+    const client = getClient(db, args.companyId)
+    if (!client) throw new AppError('NOT_FOUND', 'Cliente nao encontrado')
+    if (client.status === 'archived') {
+      throw new AppError('FORBIDDEN', 'Cliente arquivado nao pode abrir sessoes')
+    }
+    const candidates = listDfeCertificateCandidates(db, args.companyId)
+    if (candidates.length === 0) {
+      throw new AppError(
+        'CERTIFICATE_MISSING',
+        'Nenhum e-CNPJ valido vinculado a esta empresa. Vincule o certificado digital no cofre antes de coletar as notas emitidas.',
+      )
+    }
+    const anchor = certificateCnpjOf(candidates[0]!) || null
+    const result = await executeSaidaPortalStep({
+      sessions: deps.sessions,
+      companyId: args.companyId,
+      certificateId: candidates[0]!.id,
+      competencia: args.competencia,
+      etapa: args.etapa,
+      onOpened: (sessionId) =>
+        beginSaidaPortalCollection({
+          companyId: args.companyId,
+          cnpj: anchor ?? '',
+          competencia: args.competencia,
+          sessionId,
+          etapa: args.etapa,
+        }),
+    })
+    deps.audit?.(`dfe.saidas_portal_${args.etapa}`, 'client', args.companyId, {
+      competencia: args.competencia,
+      outcome: result.ok ? 'ok' : result.stage,
+      detail: result.detail,
+    })
+    // O handler manual também alimenta a cobertura fiscal (autocorreção):
+    // solicitar marca o mês; baixar deixa o watcher reconciliar pelos docs.
+    try {
+      if (anchor && result.ok && args.etapa === 'solicitar') {
+        coverageRepo.upsert(db, args.companyId, anchor, args.competencia, {
+          status: 'solicitado',
+          requestedAt: new Date().toISOString(),
+          attempts:
+            (coverageRepo.get(db, args.companyId, anchor, args.competencia)?.attempts ?? 0) + 1,
+          lastStep: 'solicitar',
+          lastOutcome: 'ok',
+          nextRetryAt: null,
+          lastError: null,
+        })
+      }
+    } catch {
+      /* cobertura nunca bloqueia o fluxo manual */
+    }
+    return {
+      ok: result.ok,
+      stage: result.stage,
+      detail: result.detail,
+      message: result.message,
+      sessionId: result.sessionId,
+      competencia: args.competencia,
+      etapa: args.etapa,
+    }
+  }
+
   handle(IPC.dfe.workerStatus, null, async () => {
     assertEnabled(deps)
     return getDfeWorkerStatus(db)
@@ -954,4 +1135,94 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
       vault: deps.vault,
     })
   })
+
+  handle(
+    IPC.dfe.saidas.importar,
+    z.object({ companyId: z.string().min(1) }),
+    async (input, event) => {
+      assertEnabled(deps)
+      const client = getClient(db, input.companyId)
+      if (!client) throw new AppError('NOT_FOUND', 'Cliente nao encontrado')
+      if (!deps.showOpenDialog) {
+        throw new AppError(
+          'UNAVAILABLE',
+          'Seletor de arquivos indisponivel. Baixe os XMLs no portal e use a coleta pelo portal.',
+        )
+      }
+      const picked = await deps.showOpenDialog(event, {
+        title: 'Notas emitidas (XML ou ZIP do portal SEFAZ/DT-e)',
+        properties: ['openFile', 'multiSelections'],
+        filters: [{ name: 'XML/ZIP de NF-e', extensions: ['xml', 'zip'] }],
+      })
+      const cancelled = {
+        cancelado: true,
+        companyId: input.companyId,
+        arquivos: 0,
+        xmls: 0,
+        importados: 0,
+        atualizados: 0,
+        duplicados: 0,
+        eventos: 0,
+        cancelamentos: 0,
+        rejeitados: [] as never[],
+        ignorados: 0,
+        saidas: 0,
+      }
+      if (picked.canceled || picked.filePaths.length === 0) return cancelled
+      const files = []
+      for (const filePath of picked.filePaths) {
+        files.push({ name: path.basename(filePath), data: await readFile(filePath) })
+      }
+      const anchor =
+        certificateCnpjOf(listDfeCertificateCandidates(db, input.companyId)[0] ?? {}) || null
+      const result = await ingestEmittedBatch(db, getRootPath(deps), input.companyId, files, {
+        consultaCnpj: anchor,
+      })
+      deps.audit?.('dfe.saidas_importadas', 'client', input.companyId, {
+        importados: result.importados,
+        atualizados: result.atualizados,
+        rejeitados: result.rejeitados.length,
+        eventos: result.eventos,
+      })
+      if (result.importados > 0 || result.atualizados > 0) {
+        queueChanged(input.companyId)
+        flushChanged()
+      }
+      return { cancelado: false, ...result }
+    },
+  )
+
+  handle(
+    IPC.dfe.saidas.solicitarPortal,
+    z.object({
+      companyId: z.string().min(1),
+      competencia: z
+        .string()
+        .regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'competencia invalida (AAAA-MM)')
+        .optional(),
+    }),
+    async (input) =>
+      runSaidaPortalStep({
+        companyId: input.companyId,
+        competencia: input.competencia ?? competenciaCorrente(),
+        etapa: 'solicitar',
+      }),
+  )
+
+  handle(
+    IPC.dfe.saidas.baixarPortal,
+    z.object({
+      companyId: z.string().min(1),
+      competencia: z
+        .string()
+        .regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'competencia invalida (AAAA-MM)')
+        .optional(),
+    }),
+    async (input) =>
+      runSaidaPortalStep({
+        companyId: input.companyId,
+        competencia: input.competencia ?? competenciaCorrente(),
+        etapa: 'baixar',
+      }),
+  )
 }

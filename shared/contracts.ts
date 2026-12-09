@@ -398,6 +398,13 @@ export const IPC = {
     nsu: 'dfe:nsu:get',
     workerStatus: 'dfe:worker:status',
     workerRunSweep: 'dfe:worker:runSweep',
+    // Notas emitidas (SAÍDA): a distribuição nacional não entrega a NF-e ao
+    // emitente (NT 2014.002) — coleta pelo portal SEFAZ/DT-e + importação.
+    saidas: {
+      importar: 'dfe:saidas:importar',
+      solicitarPortal: 'dfe:saidas:solicitarPortal',
+      baixarPortal: 'dfe:saidas:baixarPortal',
+    },
   },
   jobs: {
     submit: 'jobs:submit',
@@ -2511,6 +2518,11 @@ export interface AurumBitPortalApi {
     nsu(companyId: string, cnpj: string): Promise<unknown>
     workerStatus?(): Promise<unknown>
     workerRunSweep?(): Promise<unknown>
+    saidas?: {
+      importar?(input: { companyId: string }): Promise<unknown>
+      solicitarPortal?(input: { companyId: string; competencia?: string }): Promise<unknown>
+      baixarPortal?(input: { companyId: string; competencia?: string }): Promise<unknown>
+    }
   }
   app: {
     info(): Promise<AppInfo>

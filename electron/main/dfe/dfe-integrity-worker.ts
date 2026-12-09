@@ -4,7 +4,11 @@ import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { and, eq, sql } from 'drizzle-orm'
 import { IPC } from '../../../shared/contracts'
-import { resolveDfeDirecao } from '../../../shared/dfe-direcao'
+import {
+  emissionTimestamp,
+  extractEmissionYmd,
+  resolveDfeDirecao,
+} from '../../../shared/dfe-direcao'
 import type { AppSettings } from '../../../shared/types'
 import type { AppDatabase } from '../db/database'
 import {
@@ -31,6 +35,13 @@ import {
 } from './dfe-sync'
 import { syncServiceCompany } from './dfe-sync-servico'
 import { isCstatConsumoIndevido } from './dfe-servico-distribuicao'
+import {
+  classifySefazOutcome,
+  formatOutcomeLog,
+  type DfeSefazOutcomeCode,
+  type DfeSefazOutcomeSeverity,
+  type DfeSefazRetry,
+} from './dfe-sync-outcome'
 import { generateDfePdf, DFE_PDF_LAYOUT_PRODUCER } from './dfe-pdf'
 import {
   assertSafeDfeWritePath,
@@ -58,6 +69,7 @@ import {
 import * as eventRepo from './repositories/dfe-events'
 import * as inboxRepo from './repositories/dfe-inbox'
 import * as jobsRepo from './repositories/dfe-jobs'
+import * as saidaCoverageRepo from './repositories/dfe-saida-coverage'
 import { processPdfJobs, enqueuePdfJob } from './dfe-pdf-queue'
 import * as nsuRepo from './repositories/dfe-nsu-control'
 import * as serviceNsuRepo from './repositories/dfe-service-nsu-control'
@@ -229,6 +241,8 @@ export interface DfeIntegritySweepResult {
   totalRepairs: number
   message: string
   errors: string[]
+  /** Desfecho individual por CNPJ/serviço — fonte única para status e UI. */
+  perCnpj?: DfeCnpjSweepResult[]
 }
 
 export interface DfeWorkerStatus {
@@ -273,6 +287,16 @@ export interface DfeWorkerStatus {
   lastMessage: string | null
   summaryText: string
   lastSweepResult: DfeIntegritySweepResult | null
+  /** Última ronda: desfecho de cada CNPJ consultado/adiado. */
+  lastSweepPerCnpj?: DfeCnpjSweepResult[]
+  /** Cobertura de notas emitidas (SAÍDA) por status (worker autônomo). */
+  saidaCoverage?: {
+    pendentes: number
+    solicitados: number
+    baixados: number
+    semMovimento: number
+    erros: number
+  }
 }
 
 interface WorkerRuntimeState {
@@ -298,6 +322,7 @@ interface WorkerRuntimeState {
   pdfsRegenerated: number
   totalRepairs: number
   lastSweepResult: DfeIntegritySweepResult | null
+  lastSweepPerCnpj: DfeCnpjSweepResult[]
   deps: DfeIntegrityWorkerDeps | null
   stopFn: (() => Promise<void>) | null
 }
@@ -325,6 +350,7 @@ const runtimeState: WorkerRuntimeState = {
   pdfsRegenerated: 0,
   totalRepairs: 0,
   lastSweepResult: null,
+  lastSweepPerCnpj: [],
   deps: null,
   stopFn: null,
 }
@@ -475,6 +501,7 @@ function emptySweepResult(nowMs: number, message = 'Varredura ignorada'): DfeInt
     totalRepairs: 0,
     message,
     errors: [],
+    perCnpj: [],
   }
 }
 
@@ -487,6 +514,33 @@ function emptySweepResult(nowMs: number, message = 'Varredura ignorada'): DfeInt
  * 5. Faz backfill inteligente de metadados (`cfop`, `destinatario_cnpj`, `destinatario_nome`, `tomador_cnpj`, `tomador_nome`, `numero`, `serie`).
  * 6. Dispara manifestação automática de Ciência da Operação (`210210`) para notas em `RESUMO`.
  */
+/**
+ * Desfecho de UM par (empresa, CNPJ consultado, serviço) na ronda.
+ * Cada CNPJ é tratado individualmente: falha, pulo local e sucesso nunca são
+ * agregados antes de serem registrados — a UI não precisa inferir resultado.
+ */
+export interface DfeCnpjSweepResult {
+  companyId: string
+  companyName: string
+  cnpj: string
+  service: 'nfe' | 'cte' | 'mdfe'
+  ambiente: string
+  outcome: DfeSefazOutcomeCode
+  severity: DfeSefazOutcomeSeverity
+  message: string
+  action: string
+  retry: DfeSefazRetry
+  /** null quando a SEFAZ não chegou a ser chamada (pulo local/sem certificado). */
+  cStat: string | null
+  /** Motivo curto e sanitizado (sem CNPJ/CPF/chave). */
+  reason?: string
+  /** true quando houve chamada real à SEFAZ neste item. */
+  consultouSefaz: boolean
+  documentos: number
+  eventos: number
+  nextRetryAt: string | null
+}
+
 export async function runDfeIntegritySweep(
   deps: DfeIntegrityWorkerDeps,
   isStopped: () => boolean = () => false,
@@ -549,6 +603,82 @@ export async function runDfeIntegritySweep(
     let pdfJobsProcessed = 0
     let completosPorChave = 0
     const errors: string[] = []
+    const perCnpj: DfeCnpjSweepResult[] = []
+
+    /**
+     * Registra o desfecho individual e devolve o texto a ser exibido/logado.
+     * Só erros reais entram em `errors`; pulo local é informação, não falha.
+     */
+    const recordCnpj = (
+      item: Omit<DfeCnpjSweepResult, 'message' | 'action' | 'severity' | 'retry'> &
+        Partial<Pick<DfeCnpjSweepResult, 'message' | 'action' | 'severity' | 'retry'>> & {
+          detalhe?: string
+          classificacao?: ReturnType<typeof classifySefazOutcome>
+        },
+    ): DfeSefazOutcomeCode => {
+      const { detalhe, classificacao, ...base } = item
+      const outcome: ReturnType<typeof classifySefazOutcome> =
+        classificacao ??
+        (item.severity
+          ? {
+              code: item.outcome,
+              severity: item.severity,
+              message: item.message ?? item.outcome,
+              action: item.action ?? '',
+              retry: item.retry ?? 'nao',
+              cStat: item.cStat,
+            }
+          : classifySefazOutcome({
+              cStat: item.cStat,
+              erro: detalhe,
+              puloLocal: item.cStat === null,
+            }))
+      const entry: DfeCnpjSweepResult = {
+        companyId: base.companyId,
+        companyName: base.companyName,
+        cnpj: base.cnpj,
+        service: base.service,
+        ambiente: base.ambiente,
+        outcome: base.outcome,
+        cStat: base.cStat,
+        consultouSefaz: base.consultouSefaz,
+        documentos: base.documentos,
+        eventos: base.eventos,
+        nextRetryAt: base.nextRetryAt,
+        reason: base.reason,
+        severity: outcome.severity,
+        message: outcome.message,
+        action: outcome.action,
+        retry: outcome.retry,
+      }
+      perCnpj.push(entry)
+      if (outcome.severity === 'erro') {
+        errors.push(
+          formatOutcomeLog({
+            companyId: entry.companyId,
+            cnpj: entry.cnpj,
+            servico: entry.service,
+            outcome,
+            detalhe,
+          }),
+        )
+        if (detalhe) entry.reason = detalhe.slice(0, 240)
+      } else if (detalhe) {
+        entry.reason = detalhe.slice(0, 240)
+      }
+      deps.broadcast?.(IPC.events.dfeProgress, {
+        stage: outcome.severity === 'erro' ? 'error' : 'completed',
+        companyId: entry.companyId,
+        companyName: entry.companyName,
+        cnpj: entry.cnpj,
+        service: entry.service,
+        outcome: entry.outcome,
+        cStat: entry.cStat,
+        message: `${entry.companyName}: ${entry.message}`,
+        action: entry.action,
+      })
+      return entry.outcome
+    }
 
     try {
       ensureDfeMetadataColumns(db)
@@ -967,12 +1097,45 @@ export async function runDfeIntegritySweep(
           } catch (err) {
             // Isolamento: falha de resolução de UMA empresa nunca para as demais.
             const msg = err instanceof Error ? err.message : String(err)
-            errors.push(`transports:${company.id}:${msg.slice(0, 160)}`)
+            recordCnpj({
+              companyId: company.id,
+              companyName: company.name,
+              cnpj: companyCnpj,
+              service: 'nfe',
+              ambiente,
+              outcome: 'sem-certificado',
+              severity: 'erro',
+              message: 'Não foi possível preparar o certificado digital desta empresa.',
+              action: 'Verificar cofre/cadeia do certificado antes de repetir a consulta.',
+              retry: 'proxima-janela',
+              cStat: null,
+              consultouSefaz: false,
+              documentos: 0,
+              eventos: 0,
+              nextRetryAt: null,
+              detalhe: msg.slice(0, 240),
+            })
             continue
           }
           if (transports.length === 0) {
             // Visibilidade: empresa sem e-CNPJ válido no cofre não pode sumir em silêncio.
-            errors.push(`no-certificate:${company.id}`)
+            recordCnpj({
+              companyId: company.id,
+              companyName: company.name,
+              cnpj: companyCnpj,
+              service: 'nfe',
+              ambiente,
+              outcome: 'sem-certificado',
+              severity: 'erro',
+              message: 'Não há certificado digital válido para este CNPJ.',
+              action: 'Vincular um e-CNPJ ativo ao cliente no cofre e refazer a consulta.',
+              retry: 'intervencao',
+              cStat: null,
+              consultouSefaz: false,
+              documentos: 0,
+              eventos: 0,
+              nextRetryAt: null,
+            })
             continue
           }
 
@@ -995,13 +1158,54 @@ export async function runDfeIntegritySweep(
                   : serviceNsuRepo.get(db, company.id, transportCnpj, servicoSweep, ambiente)
               const pollNowMs = nowFn()
 
+              const baseCnpjItem = {
+                companyId: company.id,
+                companyName: company.name,
+                cnpj: transportCnpj,
+                service: servicoSweep,
+                ambiente,
+                consultouSefaz: false,
+                documentos: 0,
+                eventos: 0,
+              }
+              const skip = (
+                classificacao: ReturnType<typeof classifySefazOutcome>,
+                reason: string,
+                nextRetryAt: string | null = null,
+              ): void => {
+                companiesSkippedCooldown += 1
+                recordCnpj({
+                  ...baseCnpjItem,
+                  outcome: classificacao.code,
+                  severity: classificacao.severity,
+                  message: classificacao.message,
+                  action: classificacao.action,
+                  retry: classificacao.retry,
+                  cStat: classificacao.cStat,
+                  nextRetryAt,
+                  reason,
+                })
+              }
+
               if (ctrl) {
                 if (ctrl.status === 'running') {
+                  recordCnpj({
+                    ...baseCnpjItem,
+                    outcome: 'concorrencia',
+                    severity: 'atencao',
+                    message: 'Já existe uma consulta em andamento para este CNPJ.',
+                    action: 'Aguardar a consulta atual; o resultado será reaproveitado.',
+                    retry: 'proxima-janela',
+                    cStat: null,
+                    nextRetryAt: null,
+                    reason: 'lock-running',
+                  })
                   continue
                 }
                 const backoffMs = ctrl.backoffUntil ? Date.parse(ctrl.backoffUntil) : 0
                 if (ctrl.backoffUntil && Number.isFinite(backoffMs) && backoffMs > pollNowMs) {
-                  companiesSkippedCooldown += 1
+                  const classificacao = classifySefazOutcome({ erro: 'throttled: backoff' })
+                  skip(classificacao, 'backoff-656', ctrl.backoffUntil)
                   continue
                 }
                 const hasPendingBatches =
@@ -1015,13 +1219,23 @@ export async function runDfeIntegritySweep(
                   Number.isFinite(lastSyncMs) &&
                   pollNowMs - lastSyncMs < sefazCooldownMs
                 ) {
-                  companiesSkippedCooldown += 1
+                  const classificacao = classifySefazOutcome({ erro: 'throttled: cooldown-1h' })
+                  skip(
+                    classificacao,
+                    'intervalo-1h',
+                    new Date(lastSyncMs + sefazCooldownMs).toISOString(),
+                  )
                   continue
                 }
                 if (!hasPendingBatches && ctrl.lastError && ctrl.lastError.includes('656')) {
                   const errUpdatedMs = Date.parse(ctrl.updatedAt)
                   if (Number.isFinite(errUpdatedMs) && pollNowMs - errUpdatedMs < sefazCooldownMs) {
-                    companiesSkippedCooldown += 1
+                    const classificacao = classifySefazOutcome({ erro: 'throttled: backoff' })
+                    skip(
+                      classificacao,
+                      'recuo-apos-656',
+                      new Date(errUpdatedMs + sefazCooldownMs).toISOString(),
+                    )
                     continue
                   }
                 }
@@ -1031,7 +1245,7 @@ export async function runDfeIntegritySweep(
               // o excedente fica para a próxima ronda, sem martelar a SEFAZ.
               const consultasServico = consultasPorServico.get(servicoSweep) ?? 0
               if (consultasServico >= 19) {
-                companiesSkippedCooldown += 1
+                skip(classifySefazOutcome({ erro: 'session-limit' }), 'orcamento-sessao')
                 continue
               }
               consultasPorServico.set(servicoSweep, consultasServico + 1)
@@ -1092,6 +1306,7 @@ export async function runDfeIntegritySweep(
                     : isCstatConsumoIndevido(servicoSweep, syncRes.cStat)
                 if (throttled) {
                   const cooldownUntilIso = new Date(nowFn() + sefazCooldownMs).toISOString()
+                  const motivo = syncRes.erro ?? `${syncRes.cStat} consumo indevido`
                   if (servicoSweep === 'nfe') {
                     nsuRepo.upsert(
                       db,
@@ -1099,8 +1314,9 @@ export async function runDfeIntegritySweep(
                       transportCnpj,
                       {
                         status: 'backoff',
-                        lastError: '656 consumo indevido',
-                        lastSyncAt: new Date(nowFn()).toISOString(),
+                        lastError: motivo,
+                        // Não sobrescrever lastSyncAt: 656 NÃO é sincronização
+                        // concluída. Fazia a UI mostrar a empresa como "atualizada".
                         backoffUntil: cooldownUntilIso,
                       },
                       ambiente,
@@ -1108,12 +1324,26 @@ export async function runDfeIntegritySweep(
                   } else {
                     serviceNsuRepo.upsert(db, company.id, transportCnpj, servicoSweep, ambiente, {
                       status: 'backoff',
-                      lastError: `${syncRes.cStat} consumo indevido`,
-                      lastSyncAt: new Date(nowFn()).toISOString(),
+                      lastError: motivo,
                       backoffUntil: cooldownUntilIso,
                     })
                   }
                   companiesSkippedCooldown += 1
+                  recordCnpj({
+                    ...baseCnpjItem,
+                    outcome: 'consumo-indevido-656',
+                    severity: 'erro',
+                    message: 'A SEFAZ rejeitou a consulta por consumo indevido (cStat 656).',
+                    action:
+                      'Não reenviar manualmente: aguardar o backoff; o cursor do CNPJ foi preservado.',
+                    retry: 'proxima-janela',
+                    cStat: syncRes.cStat,
+                    consultouSefaz: true,
+                    documentos: 0,
+                    eventos: 0,
+                    nextRetryAt: cooldownUntilIso,
+                    detalhe: motivo.slice(0, 240),
+                  })
                 } else if (!syncRes.erro) {
                   companiesSynced += 1
                   documentsCollected += syncRes.qtdDocumentos
@@ -1125,10 +1355,71 @@ export async function runDfeIntegritySweep(
                     documentsCollectedMdfe += syncRes.qtdDocumentos
                     eventsCollectedMdfe += syncRes.qtdEventos
                   }
+                  const classificacao = classifySefazOutcome({
+                    cStat: syncRes.cStat,
+                    qtdDocumentos: syncRes.qtdDocumentos,
+                    quarentena: syncRes.qtdQuarentena,
+                    qtdEntradas: 'qtdEntradas' in syncRes ? syncRes.qtdEntradas : undefined,
+                    qtdSaidas: 'qtdSaidas' in syncRes ? syncRes.qtdSaidas : undefined,
+                    hasMoreBatches: syncRes.hasMoreBatches,
+                  })
+                  recordCnpj({
+                    ...baseCnpjItem,
+                    outcome: classificacao.code,
+                    severity: classificacao.severity,
+                    message: classificacao.message,
+                    action: classificacao.action,
+                    retry: classificacao.retry,
+                    cStat: classificacao.cStat,
+                    consultouSefaz: true,
+                    documentos: syncRes.qtdDocumentos,
+                    eventos: syncRes.qtdEventos,
+                    nextRetryAt:
+                      classificacao.retry === 'imediatamente'
+                        ? new Date(nowFn() + 2 * 60_000).toISOString()
+                        : classificacao.retry === 'proxima-janela'
+                          ? new Date(nowFn() + sefazCooldownMs).toISOString()
+                          : null,
+                  })
+                } else {
+                  const classificacao = classifySefazOutcome({
+                    cStat: syncRes.cStat,
+                    erro: syncRes.erro,
+                    qtdDocumentos: syncRes.qtdDocumentos,
+                    quarentena: syncRes.qtdQuarentena,
+                  })
+                  recordCnpj({
+                    ...baseCnpjItem,
+                    outcome: classificacao.code,
+                    severity: classificacao.severity,
+                    message: classificacao.message,
+                    action: classificacao.action,
+                    retry: classificacao.retry,
+                    cStat: classificacao.cStat,
+                    consultouSefaz: true,
+                    documentos: syncRes.qtdDocumentos,
+                    eventos: syncRes.qtdEventos,
+                    nextRetryAt: new Date(nowFn() + sefazCooldownMs).toISOString(),
+                    detalhe: syncRes.erro.slice(0, 240),
+                  })
                 }
               } catch (err) {
                 const msg = err instanceof Error ? err.message : String(err)
-                errors.push(`sync:${company.id}:${msg.slice(0, 160)}`)
+                const classificacao = classifySefazOutcome({ erro: msg })
+                recordCnpj({
+                  ...baseCnpjItem,
+                  outcome: classificacao.code,
+                  severity: 'erro',
+                  message: classificacao.message,
+                  action: classificacao.action,
+                  retry: classificacao.retry,
+                  cStat: null,
+                  consultouSefaz: true,
+                  documentos: 0,
+                  eventos: 0,
+                  nextRetryAt: new Date(nowFn() + sefazCooldownMs).toISOString(),
+                  detalhe: msg.slice(0, 240),
+                })
               }
             }
           }
@@ -1278,9 +1569,7 @@ export async function runDfeIntegritySweep(
               // NSU vinculados ou mesma raiz-8), o documento é dela por definição
               // — nunca mover/apagar/copiar nesta reconciliação (MDF-e autXML).
               const consultaD = onlyDigits(row.consultaCnpj)
-              const consultaEhEmpresa = Boolean(
-                consultaD && cnpjInCompanySet(consultaD, originSet),
-              )
+              const consultaEhEmpresa = Boolean(consultaD && cnpjInCompanySet(consultaD, originSet))
               // Legado CT-e/MDF-e sem proveniência: fail-closed (não mover).
               const modeloRow = modeloFromChave(row.chaveAcesso) || row.modelo
               const legadoProtegido =
@@ -1432,11 +1721,7 @@ export async function runDfeIntegritySweep(
                     // deduplica removendo SÓ a origem (motivo no log), após
                     // garantir referência de XML no destino quando faltar.
                     if (!dupFull.xmlPath && row.xmlPath) {
-                      const targetRelPath = path.join(
-                        'dfe',
-                        targetId,
-                        `${row.chaveAcesso}.xml`,
-                      )
+                      const targetRelPath = path.join('dfe', targetId, `${row.chaveAcesso}.xml`)
                       const targetAbsPath = path.join(rootPath, targetRelPath)
                       if (isDfePathContained(rootPath, targetAbsPath)) {
                         try {
@@ -1711,7 +1996,12 @@ export async function runDfeIntegritySweep(
             if (isStopped()) break
             const row = prep.row
             const result = resultsById.get(row.id)
-            if (!result) break
+            if (!result) {
+              // Um resultado ausente (pool encerrado/chunk parcial) não pode
+              // interromper a aplicação de TODOS os documentos seguintes.
+              errors.push(`missing-result:${row.companyId}:${row.id}`)
+              continue
+            }
             const repairedThisDoc = result.repaired === true
             const currentXmlPath = result.currentXmlPath
             const currentXmlHash = result.currentXmlHash
@@ -1775,8 +2065,7 @@ export async function runDfeIntegritySweep(
             // -------------------------------------------------------------------
             // 1D. Backfill Inteligente de Metadados (CFOP, Destinatário, Tomador, Número, Série)
             // -------------------------------------------------------------------
-            const company =
-              companyMap.get(prep.effectiveCompanyId) ?? companyMap.get(row.companyId)
+            const company = companyMap.get(prep.effectiveCompanyId) ?? companyMap.get(row.companyId)
             const needsMetadataBackfill =
               !row.modelo ||
               modeloFromChave(row.chaveAcesso) !== row.modelo ||
@@ -1904,13 +2193,13 @@ export async function runDfeIntegritySweep(
                 const emitDigits = onlyDigits(resolved.emitenteCnpj)
                 const emitenteEhEmpresa = Boolean(
                   emitDigits &&
-                    (cnpjInCompanySet(emitDigits, companySet) || emitDigits === consultaD),
+                  (cnpjInCompanySet(emitDigits, companySet) || emitDigits === consultaD),
                 )
                 const entradaEhEmpresa = Boolean(
                   (onlyDigits(nextDestinatarioCnpj) &&
                     cnpjInCompanySet(onlyDigits(nextDestinatarioCnpj), companySet)) ||
-                    (onlyDigits(nextTomadorCnpj) &&
-                      cnpjInCompanySet(onlyDigits(nextTomadorCnpj), companySet)),
+                  (onlyDigits(nextTomadorCnpj) &&
+                    cnpjInCompanySet(onlyDigits(nextTomadorCnpj), companySet)),
                 )
                 if (emitenteEhEmpresa || entradaEhEmpresa) {
                   // SAÍDA (emitente da empresa) ou ENTRADA com campo real:
@@ -1971,6 +2260,18 @@ export async function runDfeIntegritySweep(
                 status: nextStatus,
                 xmlPath: currentXmlPath,
                 xmlHash: currentXmlHash,
+                // Metadados materializados da paginação: uma correção de
+                // dataEmissao feita pelo worker não pode deixar `emission_ymd`
+                // de ontem (ou nulo) — era o caso da nota "sumir" no filtro Hoje.
+                sortTs: emissionTimestamp({
+                  dataEmissao: nextDataEmissao,
+                  createdAt: row.createdAt,
+                  updatedAt: row.updatedAt,
+                }),
+                emissionYmd:
+                  extractEmissionYmd(nextDataEmissao) ??
+                  extractEmissionYmd(row.createdAt) ??
+                  extractEmissionYmd(row.updatedAt),
                 updatedAt: new Date(nowFn()).toISOString(),
               }
               db.update(dfeDocuments).set(updatePatch).where(eq(dfeDocuments.id, row.id)).run()
@@ -2378,14 +2679,13 @@ export async function runDfeIntegritySweep(
             const consultaDCompleto = onlyDigits(doc.consultaCnpj)
             const emitenteEhEmpresaCompleto = Boolean(
               emitDCompleto &&
-                (cnpjInCompanySet(emitDCompleto, companySetCompleto) ||
-                  emitDCompleto === consultaDCompleto),
+              (cnpjInCompanySet(emitDCompleto, companySetCompleto) ||
+                emitDCompleto === consultaDCompleto),
             )
             const entradaEhEmpresaCompleto = Boolean(
               (destDCompleto && cnpjInCompanySet(destDCompleto, companySetCompleto)) ||
-                (tomDCompleto && cnpjInCompanySet(tomDCompleto, companySetCompleto)) ||
-                (consultaDCompleto &&
-                  cnpjInCompanySet(consultaDCompleto, companySetCompleto)),
+              (tomDCompleto && cnpjInCompanySet(tomDCompleto, companySetCompleto)) ||
+              (consultaDCompleto && cnpjInCompanySet(consultaDCompleto, companySetCompleto)),
             )
             const preferredPolesCompleto = (
               emitenteEhEmpresaCompleto && !entradaEhEmpresaCompleto
@@ -2394,8 +2694,7 @@ export async function runDfeIntegritySweep(
                   ? [destDCompleto, tomDCompleto, consultaDCompleto]
                   : [emitDCompleto, destDCompleto, tomDCompleto, consultaDCompleto]
             ).filter((v, idx, arr) => Boolean(v) && arr.indexOf(v) === idx)
-            const effectiveTransportCnpj = (t: CienciaT): string =>
-              onlyDigits(t.cnpj) || cnpj
+            const effectiveTransportCnpj = (t: CienciaT): string => onlyDigits(t.cnpj) || cnpj
             let chosenTransport = preferredPolesCompleto
               .map((pole) => transportsC.find((t) => effectiveTransportCnpj(t) === pole))
               .find((t) => t !== undefined)
@@ -2495,6 +2794,7 @@ export async function runDfeIntegritySweep(
       runtimeState.pendingCienciaCount = pendingResumoAfter
       runtimeState.companiesSynced += companiesSynced
       runtimeState.companiesSkippedCooldown = companiesSkippedCooldown
+      runtimeState.lastSweepPerCnpj = perCnpj
       runtimeState.documentsCollected += documentsCollected
       runtimeState.pdfsRegenerated += pdfsRegenerated
       runtimeState.totalRepairs += totalRepairs
@@ -2502,7 +2802,9 @@ export async function runDfeIntegritySweep(
       if (errors.length > 0) {
         logger.warn('dfe.worker.sweep_errors', { errors: errors.slice(0, 20) })
       }
-      const summaryMessage = `${verifiedXmlCount} XML(s) íntegro(s) no disco · ${totalRepairs} autorreparo(s)${pdfsRegenerated > 0 ? ` (incl. ${pdfsRegenerated} PDF(s) regerado(s) no layout atual)` : ''} · Proteção anti-656 SEFAZ ativa.${documentsCollectedCte > 0 ? ` · CT-e: ${documentsCollectedCte} doc(s).` : ''}${documentsCollectedMdfe > 0 ? ` · MDF-e: ${documentsCollectedMdfe} doc(s).` : ''}${errors.length > 0 ? ` · ${errors.length} erro(s) na ronda (ver log)` : ''}`
+      const cnpjsComErro = perCnpj.filter((item) => item.severity === 'erro')
+      const cnpjsAdiados = perCnpj.filter((item) => item.severity === 'atencao')
+      const summaryMessage = `${verifiedXmlCount} XML(s) íntegro(s) no disco · ${totalRepairs} autorreparo(s)${pdfsRegenerated > 0 ? ` (incl. ${pdfsRegenerated} PDF(s) regerado(s) no layout atual)` : ''} · Proteção anti-656 SEFAZ ativa.${documentsCollectedCte > 0 ? ` · CT-e: ${documentsCollectedCte} doc(s).` : ''}${documentsCollectedMdfe > 0 ? ` · MDF-e: ${documentsCollectedMdfe} doc(s).` : ''}${cnpjsAdiados.length > 0 ? ` · ${cnpjsAdiados.length} CNPJ(s) adiado(s) por janela/orçamento (não é falha da SEFAZ)` : ''}${cnpjsComErro.length > 0 ? ` · ${cnpjsComErro.length} CNPJ(s) com falha real (ver detalhe por CNPJ)` : ''}`
 
       let inboxReceivedCount = 0
       let quarantinedOpenCount = 0
@@ -2602,6 +2904,7 @@ export async function runDfeIntegritySweep(
         totalRepairs,
         message: summaryMessage,
         errors,
+        perCnpj,
       }
 
       runtimeState.lastSweepResult = result
@@ -2812,6 +3115,8 @@ export function getDfeWorkerStatus(db?: AppDatabase): DfeWorkerStatus {
     lastMessage: summaryText,
     summaryText,
     lastSweepResult: runtimeState.lastSweepResult,
+    lastSweepPerCnpj: runtimeState.lastSweepPerCnpj,
+    saidaCoverage: db ? saidaCoverageRepo.countsByStatus(db) : undefined,
   }
 }
 

@@ -368,6 +368,16 @@ describe('DF-e Worker Bot de Coleta e Integridade', () => {
       expect(sefazCalls).toBe(1)
       expect(sweep1.companiesSynced).toBe(1)
       expect(sweep1.companiesSkippedCooldown).toBe(0)
+      expect(sweep1.perCnpj).toHaveLength(1)
+      expect(sweep1.perCnpj?.[0]).toMatchObject({
+        cnpj: '11222333000181',
+        outcome: 'sem-documentos',
+        severity: 'info',
+        cStat: '137',
+        consultouSefaz: true,
+        documentos: 0,
+      })
+      const firstSyncAt = db.select().from(dfeNsuControl).get()?.lastSyncAt
 
       // 2ª ronda (15 minutos depois — dentro da janela de 60 minutos): NÃO pode chamar a SEFAZ!
       clockMs += 15 * 60 * 1000
@@ -384,6 +394,15 @@ describe('DF-e Worker Bot de Coleta e Integridade', () => {
       expect(sefazCalls).toBe(1)
       expect(sweep2.companiesSynced).toBe(0)
       expect(sweep2.companiesSkippedCooldown).toBe(1)
+      expect(sweep2.perCnpj?.[0]).toMatchObject({
+        outcome: 'cooldown-local',
+        severity: 'info',
+        cStat: null,
+        consultouSefaz: false,
+        retry: 'proxima-janela',
+      })
+      // Pulo local não é erro: não polui a trilha de falhas da SEFAZ.
+      expect(sweep2.errors).toHaveLength(0)
 
       // 3ª ronda (61 minutos depois da 1ª consulta — cooldown de 60 min expirou):
       // Consulta SEFAZ; SEFAZ devolve 656 -> worker aplica backoff de 60 minutos!
@@ -400,6 +419,15 @@ describe('DF-e Worker Bot de Coleta e Integridade', () => {
 
       expect(sefazCalls).toBe(2)
       expect(sweep3.companiesSkippedCooldown).toBe(1)
+      expect(sweep3.perCnpj?.[0]).toMatchObject({
+        outcome: 'consumo-indevido-656',
+        severity: 'erro',
+        cStat: '656',
+        consultouSefaz: true,
+      })
+      expect(sweep3.errors[0]).toContain('[consumo-indevido-656]')
+      // 656 não é sincronização concluída: lastSyncAt permanece o da 137.
+      expect(db.select().from(dfeNsuControl).get()?.lastSyncAt).toBe(firstSyncAt)
 
       const ctrlAfter656 = db
         .select()
@@ -427,6 +455,12 @@ describe('DF-e Worker Bot de Coleta e Integridade', () => {
       })
       expect(sefazCalls).toBe(2)
       expect(sweep4.companiesSkippedCooldown).toBe(1)
+      expect(sweep4.perCnpj?.[0]).toMatchObject({
+        outcome: 'backoff-local',
+        severity: 'atencao',
+        cStat: null,
+        consultouSefaz: false,
+      })
 
       // Testa ciclo de vida startDfeIntegrityWorker / getDfeWorkerStatus / stop antes de fechar banco
       const stop = startDfeIntegrityWorker({

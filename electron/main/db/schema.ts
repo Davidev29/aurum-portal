@@ -1214,6 +1214,38 @@ export const dfeServiceNsuControl = sqliteTable(
   ],
 )
 
+/**
+ * Cobertura fiscal de notas EMITIDAS (SAÍDA) por empresa × CNPJ × competência
+ * (migração v38). Uma linha por mês: o worker autônomo de portal decide
+ * solicitar/baixar/corrigir a partir deste estado — nunca de memória volátil.
+ */
+export const dfeSaidaCoverage = sqliteTable(
+  'dfe_saida_coverage',
+  {
+    companyId: text('company_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    cnpj: text('cnpj').notNull(),
+    competencia: text('competencia').notNull(),
+    status: text('status').notNull().default('pendente'),
+    requestedAt: text('requested_at'),
+    downloadedAt: text('downloaded_at'),
+    attempts: integer('attempts').notNull().default(0),
+    nextRetryAt: text('next_retry_at'),
+    lastError: text('last_error'),
+    lastStep: text('last_step'),
+    lastOutcome: text('last_outcome'),
+    docsCount: integer('docs_count').notNull().default(0),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.companyId, table.cnpj, table.competencia] }),
+    index('dfe_saida_coverage_status_idx').on(table.status),
+    index('dfe_saida_coverage_company_idx').on(table.companyId),
+  ],
+)
+
 export const dfeDocuments = sqliteTable(
   'dfe_documents',
   {
@@ -1593,5 +1625,7 @@ export type DfeInboxItemRow = typeof dfeInboxItems.$inferSelect
 export type NewDfeInboxItemRow = typeof dfeInboxItems.$inferInsert
 export type DfeQuarantineRow = typeof dfeQuarantine.$inferSelect
 export type NewDfeQuarantineRow = typeof dfeQuarantine.$inferInsert
+export type DfeSaidaCoverageRow = typeof dfeSaidaCoverage.$inferSelect
+export type NewDfeSaidaCoverageRow = typeof dfeSaidaCoverage.$inferInsert
 export type DfeJobRow = typeof dfeJobs.$inferSelect
 export type NewDfeJobRow = typeof dfeJobs.$inferInsert

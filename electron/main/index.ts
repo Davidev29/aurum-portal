@@ -36,6 +36,8 @@ import { startPurgeScheduler } from './files/purge'
 import { startObligationReminderScheduler } from './notifications/obligations-scheduler'
 import { startNfseStatusWorker } from './nfse/application/status-worker'
 import { startDfeIntegrityWorker } from './dfe/dfe-integrity-worker'
+import { handleSaidaPortalDownload } from './dfe/dfe-saida-portal'
+import { startDfeSaidaWorker } from './dfe/dfe-saida-worker'
 import { createDfeVerifyPool } from './dfe/dfe-worker-client'
 import { logger, initLogger } from './logger'
 import { redactUrl } from './security/redaction'
@@ -134,6 +136,7 @@ if (!singleInstance) {
   let stopObligationReminders: (() => void) | null = null
   let stopNfseStatusWorkerFn: (() => void) | null = null
   let stopDfeIntegrityWorkerFn: (() => Promise<void>) | null = null
+  let stopDfeSaidaWorkerFn: (() => Promise<void>) | null = null
   let shutdownCompleted = false
   let stopDocumentWatcherFn: (() => void) | null = null
   let stopPurgeSchedulerFn: (() => void) | null = null
@@ -239,6 +242,17 @@ if (!singleInstance) {
       stopObligationReminders = null
       stopNfseStatusWorkerFn?.()
       stopNfseStatusWorkerFn = null
+      const stopSaida = stopDfeSaidaWorkerFn
+      stopDfeSaidaWorkerFn = null
+      if (stopSaida) {
+        await Promise.race([
+          stopSaida().catch(() => undefined),
+          new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, 10_000)
+            timer.unref?.()
+          }),
+        ])
+      }
       const stopDfe = stopDfeIntegrityWorkerFn
       stopDfeIntegrityWorkerFn = null
       if (stopDfe) {
@@ -395,7 +409,26 @@ if (!singleInstance) {
         getSettings: () => getSettings(db),
         onSessionsChanged: (sessions) => broadcast(IPC.events.sessionsChanged, sessions),
         onSessionError: (event) => broadcast(IPC.events.sessionError, event),
-        onDownloadProgress: (progress) => broadcast(IPC.events.downloadProgress, progress),
+        onDownloadProgress: (progress) => {
+          broadcast(IPC.events.downloadProgress, progress)
+          // DF-e/SAÍDA: download XML/ZIP de coleta de emitidas pendente (DT-e)
+          // é ingerido automaticamente; fora desse fluxo é no-op.
+          void handleSaidaPortalDownload(db, getSettings(db), progress, {
+            audit: (type, entity, entityId, metadata) => {
+              try {
+                appendAuditEvent(db, { type, entity, entityId, metadata: metadata ?? {} })
+              } catch {
+                /* auditoria nunca bloqueia a coleta */
+              }
+            },
+            broadcast,
+            dfeChangedChannel: IPC.events.dfeChanged,
+          }).catch((error: unknown) => {
+            logger.warn('dfe.saidas.download_failed', {
+              message: error instanceof Error ? error.message : String(error),
+            })
+          })
+        },
         onImportProgress: (progress) => broadcast(IPC.events.importProgress, progress),
         onWizardProgress: (progress) => broadcast(IPC.events.wizardProgress, progress),
       })
@@ -509,6 +542,25 @@ if (!singleInstance) {
           // para o caminho inline). O stop() do worker encerra o pool antes do
           // fechamento do banco no before-quit.
           verifyExecutor: createDfeVerifyPool(),
+        })
+        // Worker autônomo de notas EMITIDAS (SAÍDA): segundo plano, com
+        // inteligência fiscal por competência e mediação de erro/backoff.
+        // A distribuição nacional nunca entrega a NF-e ao emitente — este
+        // worker opera o portal SEFAZ/DT-e em ticks espaçados (15 min).
+        stopDfeSaidaWorkerFn = startDfeSaidaWorker({
+          db,
+          getSettings: () => getSettings(db),
+          isVaultUnlocked: () => true,
+          broadcast,
+          audit: (type, entity, entityId, metadata) => {
+            try {
+              appendAuditEvent(db, { type, entity, entityId, metadata: metadata ?? {} })
+            } catch {
+              /* auditoria nunca bloqueia o worker */
+            }
+          },
+          sessions: manager ?? undefined,
+          bootDelayMs: 30_000,
         })
       }
 

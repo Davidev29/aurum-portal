@@ -102,7 +102,7 @@ describe('DF-e volume — backfill fatiado, 656 no meio, venenado em quarentena'
         totals.quarentena += res.qtdQuarentena ?? 0
         totals.docs += res.qtdDocumentos
         totals.eventos += res.qtdEventos
-        if (res.erro === '656') {
+        if (res.erro?.startsWith('656')) {
           saw656 = true
           const ctrl = nsuRepo.get(db, client.id, CNPJ)
           expect(ctrl?.status).toBe('backoff')

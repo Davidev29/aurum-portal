@@ -31,6 +31,8 @@ export interface DfeDocumentItem {
   serie?: string | null
   companyName?: string | null
   companyCnpj?: string | null
+  /** CNPJ/CPF efetivamente consultado na SEFAZ (proveniência da coleta). */
+  consultaCnpj?: string | null
   naturezaOperacao?: string | null
   valorTotal: string | null
   dataEmissao: string | null
@@ -58,6 +60,30 @@ export interface DfeProgressEvent {
   processedCompanies?: number
   cStat?: string
   message?: string
+  /** Classificação do desfecho individual (worker por CNPJ). */
+  outcome?: string
+  service?: string
+  action?: string
+}
+
+/** Desfecho individual por CNPJ/serviço na última ronda do Worker. */
+export interface DfeCnpjSweepResult {
+  companyId: string
+  companyName: string
+  cnpj: string
+  service: string
+  ambiente: string
+  outcome: string
+  severity: 'info' | 'atencao' | 'erro'
+  message: string
+  action: string
+  retry: string
+  cStat: string | null
+  reason?: string
+  consultouSefaz: boolean
+  documentos: number
+  eventos: number
+  nextRetryAt: string | null
 }
 
 export interface DfeWorkerStatus {
@@ -74,6 +100,14 @@ export interface DfeWorkerStatus {
   pendingCienciaCount?: number
   anti656Protected?: boolean
   lastMessage?: string | null
+  lastSweepPerCnpj?: DfeCnpjSweepResult[]
+  saidaCoverage?: {
+    pendentes: number
+    solicitados: number
+    baixados: number
+    semMovimento: number
+    erros: number
+  }
 }
 
 export interface DfeWorkerSweepResult {
@@ -177,6 +211,11 @@ type ExtendedDfeApi = BaseDfeApi & {
   syncAll?: (input?: { ambiente?: 'producao' | 'homologacao' }) => Promise<unknown>
   workerStatus?: () => Promise<unknown>
   workerRunSweep?: () => Promise<unknown>
+  saidas?: {
+    importar?: (input: { companyId: string }) => Promise<unknown>
+    solicitarPortal?: (input: { companyId: string; competencia?: string }) => Promise<unknown>
+    baixarPortal?: (input: { companyId: string; competencia?: string }) => Promise<unknown>
+  }
 }
 
 export function dfeApi(): ExtendedDfeApi {
@@ -956,6 +995,66 @@ export async function dfeWorkerRunSweep(): Promise<DfeWorkerSweepResult> {
     executedAt: new Date().toISOString(),
     message: 'Varredura de integridade SHA-256 concluída sem divergências no disco.',
   }
+}
+
+/** Resultado da importação de notas emitidas (SAÍDA) pelo portal ou por arquivo. */
+export interface DfeSaidasImportResult {
+  cancelado: boolean
+  companyId: string
+  arquivos: number
+  xmls: number
+  importados: number
+  atualizados: number
+  duplicados: number
+  eventos: number
+  cancelamentos: number
+  rejeitados: Array<{ origem: string; reason: string; chaveAcesso?: string | null }>
+  ignorados: number
+  saidas: number
+}
+
+export interface DfeSaidasPortalResult {
+  ok: boolean
+  stage: string
+  detail: string
+  sessionId: string
+  competencia: string
+  etapa: string
+  message: string
+}
+
+function saidasApi() {
+  const saidas = dfeApi().saidas
+  if (!saidas) {
+    throw new Error(
+      'Coleta de notas emitidas indisponível nesta versão. Atualize o aplicativo ou importe os XMLs manualmente.',
+    )
+  }
+  return saidas
+}
+
+export async function dfeSaidasImportar(companyId: string): Promise<DfeSaidasImportResult> {
+  const fn = saidasApi().importar
+  if (typeof fn !== 'function') throw new Error('Importação de notas emitidas indisponível.')
+  return (await fn({ companyId })) as DfeSaidasImportResult
+}
+
+export async function dfeSaidasSolicitarPortal(input: {
+  companyId: string
+  competencia?: string
+}): Promise<DfeSaidasPortalResult> {
+  const fn = saidasApi().solicitarPortal
+  if (typeof fn !== 'function') throw new Error('Coleta pelo portal indisponível.')
+  return (await fn(input)) as DfeSaidasPortalResult
+}
+
+export async function dfeSaidasBaixarPortal(input: {
+  companyId: string
+  competencia?: string
+}): Promise<DfeSaidasPortalResult> {
+  const fn = saidasApi().baixarPortal
+  if (typeof fn !== 'function') throw new Error('Coleta pelo portal indisponível.')
+  return (await fn(input)) as DfeSaidasPortalResult
 }
 
 export function subscribeDfeEvents(handlers: {

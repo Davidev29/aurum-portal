@@ -372,6 +372,11 @@ const api: Omit<AurumBitPortalApi, 'dfe'> & { dfe: DfeWithObservability } = {
     workerRunSweep: () => call('dfe:worker:runSweep'),
     collectionHealth: (input) => call('dfe:collectionHealth:list', input),
     quarantine: (input) => call('dfe:quarantine:list', input),
+    saidas: {
+      importar: (input) => call('dfe:saidas:importar', input),
+      solicitarPortal: (input) => call('dfe:saidas:solicitarPortal', input),
+      baixarPortal: (input) => call('dfe:saidas:baixarPortal', input),
+    },
   },
   app: {
     info: () => call('app:info'),

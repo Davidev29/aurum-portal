@@ -482,7 +482,11 @@ describe('Central de Documentos Fiscais (DF-e) — Suite Completa de Ponta a Pon
       expect(completedItem?.status).toBe('completed')
       expect(completedItem?.qtdDocumentos).toBe(1)
       expect(throttledItem?.status).toBe('throttled')
-      expect(throttledItem?.cStat).toBe('656')
+      // Backoff é pulo LOCAL: não houve resposta da SEFAZ para este CNPJ.
+      // O desfecho é classificado, em vez de falsificar cStat 656.
+      expect(throttledItem?.outcome).toBe('backoff-local')
+      expect(throttledItem?.cStat).toBe('')
+      expect(throttledItem?.retry).toBe('proxima-janela')
     } finally {
       close()
     }

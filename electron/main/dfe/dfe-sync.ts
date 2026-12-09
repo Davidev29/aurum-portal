@@ -23,6 +23,11 @@ import { clients, clientFolders, dfeNsuControl } from '../db/schema'
 import { CLIENT_FOLDER_NAMES } from '../../../shared/client-folders'
 import type { DfeDirecao } from '../../../shared/dfe-direcao'
 import { sanitizeFileName } from '../files/storage'
+import {
+  classifySefazOutcome,
+  type DfeSefazOutcomeCode,
+  type DfeSefazRetry,
+} from './dfe-sync-outcome'
 
 export interface SyncResult {
   cStat: string
@@ -37,6 +42,9 @@ export interface SyncResult {
   qtdDocsUpgrade?: number
   qtdDuplicados?: number
   qtdQuarentena?: number
+  /** Contadores por direção nesta consulta (AMBAS entra nos dois totais). */
+  qtdEntradas?: number
+  qtdSaidas?: number
   /** `true` quando a fatia (`maxBatches`) terminou com lote cheio pendente. */
   hasMoreBatches?: boolean
   batchesProcessed?: number
@@ -97,6 +105,11 @@ export interface SyncAllCompanyItemResult {
   qtdEventos: number
   status: 'completed' | 'throttled' | 'no_certificate' | 'error'
   erro?: string
+  /** Classificação determinística do desfecho deste CNPJ (ver dfe-sync-outcome). */
+  outcome?: DfeSefazOutcomeCode
+  retry?: DfeSefazRetry
+  /** Motivo curto/sanitizado — nunca confundir pulo local com 656 real. */
+  detalhe?: string
 }
 
 export interface SyncAllResult {
@@ -188,9 +201,9 @@ function direcaoParaContagem(args: {
   }
   const emitenteEhEmpresa = Boolean(
     args.emitenteD &&
-      (args.emitenteD === args.consultedDigits ||
-        args.companyCnpjs.has(args.emitenteD) ||
-        mesmoTitular(args.emitenteD, args.consultedDigits)),
+    (args.emitenteD === args.consultedDigits ||
+      args.companyCnpjs.has(args.emitenteD) ||
+      mesmoTitular(args.emitenteD, args.consultedDigits)),
   )
   const entradaD = args.destinatarioD || args.tomadorD
   const entradaEhEmpresa = Boolean(
@@ -198,12 +211,12 @@ function direcaoParaContagem(args: {
       (entradaD === args.consultedDigits ||
         args.companyCnpjs.has(entradaD) ||
         mesmoTitular(entradaD, args.consultedDigits))) ||
-      args.autXmlD.some(
-        (x) =>
-          x === args.consultedDigits ||
-          args.companyCnpjs.has(x) ||
-          mesmoTitular(x, args.consultedDigits),
-      ),
+    args.autXmlD.some(
+      (x) =>
+        x === args.consultedDigits ||
+        args.companyCnpjs.has(x) ||
+        mesmoTitular(x, args.consultedDigits),
+    ),
   )
   if (emitenteEhEmpresa && entradaEhEmpresa) return 'AMBAS'
   if (emitenteEhEmpresa) return 'SAIDA'
@@ -237,11 +250,7 @@ function companyCnpjSet(db: AppDatabase, companyId: string): Set<string> {
     /* base mínima: raiz-8 do consultado ainda cobre filial do mesmo titular */
   }
   try {
-    const rows = db
-      .select()
-      .from(dfeNsuControl)
-      .where(eq(dfeNsuControl.companyId, companyId))
-      .all()
+    const rows = db.select().from(dfeNsuControl).where(eq(dfeNsuControl.companyId, companyId)).all()
     for (const r of rows) {
       const d = onlyDigits(r.cnpj)
       if (d) set.add(d)
@@ -557,6 +566,11 @@ export async function syncCompany(
         lastRaw = res.raw
         if (res.cStat === '656') {
           // consumo indevido -> backoff (padrão NT 2014.002: 60 min), não avançar.
+          // O xMotivo da SEFAZ distingue as três regras (intervalo de 1h,
+          // ultNSU fora de sequência, >20 consultas por hora): guardá-lo é o
+          // que permite escolher a ação correta em vez de "reenviar".
+          const motivo656 = sanitizeError(res.xMotivo || 'consumo indevido', cnpj).slice(0, 240)
+          const erro656 = `656 consumo indevido: ${motivo656}`
           // Não regredir ultNSU/maxNSU: persiste só os valores efetivos atuais.
           nsuRepo.upsert(
             db,
@@ -565,7 +579,7 @@ export async function syncCompany(
             {
               ultNsu,
               maxNsu,
-              lastError: '656 consumo indevido',
+              lastError: erro656,
               status: 'backoff',
               backoffUntil: new Date(now() + backoffMs).toISOString(),
             },
@@ -583,15 +597,16 @@ export async function syncCompany(
             ...qtdsDirecaoLog(),
             ...accounting(),
             cstat: res.cStat,
-            erro: '656 consumo indevido',
+            erro: erro656,
             duracaoMs: now() - started,
           })
           return {
             cStat: res.cStat,
             qtdDocumentos: qtdDocs,
             qtdEventos: qtdEv,
-            erro: '656',
+            erro: erro656,
             ...syncResultAccounting(),
+            ...qtdsDirecaoLog(),
           }
         }
         if (res.cStat === '730') {
@@ -838,9 +853,9 @@ export async function syncCompany(
                 const tomD = (parsed.tomadorCnpj ?? '').replace(/\D/g, '')
                 const autXmlD = [
                   ...extractAutXmlDigits(d.xml),
-                  ...(((parsed as { autXmlCnpjs?: string[] | null }).autXmlCnpjs ?? []).map(
+                  ...((parsed as { autXmlCnpjs?: string[] | null }).autXmlCnpjs ?? []).map(
                     onlyDigits,
-                  )),
+                  ),
                 ]
                 if (
                   destD &&
@@ -943,9 +958,9 @@ export async function syncCompany(
                 const tomD = (parsed.tomadorCnpj ?? '').replace(/\D/g, '')
                 const autXmlD = [
                   ...extractAutXmlDigits(d.xml),
-                  ...(((parsed as { autXmlCnpjs?: string[] | null }).autXmlCnpjs ?? []).map(
+                  ...((parsed as { autXmlCnpjs?: string[] | null }).autXmlCnpjs ?? []).map(
                     onlyDigits,
-                  )),
+                  ),
                 ]
                 if (
                   !isDocAttributable({
@@ -1218,6 +1233,7 @@ export async function syncCompany(
         qtdDocsUpgrade,
         qtdDuplicados,
         qtdQuarentena,
+        ...qtdsDirecaoLog(),
         hasMoreBatches,
         batchesProcessed,
       }
@@ -1257,6 +1273,7 @@ export async function syncCompany(
         qtdDocsUpgrade,
         qtdDuplicados,
         qtdQuarentena,
+        ...qtdsDirecaoLog(),
         hasMoreBatches,
         batchesProcessed,
       }
@@ -1343,9 +1360,7 @@ export async function fetchCompleteXmlByChave(
       if (!isCompleteDfeXml(d.xml)) continue
       const parsed = parseProcNFe(d.xml)
       if (!parsed) {
-        logCompletudeFalha(
-          `completude por chave: parse nulo (chave ${maskChave(chaveAcesso)})`,
-        )
+        logCompletudeFalha(`completude por chave: parse nulo (chave ${maskChave(chaveAcesso)})`)
         continue
       }
       const emitD = (parsed.emitenteCnpj ?? '').replace(/\D/g, '')
@@ -1353,7 +1368,7 @@ export async function fetchCompleteXmlByChave(
       const tomD = (parsed.tomadorCnpj ?? '').replace(/\D/g, '')
       const autXmlD = [
         ...extractAutXmlDigits(d.xml),
-        ...(((parsed as { autXmlCnpjs?: string[] | null }).autXmlCnpjs ?? []).map(onlyDigits)),
+        ...((parsed as { autXmlCnpjs?: string[] | null }).autXmlCnpjs ?? []).map(onlyDigits),
       ]
       if (
         !isDocAttributable({
@@ -1559,7 +1574,9 @@ export async function syncAllCompanies(
     let companyLastError: string | undefined
     let companyCStat = ''
     let companyNoCert = transports.length === 0
-    let anyCompleted = false
+    let companyOutcome: DfeSefazOutcomeCode | undefined
+    let companyRetry: DfeSefazRetry | undefined
+    let companyDetalhe: string | undefined
 
     // Consulta TODOS os e-CNPJ (certificados) desta empresa — emitidos e recebidos.
     for (let ti = 0; ti < transports.length; ti++) {
@@ -1570,8 +1587,11 @@ export async function syncAllCompanies(
         const until = Date.parse(ctrl.backoffUntil)
         if (Number.isFinite(until) && until > now()) {
           companyThrottled = true
-          companyCStat = '656'
-          companyLastError = 'backoff'
+          // Backoff é estado local: não atribuir cStat 656 à SEFAZ.
+          companyCStat = ''
+          companyLastError = 'throttled: backoff'
+          companyOutcome = 'backoff-local'
+          companyRetry = 'proxima-janela'
           continue
         }
       }
@@ -1585,7 +1605,10 @@ export async function syncAllCompanies(
         if (!hasPendingBatches && Number.isFinite(lastSyncMs) && now() - lastSyncMs < 60 * 60_000) {
           companyThrottled = true
           companyCStat = ''
-          companyLastError = 'cooldown-1h (intervalo mínimo SEFAZ entre consultas ao mesmo CNPJ)'
+          companyLastError =
+            'throttled: cooldown-1h (intervalo mínimo SEFAZ entre consultas ao mesmo CNPJ)'
+          companyOutcome = 'cooldown-local'
+          companyRetry = 'proxima-janela'
           continue
         }
       }
@@ -1594,7 +1617,9 @@ export async function syncAllCompanies(
         companyThrottled = true
         companyCStat = ''
         companyLastError =
-          'session-limit (máx. 19 consultas por sessão SEFAZ — restante na próxima ronda)'
+          'throttled: session-limit (máx. 19 consultas por sessão SEFAZ — restante na próxima ronda)'
+        companyOutcome = 'orcamento-sessao'
+        companyRetry = 'proxima-janela'
         continue
       }
       consultasSessao++
@@ -1612,69 +1637,95 @@ export async function syncAllCompanies(
         message: `Consultando SEFAZ (${idx + 1}/${totalCompanies}) · e-CNPJ ${transportCnpj}: ${client.name}...`,
       })
 
-      const res = await syncCompany(
-        db,
-        client.id,
-        transportCnpj,
-        ambiente,
-        transport.fetchImpl,
-        rootPath,
-        {
-          sleep,
-          now,
-          intervalMs,
-          maxBatches: options?.maxBatchesPerCompany ?? 0,
-          pdfJobsPerSync: options?.pdfJobsPerSync ?? 100,
-          origem: origemSyncAll,
-          onBatchLocated: (batchCount, cStat) => {
-            locatedCount += batchCount
-            options?.onProgress?.({
-              phase: 'locating',
-              locatedCount,
-              savedCount,
-              currentCompanyId: client.id,
-              currentCompanyName: client.name,
-              currentCnpj: transportCnpj,
-              currentCompanyIndex: idx + 1,
-              processedCompanies,
-              totalCompanies,
-              cStat,
-              message: `Localizando notas: ${locatedCount} localizada(s) (${client.name})...`,
-            })
+      // Isolamento por CNPJ: uma exceção aqui não pode encerrar o laço das
+      // demais empresas. O desfecho é classificado e devolvido no resultado.
+      let res: SyncResult
+      let syncException: string | undefined
+      try {
+        res = await syncCompany(
+          db,
+          client.id,
+          transportCnpj,
+          ambiente,
+          transport.fetchImpl,
+          rootPath,
+          {
+            sleep,
+            now,
+            intervalMs,
+            maxBatches: options?.maxBatchesPerCompany ?? 0,
+            pdfJobsPerSync: options?.pdfJobsPerSync ?? 100,
+            origem: origemSyncAll,
+            onBatchLocated: (batchCount, cStat) => {
+              locatedCount += batchCount
+              options?.onProgress?.({
+                phase: 'locating',
+                locatedCount,
+                savedCount,
+                currentCompanyId: client.id,
+                currentCompanyName: client.name,
+                currentCnpj: transportCnpj,
+                currentCompanyIndex: idx + 1,
+                processedCompanies,
+                totalCompanies,
+                cStat,
+                message: `Localizando notas: ${locatedCount} localizada(s) (${client.name})...`,
+              })
+            },
+            onDocumentSaved: () => {
+              savedCount++
+              companySaved++
+              if (locatedCount < savedCount) locatedCount = savedCount
+              options?.onProgress?.({
+                phase: 'saving',
+                locatedCount,
+                savedCount,
+                currentCompanyId: client.id,
+                currentCompanyName: client.name,
+                currentCnpj: transportCnpj,
+                currentCompanyIndex: idx + 1,
+                processedCompanies,
+                totalCompanies,
+                message: `Localizando notas: ${locatedCount} | Salvando: ${savedCount} nota(s)...`,
+              })
+              options?.onCompanyChanged?.(client.id)
+            },
           },
-          onDocumentSaved: () => {
-            savedCount++
-            companySaved++
-            if (locatedCount < savedCount) locatedCount = savedCount
-            options?.onProgress?.({
-              phase: 'saving',
-              locatedCount,
-              savedCount,
-              currentCompanyId: client.id,
-              currentCompanyName: client.name,
-              currentCnpj: transportCnpj,
-              currentCompanyIndex: idx + 1,
-              processedCompanies,
-              totalCompanies,
-              message: `Localizando notas: ${locatedCount} | Salvando: ${savedCount} nota(s)...`,
-            })
-            options?.onCompanyChanged?.(client.id)
-          },
-        },
-      )
+        )
+      } catch (err) {
+        syncException = sanitizeError(err, transportCnpj).slice(0, 240)
+        res = {
+          cStat: '',
+          qtdDocumentos: 0,
+          qtdEventos: 0,
+          erro: syncException,
+        }
+      }
 
       companyEvents += res.qtdEventos
+      const classificacao = classifySefazOutcome({
+        cStat: res.cStat,
+        erro: res.erro,
+        qtdDocumentos: res.qtdDocumentos,
+        hasMoreBatches: res.hasMoreBatches,
+        quarentena: res.qtdQuarentena,
+        qtdEntradas: res.qtdEntradas,
+        qtdSaidas: res.qtdSaidas,
+      })
+      companyOutcome = classificacao.code
+      companyRetry = classificacao.retry
+      companyDetalhe = res.erro?.slice(0, 240)
 
-      if (res.cStat === '656' || res.erro === '656' || res.erro === 'backoff') {
+      if (classificacao.code === 'consumo-indevido-656') {
         companyThrottled = true
-        companyCStat = '656'
-        companyLastError = res.erro
-      } else if (res.erro) {
-        companyHadError = true
+        // cStat real da SEFAZ; nunca reescrever com 656 um pulo local.
         companyCStat = res.cStat
         companyLastError = res.erro
+      } else if (res.erro || syncException) {
+        companyHadError = true
+        companyCStat = res.cStat
+        companyLastError = res.erro ?? syncException
       } else {
-        anyCompleted = true
         companyCStat = res.cStat
       }
     }
@@ -1874,6 +1925,17 @@ export async function syncAllCompanies(
       }
     }
 
+    const commonResult = {
+      companyId: client.id,
+      companyName: client.name,
+      cnpj: primaryCnpj,
+      qtdDocumentos: companySaved,
+      qtdEventos: companyEvents,
+      outcome: companyOutcome,
+      retry: companyRetry,
+      detalhe: companyDetalhe,
+    }
+
     if (companyNoCert) {
       persistirDesfechoErro(
         'no_certificate',
@@ -1881,17 +1943,29 @@ export async function syncAllCompanies(
         'Certificado A1 (e-CNPJ) nao disponivel no cofre para esta empresa',
       )
       results.push({
-        companyId: client.id,
-        companyName: client.name,
-        cnpj: primaryCnpj,
+        ...commonResult,
         cStat: '',
-        qtdDocumentos: 0,
-        qtdEventos: 0,
         status: 'no_certificate',
+        outcome: 'sem-certificado',
+        retry: 'intervencao',
         erro: 'Certificado A1 (e-CNPJ) nao disponivel no cofre para esta empresa',
       })
-    } else if (companyThrottled && !anyCompleted) {
+    } else if (companyHadError) {
+      // Erro real tem prioridade sobre 656 parcial: nunca vira "completed".
+      persistirDesfechoErro(companyOutcome ?? 'error', companyCStat, companyLastError ?? 'erro')
+      results.push({
+        ...commonResult,
+        cStat: companyCStat,
+        status: 'error',
+        outcome: companyOutcome ?? 'erro-desconhecido',
+        erro: companyLastError,
+      })
+    } else if (companyThrottled) {
       throttledCount++
+      const classificacao = classifySefazOutcome({
+        cStat: companyCStat,
+        erro: companyLastError,
+      })
       options?.onProgress?.({
         phase: 'throttled',
         locatedCount,
@@ -1902,41 +1976,29 @@ export async function syncAllCompanies(
         currentCompanyIndex: idx + 1,
         processedCompanies,
         totalCompanies,
-        cStat: '656',
-        message: `${client.name}: SEFAZ solicitou intervalo (cStat 656). Cooldown ativado.`,
+        // Pulo local não é cStat da SEFAZ: informar null quando não houve resposta.
+        cStat: companyCStat || undefined,
+        message: `${client.name}: ${classificacao.message} ${classificacao.action}`,
       })
-      persistirDesfechoErro('throttled', companyCStat || '656', companyLastError ?? 'backoff')
+      persistirDesfechoErro(
+        companyOutcome ?? 'cooldown-local',
+        companyCStat,
+        companyLastError ?? classificacao.message,
+      )
       results.push({
-        companyId: client.id,
-        companyName: client.name,
-        cnpj: primaryCnpj,
-        cStat: companyCStat || '656',
-        qtdDocumentos: companySaved,
-        qtdEventos: companyEvents,
-        status: 'throttled',
-        erro: companyLastError,
-      })
-    } else if (companyHadError && !anyCompleted) {
-      persistirDesfechoErro('error', companyCStat, companyLastError ?? 'erro')
-      results.push({
-        companyId: client.id,
-        companyName: client.name,
-        cnpj: primaryCnpj,
+        ...commonResult,
         cStat: companyCStat,
-        qtdDocumentos: companySaved,
-        qtdEventos: companyEvents,
-        status: 'error',
+        status: 'throttled',
+        outcome: companyOutcome ?? classificacao.code,
+        retry: companyRetry ?? classificacao.retry,
         erro: companyLastError,
       })
     } else {
       results.push({
-        companyId: client.id,
-        companyName: client.name,
-        cnpj: primaryCnpj,
+        ...commonResult,
         cStat: companyCStat || '138',
-        qtdDocumentos: companySaved,
-        qtdEventos: companyEvents,
         status: 'completed',
+        outcome: companyOutcome ?? (companySaved > 0 ? 'sucesso' : 'sem-documentos'),
       })
     }
 

@@ -2,6 +2,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { eq } from 'drizzle-orm'
 import { createDatabase } from '../../electron/main/db/database'
 import { dfeDocuments } from '../../electron/main/db/schema'
 import { createClient } from '../../electron/main/db/repositories/clients'
@@ -90,14 +91,37 @@ describe('DF-e direção — cliente destinatário=ENTRADA, cliente emitente=SAI
 
     // Legado pré-migração (consultaCnpj nula) sem polo casando: entrada
     // inferida sinalizada pela empresa do registro — nunca persistida.
-    const semConsulta = resolveDfeDirecao(
-      { emitenteCnpj: EXTERNO, companyCnpj: ALPHA },
-      registered,
-    )
+    const semConsulta = resolveDfeDirecao({ emitenteCnpj: EXTERNO, companyCnpj: ALPHA }, registered)
     expect(semConsulta.direcao).toBe('ENTRADA')
     expect(semConsulta.entradaInferida).toBe(true)
     expect(semConsulta.entradaCnpj).toBe(ALPHA)
     expect(semConsulta.direcaoFonte).toBe('inferida-legado')
+  })
+
+  it('emitente = CNPJ consultado é SAÍDA mesmo com cadastro PF (CPF:CNPJ)', () => {
+    const CPF_TITULAR = '01035637332'
+    const CNPJ_CONSULTADO = '20426311000124'
+    const emitida = resolveDfeDirecao(
+      {
+        chaveAcesso: makeChave(CNPJ_CONSULTADO, 7),
+        emitenteCnpj: CNPJ_CONSULTADO,
+        companyCnpj: CPF_TITULAR,
+        consultaCnpj: CNPJ_CONSULTADO,
+      },
+      [CPF_TITULAR],
+    )
+    expect(emitida.direcao).toBe('SAIDA')
+    expect(emitida.direcaoFonte).toBe('consulta-emitente')
+    expect(emitida.entradaInferida).toBe(false)
+  })
+
+  it('data sem offset com horário não cai para o dia anterior em máquina UTC', () => {
+    // `dhEmi` sem offset é ambíguo: usar o prefácio fiscal evita que
+    // 2026-12-08T00:00:00 vire 2026-12-07 em TZ=UTC.
+    expect(extractEmissionYmd('2026-12-08T00:00:00')).toBe('2026-12-08')
+    expect(extractEmissionYmd('2026-12-08')).toBe('2026-12-08')
+    expect(extractEmissionYmd('2026-12-07T22:30:00-03:00')).toBe('2026-12-07')
+    expect(extractEmissionYmd('2026-12-08T01:30:00Z')).toBe('2026-12-07')
   })
 
   it('saída sem dest, filial raiz-8, PF consultada, dest CPF e autXML', () => {
@@ -214,9 +238,7 @@ describe('DF-e direção — cliente destinatário=ENTRADA, cliente emitente=SAI
       expect(rowEntrada?.consultaCnpj).toBe(CPF_PF)
 
       const persisted = new Map(
-        docRepo
-          .listAllOrFiltered(db, { companyId: alpha.id })
-          .map((d) => [d.id, d] as const),
+        docRepo.listAllOrFiltered(db, { companyId: alpha.id }).map((d) => [d.id, d] as const),
       )
       expect(persisted.get(saida.id)?.direcao).toBe('SAIDA')
       expect(persisted.get(saida.id)?.destinatarioCnpj).toBeNull()
@@ -341,6 +363,44 @@ describe('DF-e direção — cliente destinatário=ENTRADA, cliente emitente=SAI
       // Ordem cronológica decrescente: hoje 22:30 primeiro, depois 09:00, 06, 05
       const all = docRepo.listAllOrFiltered(db, { companyId: alpha.id })
       expect(all.map((d) => d.id)).toEqual([resumoHoje.id, ambas.id, saida.id, entrada.id])
+    } finally {
+      close()
+    }
+  })
+
+  it('backfill recompõe emission_ymd nulo mesmo com search_blob/sort_ts presentes', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'dfe-metadata-'))
+    const { db, close } = createDatabase(path.join(dir, 'test.db'))
+    try {
+      const alpha = createClient(db, {
+        name: 'ALPHA INDUSTRIA LTDA',
+        document: ALPHA,
+        type: 'PJ',
+      })
+      const doc = docRepo.upsert(db, {
+        companyId: alpha.id,
+        modelo: '55',
+        tipo: 'NF-e',
+        status: 'COMPLETO',
+        chaveAcesso: makeChave(EXTERNO, 303),
+        emitenteCnpj: EXTERNO,
+        destinatarioCnpj: ALPHA,
+        valorTotal: '10.00',
+        dataEmissao: '2026-12-08T09:00:00-03:00',
+      })
+      // Linha legada: search_blob e sort_ts ok, sem dia fiscal materializado.
+      db.update(dfeDocuments).set({ emissionYmd: null }).where(eq(dfeDocuments.id, doc.id)).run()
+      expect(db.select().from(dfeDocuments).get()?.emissionYmd).toBeNull()
+
+      docRepo.ensureListMetadata(db)
+
+      const row = db.select().from(dfeDocuments).get()
+      expect(row?.emissionYmd).toBe('2026-12-08')
+      expect(
+        docRepo
+          .listPaged(db, { companyId: alpha.id, fromDate: '2026-12-08', toDate: '2026-12-08' })
+          .items.map((d) => d.id),
+      ).toEqual([doc.id])
     } finally {
       close()
     }

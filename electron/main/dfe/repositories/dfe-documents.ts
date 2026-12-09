@@ -200,7 +200,9 @@ export function ensureListMetadata(db: AppDatabase): void {
   const pending = db
     .select()
     .from(dfeDocuments)
-    .where(sql`${dfeDocuments.searchBlob} IS NULL OR ${dfeDocuments.sortTs} IS NULL`)
+    .where(
+      sql`${dfeDocuments.searchBlob} IS NULL OR ${dfeDocuments.sortTs} IS NULL OR ${dfeDocuments.emissionYmd} IS NULL`,
+    )
     .all()
   if (pending.length === 0) return
   const companyMap = loadCompanyMap(db)
@@ -454,7 +456,6 @@ function enrichDocument(
   const destRealCnpj = destinatarioCnpj
   const destRealNome = destinatarioNome
   const tomadorRealCnpj = tomadorCnpj
-  const tomadorRealNome = tomadorNome
 
   if (companyCnpj && companyName) {
     // Resumo sem <dest>: a parte interessada é a consultada (consultaCnpj
@@ -463,11 +464,7 @@ function enrichDocument(
     // `entradaInferida` é false: nenhum destinatário é fabricado.
     if (!destRealCnpj && resolvedDirecao.entradaInferida && !forPersistence) {
       destinatarioCnpj = resolvedDirecao.entradaCnpj || null
-      if (
-        !destinatarioNome &&
-        destinatarioCnpj &&
-        onlyDigits(destinatarioCnpj) === companyCnpj
-      ) {
+      if (!destinatarioNome && destinatarioCnpj && onlyDigits(destinatarioCnpj) === companyCnpj) {
         destinatarioNome = companyName
       }
     } else if (onlyDigits(destRealCnpj) === companyCnpj && !destinatarioNome) {
@@ -883,8 +880,7 @@ function applyPartyAndDirecaoFilters(
       }
     }
     if (filter.destinatarioParty) {
-      const destCnpjEff =
-        cand.destinatarioCnpj || (cand.entradaInferida ? cand.entradaCnpj : null)
+      const destCnpjEff = cand.destinatarioCnpj || (cand.entradaInferida ? cand.entradaCnpj : null)
       const destOk = matchesSelectedParty(
         filter.destinatarioParty,
         destCnpjEff,

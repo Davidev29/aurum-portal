@@ -1600,6 +1600,18 @@ export class SessionManager {
     }
   }
 
+  /**
+   * Executa um script na sessão aberta com o mesmo teto rígido do runner de
+   * receitas (`safeExecute`: timeout duro + `stop()` em evaluate suspenso).
+   * Uso interno para fluxos pós-login controlados (ex.: coleta DF-e de notas
+   * emitidas no DT-e). Nunca exposto como IPC genérico ao renderer.
+   */
+  async executeInSession(id: string, script: string, timeoutMs = 30_000): Promise<unknown> {
+    const record = this.requireSession(id)
+    const target = this.targetForRecorder(record)
+    return safeExecute<unknown>(target, script, timeoutMs)
+  }
+
   navigate(id: string, url: string): void {
     const record = this.requireSession(id)
     if (!this.isAllowedUrl(url, record.allowedDomains)) {

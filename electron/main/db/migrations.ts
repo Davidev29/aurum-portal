@@ -1375,4 +1375,33 @@ CREATE TABLE IF NOT EXISTS nfse_nsu_control (
 CREATE INDEX IF NOT EXISTS nfse_nsu_control_client_idx ON nfse_nsu_control(client_id);
 `,
   },
+  {
+    // Cobertura de notas EMITIDAS (SAÍDA) por competência: estado durável do
+    // worker autônomo de portal (solicitar/baixar/corrigir por mês), pois a
+    // distribuição nacional nunca entrega a NF-e ao emitente (NT 2014.002).
+    // Aditiva, tabela nova — nenhuma tabela existente é tocada.
+    version: 38,
+    name: 'dfe_saida_coverage',
+    sql: `
+CREATE TABLE IF NOT EXISTS dfe_saida_coverage (
+  company_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  cnpj TEXT NOT NULL,
+  competencia TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pendente',
+  requested_at TEXT,
+  downloaded_at TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_retry_at TEXT,
+  last_error TEXT,
+  last_step TEXT,
+  last_outcome TEXT,
+  docs_count INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (company_id, cnpj, competencia)
+);
+CREATE INDEX IF NOT EXISTS dfe_saida_coverage_status_idx ON dfe_saida_coverage(status);
+CREATE INDEX IF NOT EXISTS dfe_saida_coverage_company_idx ON dfe_saida_coverage(company_id);
+`,
+  },
 ]

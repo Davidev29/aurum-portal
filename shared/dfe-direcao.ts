@@ -131,19 +131,21 @@ export function resolveDfeDirecao(
   }
 
   // (a)+(b) Emitente é a empresa/consultada ⇒ SAÍDA; a inferência de entrada
-  // NUNCA pode disparar nesse caso. Emitente == consulta só conta como
-  // "consultado emitindo" quando a consulta ∈ companySet ou == companyMain.
-  const emitenteEhConsulta =
-    Boolean(consultaCnpj) &&
-    emitenteCnpj === consultaCnpj &&
-    (companySet.has(consultaCnpj) || consultaCnpj === companyMain)
+  // NUNCA pode disparar nesse caso.
+  // A proveniência da coleta (`consultaCnpj`, extraída do certificado usado na
+  // distribuição) é âncora suficiente: se o emitente é exatamente o CNPJ
+  // consultado, a nota é de SAÍDA mesmo quando o cadastro da empresa usa CPF
+  // (empresário individual / MEI, `CN=CPF:CNPJ`) ou o CNPJ ainda não entrou
+  // em `companySet`. A guarda de atribuição da coleta (`dfe-sync.ts`) já
+  // garante que o documento pertence ao titular do certificado — exigir
+  // também a presença do CNPJ no cadastro transformava SAÍDA em ENTRADA.
+  const emitenteEhConsulta = Boolean(consultaCnpj) && emitenteCnpj === consultaCnpj
   const emitenteEhEmpresa = empresaLinked(emitenteCnpj) || emitenteEhConsulta
 
   // (c) Polo de entrada real: dest/tomador/autXML == consulta ou vinculado
   // (exato ou mesma raiz-8) à empresa ⇒ ENTRADA.
   const entradaEhConsultaReal = Boolean(
-    consultaCnpj &&
-      (entradaRealCnpj === consultaCnpj || autXmlCnpjs.includes(consultaCnpj)),
+    consultaCnpj && (entradaRealCnpj === consultaCnpj || autXmlCnpjs.includes(consultaCnpj)),
   )
   const entradaEhEmpresaReal =
     empresaLinked(entradaRealCnpj) || autXmlCnpjs.some((d) => empresaLinked(d))
@@ -176,10 +178,10 @@ export function resolveDfeDirecao(
     Boolean(emitenteCnpj) && (reference.has(emitenteCnpj) || emitenteEhEmpresa)
   const entradaEhCliente = Boolean(
     entradaCnpj &&
-      (reference.has(entradaCnpj) ||
-        empresaLinked(entradaCnpj) ||
-        (consultaCnpj && entradaCnpj === consultaCnpj) ||
-        entradaInferida),
+    (reference.has(entradaCnpj) ||
+      empresaLinked(entradaCnpj) ||
+      (consultaCnpj && entradaCnpj === consultaCnpj) ||
+      entradaInferida),
   )
 
   let direcao: DfeDirecao
@@ -258,8 +260,13 @@ export function extractEmissionYmd(value: string | null | undefined): string | n
   const trimmed = value.trim()
   const datePrefix = trimmed.match(/^(\d{4}-\d{2}-\d{2})/)
   if (!datePrefix?.[1]) return null
-  const hasOffset = /[+-]\d{2}:?\d{2}$/.test(trimmed) || /T\d{2}:\d{2}/.test(trimmed) === false
-  if (hasOffset && !trimmed.endsWith('Z')) return datePrefix[1]
+  const hasExplicitOffset = /[+-]\d{2}:?\d{2}$/.test(trimmed)
+  const hasTime = /T\d{2}:\d{2}/.test(trimmed)
+  // Data com offset (dhEmi da SEFAZ) ou sem componente horário: o prefácio já
+  // é a data fiscal. Data sem offset COM horário não pode ser interpretada no
+  // fuso do processo (numa máquina UTC `2026-12-08T00:00:00` virava 07/12):
+  // nesse caso a conversão para America/Sao_Paulo abaixo é a fonte correta.
+  if ((hasExplicitOffset || !hasTime) && !trimmed.endsWith('Z')) return datePrefix[1]
   const parsed = new Date(trimmed)
   if (Number.isNaN(parsed.getTime())) return datePrefix[1]
   if (spDateFmt) {
