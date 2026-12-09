@@ -466,10 +466,7 @@ export class SefinNacionalAdapter implements NfseGateway {
         if (!meta.chaveAcesso || meta.chaveAcesso.length < 20) continue
         tomadas.push({
           chaveAcesso: meta.chaveAcesso,
-          nsu: (item['NSU'] ?? item['nsu'] ?? item['Nsu'] ?? null) as
-            | number
-            | string
-            | null,
+          nsu: (item['NSU'] ?? item['nsu'] ?? item['Nsu'] ?? null) as number | string | null,
           numero: meta.numero ?? null,
           competencia: meta.competencia ?? filtro.competencia ?? null,
           emitenteNome: meta.emitenteNome ?? null,

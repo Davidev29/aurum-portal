@@ -88,11 +88,7 @@ function map(row: DfeSyncLogRow): DfeSyncLog {
 }
 
 /** Registros de coleta mais recentes da empresa (todos os serviços), desc por `createdAt`. */
-export function listRecentByCompany(
-  db: AppDatabase,
-  companyId: string,
-  limit = 20,
-): DfeSyncLog[] {
+export function listRecentByCompany(db: AppDatabase, companyId: string, limit = 20): DfeSyncLog[] {
   const safeLimit = Math.min(Math.max(Math.round(limit) || 20, 1), 500)
   const rows = db
     .select()
@@ -131,11 +127,7 @@ export function getLatestByCompanyCnpjAmbiente(
 ): DfeSyncLog | null {
   const base = [eq(dfeSyncLogs.companyId, companyId), eq(dfeSyncLogs.service, 'nfe')]
   const tiers: Array<ReturnType<typeof and>> = [
-    and(
-      ...base,
-      eq(dfeSyncLogs.cnpjConsulta, cnpjConsulta),
-      eq(dfeSyncLogs.ambiente, ambiente),
-    ),
+    and(...base, eq(dfeSyncLogs.cnpjConsulta, cnpjConsulta), eq(dfeSyncLogs.ambiente, ambiente)),
     and(...base, isNull(dfeSyncLogs.cnpjConsulta), eq(dfeSyncLogs.ambiente, ambiente)),
   ]
   if (ambiente === 'producao') {

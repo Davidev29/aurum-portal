@@ -45,10 +45,16 @@ describe('DF-e sync — backoff, intervalo e lock', () => {
     expect(['137', '138']).toContain(res.cStat)
     expect(sleepCalls).toContain(1000)
 
-    nsuRepo.upsert(db, client.id, cnpj, {
-      status: 'backoff',
-      backoffUntil: new Date(now() + 60_000).toISOString(),
-    }, 'homologacao')
+    nsuRepo.upsert(
+      db,
+      client.id,
+      cnpj,
+      {
+        status: 'backoff',
+        backoffUntil: new Date(now() + 60_000).toISOString(),
+      },
+      'homologacao',
+    )
     const res2 = await syncCompany(db, client.id, cnpj, 'homologacao', fetchImpl, dir, {
       sleep,
       now,

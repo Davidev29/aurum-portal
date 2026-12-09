@@ -59,7 +59,7 @@ function normalizarCnpj(cnpjConsulta: string): string {
 
 /** Comparação de NSU como inteiro decimal (sem perder precisão em 15 dígitos). */
 function maiorNsu(a: string, b: string): string {
-  const normaliza = (v: string) => (v.replace(/\D/g, '').replace(/^0+(?=\d)/, '') || '0')
+  const normaliza = (v: string) => v.replace(/\D/g, '').replace(/^0+(?=\d)/, '') || '0'
   const na = normaliza(a)
   const nb = normaliza(b)
   if (na.length !== nb.length) return na.length > nb.length ? a : b

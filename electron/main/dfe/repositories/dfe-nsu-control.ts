@@ -58,16 +58,10 @@ export function get(
  * ordenados por empresa, CNPJ e ambiente. Leitor aditivo para observabilidade
  * (saúde da coleta na Central); `companyId` opcional restringe à empresa.
  */
-export function listAll(
-  db: AppDatabase,
-  companyId?: string | null,
-): DfeNsuControl[] {
+export function listAll(db: AppDatabase, companyId?: string | null): DfeNsuControl[] {
   const rows = (
     companyId
-      ? db
-          .select()
-          .from(dfeNsuControl)
-          .where(eq(dfeNsuControl.companyId, companyId))
+      ? db.select().from(dfeNsuControl).where(eq(dfeNsuControl.companyId, companyId))
       : db.select().from(dfeNsuControl)
   )
     .orderBy(dfeNsuControl.companyId, dfeNsuControl.cnpj, dfeNsuControl.ambiente)

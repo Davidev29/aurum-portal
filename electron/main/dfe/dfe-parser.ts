@@ -274,8 +274,7 @@ function extractCommonFields(doc: Document, ch: string) {
 
   // Emitente: bloco <emit>, depois a chave (pos. 7–20, sempre o emitente);
   // o primeiro CNPJ/CPF genérico do documento é só o último recurso.
-  const emitenteCnpj =
-    emitBlock.cnpj ?? emitenteCnpjFromChave(ch) ?? getText(doc, ['CNPJ', 'CPF'])
+  const emitenteCnpj = emitBlock.cnpj ?? emitenteCnpjFromChave(ch) ?? getText(doc, ['CNPJ', 'CPF'])
   const emitenteNome = emitBlock.nome ?? getText(doc, ['xNome'])
   const destinatarioCnpj = destBlock.cnpj
   const destinatarioNome = destBlock.nome

@@ -12,7 +12,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
 import { formatCnpjFull } from '@/components/dfe/dfe-pdf-preview-dialog'
 import {
   useDfeCollectionHealth,
@@ -65,7 +72,8 @@ function statusBadgeVariant(
   status: string,
 ): 'success' | 'warning' | 'danger' | 'secondary' | 'outline' {
   const normalized = (status || '').toLowerCase()
-  if (normalized === 'ok' || normalized === 'success' || normalized === 'completed') return 'success'
+  if (normalized === 'ok' || normalized === 'success' || normalized === 'completed')
+    return 'success'
   if (normalized === 'backoff' || normalized === 'throttled') return 'warning'
   if (normalized === 'error' || normalized === 'failed') return 'danger'
   if (normalized === 'idle') return 'secondary'
@@ -137,13 +145,7 @@ function SearchInput({
   )
 }
 
-function PageSizeSelect({
-  value,
-  onChange,
-}: {
-  value: number
-  onChange: (value: number) => void
-}) {
+function PageSizeSelect({ value, onChange }: { value: number; onChange: (value: number) => void }) {
   return (
     <label className="flex shrink-0 items-center gap-1.5 text-[11px] text-[var(--pv-muted)]">
       por página
@@ -248,7 +250,10 @@ export function DfeCollectionHealthPanel({ companyId }: DfeCollectionHealthPanel
       if (healthFilter === 'ok' && (item.pendente || hasHealthError(item))) return false
       if (!term) return true
       const haystack = `${item.companyName ?? ''} ${item.cnpj}`.toLowerCase()
-      return haystack.includes(term) || (termDigits.length > 0 && digitsOnly(item.cnpj).includes(termDigits))
+      return (
+        haystack.includes(term) ||
+        (termDigits.length > 0 && digitsOnly(item.cnpj).includes(termDigits))
+      )
     })
   }, [healthItems, healthSearch, healthFilter])
 
@@ -332,7 +337,10 @@ export function DfeCollectionHealthPanel({ companyId }: DfeCollectionHealthPanel
           </DialogHeader>
 
           {isLoading ? (
-            <p aria-busy="true" className="flex flex-1 items-center justify-center text-xs text-[var(--pv-muted)]">
+            <p
+              aria-busy="true"
+              className="flex flex-1 items-center justify-center text-xs text-[var(--pv-muted)]"
+            >
               Carregando saúde da coleta…
             </p>
           ) : loadError ? (
@@ -341,7 +349,11 @@ export function DfeCollectionHealthPanel({ companyId }: DfeCollectionHealthPanel
             </p>
           ) : (
             <div className="flex min-h-0 flex-1 flex-col">
-              <div className="flex shrink-0 flex-wrap items-center gap-1.5" role="tablist" aria-label="Seções da saúde da coleta">
+              <div
+                className="flex shrink-0 flex-wrap items-center gap-1.5"
+                role="tablist"
+                aria-label="Seções da saúde da coleta"
+              >
                 <FilterChip active={tab === 'coleta'} onClick={() => setTab('coleta')}>
                   Coleta ({healthItems.length})
                 </FilterChip>
@@ -410,7 +422,11 @@ export function DfeCollectionHealthPanel({ companyId }: DfeCollectionHealthPanel
                   </div>
 
                   <div className="mt-3 min-h-0 flex-1 overflow-hidden rounded-lg border border-[var(--pv-border)]">
-                    <Table scroll={false} wrapperClassName="pv-scroll h-full overflow-auto" className="min-w-[780px] text-xs">
+                    <Table
+                      scroll={false}
+                      wrapperClassName="pv-scroll h-full overflow-auto"
+                      className="min-w-[780px] text-xs"
+                    >
                       <TableHeader className="sticky top-0 z-10 bg-[var(--pv-panel)]">
                         <TableRow>
                           <TableHead className="py-2 sm:py-2">Empresa</TableHead>
@@ -424,7 +440,10 @@ export function DfeCollectionHealthPanel({ companyId }: DfeCollectionHealthPanel
                       <TableBody>
                         {healthPageItems.length === 0 ? (
                           <TableRow>
-                            <TableCell colSpan={6} className="py-8 text-center text-[var(--pv-muted)]">
+                            <TableCell
+                              colSpan={6}
+                              className="py-8 text-center text-[var(--pv-muted)]"
+                            >
                               {healthItems.length === 0
                                 ? 'Sem coleta registrada — nenhum cursor NSU (NF-e) criado ainda.'
                                 : 'Nenhum item para os filtros selecionados.'}
@@ -437,7 +456,10 @@ export function DfeCollectionHealthPanel({ companyId }: DfeCollectionHealthPanel
                             return (
                               <TableRow key={`${item.companyId}:${item.cnpj}:${item.ambiente}`}>
                                 <TableCell className="max-w-[220px] py-2 sm:py-2">
-                                  <div className="truncate font-semibold text-[var(--pv-text)]" title={item.companyName || undefined}>
+                                  <div
+                                    className="truncate font-semibold text-[var(--pv-text)]"
+                                    title={item.companyName || undefined}
+                                  >
                                     {item.companyName || 'Empresa sem nome cadastrado'}
                                   </div>
                                   <div className="truncate text-[11px] text-[var(--pv-muted)]">
@@ -484,12 +506,21 @@ export function DfeCollectionHealthPanel({ companyId }: DfeCollectionHealthPanel
                                 </TableCell>
                                 <TableCell className="max-w-[240px] py-2 sm:py-2">
                                   <div className="flex flex-wrap items-center gap-1.5">
-                                    <Badge variant={statusBadgeVariant(item.status)}>{item.status || '—'}</Badge>
-                                    {item.pendente ? <Badge variant="warning">pendente</Badge> : null}
-                                    {log?.cStat ? <Badge variant="secondary">cStat {log.cStat}</Badge> : null}
+                                    <Badge variant={statusBadgeVariant(item.status)}>
+                                      {item.status || '—'}
+                                    </Badge>
+                                    {item.pendente ? (
+                                      <Badge variant="warning">pendente</Badge>
+                                    ) : null}
+                                    {log?.cStat ? (
+                                      <Badge variant="secondary">cStat {log.cStat}</Badge>
+                                    ) : null}
                                   </div>
                                   {errorText ? (
-                                    <div className="mt-1 truncate text-[11px] font-medium text-[var(--pv-danger)]" title={errorText}>
+                                    <div
+                                      className="mt-1 truncate text-[11px] font-medium text-[var(--pv-danger)]"
+                                      title={errorText}
+                                    >
                                       {errorText}
                                     </div>
                                   ) : null}
@@ -555,7 +586,11 @@ export function DfeCollectionHealthPanel({ companyId }: DfeCollectionHealthPanel
                   </div>
 
                   <div className="mt-3 min-h-0 flex-1 overflow-hidden rounded-lg border border-[var(--pv-border)]">
-                    <Table scroll={false} wrapperClassName="pv-scroll h-full overflow-auto" className="min-w-[780px] text-xs">
+                    <Table
+                      scroll={false}
+                      wrapperClassName="pv-scroll h-full overflow-auto"
+                      className="min-w-[780px] text-xs"
+                    >
                       <TableHeader className="sticky top-0 z-10 bg-[var(--pv-panel)]">
                         <TableRow>
                           <TableHead className="py-2 sm:py-2">Empresa</TableHead>
@@ -568,7 +603,10 @@ export function DfeCollectionHealthPanel({ companyId }: DfeCollectionHealthPanel
                       <TableBody>
                         {errPageItems.length === 0 ? (
                           <TableRow>
-                            <TableCell colSpan={5} className="py-8 text-center text-[var(--pv-muted)]">
+                            <TableCell
+                              colSpan={5}
+                              className="py-8 text-center text-[var(--pv-muted)]"
+                            >
                               {quarantineTotal === 0
                                 ? 'Sem quarentena.'
                                 : 'Nenhum item para os filtros selecionados.'}
@@ -580,7 +618,9 @@ export function DfeCollectionHealthPanel({ companyId }: DfeCollectionHealthPanel
                               <TableCell className="max-w-[200px] py-2 sm:py-2">
                                 <div
                                   className="truncate font-semibold text-[var(--pv-text)]"
-                                  title={item.companyName || `CNPJ ${formatCnpjFull(item.cnpjConsulta)}`}
+                                  title={
+                                    item.companyName || `CNPJ ${formatCnpjFull(item.cnpjConsulta)}`
+                                  }
                                 >
                                   {item.companyName || 'Empresa sem nome cadastrado'}
                                 </div>
@@ -593,16 +633,22 @@ export function DfeCollectionHealthPanel({ companyId }: DfeCollectionHealthPanel
                                   className="block truncate font-mono text-[11px] font-semibold text-[var(--pv-text)]"
                                   title={item.chaveAcesso || undefined}
                                 >
-                                  {item.chaveAcesso || (item.nsu ? `NSU ${item.nsu}` : 'sem chave/NSU')}
+                                  {item.chaveAcesso ||
+                                    (item.nsu ? `NSU ${item.nsu}` : 'sem chave/NSU')}
                                 </code>
                                 {item.nsu ? (
-                                  <div className="text-[11px] text-[var(--pv-muted)]">NSU {item.nsu}</div>
+                                  <div className="text-[11px] text-[var(--pv-muted)]">
+                                    NSU {item.nsu}
+                                  </div>
                                 ) : null}
                               </TableCell>
                               <TableCell className="max-w-[260px] py-2 sm:py-2">
                                 <Badge variant="warning">{item.reasonCode}</Badge>
                                 {item.reasonMessage ? (
-                                  <div className="mt-1 truncate text-[11px] text-[var(--pv-muted)]" title={item.reasonMessage}>
+                                  <div
+                                    className="mt-1 truncate text-[11px] text-[var(--pv-muted)]"
+                                    title={item.reasonMessage}
+                                  >
                                     {item.reasonMessage}
                                   </div>
                                 ) : null}
@@ -611,8 +657,12 @@ export function DfeCollectionHealthPanel({ companyId }: DfeCollectionHealthPanel
                                 {servicoLabel(item.service)} · {ambienteLabel(item.ambiente)}
                               </TableCell>
                               <TableCell className="whitespace-nowrap py-2 sm:py-2">
-                                <div className="text-[var(--pv-text)]">{formatDateTime(item.createdAt)}</div>
-                                <div className="text-[11px] text-[var(--pv-muted)]">{timeAgo(item.createdAt)}</div>
+                                <div className="text-[var(--pv-text)]">
+                                  {formatDateTime(item.createdAt)}
+                                </div>
+                                <div className="text-[11px] text-[var(--pv-muted)]">
+                                  {timeAgo(item.createdAt)}
+                                </div>
                               </TableCell>
                             </TableRow>
                           ))
@@ -631,8 +681,8 @@ export function DfeCollectionHealthPanel({ companyId }: DfeCollectionHealthPanel
 
                   {quarantineData?.hasMore ? (
                     <p className="shrink-0 pt-1.5 text-[11px] text-[var(--pv-faint)]">
-                      Exibindo os {quarantineItems.length} itens mais recentes de {quarantineTotal} — use os
-                      filtros para refinar.
+                      Exibindo os {quarantineItems.length} itens mais recentes de {quarantineTotal}{' '}
+                      — use os filtros para refinar.
                     </p>
                   ) : null}
                 </>

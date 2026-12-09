@@ -121,7 +121,10 @@ function diffNsuPendente(
   }
 }
 
-function isCursorAhead(ultNsu: string | null | undefined, maxNsu: string | null | undefined): boolean {
+function isCursorAhead(
+  ultNsu: string | null | undefined,
+  maxNsu: string | null | undefined,
+): boolean {
   if (ultNsu == null || maxNsu == null) return false
   try {
     return BigInt(onlyDigits(ultNsu) || '0') > BigInt(onlyDigits(maxNsu) || '0')
@@ -175,7 +178,8 @@ function contarPorDirecaoFallback(
   try {
     const cols = colunasDaTabela(sqlite, 'dfe_documents')
     if (!cols.has('chave_acesso')) return null
-    const expr = (col: string, alias: string) => (cols.has(col) ? `${col} AS ${alias}` : `NULL AS ${alias}`)
+    const expr = (col: string, alias: string) =>
+      cols.has(col) ? `${col} AS ${alias}` : `NULL AS ${alias}`
     const rows = sqlite
       .prepare(
         `SELECT ${expr('chave_acesso', 'chave')}, ${expr('emitente_cnpj', 'emitenteCnpj')}, ` +
@@ -207,8 +211,7 @@ function contarPorDirecaoFallback(
       let entrada = onlyDigits(str(row.destinatarioCnpj)) || onlyDigits(str(row.tomadorCnpj))
       const emitEhRef = Boolean(emitente) && (referencia.has(emitente) || emitente === consulta)
       if (!entrada && consulta && !emitEhRef) entrada = consulta // inferida da consulta
-      const entradaEhRef =
-        Boolean(entrada) && (referencia.has(entrada) || entrada === consulta)
+      const entradaEhRef = Boolean(entrada) && (referencia.has(entrada) || entrada === consulta)
       if (emitEhRef && entradaEhRef && emitente !== entrada) por.AMBAS++
       else if (emitEhRef) por.SAIDA++
       else if (entradaEhRef) por.ENTRADA++
@@ -234,8 +237,10 @@ function lerUltimoLogColeta(
   ambiente: string,
 ): Record<string, unknown> {
   const cols = colunasDaTabela(sqlite, 'dfe_sync_logs')
-  if (cols.size === 0) return { disponivel: false, motivo: 'tabela dfe_sync_logs ausente neste banco' }
-  const expr = (col: string, alias: string) => (cols.has(col) ? `${col} AS ${alias}` : `NULL AS ${alias}`)
+  if (cols.size === 0)
+    return { disponivel: false, motivo: 'tabela dfe_sync_logs ausente neste banco' }
+  const expr = (col: string, alias: string) =>
+    cols.has(col) ? `${col} AS ${alias}` : `NULL AS ${alias}`
   const selectList = [
     expr('cstat', 'cStat'),
     expr('origem', 'origem'),
@@ -280,7 +285,9 @@ function lerUltimoLogColeta(
         origem: row.origem ?? null,
         quando: row.quando ?? null,
         ambiente: row.ambienteLog ?? null,
-        cnpjConsultaMascarado: maskDocumento(typeof row.cnpjConsultaLog === 'string' ? row.cnpjConsultaLog : null),
+        cnpjConsultaMascarado: maskDocumento(
+          typeof row.cnpjConsultaLog === 'string' ? row.cnpjConsultaLog : null,
+        ),
         service: row.service ?? null,
         recebidos: numOrNull(row.recebidos),
         docsNovos: numOrNull(row.docsNovos),
@@ -295,7 +302,11 @@ function lerUltimoLogColeta(
         ultNsuFim: row.ultNsuFim ?? null,
         erro: resumirErro(row.erro),
         colunasV36Presentes:
-          cols.has('ambiente') && cols.has('cnpj_consulta') && cols.has('qtd_entradas') && cols.has('qtd_saidas') && cols.has('origem'),
+          cols.has('ambiente') &&
+          cols.has('cnpj_consulta') &&
+          cols.has('qtd_entradas') &&
+          cols.has('qtd_saidas') &&
+          cols.has('origem'),
       }
     } catch {
       // próxima tentativa (ex.: created_at ausente em banco muito antigo)
@@ -309,7 +320,13 @@ function lerQuarentenaAberta(
   db: AppDb,
   sqlite: SqliteDb,
   companyId: string,
-): { disponivel: boolean; total: number | null; porReasonCode: Array<{ reasonCode: string; total: number }>; possivelTruncamento?: boolean; motivo?: string } {
+): {
+  disponivel: boolean
+  total: number | null
+  porReasonCode: Array<{ reasonCode: string; total: number }>
+  possivelTruncamento?: boolean
+  motivo?: string
+} {
   try {
     const itens = inboxRepo.listQuarantined(db, { companyId, status: 'open', limit: 5000 })
     const contagem = countBy(itens.map((i) => i.reasonCode || 'SEM_REASON_CODE'))
@@ -327,7 +344,12 @@ function lerQuarentenaAberta(
     try {
       const cols = colunasDaTabela(sqlite, 'dfe_quarantine')
       if (!cols.has('reason_code')) {
-        return { disponivel: false, total: null, porReasonCode: [], motivo: 'tabela dfe_quarantine/reason_code ausente neste banco' }
+        return {
+          disponivel: false,
+          total: null,
+          porReasonCode: [],
+          motivo: 'tabela dfe_quarantine/reason_code ausente neste banco',
+        }
       }
       const rows = sqlite
         .prepare(
@@ -343,7 +365,12 @@ function lerQuarentenaAberta(
         porReasonCode,
       }
     } catch {
-      return { disponivel: false, total: null, porReasonCode: [], motivo: 'leitura de quarentena indisponível neste banco' }
+      return {
+        disponivel: false,
+        total: null,
+        porReasonCode: [],
+        motivo: 'leitura de quarentena indisponível neste banco',
+      }
     }
   }
 }
@@ -389,7 +416,8 @@ function montarEmpresa(args: {
   const cnpjDigits = onlyDigits(cnpj)
 
   let porDirecao: PorDirecao | null = null
-  let fonteDirecao = 'docRepo.listByCompanyAndModelo (enriquecida: resolveDfeDirecao + consultaCnpj)'
+  let fonteDirecao =
+    'docRepo.listByCompanyAndModelo (enriquecida: resolveDfeDirecao + consultaCnpj)'
   try {
     porDirecao = contarPorDirecao(docs)
   } catch {
@@ -410,7 +438,8 @@ function montarEmpresa(args: {
   const ahead = isCursorAhead(ultNsu, maxNsu)
 
   // Equações (banco temporário do script nasce vazio: locais == aplicados).
-  const somaDirecoes = porDirecao.ENTRADA + porDirecao.SAIDA + porDirecao.AMBAS + porDirecao.INDETERMINADA
+  const somaDirecoes =
+    porDirecao.ENTRADA + porDirecao.SAIDA + porDirecao.AMBAS + porDirecao.INDETERMINADA
   const logOk = ultLog.disponivel === true
   const recebidos = logOk ? numOrNull(ultLog.recebidos) : null
   const docsNovos = logOk ? numOrNull(ultLog.docsNovos) : null
@@ -419,14 +448,26 @@ function montarEmpresa(args: {
   const qtdQuarentenaLog = logOk ? numOrNull(ultLog.qtdQuarentena) : null
   const qtdEventosLog = logOk ? numOrNull(ultLog.qtdEventos) : null
   const identidadeCompleta =
-    recebidos != null && docsNovos != null && docsUpgrade != null && duplicados != null && qtdQuarentenaLog != null && qtdEventosLog != null
+    recebidos != null &&
+    docsNovos != null &&
+    docsUpgrade != null &&
+    duplicados != null &&
+    qtdQuarentenaLog != null &&
+    qtdEventosLog != null
   const somaDecomposicao = identidadeCompleta
-    ? (docsNovos as number) + (docsUpgrade as number) + (qtdEventosLog as number) + (duplicados as number) + (qtdQuarentenaLog as number)
+    ? (docsNovos as number) +
+      (docsUpgrade as number) +
+      (qtdEventosLog as number) +
+      (duplicados as number) +
+      (qtdQuarentenaLog as number)
     : null
   const diferenca = recebidos != null ? recebidos - somaDirecoes : null
   const diferencaExplicavel =
     identidadeCompleta && diferenca != null
-      ? (docsUpgrade as number) + (qtdEventosLog as number) + (duplicados as number) + (qtdQuarentenaLog as number)
+      ? (docsUpgrade as number) +
+        (qtdEventosLog as number) +
+        (duplicados as number) +
+        (qtdQuarentenaLog as number)
       : null
   const qtdEntradasLog = logOk ? numOrNull(ultLog.qtdEntradas) : null
   const qtdSaidasLog = logOk ? numOrNull(ultLog.qtdSaidas) : null
@@ -434,7 +475,13 @@ function montarEmpresa(args: {
   const saidasLocaisComAmbas = porDirecao.SAIDA + porDirecao.AMBAS
 
   const checagens = {
-    cursorAtual: { ultNsu, maxNsu, pendente, drenado: pendente != null ? pendente === 0 && !ahead : null, cursorAhead: ahead },
+    cursorAtual: {
+      ultNsu,
+      maxNsu,
+      pendente,
+      drenado: pendente != null ? pendente === 0 && !ahead : null,
+      cursorAhead: ahead,
+    },
     alertaPendente:
       pendente != null && pendente > 0
         ? `PENDENTE>0: ultNSU<maxNSU (pendente=${pendente}) — coleta NAO drenada; repetir a coleta ate ultNsu==maxNsu`
@@ -447,7 +494,8 @@ function montarEmpresa(args: {
     recebidosUltimoLog: recebidos,
     diferencaRecebidosMenosSomaDirecoes: diferenca,
     identidadeRecebidos: {
-      confere: somaDecomposicao != null && recebidos != null ? recebidos === somaDecomposicao : null,
+      confere:
+        somaDecomposicao != null && recebidos != null ? recebidos === somaDecomposicao : null,
       somaDecomposicao: somaDecomposicao,
       decomposicao: {
         docsNovos,
@@ -461,7 +509,8 @@ function montarEmpresa(args: {
     reconciliacaoRecebidosVsLocais: {
       // Vale p/ o banco temporário do script (nasce vazio): soma das direcoes
       // locais == docsNovos, logo recebidos - soma == upgrade+eventos+dup+quarentena.
-      confere: diferenca != null && diferencaExplicavel != null ? diferenca === diferencaExplicavel : null,
+      confere:
+        diferenca != null && diferencaExplicavel != null ? diferenca === diferencaExplicavel : null,
       diferencaEsperadaExplicavel: diferencaExplicavel,
       nota: 'Em base real pre-existente, comparar o DELTA entre antes/depois (docsNovos da rodada), nao o total local acumulado.',
     },
@@ -506,10 +555,12 @@ function montarEmpresa(args: {
       ? { disponivel: true, possivelTruncamento: quarentena.possivelTruncamento ?? false }
       : { disponivel: false, motivo: quarentena.motivo ?? 'indisponivel' },
     amostrasMascaradas: {
-      entrada:
-        amostraMascarada(docs.find((d) => d.direcao === 'ENTRADA') ?? docs.find((d) => d.direcao === 'AMBAS')),
-      saida:
-        amostraMascarada(docs.find((d) => d.direcao === 'SAIDA') ?? docs.find((d) => d.direcao === 'AMBAS')),
+      entrada: amostraMascarada(
+        docs.find((d) => d.direcao === 'ENTRADA') ?? docs.find((d) => d.direcao === 'AMBAS'),
+      ),
+      saida: amostraMascarada(
+        docs.find((d) => d.direcao === 'SAIDA') ?? docs.find((d) => d.direcao === 'AMBAS'),
+      ),
     },
     checagens,
   }

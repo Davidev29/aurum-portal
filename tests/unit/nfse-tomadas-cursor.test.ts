@@ -20,10 +20,7 @@ function chave(i: number): string {
   return String(i).padStart(44, '0')
 }
 
-function itemTomada(
-  i: number,
-  opts: { nsu?: number; semXml?: boolean } = {},
-): TomadaConsultada {
+function itemTomada(i: number, opts: { nsu?: number; semXml?: boolean } = {}): TomadaConsultada {
   const xml = `<NFS><chNFSe>${chave(i)}</chNFSe><dCompet>2026-11-01</dCompet><vServ>10.00</vServ></NFS>`
   return {
     chaveAcesso: chave(i),
@@ -58,7 +55,11 @@ function gatewayFromPages(pages: Record<number, PaginaMock>, calls: ChamadaMock[
       calls.push({ nsu, limite: filtro.limite, cnpjConsulta: filtro.cnpjConsulta })
       const pagina = pages[nsu]
       if (!pagina) {
-        return { status: 200, tomadas: [] as TomadaConsultada[], raw: { simulado: false, semDados: true } }
+        return {
+          status: 200,
+          tomadas: [] as TomadaConsultada[],
+          raw: { simulado: false, semDados: true },
+        }
       }
       return {
         status: 200,

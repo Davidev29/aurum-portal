@@ -210,12 +210,30 @@ describe('DF-e — aceite QA saída/entrada (QA-03/05/07a/10)', () => {
       })
 
       const betaDocs: DocZipItem[] = [
-        { nsu: 1, schema: 'procNFe_v4.00.xsd', xml: procNFeXml(9201, BETA, 'BETA EMITENTE LTDA', 'CNPJ', EXT, 'CLIENTE EXT LTDA').xml },
-        { nsu: 2, schema: 'procNFe_v4.00.xsd', xml: procNFeXml(9202, BETA, 'BETA EMITENTE LTDA', 'CPF', CPF_DEST, 'CONSUMIDOR PF').xml },
+        {
+          nsu: 1,
+          schema: 'procNFe_v4.00.xsd',
+          xml: procNFeXml(9201, BETA, 'BETA EMITENTE LTDA', 'CNPJ', EXT, 'CLIENTE EXT LTDA').xml,
+        },
+        {
+          nsu: 2,
+          schema: 'procNFe_v4.00.xsd',
+          xml: procNFeXml(9202, BETA, 'BETA EMITENTE LTDA', 'CPF', CPF_DEST, 'CONSUMIDOR PF').xml,
+        },
       ]
       const gammaDocs: DocZipItem[] = [
-        { nsu: 1, schema: 'procNFe_v4.00.xsd', xml: procNFeXml(9301, EXT, 'FORNECEDOR EXT LTDA', 'CNPJ', GAMMA, 'GAMMA RECEPTORA LTDA').xml },
-        { nsu: 2, schema: 'procNFe_v4.00.xsd', xml: procNFeXml(9302, EXT, 'FORNECEDOR EXT LTDA', 'CNPJ', GAMMA, 'GAMMA RECEPTORA LTDA').xml },
+        {
+          nsu: 1,
+          schema: 'procNFe_v4.00.xsd',
+          xml: procNFeXml(9301, EXT, 'FORNECEDOR EXT LTDA', 'CNPJ', GAMMA, 'GAMMA RECEPTORA LTDA')
+            .xml,
+        },
+        {
+          nsu: 2,
+          schema: 'procNFe_v4.00.xsd',
+          xml: procNFeXml(9302, EXT, 'FORNECEDOR EXT LTDA', 'CNPJ', GAMMA, 'GAMMA RECEPTORA LTDA')
+            .xml,
+        },
       ]
 
       // Roteio pelo CNPJ consultado no envelope da requisição.

@@ -46,9 +46,7 @@ describe('DF-e NSU control', () => {
 
     expect(nsuRepo.get(db, client.id, '11222333000181')?.ambiente).toBe('producao')
     expect(nsuRepo.get(db, client.id, '11222333000181')?.ultNsu).toBe('000000000000050')
-    expect(nsuRepo.get(db, client.id, '11222333000181', 'producao')?.ultNsu).toBe(
-      '000000000000050',
-    )
+    expect(nsuRepo.get(db, client.id, '11222333000181', 'producao')?.ultNsu).toBe('000000000000050')
     const homolog = nsuRepo.get(db, client.id, '11222333000181', 'homologacao')
     expect(homolog?.ambiente).toBe('homologacao')
     expect(homolog?.ultNsu).toBe('000000000000007')
@@ -64,9 +62,7 @@ describe('DF-e NSU control', () => {
     expect(nsuRepo.get(db, client.id, '11222333000181', 'homologacao')?.ultNsu).toBe(
       '000000000000099',
     )
-    expect(nsuRepo.get(db, client.id, '11222333000181', 'producao')?.ultNsu).toBe(
-      '000000000000050',
-    )
+    expect(nsuRepo.get(db, client.id, '11222333000181', 'producao')?.ultNsu).toBe('000000000000050')
     expect(nsuRepo.get(db, client.id, '11222333000181')?.ultNsu).toBe('000000000000050')
   })
 })

@@ -1,11 +1,6 @@
 import { eq, inArray } from 'drizzle-orm'
 import type { AppDatabase } from '../db/database'
-import {
-  dfeInboxItems,
-  dfeNsuControl,
-  dfeQuarantine,
-  dfeServiceNsuControl,
-} from '../db/schema'
+import { dfeInboxItems, dfeNsuControl, dfeQuarantine, dfeServiceNsuControl } from '../db/schema'
 
 /**
  * Reconciliação NSU × persistidos (Frente C2) — leitura pura, sem efeitos
@@ -31,12 +26,7 @@ import {
  */
 
 export type DfeReconciliationKind =
-  | 'lacuna'
-  | 'lacuna-total'
-  | 'cursor-ahead'
-  | 'pendente'
-  | 'stale'
-  | 'quarantine'
+  'lacuna' | 'lacuna-total' | 'cursor-ahead' | 'pendente' | 'stale' | 'quarantine'
 
 export interface DfeReconciliationContagens {
   /** Cursor atual (numérico, a partir do pad-15 persistido). */
@@ -120,7 +110,9 @@ function normalizeCnpjConsulta(value: string | null | undefined): string {
   return digits || raw
 }
 
-function keyId(state: Pick<ReconciliationKeyState, 'companyId' | 'cnpjConsulta' | 'ambiente' | 'service'>): string {
+function keyId(
+  state: Pick<ReconciliationKeyState, 'companyId' | 'cnpjConsulta' | 'ambiente' | 'service'>,
+): string {
   return [state.companyId, state.cnpjConsulta, state.ambiente, state.service].join('\u001f')
 }
 
@@ -149,7 +141,11 @@ function computeLacunas(
   if (ultNsu <= 0) return { totalLacunas: 0, lacunas: [] }
   const lacunas: number[] = []
   const pushGapUntil = (fromInclusive: number, toInclusive: number): void => {
-    for (let gap = fromInclusive; gap <= toInclusive && lacunas.length < DFE_RECONCILIATION_LACUNA_LIST_CAP; gap++) {
+    for (
+      let gap = fromInclusive;
+      gap <= toInclusive && lacunas.length < DFE_RECONCILIATION_LACUNA_LIST_CAP;
+      gap++
+    ) {
       lacunas.push(gap)
     }
   }
@@ -362,7 +358,10 @@ export function reconciliarColetaDfe(
     }
 
     if (pendente > 0) {
-      push('pendente', `cursor ${ultNsu} atrás do maxNSU ${maxNsu} (${pendente} NSU(s) pendente(s) de coleta)`)
+      push(
+        'pendente',
+        `cursor ${ultNsu} atrás do maxNSU ${maxNsu} (${pendente} NSU(s) pendente(s) de coleta)`,
+      )
     }
 
     if (isStale) {

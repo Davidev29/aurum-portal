@@ -312,155 +312,155 @@ export async function buscarTomadas(
   ): Promise<{ ignoradosSemXml: number }> => {
     let ignoradosSemXmlPagina = 0
     for (const tomada of itens) {
-    // Espelha o adapter real (que já filtra sem-xml e só expõe a contagem):
-    // sem ArquivoXml decodificável não há persistência de documento, mas o
-    // NSU é consumido — a contagem volta para o retorno e o cursor avança.
-    if (!decodeBase64(tomada.xmlBase64)) {
-      ignoradosSemXmlPagina += 1
-      continue
-    }
-    if (!tomada.chaveAcesso || tomada.chaveAcesso.length < 20) continue
-    const competencia = sanitizeCompetencia(
-      tomada.competencia,
-      input.competencia ?? competenciaCorrente(),
-    )
-    const numeroArquivo = numeroParaArquivo(tomada)
-    const existente = coletasRepo.getByChave(db, input.clientId, tomada.chaveAcesso)
+      // Espelha o adapter real (que já filtra sem-xml e só expõe a contagem):
+      // sem ArquivoXml decodificável não há persistência de documento, mas o
+      // NSU é consumido — a contagem volta para o retorno e o cursor avança.
+      if (!decodeBase64(tomada.xmlBase64)) {
+        ignoradosSemXmlPagina += 1
+        continue
+      }
+      if (!tomada.chaveAcesso || tomada.chaveAcesso.length < 20) continue
+      const competencia = sanitizeCompetencia(
+        tomada.competencia,
+        input.competencia ?? competenciaCorrente(),
+      )
+      const numeroArquivo = numeroParaArquivo(tomada)
+      const existente = coletasRepo.getByChave(db, input.clientId, tomada.chaveAcesso)
 
-    const direcao: NfseDirecaoFiscal = classificarDirecao(client.document, tomada)
-    direcoes[direcao] += 1
-    const direcaoDestino: NfseDirecao = direcao === 'saida' ? 'saidas' : 'entradas'
-    const caminhoAtual = existente?.xmlRelativePath ?? existente?.pdfRelativePath ?? null
-    // Notas coletadas antes da classificação ficaram todas em Entradas.
-    // Quando a direção correta é outra, regrava o par no segmento adequado.
-    const precisaRealocar =
-      Boolean(existente) &&
-      parseNfseDirecaoFromPath(caminhoAtual) !== null &&
-      parseNfseDirecaoFromPath(caminhoAtual) !== direcaoDestino
-    const xmlBytes = decodeBase64(tomada.xmlBase64)
-    let pdfBytes = decodeBase64(tomada.pdfBase64)
-    let pdfOrigem: 'oficial' | 'auxiliar' | null = pdfBytes
-      ? 'oficial'
-      : (existente?.pdfOrigem ?? null)
+      const direcao: NfseDirecaoFiscal = classificarDirecao(client.document, tomada)
+      direcoes[direcao] += 1
+      const direcaoDestino: NfseDirecao = direcao === 'saida' ? 'saidas' : 'entradas'
+      const caminhoAtual = existente?.xmlRelativePath ?? existente?.pdfRelativePath ?? null
+      // Notas coletadas antes da classificação ficaram todas em Entradas.
+      // Quando a direção correta é outra, regrava o par no segmento adequado.
+      const precisaRealocar =
+        Boolean(existente) &&
+        parseNfseDirecaoFromPath(caminhoAtual) !== null &&
+        parseNfseDirecaoFromPath(caminhoAtual) !== direcaoDestino
+      const xmlBytes = decodeBase64(tomada.xmlBase64)
+      let pdfBytes = decodeBase64(tomada.pdfBase64)
+      let pdfOrigem: 'oficial' | 'auxiliar' | null = pdfBytes
+        ? 'oficial'
+        : (existente?.pdfOrigem ?? null)
 
-    let xmlPath = existente?.xmlRelativePath ?? null
-    let pdfPath = existente?.pdfRelativePath ?? null
-    let xmlHash = existente?.xmlSha256 ?? null
-    let pdfHash = existente?.pdfSha256 ?? null
+      let xmlPath = existente?.xmlRelativePath ?? null
+      let pdfPath = existente?.pdfRelativePath ?? null
+      let xmlHash = existente?.xmlSha256 ?? null
+      let pdfHash = existente?.pdfSha256 ?? null
 
-    // PDF padrão nacional: o DANFSe oficial do ADN, não o auxiliar gerado
-    // localmente. Busca quando o lote não trouxe o PDF ou quando o acervo só
-    // tem o auxiliar. Falha de rede não inventa documento: cai para o auxiliar.
-    if (!pdfBytes || (pdfOrigem === 'oficial' && existente?.pdfOrigem !== 'oficial')) {
-      if (typeof gateway.obterDocumento === 'function') {
-        try {
-          const doc = await gateway.obterDocumento(tomada.chaveAcesso, 'pdf')
-          if (doc.status >= 200 && doc.status < 300) {
-            const oficial = decodeBase64(doc.bytesBase64)
-            if (oficial && oficial.slice(0, 4).toString('ascii') === '%PDF') {
-              pdfBytes = oficial
-              pdfOrigem = 'oficial'
+      // PDF padrão nacional: o DANFSe oficial do ADN, não o auxiliar gerado
+      // localmente. Busca quando o lote não trouxe o PDF ou quando o acervo só
+      // tem o auxiliar. Falha de rede não inventa documento: cai para o auxiliar.
+      if (!pdfBytes || (pdfOrigem === 'oficial' && existente?.pdfOrigem !== 'oficial')) {
+        if (typeof gateway.obterDocumento === 'function') {
+          try {
+            const doc = await gateway.obterDocumento(tomada.chaveAcesso, 'pdf')
+            if (doc.status >= 200 && doc.status < 300) {
+              const oficial = decodeBase64(doc.bytesBase64)
+              if (oficial && oficial.slice(0, 4).toString('ascii') === '%PDF') {
+                pdfBytes = oficial
+                pdfOrigem = 'oficial'
+              }
             }
+          } catch {
+            // melhor esforço: o XML fiscal segue válido
           }
-        } catch {
-          // melhor esforço: o XML fiscal segue válido
         }
       }
-    }
 
-    // Completa o par: arquiva o que chegou, ainda não estava guardado ou
-    // estava no segmento errado (classificação corrigida).
-    if (xmlBytes && (!xmlPath || precisaRealocar)) {
-      const saved = await arquivarDocumento(
-        root,
-        client.name,
-        competencia,
-        numeroArquivo,
-        'xml',
-        xmlBytes,
-        direcaoDestino,
-      )
-      if (saved) {
-        xmlPath = saved.relativePath
-        xmlHash = saved.sha256
+      // Completa o par: arquiva o que chegou, ainda não estava guardado ou
+      // estava no segmento errado (classificação corrigida).
+      if (xmlBytes && (!xmlPath || precisaRealocar)) {
+        const saved = await arquivarDocumento(
+          root,
+          client.name,
+          competencia,
+          numeroArquivo,
+          'xml',
+          xmlBytes,
+          direcaoDestino,
+        )
+        if (saved) {
+          xmlPath = saved.relativePath
+          xmlHash = saved.sha256
+        }
       }
-    }
-    if (
-      pdfBytes &&
-      (!pdfPath ||
-        precisaRealocar ||
-        (pdfOrigem === 'oficial' && existente?.pdfOrigem !== 'oficial'))
-    ) {
-      const saved = await arquivarDocumento(
-        root,
-        client.name,
-        competencia,
-        numeroArquivo,
-        'pdf',
-        pdfBytes,
-        direcaoDestino,
-      )
-      if (saved) {
-        pdfPath = saved.relativePath
-        pdfHash = saved.sha256
-      }
-    }
-    // XML sem PDF oficial: gera o DANFSe auxiliar localmente para fechar o par.
-    // Também regenera PDFs auxiliares antigos (renderer evoluído) para que o
-    // acervo reflita o padrão nacional atual, não a versão "em branco".
-    if (
-      xmlBytes &&
-      !pdfBytes &&
-      (!pdfPath || precisaRealocar || existente?.pdfOrigem === 'auxiliar')
-    ) {
-      try {
-        const pdfBuf = await renderDanfsePdf({
-          chaveAcesso: tomada.chaveAcesso,
-          xml: xmlBytes.toString('utf8'),
-        })
+      if (
+        pdfBytes &&
+        (!pdfPath ||
+          precisaRealocar ||
+          (pdfOrigem === 'oficial' && existente?.pdfOrigem !== 'oficial'))
+      ) {
         const saved = await arquivarDocumento(
           root,
           client.name,
           competencia,
           numeroArquivo,
           'pdf',
-          pdfBuf,
-          direcao === 'saida' ? 'saidas' : 'entradas',
+          pdfBytes,
+          direcaoDestino,
         )
         if (saved) {
           pdfPath = saved.relativePath
           pdfHash = saved.sha256
-          pdfOrigem = 'auxiliar'
         }
-      } catch {
-        // PDF auxiliar é melhor esforço: o XML fiscal já garante o par mínimo.
       }
-    }
+      // XML sem PDF oficial: gera o DANFSe auxiliar localmente para fechar o par.
+      // Também regenera PDFs auxiliares antigos (renderer evoluído) para que o
+      // acervo reflita o padrão nacional atual, não a versão "em branco".
+      if (
+        xmlBytes &&
+        !pdfBytes &&
+        (!pdfPath || precisaRealocar || existente?.pdfOrigem === 'auxiliar')
+      ) {
+        try {
+          const pdfBuf = await renderDanfsePdf({
+            chaveAcesso: tomada.chaveAcesso,
+            xml: xmlBytes.toString('utf8'),
+          })
+          const saved = await arquivarDocumento(
+            root,
+            client.name,
+            competencia,
+            numeroArquivo,
+            'pdf',
+            pdfBuf,
+            direcao === 'saida' ? 'saidas' : 'entradas',
+          )
+          if (saved) {
+            pdfPath = saved.relativePath
+            pdfHash = saved.sha256
+            pdfOrigem = 'auxiliar'
+          }
+        } catch {
+          // PDF auxiliar é melhor esforço: o XML fiscal já garante o par mínimo.
+        }
+      }
 
-    const payload = {
-      clientId: input.clientId,
-      chaveAcesso: tomada.chaveAcesso,
-      numero: tomada.numero ?? existente?.numero ?? numeroArquivo,
-      competencia,
-      emitenteNome: tomada.emitenteNome ?? existente?.emitenteNome ?? null,
-      emitenteDocumento: tomada.emitenteDocumento ?? existente?.emitenteDocumento ?? null,
-      valorCentavos: tomada.valorCentavos ?? existente?.valorCentavos ?? null,
-      situacao: tomada.situacao ?? existente?.situacao ?? 'coletada',
-      xmlRelativePath: xmlPath,
-      pdfRelativePath: pdfPath,
-      xmlSha256: xmlHash,
-      pdfSha256: pdfHash,
-      direcao,
-      pdfOrigem,
-      origem: existente?.origem ?? 'api',
-    }
-    if (existente) {
-      coletasRepo.upsert(db, payload)
-      atualizadas += 1
-    } else {
-      coletasRepo.upsert(db, payload)
-      novas += 1
-    }
+      const payload = {
+        clientId: input.clientId,
+        chaveAcesso: tomada.chaveAcesso,
+        numero: tomada.numero ?? existente?.numero ?? numeroArquivo,
+        competencia,
+        emitenteNome: tomada.emitenteNome ?? existente?.emitenteNome ?? null,
+        emitenteDocumento: tomada.emitenteDocumento ?? existente?.emitenteDocumento ?? null,
+        valorCentavos: tomada.valorCentavos ?? existente?.valorCentavos ?? null,
+        situacao: tomada.situacao ?? existente?.situacao ?? 'coletada',
+        xmlRelativePath: xmlPath,
+        pdfRelativePath: pdfPath,
+        xmlSha256: xmlHash,
+        pdfSha256: pdfHash,
+        direcao,
+        pdfOrigem,
+        origem: existente?.origem ?? 'api',
+      }
+      if (existente) {
+        coletasRepo.upsert(db, payload)
+        atualizadas += 1
+      } else {
+        coletasRepo.upsert(db, payload)
+        novas += 1
+      }
     }
     return { ignoradosSemXml: ignoradosSemXmlPagina }
   }
@@ -538,9 +538,7 @@ export async function buscarTomadas(
     // a contagem à fatia consumida, então ela não entra). Sem-xml que
     // chega no array é contado dentro de `persistirPagina`.
     const ignoradosRaw =
-      !truncada &&
-      Number.isFinite(Number(raw.ignoradosSemXml)) &&
-      raw.ignoradosSemXml !== undefined
+      !truncada && Number.isFinite(Number(raw.ignoradosSemXml)) && raw.ignoradosSemXml !== undefined
         ? Math.max(0, Math.floor(Number(raw.ignoradosSemXml)))
         : 0
     ignoradosSemXml += ignoradosRaw + persistida.ignoradosSemXml

@@ -60,19 +60,12 @@ function seedCursorService(
     ambiente?: 'producao' | 'homologacao'
   },
 ): void {
-  serviceNsuRepo.upsert(
-    db,
-    companyId,
-    CNPJ,
-    input.service,
-    input.ambiente ?? 'producao',
-    {
-      ultNsu: pad(input.ult),
-      maxNsu: pad(input.max),
-      lastSyncAt: input.lastSyncAt === undefined ? RECENT_SYNC : input.lastSyncAt,
-      status: 'idle',
-    },
-  )
+  serviceNsuRepo.upsert(db, companyId, CNPJ, input.service, input.ambiente ?? 'producao', {
+    ultNsu: pad(input.ult),
+    maxNsu: pad(input.max),
+    lastSyncAt: input.lastSyncAt === undefined ? RECENT_SYNC : input.lastSyncAt,
+    status: 'idle',
+  })
 }
 
 let inboxSeq = 0
@@ -289,9 +282,24 @@ describe('DF-e reconciliação NSU×persistidos (Frente C2)', () => {
       const item2 = seedInboxItem(db, clientId, { nsu: 2, status: 'quarantined' })
       const item3 = seedInboxItem(db, clientId, { nsu: 3, status: 'quarantined' })
       const item4 = seedInboxItem(db, clientId, { nsu: 4, status: 'quarantined' })
-      seedQuarantine(db, { inboxItemId: item2, companyId: clientId, nsu: 2, reasonCode: 'unclassified_document' })
-      seedQuarantine(db, { inboxItemId: item3, companyId: clientId, nsu: 3, reasonCode: 'unclassified_document' })
-      seedQuarantine(db, { inboxItemId: item4, companyId: clientId, nsu: 4, reasonCode: 'parse_error' })
+      seedQuarantine(db, {
+        inboxItemId: item2,
+        companyId: clientId,
+        nsu: 2,
+        reasonCode: 'unclassified_document',
+      })
+      seedQuarantine(db, {
+        inboxItemId: item3,
+        companyId: clientId,
+        nsu: 3,
+        reasonCode: 'unclassified_document',
+      })
+      seedQuarantine(db, {
+        inboxItemId: item4,
+        companyId: clientId,
+        nsu: 4,
+        reasonCode: 'parse_error',
+      })
       seedQuarantine(db, {
         inboxItemId: item1,
         companyId: clientId,
