@@ -65,9 +65,15 @@ durações de animação e transição globalmente.
 - Ativo: indicador fixo (22 px) + `is-active`. Press comprime a 0.98.
 
 ### 3. Transição de páginas (`AppShell` + `.pv-page-transition`)
-- `key={pathname}` remonta o conteúdo a cada navegação.
-- `pv-page-in`: sobe 12 px entrando com `.997` de escala → 1 (200 ms
-  `spring-soft`). Sem overshoot no meio.
+- Sem `key={pathname}`: o container é persistente (o DOM não é remontado). A
+  cada troca de rota a classe `pv-page-transition` é removida e reaplicada
+  depois de cancelar a animação vigente via `getAnimations()` — reinício sem
+  reflow síncrono (nada de `offsetWidth`).
+- `pv-page-in`: sobe 6 px entrando com fade → 1 (200 ms `spring-soft`). Sem
+  overshoot no meio.
+- `animation-fill-mode: backwards` (não `both`): o estado final não é retido,
+  então o container não permanece como containing block de filhos
+  `fixed`/`sticky` após a entrada.
 - Grades e listas usam `.pv-stagger-spring` (cascata 45 ms, pop-in suave).
   Tabelas usam `.pv-row-hover` (tint suave, sem deslocamento).
 

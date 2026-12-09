@@ -316,11 +316,9 @@ Tela inicial ("Acessos", rota `/`). Mercury adaptado (ver Â§2). Regras do card:
   descriÃ§Ã£o com contexto (contagens, CNPJ mascarado, prÃ³ximo passo), pt-BR, `â€¦` (nunca `...`).
 
 ### Central DF-e â€” Worker, pipeline de consulta e menu de contexto (2026-12-07)
-- **Worker Bot** (`dfe-worker-status-bar.tsx`): caixa `w-full min-w-0 overflow-hidden`;
-  telemetria em pÃ­lulas com `flex-wrap` contidas (`min-w-0` + `break-words` em todo
-  filho textual) â€” invariante: `scrollWidth == clientWidth` em 1440/1024/768/390.
-  Estado ao vivo da consulta (`liveProgress.message`) sÃ³ substitui as pÃ­lulas enquanto
-  `isRunning`; ao terminar, volta a telemetria (nÃ£o fica texto travado).
+- **Worker Bot no header (2026-12-09):** a barra `dfe-worker-status-bar.tsx` foi removida
+  da Central de notas; a telemetria e a ação "verificar integridade" agora vivem no popup
+  do Bot no header (§11). A Central mantém apenas o painel de pipeline por CNPJ.
 - **Pipeline de consulta por CNPJ** (`dfe-sync-progress-panel.tsx`): painel substituindo
   o contador fictÃ­cio `10â€¦ 20â€¦ 40â€¦`. CabeÃ§alho com mÃ©tricas tabulares (empresas X/Y,
   localizadas, XMLs salvos), barra fluida (`width 300ms --pv-ease-out-expo` + `pv-step-wave`),
@@ -551,3 +549,26 @@ Regra: nenhum componente usa z-[9999] ou z-50 literal. Todo position: fixed que 
 - Textos auxiliares >= 11px; validar contraste 4.5:1.
 - :focus-visible nunca removido; anel --pv-ring.
 - Escape em cascata: modal > floating > painel de avisos.
+
+## 11. Bot DF-e no header + popup de busca em segundo plano (2026-12-09)
+
+- **Bot Center** (`src/components/dfe/dfe-bot-center.tsx`): o Bot saiu da barra do worker
+  e passou a viver no header do `app-shell.tsx` (antes do toggle de tema), visível apenas
+  com o módulo DF-e habilitado. É o único ponto de identidade do worker no chrome do app. O rosto tem 22 px dentro do botão de 36 px (o alvo de toque não cresce).
+- **Rosto** (`src/components/dfe/dfe-bot-face.tsx`, SVG próprio): quatro humores com
+  microexpressões só em CSS puro (sem biblioteca de animação) - `working` (olhos varrem,
+  antena pulsa, boca processa), `tired` (pálpebras caem, balanço lento), `excited`
+  (quique com overshoot contido, olhos e brilho pulsando), `curious` (cabeça inclina,
+  olhar lateral e pisca).
+- **Ciclo ocioso** de 6 s por humor; estado real tem precedência: `running` ->
+  trabalhando, `throttled`/backoff anti-656 -> cansado; varredura concluída -> animado por
+  4,5 s. `prefers-reduced-motion` congela no humor `curious` (sem troca).
+- **Popup**: Popover Radix ancorado no ícone (`align=end`, 410 px máx.), sem véu nem blur de tela inteira,
+  apenas a sombra local do popup. Conteúdo em `--pv-z-floating`;
+  superfície `--pv-panel`, hairline `--pv-border`, sombra `--pv-shadow-float`,
+  halo accent-soft atrás do rosto e telemetria label/valor em `pv-num` (acervo, SHA-256,
+  última consulta SEFAZ, próxima janela com countdown, anti-656, XMLs pendentes, saídas).
+  Rodapé: verificar integridade + abrir Central.
+- **Worker bar removida (2026-12-09):** a barra da Central foi excluída (componente
+  `dfe-worker-status-bar.tsx` removido); telemetria e ação de varredura vivem no popup do
+  Bot. Os formatadores e a ação compartilhada ficam em `dfe-worker-shared.ts`.

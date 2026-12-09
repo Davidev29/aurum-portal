@@ -44,6 +44,16 @@ npm run dev
 
 O `dev` sobe o renderer na porta **3002**, recompila o processo principal em watch e abre o Electron quando tudo está pronto.
 
+Para desenvolver sem o peso do perfil real (banco isolado em `%LOCALAPPDATA%\aurumbit-portal-dev`, sem certificados/documentos de produção, sem workers fiscais varrendo a pasta de trabalho real e sem watcher sobre ela):
+
+```powershell
+npm run dev:light    # perfil de desenvolvimento isolado
+npm run dev:doctor   # diagnostica sincronização ativa, artefatos, RAM, porta e banco real
+npm run dev:clean    # apaga .next e dist-electron (pare o dev antes)
+```
+
+O `dev:light` cria um banco novo na primeira execução. Quando precisar testar coleta/emissão com os dados reais, use o `npm run dev` normal.
+
 Quando quiser a versão "de verdade":
 
 ```powershell
