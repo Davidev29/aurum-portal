@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { createDatabase } from '../../electron/main/db/database'
-import { createClient, setNfseEmissionEnabled } from '../../electron/main/db/repositories/clients'
+import { createClient } from '../../electron/main/db/repositories/clients'
 import * as coletasRepo from '../../electron/main/db/repositories/nfse-collected-notes'
 import {
   buildNfseRelativePath,
@@ -71,7 +71,6 @@ describe('Bloco de tomadas — buscar + PDF/XML nas Entradas', () => {
     const { db, close } = createDatabase(':memory:')
     try {
       const cli = createClient(db, { type: 'PJ', name: 'Tomadora Teste', document: CNPJ_CLIENTE })
-      setNfseEmissionEnabled(db, cli.id, true, 'piloto', 'aprovador-1')
       const out = await buscarTomadas(db, deps(), { clientId: cli.id, competencia: '2026-11' })
       expect(out.simulado).toBe(true)
       expect(out.encontradas).toBe(0)
@@ -87,7 +86,6 @@ describe('Bloco de tomadas — buscar + PDF/XML nas Entradas', () => {
     const { db, close } = createDatabase(':memory:')
     try {
       const cli = createClient(db, { type: 'PJ', name: 'Tomadora API', document: CNPJ_CLIENTE })
-      setNfseEmissionEnabled(db, cli.id, true, 'piloto', 'aprovador-1')
       const xml = `<DPS><chave>${CHAVE_OK}</chave><dCompet>2026-11-01</dCompet></DPS>`
       const fakeGateway = () => ({
         consultarTomadas: async () => ({
@@ -132,7 +130,6 @@ describe('Bloco de tomadas — buscar + PDF/XML nas Entradas', () => {
     const { db, close } = createDatabase(':memory:')
     try {
       const cli = createClient(db, { type: 'PJ', name: 'Tomadora Import', document: CNPJ_CLIENTE })
-      setNfseEmissionEnabled(db, cli.id, true, 'piloto', 'aprovador-1')
       const xml = `<DPS><chave>${CHAVE_OK}</chave><dCompet>2026-11-01</dCompet></DPS>`
       const created = await importarArquivo(db, deps(root), {
         clientId: cli.id,

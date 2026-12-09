@@ -19,6 +19,7 @@ import {
   type DfeDocumentRow,
 } from '../db/schema'
 import { appendAuditEvent } from '../db/repositories/audit'
+import { runNfseColetaRound } from '../nfse/application/coleta-worker'
 import { logger } from '../logger'
 import {
   emitenteCnpjFromChave,
@@ -218,6 +219,21 @@ export interface DfeIntegritySweepResult {
   }
   /** Jobs de PDF concluídos pela fila nesta ronda. */
   pdfJobsProcessed?: number
+  /**
+   * Resumo do passo NFS-e (coleta ADN) desta ronda. Ausente quando a ronda
+   * não executou (early-return) ou o passo falhou isolado.
+   */
+  nfseCollection?: {
+    ran: boolean
+    reason?: string
+    empresasConsultadas: number
+    empresasPuladas: number
+    empresasErro: number
+    encontradas: number
+    novas: number
+    atualizadas: number
+    hasMore: number
+  }
   /** Jobs mortos (DLQ) acumulados. */
   deadJobs?: number
   documentsChecked: number
@@ -2866,6 +2882,39 @@ export async function runDfeIntegritySweep(
         // Reconciliação falhou (ex.: banco parcial): ronda segue sem o resumo.
       }
 
+      // Passo NFS-e (coleta ADN) da mesma ronda: o Worker orquestra o serviço
+      // NFS-e existente, que continua sendo o dono único do cursor. Falha do
+      // passo nunca derruba a ronda DF-e.
+      let nfseCollection: DfeIntegritySweepResult['nfseCollection']
+      try {
+        const nfseRound = await runNfseColetaRound(
+          {
+            db,
+            getSettings: deps.getSettings,
+            isVaultUnlocked: deps.isVaultUnlocked,
+            broadcast: deps.broadcast,
+            vault: deps.vault,
+            audit: (type, entity, entityId, metadata) =>
+              appendAuditEvent(db, { type, entity, entityId, metadata: metadata ?? {} }),
+            now: nowFn,
+          },
+          isStopped,
+        )
+        nfseCollection = {
+          ran: nfseRound.ran,
+          reason: nfseRound.reason,
+          empresasConsultadas: nfseRound.empresasConsultadas,
+          empresasPuladas: nfseRound.empresasPuladas,
+          empresasErro: nfseRound.empresasErro,
+          encontradas: nfseRound.encontradas,
+          novas: nfseRound.novas,
+          atualizadas: nfseRound.atualizadas,
+          hasMore: nfseRound.hasMore,
+        }
+      } catch {
+        // O passo NFS-e é acessório à ronda DF-e: falha isolada nunca derruba.
+      }
+
       const result: DfeIntegritySweepResult = {
         ok: true,
         ranAt: finishedIso,
@@ -2896,6 +2945,7 @@ export async function runDfeIntegritySweep(
         throttledCompanies: companiesSkippedCooldown,
         documentsCollected,
         eventsCollected,
+        nfseCollection,
         documentsCollectedCte,
         documentsCollectedMdfe,
         eventsCollectedCte,

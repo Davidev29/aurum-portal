@@ -1,0 +1,164 @@
+'use client'
+
+import * as React from 'react'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { NfseStateBadge } from '@/components/nfse/nfse-state-badge'
+import { ColetasFilters } from './coletas-filters'
+import {
+  DIRECAO_LABEL,
+  direcaoDaColeta,
+  type ColetaContagens,
+  type ColetaFiltro,
+  type ColetaRow,
+} from '@/lib/coletas-types'
+
+/**
+ * Tabela apresentacional da coleta NFS-e.
+ *
+ * Não busca dados nem chama hooks: recebe linhas e callbacks. É usada pela
+ * gestão (`/nfse/coletas`) e pela aba NFS-e da Central de notas (somente
+ * leitura), garantindo uma única implementação da tabela.
+ */
+export function ColetasTable({
+  rows,
+  title,
+  filter,
+  onFilterChange,
+  counts,
+  toolbar,
+  onPreview,
+  onDownloadXml,
+  onDownloadPdf,
+  onRemove,
+  showCompany,
+}: {
+  rows: ColetaRow[]
+  title: string
+  filter: ColetaFiltro
+  onFilterChange: (filtro: ColetaFiltro) => void
+  counts: ColetaContagens
+  toolbar?: React.ReactNode
+  onPreview: (coleta: ColetaRow, formato: 'pdf' | 'xml') => void
+  onDownloadXml: (coleta: ColetaRow) => void
+  onDownloadPdf: (coleta: ColetaRow) => void
+  onRemove?: (coleta: ColetaRow) => void
+  /** Exibe a coluna Empresa (listagem global da Central). */
+  showCompany?: boolean
+}) {
+  return (
+    <div className="overflow-hidden rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)]">
+      <div className="flex flex-wrap items-center gap-2 border-b border-[var(--pv-border)] bg-[var(--pv-panel-2)] px-4 py-2">
+        <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--pv-muted)]">
+          {title}
+        </p>
+        <ColetasFilters value={filter} onChange={onFilterChange} counts={counts} />
+        {toolbar ? (
+          <div className="ml-auto flex flex-wrap items-center gap-2">{toolbar}</div>
+        ) : null}
+      </div>
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="border-b border-[var(--pv-border)] text-left text-xs text-[var(--pv-muted)]">
+            <th className="px-4 py-3 font-medium">Número</th>
+            {showCompany ? <th className="px-4 py-3 font-medium">Empresa</th> : null}
+            <th className="px-4 py-3 font-medium">Emitente</th>
+            <th className="px-4 py-3 font-medium">Competência</th>
+            <th className="px-4 py-3 font-medium">Direção</th>
+            <th className="px-4 py-3 font-medium">Situação</th>
+            <th className="px-4 py-3 font-medium">Origem</th>
+            <th className="px-4 py-3 font-medium">Chave</th>
+            <th className="px-4 py-3 text-right font-medium">Visualizar / PDF / XML</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((coleta) => {
+            const direcao = direcaoDaColeta(coleta)
+            return (
+              <tr key={coleta.id} className="border-b border-[var(--pv-border)]/60">
+                <td className="px-4 py-3 font-mono text-xs">{coleta.numero ?? '—'}</td>
+                {showCompany ? (
+                  <td className="px-4 py-3">{coleta.clientName ?? coleta.clientId ?? '—'}</td>
+                ) : null}
+                <td className="px-4 py-3">{coleta.emitenteNome ?? '—'}</td>
+                <td className="px-4 py-3">{coleta.competencia ?? '—'}</td>
+                <td className="px-4 py-3">
+                  <Badge
+                    variant={
+                      direcao === 'saida'
+                        ? 'warning'
+                        : direcao === 'indefinida'
+                          ? 'secondary'
+                          : 'success'
+                    }
+                    title="Classificação pela participação da empresa no documento fiscal"
+                  >
+                    {DIRECAO_LABEL[direcao]}
+                  </Badge>
+                </td>
+                <td className="px-4 py-3">
+                  <NfseStateBadge state={coleta.situacao} />
+                </td>
+                <td className="px-4 py-3">
+                  <Badge variant="outline">
+                    {coleta.origem === 'api' ? 'SEFIN (API)' : 'Importado'}
+                  </Badge>
+                </td>
+                <td className="px-4 py-3 font-mono text-xs">{coleta.chaveAcesso.slice(0, 10)}…</td>
+                <td className="px-4 py-3 text-right">
+                  <div className="inline-flex items-center justify-end gap-1">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={!coleta.pdfRelativePath && !coleta.xmlRelativePath}
+                      onClick={() => onPreview(coleta, coleta.pdfRelativePath ? 'pdf' : 'xml')}
+                      title="Visualizar DANFSe/XML dentro do sistema"
+                    >
+                      Visualizar
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={!coleta.xmlRelativePath}
+                      onClick={() => onDownloadXml(coleta)}
+                      title={
+                        coleta.xmlRelativePath
+                          ? `Baixar XML: ${coleta.xmlRelativePath}`
+                          : 'XML ainda não arquivado'
+                      }
+                    >
+                      XML
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={!coleta.pdfRelativePath}
+                      onClick={() => onDownloadPdf(coleta)}
+                      title={
+                        coleta.pdfRelativePath
+                          ? `Baixar PDF ${coleta.pdfOrigem === 'oficial' ? '(padrão nacional ADN)' : '(auxiliar local)'}: ${coleta.pdfRelativePath}`
+                          : 'PDF ainda não arquivado'
+                      }
+                    >
+                      PDF
+                    </Button>
+                    {onRemove ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => onRemove(coleta)}
+                        title="Remover do índice (arquivos canônicos preservados)"
+                      >
+                        Remover
+                      </Button>
+                    ) : null}
+                  </div>
+                </td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
+  )
+}

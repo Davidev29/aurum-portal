@@ -20,6 +20,8 @@ export interface NfseNsuControl {
   ultNsu: string
   lastSyncAt: string | null
   lastError: string | null
+  backoffUntil: string | null
+  errorCount: number
   createdAt: string
   updatedAt: string
 }
@@ -28,6 +30,8 @@ export interface NfseNsuControlPatch {
   ultNsu?: string
   lastSyncAt?: string | null
   lastError?: string | null
+  backoffUntil?: string | null
+  errorCount?: number
 }
 
 export interface NfseNsuControlUpsertInput {
@@ -38,6 +42,8 @@ export interface NfseNsuControlUpsertInput {
   ultNsu?: string
   lastSyncAt?: string | null
   lastError?: string | null
+  backoffUntil?: string | null
+  errorCount?: number
 }
 
 function map(row: NfseNsuControlRow): NfseNsuControl {
@@ -48,6 +54,8 @@ function map(row: NfseNsuControlRow): NfseNsuControl {
     ultNsu: row.ultNsu,
     lastSyncAt: row.lastSyncAt ?? null,
     lastError: row.lastError ?? null,
+    backoffUntil: row.backoffUntil ?? null,
+    errorCount: row.errorCount ?? 0,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   }
@@ -102,6 +110,8 @@ export function upsert(db: AppDatabase, input: NfseNsuControlUpsertInput): NfseN
         ultNsu,
         lastSyncAt: input.lastSyncAt !== undefined ? input.lastSyncAt : existing.lastSyncAt,
         lastError: input.lastError !== undefined ? input.lastError : existing.lastError,
+        backoffUntil: input.backoffUntil !== undefined ? input.backoffUntil : existing.backoffUntil,
+        errorCount: input.errorCount !== undefined ? input.errorCount : existing.errorCount,
         updatedAt: now,
       })
       .where(
@@ -121,6 +131,8 @@ export function upsert(db: AppDatabase, input: NfseNsuControlUpsertInput): NfseN
         ultNsu: input.ultNsu ?? '0',
         lastSyncAt: input.lastSyncAt ?? null,
         lastError: input.lastError ?? null,
+        backoffUntil: input.backoffUntil ?? null,
+        errorCount: input.errorCount ?? 0,
         createdAt: now,
         updatedAt: now,
       })

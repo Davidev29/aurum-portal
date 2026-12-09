@@ -69,6 +69,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   // MDF-e). Os toggles em Configurações são apenas kill-switch opcional.
   dfeCteEnabled: true,
   dfeMdfeEnabled: true,
+  /** Passo NFS-e (coleta ADN) no Worker DF-e. Kill-switch; default ligado. */
+  dfeNfseEnabled: true,
   // Coleta autônoma de notas emitidas (SAÍDA) em segundo plano: ligada por
   // padrão junto ao módulo DF-e; `false` é kill-switch do worker de portal.
   dfeSaidaAutoEnabled: true,
@@ -209,6 +211,7 @@ export const appSettingsSchema = z.object({
   dfeModuleEnabled: z.boolean(),
   dfeCteEnabled: z.boolean(),
   dfeMdfeEnabled: z.boolean(),
+  dfeNfseEnabled: z.boolean(),
   dfeSaidaAutoEnabled: z.boolean(),
   nfseRealTransportEnabled: z.boolean(),
   nfseProductionEnabled: z.boolean(),

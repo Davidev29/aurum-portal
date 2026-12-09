@@ -20,14 +20,13 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
     <html lang="pt-BR" suppressHydrationWarning>
       <head>
         {/*
-         * Anti-flash de tema (emissor NFS-e e janela principal):
+         * Anti-flash de tema:
          * aplica .dark antes da primeira pintura a partir do tema persistido
-         * (localStorage `aurumbit-theme`) ou do SO. Sem isto, a janela do
-         * emissor abria sempre clara e "piscava" ao hidratar.
+         * (localStorage `aurumbit-theme`) ou do SO.
          */}
         <script
           dangerouslySetInnerHTML={{
-            __html: `(function(){try{var t=localStorage.getItem('aurumbit-theme');var d=t==='dark'||(t!=='light'&&t!=='dark'&&window.matchMedia('(prefers-color-scheme: dark)').matches);if(d)document.documentElement.classList.add('dark');if(new URLSearchParams(window.location.search).get('emitter')==='1')document.documentElement.setAttribute('data-emitter','1')}catch(e){}})();`,
+            __html: `(function(){try{var t=localStorage.getItem('aurumbit-theme');var d=t==='dark'||(t!=='light'&&t!=='dark'&&window.matchMedia('(prefers-color-scheme: dark)').matches);if(d)document.documentElement.classList.add('dark')}catch(e){}})();`,
           }}
         />
       </head>

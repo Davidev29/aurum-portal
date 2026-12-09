@@ -2,21 +2,8 @@
 
 import * as React from 'react'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
-import {
-  ArrowUpRight,
-  Building2,
-  FileText,
-  Plus,
-  Receipt,
-  Search,
-  Settings2,
-  ShieldCheck,
-} from 'lucide-react'
-import type { Client } from '@shared/types'
+import { Building2, Inbox, ListChecks, Receipt, Search, Settings2 } from 'lucide-react'
 import { useClients } from '@/lib/queries'
-import { useNfseStatus } from '@/lib/nfse-queries'
-import { nfseApi } from '@/lib/nfse-api'
 import { errorMessage } from '@/lib/api'
 import { formatDocumentMasked, initials } from '@/lib/utils'
 import { AppShell } from '@/components/app-shell'
@@ -27,49 +14,26 @@ import { Input } from '@/components/ui/input'
 import { ScreenSkeleton } from '@/components/ui/primitives'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Alert } from '@/components/ui/alert'
-import { Switch } from '@/components/ui/switch'
-import { NfseStateBadge } from '@/components/nfse/nfse-state-badge'
 
 /**
- * Tela inicial do módulo NFS-e: cards das empresas habilitadas a emitir.
- * O detalhe (dashboard) abre em `/nfse/painel?clientId=…` e também pode ser aberto
- * em uma janela separada pelo botão "Abrir em nova janela".
+ * Tela inicial do módulo NFS-e: cards das empresas ativas para coleta de
+ * documentos fiscais (XML/PDF) no ADN Contribuintes. A central de notas abre
+ * em `/central-notas-fiscais?tipo=nfse` e a gestão da coleta em
+ * `/nfse/coletas?clientId=…`.
  */
 export default function NfseEmpresasPage() {
-  const router = useRouter()
   const { data: clients, isLoading, error, refetch } = useClients({ status: 'active' })
-  const { data: status } = useNfseStatus()
   const [query, setQuery] = React.useState('')
 
-  const habilitadas = React.useMemo(
-    () => (clients ?? []).filter((client: Client) => client.nfseEmissionEnabled),
-    [clients],
-  )
+  const empresas = React.useMemo(() => clients ?? [], [clients])
 
   const filtered = React.useMemo(() => {
     const search = query.trim().toLowerCase()
-    if (!search) return habilitadas
-    return habilitadas.filter((client) =>
+    if (!search) return empresas
+    return empresas.filter((client) =>
       [client.name, client.document].join(' ').toLowerCase().includes(search),
     )
-  }, [habilitadas, query])
-
-  const abrirJanela = async (client: Client, view: 'painel' | 'emitir') => {
-    try {
-      // No Electron, o Main cria uma BrowserWindow filha com o mesmo preload.
-      await nfseApi().windowOpen(client.id, view)
-    } catch {
-      // Fallback web (dev/browser sem preload): navegação normal.
-      const route =
-        view === 'emitir'
-          ? `/nfse/emitir?clientId=${encodeURIComponent(client.id)}&emitter=1`
-          : `/nfse/painel?clientId=${encodeURIComponent(client.id)}&emitter=1`
-      router.push(route)
-    }
-  }
-
-  const abrirPainel = (client: Client) => void abrirJanela(client, 'painel')
-  const abrirEmissao = (client: Client) => void abrirJanela(client, 'emitir')
+  }, [empresas, query])
 
   if (isLoading) {
     return (
@@ -84,24 +48,16 @@ export default function NfseEmpresasPage() {
     <AppShell>
       <PageHeader
         eyebrow="Módulo NFS-e"
-        title="Empresas emissoras"
-        description="Escolha uma empresa habilitada para abrir o painel de emissão, consultar notas e coletar documentos fiscais."
+        title="Coleta de documentos fiscais"
+        description="Escolha uma empresa para coletar NFS-e (XML e PDF) no ADN Contribuintes e consultar a central de notas."
         icon={<Receipt className="h-5 w-5" />}
         actions={
-          <>
-            <Link href="/clients">
-              <Button variant="secondary">
-                <Settings2 className="h-4 w-4" />
-                Habilitar empresas
-              </Button>
-            </Link>
-            <Link href="/nfse/emitir">
-              <Button>
-                <Plus className="h-4 w-4" />
-                Nova emissão
-              </Button>
-            </Link>
-          </>
+          <Link href="/clients">
+            <Button variant="secondary">
+              <Settings2 className="h-4 w-4" />
+              Gerenciar empresas
+            </Button>
+          </Link>
         }
       />
 
@@ -129,21 +85,17 @@ export default function NfseEmpresasPage() {
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Buscar empresa por razão social ou CNPJ…"
             className="pl-10"
-            aria-label="Buscar empresa emissora"
+            aria-label="Buscar empresa"
           />
         </div>
-        <Badge variant="outline">{filtered.length} habilitada(s)</Badge>
-        <Badge variant={status && (status as { ok?: boolean }).ok ? 'success' : 'secondary'}>
-          <ShieldCheck className="mr-1 h-3 w-3" />
-          {status && (status as { ok?: boolean }).ok ? 'Módulo ativo' : 'Módulo indisponível'}
-        </Badge>
+        <Badge variant="outline">{filtered.length} empresa(s)</Badge>
       </div>
 
-      {habilitadas.length === 0 ? (
+      {empresas.length === 0 ? (
         <EmptyState
           icon={<Building2 className="h-6 w-6" />}
-          title="Nenhuma empresa habilitada"
-          description="Abra o cadastro do cliente e ative o emissor nacional para liberar a emissão de NFS-e."
+          title="Nenhuma empresa cadastrada"
+          description="Cadastre uma empresa para coletar documentos fiscais NFS-e (XML e PDF) no ADN Contribuintes."
           action={
             <Link href="/clients">
               <Button>
@@ -157,7 +109,7 @@ export default function NfseEmpresasPage() {
         <EmptyState
           icon={<Search className="h-6 w-6" />}
           title="Nenhuma empresa encontrada"
-          description="Ajuste a busca para localizar a empresa emissora."
+          description="Ajuste a busca para localizar a empresa."
         />
       ) : (
         <div className="@container">
@@ -185,47 +137,29 @@ export default function NfseEmpresasPage() {
                 </div>
 
                 <div className="flex min-h-[26px] flex-wrap items-center gap-1.5 px-5">
-                  <Badge variant="success">Emissor NFS-e</Badge>
                   <Badge variant="outline">
                     {client.type === 'PJ' ? 'Pessoa jurídica' : 'Pessoa física'}
                   </Badge>
-                  <NfseStateBadge state="emitida" />
                 </div>
 
-                <div className="flex items-center justify-between gap-3 px-5 pb-3 pt-2">
-                  <span className="min-w-0 truncate text-[11px] font-medium leading-none text-[var(--pv-access-ink-2)]">
-                    Habilitado em{' '}
-                    {client.nfseEnabledAt ? formatDateShort(client.nfseEnabledAt) : '—'}
-                  </span>
-                  <div className="inline-flex shrink-0 items-center gap-1.5">
-                    <Switch
-                      id={`nfse-enabled-${client.id}`}
-                      checked={client.nfseEmissionEnabled}
-                      disabled
-                      aria-label={`Emissor nacional habilitado para ${client.name}`}
-                    />
-                    <label
-                      htmlFor={`nfse-enabled-${client.id}`}
-                      className="cursor-default select-none text-[10px] font-semibold uppercase tracking-wide text-[var(--pv-access-ink-2)]"
-                    >
-                      Ativo
-                    </label>
-                  </div>
-                </div>
-
-                <div className="mt-auto flex items-center gap-2 border-t border-[var(--pv-border)]/60 px-5 py-3">
-                  <Button className="flex-1" onClick={() => abrirPainel(client)}>
-                    <ArrowUpRight className="h-4 w-4" />
-                    Abrir painel
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    onClick={() => abrirEmissao(client)}
-                    title="Abrir a emissão em uma janela separada"
+                <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-[var(--pv-border)]/60 px-5 py-3">
+                  <Link
+                    href={`/nfse/coletas?clientId=${encodeURIComponent(client.id)}`}
+                    className="min-w-0 flex-1"
                   >
-                    <FileText className="h-4 w-4" />
-                    Nova emissão
-                  </Button>
+                    <Button className="w-full">
+                      <Inbox className="h-4 w-4" />
+                      Abrir coletas
+                    </Button>
+                  </Link>
+                  <Link
+                    href={`/central-notas-fiscais?clientId=${encodeURIComponent(client.id)}&tipo=nfse`}
+                  >
+                    <Button variant="secondary" title="Consultar notas na Central de notas fiscais">
+                      <ListChecks className="h-4 w-4" />
+                      Central de notas
+                    </Button>
+                  </Link>
                 </div>
               </article>
             ))}
@@ -234,14 +168,4 @@ export default function NfseEmpresasPage() {
       )}
     </AppShell>
   )
-}
-
-function formatDateShort(value: string): string {
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return '—'
-  return new Intl.DateTimeFormat('pt-BR', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-  }).format(date)
 }

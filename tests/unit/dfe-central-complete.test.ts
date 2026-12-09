@@ -492,30 +492,44 @@ describe('Central de Documentos Fiscais (DF-e) — Suite Completa de Ponta a Pon
     }
   })
 
-  it('5. garante isolamento estrito entre src/app/central-notas-fiscais/** + src/components/dfe/** e o módulo NFS-e (zero importações de nfse-*)', () => {
+  it('5. garante isolamento da UI DF-e e uso SOMENTE LEITURA de NFS-e na Central de notas', () => {
     const repoRoot = process.cwd()
-    const targetDirs = [
-      path.join(repoRoot, 'src', 'app', 'central-notas-fiscais'),
-      path.join(repoRoot, 'src', 'components', 'dfe'),
-    ]
+    const dfeUiDir = path.join(repoRoot, 'src', 'components', 'dfe')
+    const centralDir = path.join(repoRoot, 'src', 'app', 'central-notas-fiscais')
 
-    const allDfeUiFiles = targetDirs.flatMap((d) => collectFilesRecursively(d))
-    expect(allDfeUiFiles.length).toBeGreaterThan(0)
-
-    const violations: Array<{ file: string; line: string }> = []
-    for (const filePath of allDfeUiFiles) {
-      const content = readFileSync(filePath, 'utf8')
-      const lines = content.split(/\r?\n/)
+    // (a) src/components/dfe/** continua proibida de mencionar NFS-e.
+    const dfeUiFiles = collectFilesRecursively(dfeUiDir)
+    expect(dfeUiFiles.length).toBeGreaterThan(0)
+    const dfeViolations: Array<{ file: string; line: string }> = []
+    for (const filePath of dfeUiFiles) {
+      const lines = readFileSync(filePath, 'utf8').split(/\r?\n/)
       for (const line of lines) {
         if (/nfse-/i.test(line) || /from\s+['"][^'"]*nfse/i.test(line)) {
-          violations.push({
-            file: path.relative(repoRoot, filePath),
-            line: line.trim(),
-          })
+          dfeViolations.push({ file: path.relative(repoRoot, filePath), line: line.trim() })
         }
       }
     }
+    expect(dfeViolations).toEqual([])
 
-    expect(violations).toEqual([])
+    // (b) A Central pode exibir NFS-e, mas apenas via adaptador de leitura:
+    // nunca importar hooks de escrita nem o host de gestão do módulo NFS-e.
+    const centralFiles = collectFilesRecursively(centralDir)
+    expect(centralFiles.length).toBeGreaterThan(0)
+    const escritaNfse = [
+      /useNfseColetas(Buscar|Import|Remove)/,
+      /regenerarPdf/,
+      /coletas\.(buscar|import|remove|regenerarPdf)/,
+      /from\s+['"][^'"]*components\/nfse\//,
+    ]
+    const centralViolations: Array<{ file: string; line: string }> = []
+    for (const filePath of centralFiles) {
+      const lines = readFileSync(filePath, 'utf8').split(/\r?\n/)
+      for (const line of lines) {
+        if (escritaNfse.some((pattern) => pattern.test(line))) {
+          centralViolations.push({ file: path.relative(repoRoot, filePath), line: line.trim() })
+        }
+      }
+    }
+    expect(centralViolations).toEqual([])
   })
 })

@@ -29,6 +29,16 @@ import {
 export const TOMADAS_DIRECAO: NfseDirecao = 'entradas'
 export const SAIDAS_DIRECAO: NfseDirecao = 'saidas'
 
+/**
+ * Ambiente da coleta NFS-e: produção somente com as DUAS travas ligadas
+ * (transporte real mTLS + produção). Qualquer outra combinação → homologação.
+ */
+export function resolverAmbienteNfse(settings: AppSettings): SefinAmbiente {
+  return settings.nfseProductionEnabled === true && settings.nfseRealTransportEnabled === true
+    ? 'producao'
+    : 'homologacao'
+}
+
 export interface TomadasDeps {
   getSettings: () => AppSettings
   isVaultUnlocked: () => boolean
@@ -223,9 +233,7 @@ export async function buscarTomadas(
   const realTransport = settings.nfseRealTransportEnabled === true
   // Ambiente padrão acompanha as flags (antes a coleta sempre ia para
   // homologação mesmo com produção habilitada).
-  const ambiente: SefinAmbiente =
-    input.ambiente ??
-    (settings.nfseProductionEnabled === true && realTransport ? 'producao' : 'homologacao')
+  const ambiente: SefinAmbiente = input.ambiente ?? resolverAmbienteNfse(settings)
   if (ambiente === 'producao') {
     if (!realTransport || settings.nfseProductionEnabled !== true) {
       throw new AppError('FORBIDDEN', 'Producao NFS-e desabilitada (fail-closed)')

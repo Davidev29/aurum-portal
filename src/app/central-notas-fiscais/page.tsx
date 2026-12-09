@@ -62,15 +62,23 @@ const AbaCTeOS = dynamic(() => import('@/components/dfe/aba-cte-os').then((m) =>
   ssr: false,
   loading: () => <ScreenSkeleton variant="table" />,
 })
+const AbaNfse = dynamic(
+  () => import('@/components/central/nfse-coletas-read-panel').then((m) => m.NfseColetasReadPanel),
+  { ssr: false, loading: () => <ScreenSkeleton variant="table" /> },
+)
 
 const TIPOS = [
   { value: 'todos', label: 'Todos os documentos', modelo: undefined, Component: null },
+  { value: 'nfse', label: 'NFS-e', modelo: undefined, Component: null },
   { value: 'nfe', label: 'NF-e (55)', modelo: '55', Component: AbaNFe },
   { value: 'nfce', label: 'NFC-e (65)', modelo: '65', Component: AbaNFCe },
   { value: 'cte', label: 'CT-e (57)', modelo: '57', Component: AbaCTe },
   { value: 'cte-os', label: 'CT-e OS (67)', modelo: '67', Component: AbaCTeOS },
   { value: 'mdfe', label: 'MDF-e (58)', modelo: '58', Component: AbaMDFe },
 ] as const
+
+/** Tipos sem contagem no acervo DF-e (fonte própria, ex.: NFS-e). */
+const SEM_CONTAGEM_DFE: ReadonlySet<string> = new Set(['nfse'])
 
 type Tipo = (typeof TIPOS)[number]['value']
 
@@ -669,80 +677,84 @@ export default function CentralNotasFiscaisPage() {
       icon={<Inbox className="h-5 w-5" />}
       actions={
         <div className="flex max-w-full flex-wrap items-center gap-2">
-          <Button
-            variant="default"
-            disabled={isAnySyncRunning || dfeAvailable !== true}
-            onClick={handleManualSyncAll}
-            title="Dispara a consulta de distribuição DF-e na SEFAZ para todos os e-CNPJ cadastrados"
-            className="max-w-full"
-          >
-            {syncAllMutation.isPending ? (
-              <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
-            ) : (
-              <RefreshCw className="h-4 w-4 shrink-0" />
-            )}
-            <span className="truncate">Consultar todos os e-CNPJ (SEFAZ)</span>
-            {pjClientsCount > 0 && (
-              <Badge
-                variant="secondary"
-                className="ml-1 shrink-0 border-white/20 bg-white/15 text-[var(--pv-on-accent)]"
+          {tipo !== 'nfse' ? (
+            <>
+              <Button
+                variant="default"
+                disabled={isAnySyncRunning || dfeAvailable !== true}
+                onClick={handleManualSyncAll}
+                title="Dispara a consulta de distribuição DF-e na SEFAZ para todos os e-CNPJ cadastrados"
+                className="max-w-full"
               >
-                {pjClientsCount}
-              </Badge>
-            )}
-          </Button>
+                {syncAllMutation.isPending ? (
+                  <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+                ) : (
+                  <RefreshCw className="h-4 w-4 shrink-0" />
+                )}
+                <span className="truncate">Consultar todos os e-CNPJ (SEFAZ)</span>
+                {pjClientsCount > 0 && (
+                  <Badge
+                    variant="secondary"
+                    className="ml-1 shrink-0 border-white/20 bg-white/15 text-[var(--pv-on-accent)]"
+                  >
+                    {pjClientsCount}
+                  </Badge>
+                )}
+              </Button>
 
-          <div
-            className="flex max-w-full flex-wrap items-center gap-1.5"
-            title="Notas emitidas (SAÍDA): a SEFAZ não entrega a NF-e ao emitente pela distribuição — a coleta é pelo portal SEFAZ/DT-e ou por importação dos XMLs."
-          >
-            <input
-              type="month"
-              value={saidaCompetencia}
-              onChange={(ev) => setSaidaCompetencia(ev.target.value)}
-              aria-label="Competência das notas emitidas"
-              className="h-9 rounded-md border border-[var(--pv-border-subtle)] bg-[var(--pv-surface)] px-2 text-sm text-[var(--pv-text)]"
-            />
-            <Button
-              variant="secondary"
-              disabled={saidasBusy !== null || dfeAvailable !== true}
-              onClick={handleSolicitarSaidasPortal}
-              title="Abre o DT-e/SIGET com o e-CNPJ da empresa e solicita os XMLs das NF-e emitidas na competência"
-            >
-              {saidasBusy === 'solicitar' ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Send className="h-4 w-4" />
-              )}
-              <span className="truncate">Solicitar emitidas no portal</span>
-            </Button>
-            <Button
-              variant="secondary"
-              disabled={saidasBusy !== null || dfeAvailable !== true}
-              onClick={handleBaixarSaidasPortal}
-              title="Baixa os XMLs já processados pela SEFAZ e incorpora como SAÍDA automaticamente"
-            >
-              {saidasBusy === 'baixar' ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Download className="h-4 w-4" />
-              )}
-              <span className="truncate">Baixar emitidas solicitadas</span>
-            </Button>
-            <Button
-              variant="secondary"
-              disabled={saidasBusy !== null || dfeAvailable !== true}
-              onClick={handleImportSaidas}
-              title="Importa XML/ZIP de NF-e emitidas (baixados do portal ou exportados do emissor) para a empresa selecionada"
-            >
-              {saidasBusy === 'importar' ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Upload className="h-4 w-4" />
-              )}
-              <span className="truncate">Importar notas emitidas</span>
-            </Button>
-          </div>
+              <div
+                className="flex max-w-full flex-wrap items-center gap-1.5"
+                title="Notas emitidas (SAÍDA): a SEFAZ não entrega a NF-e ao emitente pela distribuição — a coleta é pelo portal SEFAZ/DT-e ou por importação dos XMLs."
+              >
+                <input
+                  type="month"
+                  value={saidaCompetencia}
+                  onChange={(ev) => setSaidaCompetencia(ev.target.value)}
+                  aria-label="Competência das notas emitidas"
+                  className="h-9 rounded-md border border-[var(--pv-border-subtle)] bg-[var(--pv-surface)] px-2 text-sm text-[var(--pv-text)]"
+                />
+                <Button
+                  variant="secondary"
+                  disabled={saidasBusy !== null || dfeAvailable !== true}
+                  onClick={handleSolicitarSaidasPortal}
+                  title="Abre o DT-e/SIGET com o e-CNPJ da empresa e solicita os XMLs das NF-e emitidas na competência"
+                >
+                  {saidasBusy === 'solicitar' ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Send className="h-4 w-4" />
+                  )}
+                  <span className="truncate">Solicitar emitidas no portal</span>
+                </Button>
+                <Button
+                  variant="secondary"
+                  disabled={saidasBusy !== null || dfeAvailable !== true}
+                  onClick={handleBaixarSaidasPortal}
+                  title="Baixa os XMLs já processados pela SEFAZ e incorpora como SAÍDA automaticamente"
+                >
+                  {saidasBusy === 'baixar' ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Download className="h-4 w-4" />
+                  )}
+                  <span className="truncate">Baixar emitidas solicitadas</span>
+                </Button>
+                <Button
+                  variant="secondary"
+                  disabled={saidasBusy !== null || dfeAvailable !== true}
+                  onClick={handleImportSaidas}
+                  title="Importa XML/ZIP de NF-e emitidas (baixados do portal ou exportados do emissor) para a empresa selecionada"
+                >
+                  {saidasBusy === 'importar' ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Upload className="h-4 w-4" />
+                  )}
+                  <span className="truncate">Importar notas emitidas</span>
+                </Button>
+              </div>
+            </>
+          ) : null}
 
           {selectedClient ? (
             <Button
@@ -760,7 +772,7 @@ export default function CentralNotasFiscaisPage() {
             </Button>
           </Link>
 
-          <DfeCollectionHealthPanel companyId={clientId || null} />
+          {tipo !== 'nfse' ? <DfeCollectionHealthPanel companyId={clientId || null} /> : null}
         </div>
       }
     />
@@ -830,21 +842,23 @@ export default function CentralNotasFiscaisPage() {
                 }
               >
                 {item.label}
-                {item.modelo
-                  ? countsData !== undefined && (
-                      <span
-                        className={`ml-1.5 rounded-full bg-black/25 px-1.5 py-0 text-[10px] font-bold tabular-nums ${
-                          (countsByModelo.get(item.modelo) ?? 0) === 0 ? 'opacity-50' : ''
-                        }`}
-                      >
-                        {countsByModelo.get(item.modelo) ?? 0}
-                      </span>
-                    )
-                  : acervoTotalCount > 0 && (
-                      <span className="ml-1.5 rounded-full bg-black/25 px-1.5 py-0 text-[10px] font-bold tabular-nums">
-                        {acervoTotalCount}
-                      </span>
-                    )}
+                {SEM_CONTAGEM_DFE.has(item.value)
+                  ? null
+                  : item.modelo
+                    ? countsData !== undefined && (
+                        <span
+                          className={`ml-1.5 rounded-full bg-black/25 px-1.5 py-0 text-[10px] font-bold tabular-nums ${
+                            (countsByModelo.get(item.modelo) ?? 0) === 0 ? 'opacity-50' : ''
+                          }`}
+                        >
+                          {countsByModelo.get(item.modelo) ?? 0}
+                        </span>
+                      )
+                    : acervoTotalCount > 0 && (
+                        <span className="ml-1.5 rounded-full bg-black/25 px-1.5 py-0 text-[10px] font-bold tabular-nums">
+                          {acervoTotalCount}
+                        </span>
+                      )}
               </button>
             ))}
           </div>
@@ -897,7 +911,9 @@ export default function CentralNotasFiscaisPage() {
 
         {/* 3. Tabela Unificada / por Aba */}
         <ErrorBoundary>
-          {ActiveTabComponent ? (
+          {tipo === 'nfse' ? (
+            <AbaNfse clientId={clientId || 'all'} />
+          ) : ActiveTabComponent ? (
             <ActiveTabComponent
               key={`${tipo}-${clientId || 'all'}`}
               clientId={clientId || 'all'}

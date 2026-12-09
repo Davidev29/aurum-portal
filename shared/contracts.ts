@@ -310,31 +310,6 @@ export const IPC = {
     extractPreview: 'templates:extractPreview',
   },
   nfse: {
-    clientsEnabled: 'nfse:clientsEnabled',
-    tomadores: {
-      list: 'nfse:tomadores:list',
-      create: 'nfse:tomadores:create',
-      update: 'nfse:tomadores:update',
-      delete: 'nfse:tomadores:delete',
-    },
-    profiles: {
-      list: 'nfse:profiles:list',
-      create: 'nfse:profiles:create',
-      update: 'nfse:profiles:update',
-      delete: 'nfse:profiles:delete',
-      versions: 'nfse:profiles:versions',
-      createVersion: 'nfse:profiles:createVersion',
-    },
-    notes: {
-      listByClient: 'nfse:notes:listByClient',
-      documents: 'nfse:notes:documents',
-      get: 'nfse:notes:get',
-      events: 'nfse:notes:events',
-    },
-    rejeicoes: {
-      list: 'nfse:rejeicoes:list',
-      get: 'nfse:rejeicoes:get',
-    },
     coletas: {
       list: 'nfse:coletas:list',
       import: 'nfse:coletas:import',
@@ -343,43 +318,9 @@ export const IPC = {
       get: 'nfse:coletas:get',
       remove: 'nfse:coletas:remove',
       regenerarPdf: 'nfse:coletas:regenerarPdf',
+      health: 'nfse:coletas:health',
     },
-    dashboard: 'nfse:dashboard',
-    taxSettings: {
-      get: 'nfse:taxSettings:get',
-      save: 'nfse:taxSettings:save',
-    },
-    windowOpen: 'nfse:window:open',
-    emitir: 'nfse:emitir',
-    preview: 'nfse:preview',
-    reemitir: 'nfse:reemitir',
-    cancelar: 'nfse:cancelar',
-    registrarEvento: 'nfse:registrarEvento',
-    consultarDps: 'nfse:consultarDps',
-    exportarLote: 'nfse:exportarLote',
-    fila: {
-      list: 'nfse:fila:list',
-      retry: 'nfse:fila:retry',
-      cancel: 'nfse:fila:cancel',
-      status: 'nfse:fila:status',
-    },
-    diagnostico: {
-      get: 'nfse:diagnostico:get',
-      testConnection: 'nfse:diagnostico:testConnection',
-    },
-    homologacao: {
-      get: 'nfse:homologacao:get',
-      evaluate: 'nfse:homologacao:evaluate',
-      setEvidence: 'nfse:homologacao:setEvidence',
-    },
-    paramMunicipal: {
-      get: 'nfse:paramMunicipal:get',
-      saveSnapshot: 'nfse:paramMunicipal:saveSnapshot',
-      consultar: 'nfse:paramMunicipal:consultar',
-    },
-    catalogos: 'nfse:catalogos',
     status: 'nfse:status',
-    verificarStatus: 'nfse:verificarStatus',
   },
   dfe: {
     documents: {
@@ -450,7 +391,6 @@ export const IPC = {
     filesChanged: 'files:changed',
     filesProgress: 'files:progress',
     nfseChanged: 'nfse:changed',
-    nfseProgress: 'nfse:progress',
     dfeChanged: 'dfe:changed',
     dfeProgress: 'dfe:progress',
     /** Progresso da semeadura da arquitetura de pastas por cliente. */
@@ -1963,7 +1903,6 @@ export interface AurumBitPortalEvents {
     callback: (payload: ObligationsDocumentsChangedEvent) => void,
   ): () => void
   onMandatesChanged?(callback: () => void): () => void
-  onNfseProgress?(callback: (progress: unknown) => void): () => void
   onNfseChanged?(callback: () => void): () => void
   onDfeProgress?(callback: (progress: unknown) => void): () => void
   onDfeChanged?(callback: (payload?: unknown) => void): () => void
@@ -2298,129 +2237,9 @@ export interface AurumBitPortalApi {
     setAutoProtocol(input: z.input<typeof autoProtocolSetSchema>): Promise<DocumentAutoProtocol>
   }
   nfse?: {
-    clientsEnabled(clientId: string, enabled: boolean, reason?: string): Promise<Client>
-    tomadores: {
-      list(clientId: string): Promise<unknown[]>
-      create(input: unknown): Promise<unknown>
-      update(input: unknown): Promise<unknown>
-      delete(id: string): Promise<{ deleted: true }>
-    }
-    profiles: {
-      list(clientId: string): Promise<unknown[]>
-      create(input: unknown): Promise<unknown>
-      update(input: unknown): Promise<unknown>
-      delete(id: string): Promise<{ deleted: true }>
-      versions(profileId: string): Promise<unknown[]>
-      createVersion(input: unknown): Promise<unknown>
-    }
-    emitir(input: unknown): Promise<unknown>
-    preview(input: unknown): Promise<unknown>
-    reemitir(input: {
-      noteId: string
-      motivo: string
-      xMotivo: string
-      ambiente?: 'producao' | 'homologacao'
-      certificateId?: string
-    }): Promise<unknown>
-    cancelar(input: {
-      chaveAcesso: string
-      motivo: string
-      ambiente?: 'producao' | 'homologacao'
-      certificateId?: string
-    }): Promise<unknown>
-    registrarEvento(input: {
-      chaveAcesso: string
-      tipo: string
-      payload?: Record<string, unknown>
-      ambiente?: 'producao' | 'homologacao'
-      certificateId?: string
-    }): Promise<unknown>
-    consultarDps(input: {
-      dpsId: string
-      ambiente?: 'producao' | 'homologacao'
-      certificateId?: string
-    }): Promise<unknown>
-    exportarLote(input: unknown): Promise<unknown>
-    fila: {
-      list(): Promise<unknown[]>
-      retry(id: string): Promise<unknown>
-      cancel(id: string): Promise<unknown>
-      status(id: string): Promise<unknown>
-    }
-    diagnostico: {
-      get(clientId: string): Promise<unknown>
-      testConnection(input: {
-        clientId: string
-        ambiente?: 'producao' | 'homologacao'
-        certificateId?: string
-      }): Promise<unknown>
-    }
-    homologacao: {
-      get(input: { clientId?: string; scope?: 'global' | 'client' }): Promise<unknown>
-      evaluate(input: { clientId?: string; scope?: 'global' | 'client' }): Promise<unknown>
-      setEvidence(input: {
-        clientId?: string
-        scope?: 'global' | 'client'
-        itemKey: string
-        status: string
-        responsible?: string
-        evidenceNote?: string
-        evidenceRef?: string
-        checkedAt?: string
-        observation?: string
-        reason?: string
-        confirmation: string
-      }): Promise<unknown>
-    }
-    paramMunicipal: {
-      get(clientId: string): Promise<unknown>
-      saveSnapshot(input: {
-        clientId: string
-        cMun: string
-        uf?: string
-        municipio?: string
-        source?: string
-        status?: string
-        payloadJson?: Record<string, unknown>
-        fetchedAt?: string
-        validFrom?: string
-        validTo?: string
-        notes?: string
-        reason?: string
-        confirmation: string
-      }): Promise<unknown>
-      consultar(input: { clientId: string; cMun: string }): Promise<unknown>
-    }
-    catalogos(): Promise<unknown>
     status(): Promise<unknown>
-    verificarStatus(input: {
-      chave?: string
-      chaveAcesso?: string
-      ambiente?: 'producao' | 'homologacao'
-      certificateId?: string
-    }): Promise<unknown>
-    notes: {
-      listByClient(clientId: string): Promise<unknown[]>
-      documents(noteId: string): Promise<unknown[]>
-      get(noteId: string): Promise<unknown>
-      events(noteId: string): Promise<unknown[]>
-    }
-    rejeicoes: {
-      list(clientId: string): Promise<
-        Array<{
-          id: string
-          dpsId: string
-          competencia: string | null
-          dhEmi: string | null
-          erro: unknown
-          draft: unknown
-          createdAt: string
-        }>
-      >
-      get(id: string): Promise<{ id: string; erro: unknown; draft: unknown }>
-    }
     coletas: {
-      list(clientId: string): Promise<unknown[]>
+      list(clientId?: string | null): Promise<unknown[]>
       import(clientId: string): Promise<unknown>
       /** Busca automatizada de NFS-e tomadas (Entradas) na SEFIN. */
       buscar(input: {
@@ -2443,13 +2262,28 @@ export interface AurumBitPortalApi {
       regenerarPdf(
         id: string,
       ): Promise<{ name: string; mime: string; bytesBase64: string; relativePath: string }>
+      health(): Promise<{
+        ambiente: string
+        flags: {
+          nfseModuleEnabled: boolean
+          dfeNfseEnabled: boolean
+          transporteReal: boolean
+          producao: boolean
+        }
+        items: Array<{
+          clientId: string
+          cnpjConsulta: string
+          ambiente: string
+          ultNsu: string
+          lastSyncAt: string | null
+          lastError: string | null
+          backoffUntil: string | null
+          errorCount: number
+          proximoPermitido: string | null
+          emBackoff: boolean
+        }>
+      }>
     }
-    dashboard(clientId: string): Promise<unknown>
-    taxSettings: {
-      get(clientId: string): Promise<unknown>
-      save(input: unknown): Promise<unknown>
-    }
-    windowOpen(clientId: string, view?: 'painel' | 'emitir'): Promise<{ opened: true }>
   }
   dfe?: {
     documents: {

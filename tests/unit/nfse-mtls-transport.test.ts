@@ -18,39 +18,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
-import { randomUUID } from 'node:crypto'
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
-vi.mock('../../electron/main/nfse/infrastructure/sefin-adapter', () => ({
-  createGateway: () => ({
-    emitirDps: async () => ({
-      status: 201,
-      protocolo: 'PROT-PROD-1',
-      chaveAcesso: 'CHAVE-PROD-1',
-      raw: { simulado: true, ambiente: 'producao' },
-    }),
-    consultarStatus: async () => ({ status: 404, protocolo: null, chaveAcesso: null, raw: null }),
-    consultarDps: async () => ({ status: 404, protocolo: null, chaveAcesso: null, raw: null }),
-    cancelar: async () => ({ status: 404, protocolo: null, chaveAcesso: null, raw: null }),
-    registrarEvento: async () => ({ status: 404, protocolo: null, chaveAcesso: null, raw: null }),
-  }),
-  resolveRealTransportFetch: () => undefined,
-}))
-
-vi.mock('../../electron/main/nfse/infrastructure/vault-signer', () => ({
-  signDpsXml: async () => ({
-    signedXml: '<DPS><infDPS id="guard"/></DPS>',
-    thumbprint: 'GUARD-TEST-THUMB',
-    algorithm: 'RSA-SHA256',
-  }),
-}))
-
-import { emitir } from '../../electron/main/nfse/application/emission-service'
-import { createDatabase } from '../../electron/main/db/database'
-import { certificates } from '../../electron/main/db/schema'
-import { createClient, setNfseEmissionEnabled } from '../../electron/main/db/repositories/clients'
-import * as profilesRepo from '../../electron/main/db/repositories/nfse-service-profiles'
-import * as taxSettingsRepo from '../../electron/main/db/repositories/nfse-tax-settings'
 import { createMtlsFetch } from '../../electron/main/nfse/infrastructure/mtls-transport'
 import {
   createClientPfx,
@@ -258,82 +227,4 @@ describe('mtls-transport de produção — ponta a ponta (subprocesso + CA de te
     // Uma única tentativa; sem retry cego sobre timeout.
     expect(mock.requestCount()).toBe(1)
   }, 120_000)
-})
-
-describe('regressão — resposta simulada em produção é rejeitada', () => {
-  it('emitir() aborta quando o gateway devolve simulado:true em producao', async () => {
-    const { db, close } = createDatabase(':memory:')
-    try {
-      const cli = createClient(db, { type: 'PJ', name: 'Prest Prod', document: '11222333000181' })
-      setNfseEmissionEnabled(db, cli.id, true, 'piloto', 'aprovador-1')
-      taxSettingsRepo.save(db, {
-        clientId: cli.id,
-        regimeTributario: 'simples_nacional',
-        prestadorCMun: '3550308',
-        prestadorUf: 'SP',
-      })
-      const agora = new Date().toISOString()
-      db.insert(certificates)
-        .values({
-          id: 'cert-guard',
-          clientId: cli.id,
-          label: 'Cert Guard',
-          holderName: 'Prest Prod',
-          document: '11222333000181',
-          documentType: 'CNPJ',
-          subjectDn: 'CN=Prest',
-          issuerDn: 'CN=AC',
-          serialHex: '09',
-          thumbprintSha1: 'GG',
-          thumbprintSha256: 'CERT-GUARD-THUMB',
-          validFrom: '2026-01-01',
-          validTo: '2027-01-01',
-          source: 'pfx',
-          installed: false,
-          createdAt: agora,
-          updatedAt: agora,
-        })
-        .run()
-      const prof = profilesRepo.createProfile(db, {
-        clientId: cli.id,
-        slug: 'guard',
-        name: 'Guard',
-      })
-      profilesRepo.createVersion(db, {
-        profileId: prof.id,
-        validFrom: '2026-01-01',
-        payloadJson: { regimeTributario: 'simples_nacional' },
-      })
-      const deps = {
-        getSettings: () =>
-          ({
-            nfseModuleEnabled: true,
-            nfseRealTransportEnabled: true,
-            nfseProductionEnabled: true,
-          }) as never,
-        isVaultUnlocked: () => true,
-        audit: () => undefined,
-        vault: null,
-      }
-      await expect(
-        emitir(db, deps, {
-          idempotencyKey: randomUUID(),
-          clientId: cli.id,
-          profileId: prof.id,
-          tomador: { tipo: 'nao_identificado' },
-          competencia: '2026-11',
-          dhEmi: '2026-11-20T10:00:00-03:00',
-          serie: '00001',
-          ambiente: 'producao',
-          leiaute: '1.01',
-          servico: { cTribNac: '010101', nbs: '101011100', xDesc: 'Guard' },
-          valores: { vServ: 100, pAliq: 5, issRetido: false },
-          ibsCbs: { cst: '000', cClassTrib: '000001', cIndOp: '100301' },
-          certificateId: 'cert-guard',
-        }),
-      ).rejects.toThrow(/simulada|XSD.*fail-closed|Validação XSD/i)
-    } finally {
-      close()
-    }
-  })
 })

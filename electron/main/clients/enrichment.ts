@@ -10,7 +10,6 @@ import type { Certificate } from '../../../shared/types'
 import type { AppDatabase } from '../db/database'
 import { listClients, updateClient } from '../db/repositories/clients'
 import { listCertificatesForClient } from '../db/repositories/certificates'
-import * as taxSettingsRepo from '../db/repositories/nfse-tax-settings'
 
 export type CompanyLookupFn = (
   cnpj: string,
@@ -65,57 +64,6 @@ export function companyEnrichmentData(
   const phone = company.phone?.trim() || null
   if (!name && !email && !phone) return null
   return { name, email, phone }
-}
-
-/** Campos do prestador que a Brasil API/IBGE pode preencher. */
-const PROVIDER_TAX_FIELDS: Array<{
-  field: string
-  source: keyof CnpjLookupResult
-  label: string
-}> = [
-  { field: 'prestadorCMun', source: 'codigoMunicipioIbge', label: 'cMun IBGE' },
-  { field: 'prestadorUf', source: 'uf', label: 'UF' },
-  {
-    field: 'prestadorInscricaoMunicipal',
-    source: 'municipalRegistration',
-    label: 'Inscrição Municipal',
-  },
-  { field: 'prestadorLogradouro', source: 'logradouro', label: 'Logradouro' },
-  { field: 'prestadorNumero', source: 'numero', label: 'Número' },
-  { field: 'prestadorComplemento', source: 'complemento', label: 'Complemento' },
-  { field: 'prestadorBairro', source: 'bairro', label: 'Bairro' },
-  { field: 'prestadorMunicipio', source: 'municipio', label: 'Município' },
-  { field: 'prestadorCep', source: 'cep', label: 'CEP' },
-]
-
-/**
- * Preenche somente os campos de prestador que ainda estão vazios com os dados
- * trazidos pela Brasil API/IBGE. Um dado já informado pelo operador nunca é
- * sobrescrito. Retorna os rótulos dos campos efetivamente preenchidos.
- */
-export function applyProviderTaxData(
-  db: AppDatabase,
-  client: Client,
-  company: CnpjLookupResult | null,
-): string[] {
-  if (!company) return []
-  const current = (taxSettingsRepo.getByClient(db, client.id) ?? {}) as Record<string, unknown>
-  const payload: taxSettingsRepo.NfseTaxSettingsInput = { clientId: client.id }
-  const record = payload as unknown as Record<string, string>
-  const filled: string[] = []
-
-  for (const candidate of PROVIDER_TAX_FIELDS) {
-    const existing = current[candidate.field]
-    if (existing !== null && existing !== undefined && String(existing).trim() !== '') continue
-    const incoming = company[candidate.source]
-    if (incoming === null || incoming === undefined || String(incoming).trim() === '') continue
-    record[candidate.field] = String(incoming).trim()
-    filled.push(candidate.label)
-  }
-
-  if (filled.length === 0) return []
-  taxSettingsRepo.save(db, payload)
-  return filled
 }
 
 /**
@@ -278,14 +226,7 @@ export async function refreshAllClientsFromBrasilApi(
 
       try {
         const { client: next, changed } = applyCompanyDataToClient(db, client, company)
-        const taxFilled = applyProviderTaxData(db, client, company)
-        if (taxFilled.length > 0) {
-          options.onAudit?.('nfse.tax_settings_enriched', 'nfse_tax_settings', client.id, {
-            source: 'bulk_refresh',
-            fields: taxFilled,
-          })
-        }
-        if (!changed && taxFilled.length === 0) {
+        if (!changed) {
           skipped += 1
           items.push({
             clientId: client.id,
@@ -295,10 +236,7 @@ export async function refreshAllClientsFromBrasilApi(
           })
         } else {
           updated += 1
-          const details = [
-            changed ? next.name : null,
-            taxFilled.length > 0 ? `Prestador: ${taxFilled.join(', ')}` : null,
-          ].filter(Boolean)
+          const details = [changed ? next.name : null].filter(Boolean)
           items.push({
             clientId: client.id,
             document: client.document,

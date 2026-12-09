@@ -1404,4 +1404,87 @@ CREATE INDEX IF NOT EXISTS dfe_saida_coverage_status_idx ON dfe_saida_coverage(s
 CREATE INDEX IF NOT EXISTS dfe_saida_coverage_company_idx ON dfe_saida_coverage(company_id);
 `,
   },
+  {
+    // F2 do plano de NFS-e somente coleta: backoff e contador de erros do
+    // cursor NFS-e para o Worker respeitar a janela do ADN. Aditiva.
+    version: 39,
+    name: 'nfse_nsu_control_backoff',
+    sql: `
+ALTER TABLE nfse_nsu_control ADD COLUMN backoff_until TEXT;
+ALTER TABLE nfse_nsu_control ADD COLUMN error_count INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS nfse_nsu_control_backoff_idx ON nfse_nsu_control(backoff_until);
+`,
+  },
+  {
+    // F6 do plano de NFS-e somente coleta. Destrutiva e deliberada:
+    // 1) preserva o histórico de notas EMITIDAS importando o índice para o
+    //    acervo de coletas (mesmos relativePath do disco, sem copiar arquivo);
+    // 2) remove as tabelas de emissão;
+    // 3) remove as colunas de emissor de clients.
+    // `nfse_collected_notes`, `nfse_nsu_control` e `nfse_tax_settings` NÃO são
+    // tocadas. Executada uma única vez pelo runner versionado.
+    version: 40,
+    name: 'nfse_somente_coleta',
+    sql: `
+INSERT INTO nfse_collected_notes (
+  id, client_id, chave_acesso, numero, competencia, emitente_nome, emitente_documento,
+  valor_centavos, situacao, xml_relative_path, pdf_relative_path, xml_sha256, pdf_sha256,
+  direcao, pdf_origem, origem, created_at, updated_at
+)
+SELECT
+  'legado-' || n.id,
+  n.client_id,
+  n.chave_acesso,
+  NULL,
+  n.competencia,
+  NULL,
+  NULL,
+  NULL,
+  COALESCE(n.situacao, 'coletada'),
+  (SELECT d.relative_path FROM nfse_note_documents d WHERE d.note_id = n.id AND d.kind = 'xml' LIMIT 1),
+  (SELECT d.relative_path FROM nfse_note_documents d WHERE d.note_id = n.id AND d.kind = 'pdf' LIMIT 1),
+  (SELECT d.sha256 FROM nfse_note_documents d WHERE d.note_id = n.id AND d.kind = 'xml' LIMIT 1),
+  (SELECT d.sha256 FROM nfse_note_documents d WHERE d.note_id = n.id AND d.kind = 'pdf' LIMIT 1),
+  'saida',
+  NULL,
+  'import',
+  n.created_at,
+  n.updated_at
+FROM nfse_notes n
+WHERE n.chave_acesso IS NOT NULL
+  AND NOT EXISTS (
+    SELECT 1 FROM nfse_collected_notes c
+    WHERE c.client_id = n.client_id AND c.chave_acesso = n.chave_acesso
+  );
+
+DROP TABLE IF EXISTS nfse_note_events;
+DROP TABLE IF EXISTS nfse_note_documents;
+DROP TABLE IF EXISTS nfse_notes;
+DROP TABLE IF EXISTS nfse_jobs;
+DROP TABLE IF EXISTS nfse_dps_sequences;
+DROP TABLE IF EXISTS nfse_certificate_leases;
+DROP TABLE IF EXISTS nfse_service_profile_versions;
+DROP TABLE IF EXISTS nfse_service_profiles;
+DROP TABLE IF EXISTS nfse_tomadores;
+DROP TABLE IF EXISTS nfse_export_batches;
+DROP TABLE IF EXISTS nfse_homologacao_checklist;
+DROP TABLE IF EXISTS nfse_municipal_params;
+DROP TABLE IF EXISTS nfse_authorizations;
+
+ALTER TABLE clients DROP COLUMN nfse_emission_enabled;
+ALTER TABLE clients DROP COLUMN nfse_enabled_at;
+ALTER TABLE clients DROP COLUMN nfse_enabled_by;
+ALTER TABLE clients DROP COLUMN nfse_enabled_reason;
+ALTER TABLE clients DROP COLUMN nfse_enabled_approved_by;
+`,
+  },
+  {
+    // D3 do plano: os dados tributários do prestador existiam só para montar a
+    // DPS. Com a emissão descontinuada (ADR 0019), a tabela é removida.
+    version: 41,
+    name: 'remove_nfse_tax_settings',
+    sql: `
+DROP TABLE IF EXISTS nfse_tax_settings;
+`,
+  },
 ]

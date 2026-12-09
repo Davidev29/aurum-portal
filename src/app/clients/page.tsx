@@ -16,7 +16,6 @@ import {
   Upload,
   Building2,
   Loader2,
-  Receipt,
 } from 'lucide-react'
 import type {
   Client,
@@ -415,7 +414,6 @@ export default function ClientsPage() {
                 <TableHead className="hidden w-[16%] lg:table-cell">Contato</TableHead>
                 <TableHead className="hidden w-[10%] 2xl:table-cell">Tags</TableHead>
                 <TableHead className="hidden w-[10%] lg:table-cell">Certificado</TableHead>
-                <TableHead className="w-[9%]">NFS-e</TableHead>
                 <TableHead className="hidden w-[10%] lg:table-cell">Sócios</TableHead>
                 <TableHead className="w-[8%]">Status</TableHead>
                 <TableHead className="hidden w-[9%] 2xl:table-cell">Criado</TableHead>
@@ -476,19 +474,6 @@ export default function ClientsPage() {
                         </Badge>
                       )
                     })()}
-                  </TableCell>
-                  <TableCell>
-                    {client.nfseEmissionEnabled ? (
-                      <Badge
-                        variant="success"
-                        title="Empresa habilitada como emissor nacional de NFS-e"
-                      >
-                        <Receipt className="mr-1 h-3 w-3" />
-                        Emite NFS-e
-                      </Badge>
-                    ) : (
-                      <span className="text-xs text-[var(--pv-muted)]">—</span>
-                    )}
                   </TableCell>
                   <TableCell className="hidden lg:table-cell">
                     {client.type === 'PJ' ? (

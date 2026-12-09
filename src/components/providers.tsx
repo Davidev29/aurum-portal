@@ -250,21 +250,7 @@ function EventBridge() {
         }),
       )
     }
-    // Módulo NFS-e: status de job/nota chegam por eventos do Main e invalidam
-    // toda a árvore de queries ['nfse'] (ver design/ux/nfse-emissao.md).
-    // Coalescido em ~750ms: rajadas de progresso não podem refazer a árvore
-    // inteira a cada evento (mesmo padrão do bridge DF-e).
-    let nfseInvalidateTimer: number | undefined
-    const scheduleNfseInvalidate = () => {
-      if (nfseInvalidateTimer !== undefined) return
-      nfseInvalidateTimer = window.setTimeout(() => {
-        nfseInvalidateTimer = undefined
-        void queryClient.invalidateQueries({ queryKey: ['nfse'] })
-      }, 750)
-    }
-    if (api.events.onNfseProgress) {
-      unsubscribers.push(api.events.onNfseProgress(scheduleNfseInvalidate))
-    }
+    // Módulo NFS-e: eventos do Main invalidam toda a árvore de queries ['nfse'].
     if (api.events.onNfseChanged) {
       unsubscribers.push(
         api.events.onNfseChanged(() => {
@@ -277,7 +263,6 @@ function EventBridge() {
       for (const unsubscribe of unsubscribers) unsubscribe()
       if (detectedTimer) window.clearTimeout(detectedTimer)
       if (filesInvalidateTimer !== undefined) window.clearTimeout(filesInvalidateTimer)
-      if (nfseInvalidateTimer !== undefined) window.clearTimeout(nfseInvalidateTimer)
     }
   }, [queryClient])
 

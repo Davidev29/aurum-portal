@@ -12,14 +12,12 @@ import {
   FilePenLine,
   FolderOpen,
   Inbox,
-  Receipt,
   ScrollText,
   SlidersHorizontal,
   Vault,
 } from 'lucide-react'
 import { APP_DISPLAY_NAME, APP_LOGO_URL } from '@shared/constants'
 import { cn } from '@/lib/utils'
-import { useIsEmitter } from '@/lib/hooks'
 import { navMark, navMeasure } from '@/lib/nav-perf'
 import { useSessions, useSettings } from '@/lib/queries'
 import { Badge } from './ui/badge'
@@ -56,9 +54,6 @@ const navigation = [
 
 /** Item "Arquivos" existe apenas com a feature flag ligada (D18). */
 const filesNavItem = { href: '/arquivos', label: 'Arquivos', icon: FolderOpen }
-
-/** Item "NFS-e" existe apenas com a feature flag ligada. */
-const nfseNavItem = { href: '/nfse', label: 'NFS-e', icon: Receipt }
 
 /** Item "Central de notas fiscais" existe salvo desativação explícita do módulo DF-e. */
 const centralNavItem = {
@@ -141,7 +136,6 @@ export function AppShell({
   const { data: sessions } = useSessions()
   const { data: settings } = useSettings()
   const filesEnabled = settings?.filesModuleEnabled === true
-  const nfseEnabled = settings?.nfseModuleEnabled === true
   const dfeEnabled = settings?.dfeModuleEnabled !== false
   const sections = React.useMemo(
     () =>
@@ -150,19 +144,13 @@ export function AppShell({
         const items = [...group.items]
         if (dfeEnabled) items.unshift(centralNavItem)
         if (filesEnabled) items.push(filesNavItem)
-        if (nfseEnabled) items.push(nfseNavItem)
         return { ...group, items }
       }),
-    [dfeEnabled, filesEnabled, nfseEnabled],
+    [dfeEnabled, filesEnabled],
   )
   const allItems = React.useMemo(() => sections.flatMap((group) => group.items), [sections])
   const openSessions = sessions?.length ?? 0
   const current = allItems.find((item) => isActive(pathname, item.href))
-  const isEmitter = useIsEmitter()
-
-  if (isEmitter) {
-    return <>{children}</>
-  }
 
   return (
     <div data-app-shell="1" className="flex h-screen overflow-hidden bg-transparent">

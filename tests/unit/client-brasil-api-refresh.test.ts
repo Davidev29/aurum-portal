@@ -18,7 +18,6 @@ import type { CompanyLookupFn } from '../../electron/main/clients/enrichment'
 import type { WindowsCertificateRecord } from '../../electron/main/certificates/windows-store'
 import type { VaultService } from '../../electron/main/vault/service'
 import type { CnpjLookupResult } from '../../shared/types'
-import * as taxSettingsRepo from '../../electron/main/db/repositories/nfse-tax-settings'
 
 const CNPJ_OK = '11222333000181'
 const CNPJ_HISTORICO = '22233344472000'
@@ -154,7 +153,7 @@ describe('enriquecimento Brasil API — apenas CNPJ', () => {
     }
   })
 
-  it('refreshAll preenche dados do prestador via IBGE e não sobrescreve dados existentes', async () => {
+  it('refreshAll preenche o cadastro via Brasil API e não sobrescreve dados existentes', async () => {
     const { db, close } = createDatabase(':memory:')
     try {
       const client = createClient(db, {
@@ -180,20 +179,12 @@ describe('enriquecimento Brasil API — apenas CNPJ', () => {
 
       const first = await refreshAllClientsFromBrasilApi(db, { lookup })
       expect(first.updated).toBe(1)
-      expect(first.items.find((item) => item.clientId === client.id)?.message).toContain(
-        'Prestador:',
-      )
-      const saved = taxSettingsRepo.getByClient(db, client.id)
-      expect(saved?.prestadorCMun).toBe('2304400')
-      expect(saved?.prestadorUf).toBe('CE')
-      expect(saved?.prestadorLogradouro).toBe('Av. Paulista')
+      expect(getClient(db, client.id)?.name).toBe('ACME LTDA')
 
-      // Dado já preenchido pelo operador nunca é sobrescrito na segunda rodada.
-      taxSettingsRepo.save(db, { clientId: client.id, prestadorUf: 'SP' })
+      // Segunda rodada: cadastro já confere com a Brasil API.
       const second = await refreshAllClientsFromBrasilApi(db, { lookup })
       expect(second.updated).toBe(0)
       expect(second.skipped).toBe(1)
-      expect(taxSettingsRepo.getByClient(db, client.id)?.prestadorUf).toBe('SP')
     } finally {
       close()
     }

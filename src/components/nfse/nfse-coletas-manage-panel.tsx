@@ -1,0 +1,345 @@
+'use client'
+
+import * as React from 'react'
+import Link from 'next/link'
+import { toast } from 'sonner'
+import { FileText, Import, RefreshCw } from 'lucide-react'
+import {
+  useNfseColetas,
+  useNfseColetasBuscar,
+  useNfseColetasHealth,
+  useNfseColetasImport,
+  useNfseColetasRemove,
+} from '@/lib/nfse-queries'
+import { nfseApi } from '@/lib/nfse-api'
+import { errorMessage } from '@/lib/api'
+import { baixarArquivoRelativo, lerArquivoRelativo } from '@/lib/coletas-files'
+import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
+import { Input } from '@/components/ui/input'
+import { EmptyState } from '@/components/ui/empty-state'
+import { ColetasTable } from '@/components/fiscal/coletas-table'
+import { ColetasPreviewDialog } from '@/components/fiscal/coletas-preview-dialog'
+import {
+  FILTRO_VAZIO_LABEL,
+  contarColetas,
+  filtrarColetas,
+  type ColetaFiltro,
+  type ColetaPreviewData,
+  type ColetaRow,
+} from '@/lib/coletas-types'
+
+/**
+ * Host de escrita da coleta NFS-e: buscar no ADN, importar XML/PDF, remover do
+ * índice e regenerar DANFSe auxiliar. Único lugar com mutations de coleta.
+ */
+export function NfseColetasManagePanel({ clientId }: { clientId?: string }) {
+  const { data: coletas } = useNfseColetas(clientId || null)
+  const importar = useNfseColetasImport()
+  const buscarTomadas = useNfseColetasBuscar()
+  const removerColeta = useNfseColetasRemove()
+  const [buscando, setBuscando] = React.useState(false)
+  const [nsuBusca, setNsuBusca] = React.useState('0')
+  // Cursor da última coleta (retorno aditivo do serviço): a próxima coleta
+  // retoma de `nsuFinal` no servidor — o campo manual só vale na 1ª coleta.
+  const [ultimaColetaNsu, setUltimaColetaNsu] = React.useState<{
+    nsuInicial: number
+    nsuFinal: number
+    hasMore: boolean
+  } | null>(null)
+  const [coletaFiltro, setColetaFiltro] = React.useState<ColetaFiltro>('todas')
+  const [previewColeta, setPreviewColeta] = React.useState<ColetaRow | null>(null)
+  const [previewData, setPreviewData] = React.useState<ColetaPreviewData | null>(null)
+
+  const todasColetas = (coletas ?? []) as ColetaRow[]
+  const coletaRows = filtrarColetas(todasColetas, coletaFiltro)
+  const contagens = contarColetas(todasColetas)
+  const { data: health } = useNfseColetasHealth()
+  const emBackoff = health?.items.filter((item) => item.emBackoff).length ?? 0
+
+  const importarColeta = async () => {
+    if (!clientId) return
+    try {
+      const result = await importar.mutateAsync(clientId)
+      if ((result as { canceled?: boolean })?.canceled) return
+      toast.success(
+        'Documento fiscal importado e arquivado na central de notas (Entradas/Saídas conforme classificação, com PDF+XML quando possível).',
+      )
+    } catch (caught) {
+      toast.error(errorMessage(caught))
+    }
+  }
+
+  /** Busca automatizada de documentos no ADN Contribuintes (rota oficial). */
+  const buscarNaSefin = async () => {
+    if (!clientId || buscando) return
+    setBuscando(true)
+    try {
+      const competencia = new Date().toISOString().slice(0, 7)
+      const nsu = /^\d{1,18}$/.test(nsuBusca.trim()) ? Number(nsuBusca.trim()) : 0
+      const result = (await buscarTomadas.mutateAsync({ clientId, competencia, nsu })) as {
+        encontradas: number
+        novas: number
+        atualizadas: number
+        simulado: boolean
+        certificateLabel?: string | null
+        ambiente?: string
+        direcoes?: { entrada: number; saida: number; indefinida: number }
+        // Retorno aditivo do cursor persistido (v37): o NSU manual acima só
+        // vale na 1ª coleta; havendo cursor, `nsuInicial` é o cursor salvo.
+        nsuInicial?: number
+        nsuFinal?: number
+        hasMore?: boolean
+        ignoradosSemXml?: number
+        direcaoContagens?: { entrada: number; saida: number; indefinida: number }
+      }
+      if (typeof result.nsuFinal === 'number') {
+        setUltimaColetaNsu({
+          nsuInicial: result.nsuInicial ?? nsu,
+          nsuFinal: result.nsuFinal,
+          hasMore: result.hasMore === true,
+        })
+      }
+      const cursorTexto =
+        typeof result.nsuFinal === 'number'
+          ? ` Cursor ADN até o NSU ${result.nsuFinal} (próxima coleta retoma daí)${
+              result.hasMore ? ' — há mais no ADN: busque novamente para continuar.' : '.'
+            }`
+          : ''
+      const ignoradosTexto = result.ignoradosSemXml
+        ? ` ${result.ignoradosSemXml} item(ns) sem XML foram ignorados (cursor avançou por eles).`
+        : ''
+      if (result.simulado) {
+        toast.warning(
+          'Nenhuma nota foi consultada no governo: o gateway está em modo simulado. Confira em Integração e flags se o transporte real está ligado e se há certificado A1 com PFX vinculado à empresa.',
+        )
+      } else if (result.encontradas === 0) {
+        toast.info(
+          `ADN (${result.ambiente ?? 'produção'}): nenhuma nota a partir do NSU ${result.nsuInicial ?? nsu}${
+            result.certificateLabel ? ` — certificado: ${result.certificateLabel}` : ''
+          }.${cursorTexto}${ignoradosTexto}`,
+        )
+      } else {
+        const d = result.direcaoContagens ?? result.direcoes
+        toast.success(
+          `ADN (${result.ambiente ?? 'produção'}): ${result.encontradas} nota(s) — ${d?.entrada ?? 0} entrada(s), ${d?.saida ?? 0} saída(s)${
+            d?.indefinida ? `, ${d.indefinida} indefinida(s)` : ''
+          }. ${result.novas} nova(s), ${result.atualizadas} atualizada(s). Arquivadas conforme a direção (Entradas/Saídas).${cursorTexto}${ignoradosTexto}`,
+        )
+      }
+    } catch (caught) {
+      toast.error(errorMessage(caught))
+    } finally {
+      setBuscando(false)
+    }
+  }
+
+  const baixarRelativo = async (relativePath: string | null, rotulo: string) => {
+    if (!relativePath) {
+      toast.info(`${rotulo} ainda não disponível para esta nota.`)
+      return
+    }
+    try {
+      await baixarArquivoRelativo(relativePath)
+    } catch (caught) {
+      toast.error(errorMessage(caught))
+    }
+  }
+
+  /** Visualização interna (auditada) do PDF/XML da nota coletada. */
+  const visualizarColeta = async (coleta: ColetaRow, formato: 'pdf' | 'xml') => {
+    if (formato === 'pdf') {
+      // PDFs auxiliares antigos (versão "em branco") são regenerados com o
+      // renderer atual (NT 008). PDFs oficiais do ADN são exibidos como estão.
+      const precisaRegenerar = !coleta.pdfRelativePath || coleta.pdfOrigem !== 'oficial'
+      if (precisaRegenerar) {
+        try {
+          const result = await nfseApi().coletas.regenerarPdf(coleta.id)
+          setPreviewColeta(coleta)
+          setPreviewData({
+            mime: result.mime,
+            bytesBase64: result.bytesBase64,
+            truncated: false,
+            name: result.name,
+          })
+          coleta.pdfRelativePath = result.relativePath
+          coleta.pdfOrigem = 'auxiliar'
+          return
+        } catch (caught) {
+          toast.error(errorMessage(caught))
+          return
+        }
+      }
+      const relativePath = coleta.pdfRelativePath
+      if (!relativePath) {
+        toast.info('PDF ainda não disponível para esta nota.')
+        return
+      }
+      try {
+        const result = await lerArquivoRelativo(relativePath)
+        setPreviewColeta(coleta)
+        setPreviewData(result)
+      } catch (caught) {
+        toast.error(errorMessage(caught))
+      }
+      return
+    }
+    const relativePath = coleta.xmlRelativePath
+    if (!relativePath) {
+      toast.info('XML ainda não disponível para esta nota.')
+      return
+    }
+    try {
+      const result = await lerArquivoRelativo(relativePath)
+      setPreviewColeta(coleta)
+      setPreviewData(result)
+    } catch (caught) {
+      toast.error(errorMessage(caught))
+    }
+  }
+
+  const removerTomada = async (id: string) => {
+    try {
+      await removerColeta.mutateAsync(id)
+      toast.success('Nota tomada removida do índice (arquivos canônicos preservados).')
+    } catch (caught) {
+      toast.error(errorMessage(caught))
+    }
+  }
+
+  if (!clientId && todasColetas.length === 0) {
+    return (
+      <>
+        <EmptyState
+          icon={<FileText className="h-6 w-6" />}
+          title="Nenhuma NFS-e coletada"
+          description="Escolha uma empresa para buscar no ADN Contribuintes ou importar XML/PDF."
+          action={
+            <Link href="/nfse">
+              <Button>Escolher empresa</Button>
+            </Link>
+          }
+        />
+      </>
+    )
+  }
+
+  return (
+    <>
+      <div className="mb-3 flex flex-wrap items-center gap-2 rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] px-3 py-2 text-xs text-[var(--pv-muted)]">
+        <Badge variant={health?.flags.dfeNfseEnabled ? 'success' : 'secondary'}>
+          Worker NFS-e {health?.flags.dfeNfseEnabled ? 'ativo' : 'desligado'}
+        </Badge>
+        <span>Ambiente: {health?.ambiente ?? '—'}</span>
+        <span>{health?.items.length ?? 0} cursor(es) NSU</span>
+        {emBackoff > 0 ? <span>{emBackoff} em backoff</span> : null}
+        {health && !health.flags.transporteReal ? <span>transporte real desligado</span> : null}
+        {health?.items.find((item) => item.lastError)?.lastError ? (
+          <span
+            className="truncate"
+            title={health.items.find((item) => item.lastError)?.lastError ?? ''}
+          >
+            último erro: {health.items.find((item) => item.lastError)?.lastError}
+          </span>
+        ) : null}
+      </div>
+
+      {coletaRows.length === 0 ? (
+        <EmptyState
+          icon={<FileText className="h-6 w-6" />}
+          title={FILTRO_VAZIO_LABEL[coletaFiltro]}
+          description="Busque documentos fiscais no ADN Contribuintes por NSU (API oficial) ou importe XML/PDF. Cada nota é classificada como entrada ou saída e o par PDF+XML é arquivado em DEPARTAMENTOS/FISCAL/NFS-e/{Entradas|Saidas}."
+          action={
+            clientId ? (
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <Button onClick={() => void buscarNaSefin()}>
+                  <RefreshCw className="h-4 w-4" />
+                  Buscar no ADN
+                </Button>
+                <Button variant="secondary" onClick={() => void importarColeta()}>
+                  <Import className="h-4 w-4" />
+                  Importar arquivo
+                </Button>
+              </div>
+            ) : (
+              <Link href="/nfse">
+                <Button>Escolher empresa</Button>
+              </Link>
+            )
+          }
+        />
+      ) : (
+        <ColetasTable
+          rows={coletaRows}
+          title="Central de notas · documentos fiscais coletados (ADN/importação) · PDF + XML no acervo"
+          filter={coletaFiltro}
+          onFilterChange={setColetaFiltro}
+          counts={contagens}
+          showCompany={!clientId}
+          onPreview={(coleta, formato) => void visualizarColeta(coleta, formato)}
+          onDownloadXml={(coleta) => void baixarRelativo(coleta.xmlRelativePath, 'XML')}
+          onDownloadPdf={(coleta) => void baixarRelativo(coleta.pdfRelativePath, 'PDF')}
+          onRemove={(coleta) => void removerTomada(coleta.id)}
+          toolbar={
+            clientId ? (
+              <>
+                <label className="flex items-center gap-2 text-xs text-[var(--pv-muted)]">
+                  NSU inicial (só 1ª coleta)
+                  <Input
+                    aria-label="NSU inicial (só 1ª coleta) (ADN)"
+                    value={nsuBusca}
+                    onChange={(e) => setNsuBusca(e.target.value.replace(/\D/g, '').slice(0, 18))}
+                    inputMode="numeric"
+                    className="h-9 w-28"
+                  />
+                </label>
+                {ultimaColetaNsu ? (
+                  <span className="text-xs text-[var(--pv-muted)]" role="status">
+                    Cursor ADN: última coleta do NSU {ultimaColetaNsu.nsuInicial} até o{' '}
+                    {ultimaColetaNsu.nsuFinal}
+                    {ultimaColetaNsu.hasMore
+                      ? ' — há mais no ADN, busque novamente para continuar.'
+                      : ' — a próxima coleta retoma daí.'}
+                  </span>
+                ) : null}
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => void buscarNaSefin()}
+                  disabled={buscando || buscarTomadas.isPending}
+                >
+                  <RefreshCw className="h-4 w-4" />
+                  {buscando || buscarTomadas.isPending ? 'Buscando no ADN…' : 'Buscar no ADN'}
+                </Button>
+                <Button variant="secondary" size="sm" onClick={() => void importarColeta()}>
+                  <Import className="h-4 w-4" />
+                  Importar
+                </Button>
+              </>
+            ) : (
+              <>
+                <span className="text-xs text-[var(--pv-muted)]">
+                  Para buscar no ADN ou importar, escolha uma empresa.
+                </span>
+                <Link href="/nfse">
+                  <Button variant="secondary" size="sm">
+                    Escolher empresa
+                  </Button>
+                </Link>
+              </>
+            )
+          }
+        />
+      )}
+
+      <ColetasPreviewDialog
+        coleta={previewColeta}
+        data={previewData}
+        onClose={() => {
+          setPreviewColeta(null)
+          setPreviewData(null)
+        }}
+      />
+    </>
+  )
+}

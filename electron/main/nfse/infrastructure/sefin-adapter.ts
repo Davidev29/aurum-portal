@@ -1,5 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto'
-import { gzipSync, gunzipSync } from 'node:zlib'
+import { gunzipSync } from 'node:zlib'
 import type { AppDatabase } from '../../db/database'
 import type { VaultService } from '../../vault/service'
 import { getCertificateRow } from '../../db/repositories/certificates'
@@ -17,29 +16,6 @@ export const SEFIN_ENVIRONMENTS = {
 } as const
 
 export type SefinAmbiente = keyof typeof SEFIN_ENVIRONMENTS
-
-export interface SefinRequest {
-  ambiente: SefinAmbiente
-  method: 'POST' | 'GET'
-  path: string
-  body?: string
-  /** Default: application/xml. Use application/json para endpoints SEFIN que recebem gzip+base64. */
-  contentType?: string
-  accept?: string
-  idempotencyKey?: string
-  certificateThumbprint?: string | null
-  timeoutMs?: number
-}
-
-export interface NfseGatewayResponse {
-  status: number
-  protocolo?: string | null
-  chaveAcesso?: string | null
-  /** Código e mensagem normalizados do portal (ex.: E0010, xMotivo). */
-  codigo?: string | null
-  mensagem?: string | null
-  raw?: unknown
-}
 
 /**
  * Nota de serviço tomada (cliente = tomador) retornada pela busca automatizada.
@@ -80,15 +56,6 @@ export interface TomadasFiltro {
 }
 
 export interface NfseGateway {
-  emitirDps(xml: string, meta: Record<string, unknown>): Promise<NfseGatewayResponse>
-  consultarStatus(chave: string): Promise<NfseGatewayResponse>
-  consultarDps(idDps: string): Promise<NfseGatewayResponse>
-  cancelar(chave: string, motivo: string): Promise<NfseGatewayResponse>
-  registrarEvento(
-    chave: string,
-    tipo: string,
-    payload: Record<string, unknown>,
-  ): Promise<NfseGatewayResponse>
   /**
    * Busca automatizada de NFS-e TOMADAS (cliente como tomador).
    * Modo simulado (sem transporte real): retorna lista vazia com
@@ -97,16 +64,6 @@ export interface NfseGateway {
   consultarTomadas(filtro: TomadasFiltro): Promise<{
     status: number
     tomadas: TomadaConsultada[]
-    raw?: unknown
-  }>
-  /**
-   * Consulta a numeração oficial do portal nacional (NSU + último número
-   * autorizado por série). Sem transporte real retorna `simulado: true` e
-   * `sequencia: null` — nunca inventa numeração fiscal.
-   */
-  consultarSequencia(serie: string): Promise<{
-    status: number
-    sequencia: { nsu: string; serie: string; ultimoNumero: number } | null
     raw?: unknown
   }>
   /**
@@ -125,17 +82,6 @@ export interface SefinGatewayOptions {
    * local no spike). Sem override, comportamento idêntico ao atual.
    */
   baseUrlOverride?: string
-}
-
-function extractChaveFromNfseGzip(nfseXmlGZipB64: string): string | null {
-  try {
-    const xml = gunzipSync(Buffer.from(nfseXmlGZipB64, 'base64')).toString('utf8')
-    const m =
-      xml.match(/\bId="NFS([A-Za-z0-9]{50})"/) || xml.match(/<chNFSe>([A-Za-z0-9]{50})<\/chNFSe>/)
-    return m?.[1] ?? null
-  } catch {
-    return null
-  }
 }
 
 /** Lê um bloco XML (com ou sem prefixo de namespace). */
@@ -218,169 +164,6 @@ export class SefinNacionalAdapter implements NfseGateway {
 
   private resolveBaseUrl(ambiente: SefinAmbiente): string {
     return this.options.baseUrlOverride ?? SEFIN_ENVIRONMENTS[ambiente].sefin
-  }
-
-  private ensureTransport(ambiente: SefinAmbiente): void {
-    // Fail-closed por AMBIENTE DA REQUISIÇÃO (não só o do construtor): um
-    // gateway construído em homologação nunca alcança produção sem mTLS,
-    // mesmo que `meta.ambiente` venha como 'producao'.
-    if (!this.fetchImpl && ambiente === 'producao') {
-      throw Object.assign(new Error('Transporte mTLS indisponivel em producao (fail-closed)'), {
-        code: 'UNAVAILABLE',
-      })
-    }
-  }
-
-  private async request(req: SefinRequest): Promise<NfseGatewayResponse> {
-    this.ensureTransport(req.ambiente)
-    const url = `${this.resolveBaseUrl(req.ambiente)}${req.path}`
-    const contentType = req.contentType ?? 'application/xml'
-    const headers: Record<string, string> = { 'Content-Type': contentType }
-    if (req.accept) headers['Accept'] = req.accept
-    if (req.idempotencyKey) headers['Idempotency-Key'] = req.idempotencyKey
-    if (req.certificateThumbprint) headers['X-Cert-Thumbprint'] = req.certificateThumbprint
-    if (!this.fetchImpl) {
-      // Modo simulado explícito (homologação sem rede): resposta determinística, marcada como simulada.
-      const seed = createHash('sha256')
-        .update(`${req.method}:${req.path}:${req.body ?? ''}`)
-        .digest('hex')
-        .slice(0, 12)
-        .toUpperCase()
-      if (req.method === 'GET')
-        return { status: 200, raw: { simulado: true, ambiente: req.ambiente, url } }
-      return {
-        status: 201,
-        protocolo: `SIM-PROT-${seed}`,
-        chaveAcesso: `SIM-CHAVE-${seed}${randomUUID().slice(0, 4).toUpperCase()}`,
-        raw: { simulado: true, ambiente: req.ambiente, url },
-      }
-    }
-    const ctrl = new AbortController()
-    const t = setTimeout(() => ctrl.abort(), req.timeoutMs ?? 15000)
-    try {
-      const res = await this.fetchImpl(url, {
-        method: req.method,
-        headers,
-        body: req.body,
-        signal: ctrl.signal,
-      })
-      const text = await res.text().catch(() => '')
-      let raw: unknown = text
-      try {
-        raw = text ? JSON.parse(text) : null
-      } catch {
-        /* xml/plain */
-      }
-      const out = raw as Record<string, unknown> | null
-      const erros = Array.isArray(out?.erros) ? (out?.erros as Record<string, unknown>[]) : null
-      const firstErr = erros?.[0] as Record<string, unknown> | undefined
-      const nfseXmlGZipB64 =
-        typeof out?.nfseXmlGZipB64 === 'string'
-          ? out.nfseXmlGZipB64
-          : typeof out?.NfseXmlGZipB64 === 'string'
-            ? out.NfseXmlGZipB64
-            : typeof out?.NFSeXmlGZipB64 === 'string'
-              ? out.NFSeXmlGZipB64
-              : null
-      const chaveFromXml = nfseXmlGZipB64 ? extractChaveFromNfseGzip(nfseXmlGZipB64) : null
-      return {
-        status: res.status,
-        protocolo:
-          typeof out?.protocolo === 'string'
-            ? out.protocolo
-            : typeof out?.numeroProtocolo === 'string'
-              ? out.numeroProtocolo
-              : null,
-        chaveAcesso:
-          typeof out?.chaveAcesso === 'string'
-            ? out.chaveAcesso
-            : typeof out?.chNFSe === 'string'
-              ? out.chNFSe
-              : chaveFromXml,
-        codigo:
-          typeof out?.codigo === 'string'
-            ? out.codigo
-            : typeof out?.cStat === 'string'
-              ? out.cStat
-              : typeof firstErr?.codigo === 'string'
-                ? firstErr.codigo
-                : typeof firstErr?.Codigo === 'string'
-                  ? firstErr.Codigo
-                  : null,
-        mensagem:
-          typeof out?.mensagem === 'string'
-            ? out.mensagem
-            : typeof out?.xMotivo === 'string'
-              ? out.xMotivo
-              : typeof out?.message === 'string'
-                ? out.message
-                : typeof firstErr?.descricao === 'string'
-                  ? firstErr.descricao
-                  : typeof firstErr?.Descricao === 'string'
-                    ? firstErr.Descricao
-                    : null,
-        raw,
-      }
-    } finally {
-      clearTimeout(t)
-    }
-  }
-
-  async emitirDps(xml: string, meta: Record<string, unknown>): Promise<NfseGatewayResponse> {
-    const ambiente = (meta.ambiente as SefinAmbiente) ?? this.ambiente
-    if (ambiente !== 'producao' && ambiente !== 'homologacao') throw new Error('Ambiente invalido')
-    // API SEFIN Nacional: POST /SefinNacional/nfse com DPS XML assinado em gzip+base64 (JSON).
-    // Ref: manual contribuinte/emissor API; repo referência saviski/nfse-nacional-mcp.
-    const dpsXmlGZipB64 = gzipSync(Buffer.from(xml, 'utf8')).toString('base64')
-    return this.request({
-      ambiente,
-      method: 'POST',
-      path: '/SefinNacional/nfse',
-      body: JSON.stringify({ dpsXmlGZipB64 }),
-      contentType: 'application/json',
-      accept: 'application/json',
-      idempotencyKey: typeof meta.idempotencyKey === 'string' ? meta.idempotencyKey : undefined,
-      certificateThumbprint: typeof meta.thumbprint === 'string' ? meta.thumbprint : null,
-      timeoutMs: 30000,
-    })
-  }
-
-  async consultarStatus(chave: string): Promise<NfseGatewayResponse> {
-    return this.request({
-      ambiente: this.ambiente,
-      method: 'GET',
-      path: `/SefinNacional/nfse/${encodeURIComponent(chave)}`,
-    })
-  }
-
-  async consultarDps(idDps: string): Promise<NfseGatewayResponse> {
-    return this.request({
-      ambiente: this.ambiente,
-      method: 'GET',
-      path: `/SefinNacional/dps/${encodeURIComponent(idDps)}`,
-    })
-  }
-
-  async cancelar(chave: string, motivo: string): Promise<NfseGatewayResponse> {
-    return this.request({
-      ambiente: this.ambiente,
-      method: 'POST',
-      path: `/SefinNacional/nfse/${encodeURIComponent(chave)}/eventos`,
-      body: JSON.stringify({ tipo: '101101', motivo }),
-    })
-  }
-
-  async registrarEvento(
-    chave: string,
-    tipo: string,
-    payload: Record<string, unknown>,
-  ): Promise<NfseGatewayResponse> {
-    return this.request({
-      ambiente: this.ambiente,
-      method: 'POST',
-      path: `/SefinNacional/nfse/${encodeURIComponent(chave)}/eventos`,
-      body: JSON.stringify({ tipo, ...payload }),
-    })
   }
 
   /**
@@ -491,52 +274,6 @@ export class SefinNacionalAdapter implements NfseGateway {
           simulado: false,
           origem: 'adn',
         },
-      }
-    } finally {
-      clearTimeout(t)
-    }
-  }
-
-  async consultarSequencia(serie: string): Promise<{
-    status: number
-    sequencia: { nsu: string; serie: string; ultimoNumero: number } | null
-    raw?: unknown
-  }> {
-    if (!this.fetchImpl) {
-      return {
-        status: 200,
-        sequencia: null,
-        raw: { simulado: true, ambiente: this.ambiente, serie },
-      }
-    }
-    const params = new URLSearchParams({ serie })
-    const url = `${this.resolveBaseUrl(this.ambiente)}/SefinNacional/sequencia?${params.toString()}`
-    const ctrl = new AbortController()
-    const t = setTimeout(() => ctrl.abort(), 15000)
-    try {
-      const res = await this.fetchImpl(url, {
-        method: 'GET',
-        headers: { Accept: 'application/json' },
-        signal: ctrl.signal,
-      })
-      const text = await res.text().catch(() => '')
-      let raw: unknown = text
-      try {
-        raw = text ? JSON.parse(text) : null
-      } catch {
-        /* mantém texto */
-      }
-      const obj = raw as Record<string, unknown> | null
-      const sequencia = obj?.['sequencia'] as Record<string, unknown> | undefined
-      if (!res.ok || !sequencia) return { status: res.status, sequencia: null, raw }
-      const ultimoNumero = Number(sequencia['ultimoNumero'] ?? sequencia['numero'])
-      const nsu = String(sequencia['nsu'] ?? sequencia['NSU'] ?? '')
-      if (!Number.isInteger(ultimoNumero) || !nsu)
-        return { status: res.status, sequencia: null, raw }
-      return {
-        status: res.status,
-        sequencia: { nsu, serie: String(sequencia['serie'] ?? serie), ultimoNumero },
-        raw,
       }
     } finally {
       clearTimeout(t)

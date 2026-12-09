@@ -250,8 +250,6 @@ export interface IpcHandlerDeps {
   filesContainer?: FilesContainer
   /** Seam de teste para o estado do cofre (padrão: controlado por app:lock/unlock). */
   isVaultUnlocked?: () => boolean
-  /** Abre o painel NFS-e em uma janela separada com o mesmo preload. */
-  openNfseWindow?: (clientId: string) => void
 }
 
 function assertTrustedSender(event: IpcMainInvokeEvent, trusted: TrustedContentsRegistry): void {
@@ -353,7 +351,6 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     isShuttingDown,
     filesContainer,
     isVaultUnlocked,
-    openNfseWindow,
   } = deps
   let brasilApiRefreshing = false
   // Estado do cofre para os canais do módulo de arquivos; app:lock/unlock
@@ -2008,7 +2005,6 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       isVaultUnlocked: vaultUnlockedNow,
       audit: (type, entity, entityId, metadata) => audit(type, entity, entityId, metadata),
       vault,
-      openNfseWindow,
     })
     // M��dulo DF-e (isolado): handlers registrados sempre; guard por flag/cofre.
     {

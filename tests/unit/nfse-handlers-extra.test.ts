@@ -41,81 +41,51 @@ async function invoke(
   return entry.fn(parsed)
 }
 
-describe('nfse handlers - validação Zod e assertEnabled', () => {
+describe('nfse handlers - superfície somente coleta', () => {
   beforeEach(() => vi.clearAllMocks())
-
-  it('módulo desabilitado lança UNAVAILABLE em taxSettings.get', async () => {
-    const { handlers } = makeDeps({ nfseModuleEnabled: false })
-    await expect(invoke(handlers, 'nfse:taxSettings:get', { clientId: 'c1' })).rejects.toThrow()
-  })
-
-  it('nfse:taxSettings:save rejeita payload sem clientId', async () => {
-    const { handlers } = makeDeps()
-    await expect(invoke(handlers, 'nfse:taxSettings:save', {})).rejects.toThrow()
-  })
 
   it('nfse:coletas:buscar rejeita clientId vazio', async () => {
     const { handlers } = makeDeps()
     await expect(invoke(handlers, 'nfse:coletas:buscar', { clientId: '' })).rejects.toThrow()
   })
 
-  it('nfse:coletas:buscar canal registrado', async () => {
-    const { handlers } = makeDeps()
-    expect(handlers.has('nfse:coletas:buscar')).toBe(true)
-  })
-
-  it('nfse:cancelar rejeita chave curta', async () => {
-    const { handlers } = makeDeps()
-    await expect(
-      invoke(handlers, 'nfse:cancelar', { chaveAcesso: 'x', motivo: 'erro' }),
-    ).rejects.toThrow()
-  })
-
-  it('nfse:verificarStatus exige chave com >= 20 chars', async () => {
-    const { handlers } = makeDeps()
-    await expect(invoke(handlers, 'nfse:verificarStatus', { chave: 'curta' })).rejects.toThrow()
-  })
-
-  it('nfse:profiles:createVersion rejeita payloadJson inválido', async () => {
-    const { handlers } = makeDeps()
-    await expect(
-      invoke(handlers, 'nfse:profiles:createVersion', {
-        profileId: 'p1',
-        validFrom: '2026-01-01',
-        payloadJson: 'not-object',
-      }),
-    ).rejects.toThrow()
-  })
-
-  it('nfse:clientsEnabled rejeita sem clientId', async () => {
-    const { handlers } = makeDeps()
-    await expect(invoke(handlers, 'nfse:clientsEnabled', { enabled: true })).rejects.toThrow()
-  })
-
-  it('todos os canais principais estão registrados', async () => {
+  it('registra os canais mantidos (coleta, saúde, status e dados tributários)', () => {
     const { handlers } = makeDeps()
     const expected = [
       'nfse:status',
+      'nfse:coletas:list',
+      'nfse:coletas:buscar',
+      'nfse:coletas:import',
+      'nfse:coletas:get',
+      'nfse:coletas:remove',
+      'nfse:coletas:regenerarPdf',
+      'nfse:coletas:health',
+    ]
+    for (const ch of expected) {
+      expect(handlers.has(ch), `canal ausente: ${ch}`).toBe(true)
+    }
+  })
+
+  it('não registra mais canais de emissão', () => {
+    const { handlers } = makeDeps()
+    const removed = [
       'nfse:emitir',
       'nfse:preview',
       'nfse:reemitir',
       'nfse:cancelar',
       'nfse:verificarStatus',
-      'nfse:taxSettings:get',
-      'nfse:taxSettings:save',
-      'nfse:coletas:list',
-      'nfse:coletas:buscar',
-      'nfse:coletas:import',
       'nfse:tomadores:list',
       'nfse:profiles:list',
       'nfse:clientsEnabled',
       'nfse:catalogos',
       'nfse:diagnostico:get',
       'nfse:paramMunicipal:get',
-      'nfse:paramMunicipal:consultar',
+      'nfse:window:open',
+      'nfse:taxSettings:get',
+      'nfse:taxSettings:save',
     ]
-    for (const ch of expected) {
-      expect(handlers.has(ch), `canal ausente: ${ch}`).toBe(true)
+    for (const ch of removed) {
+      expect(handlers.has(ch), `canal ainda registrado: ${ch}`).toBe(false)
     }
   })
 })

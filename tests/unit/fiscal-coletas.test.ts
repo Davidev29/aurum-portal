@@ -1,0 +1,52 @@
+import { describe, expect, it } from 'vitest'
+import {
+  contarColetas,
+  direcaoDaColeta,
+  filtrarColetas,
+  type ColetaRow,
+} from '../../src/lib/coletas-types'
+
+function coleta(id: string, direcao?: ColetaRow['direcao']): ColetaRow {
+  return {
+    id,
+    chaveAcesso: `chave-${id}`,
+    numero: id,
+    competencia: '2026-12',
+    emitenteNome: 'Emitente',
+    emitenteDocumento: '11222333000181',
+    valorCentavos: 1000,
+    situacao: 'coletada',
+    origem: 'api',
+    xmlRelativePath: `xml/${id}.xml`,
+    pdfRelativePath: `pdf/${id}.pdf`,
+    direcao,
+    pdfOrigem: 'auxiliar',
+    createdAt: '2026-12-09T00:00:00.000Z',
+  }
+}
+
+describe('helpers puros da coleta NFS-e', () => {
+  const rows = [
+    coleta('1', 'entrada'),
+    coleta('2', 'saida'),
+    coleta('3', 'indefinida'),
+    coleta('4'),
+  ]
+
+  it('trata direção ausente como indefinida (nunca como entrada)', () => {
+    expect(direcaoDaColeta({ direcao: undefined })).toBe('indefinida')
+    expect(direcaoDaColeta({ direcao: 'entrada' })).toBe('entrada')
+  })
+
+  it('conta todas, entradas, saídas e indefinidas', () => {
+    expect(contarColetas(rows)).toEqual({ todas: 4, entrada: 1, saida: 1, indefinida: 2 })
+    expect(contarColetas([])).toEqual({ todas: 0, entrada: 0, saida: 0, indefinida: 0 })
+  })
+
+  it('filtra por direção e devolve tudo no filtro "todas"', () => {
+    expect(filtrarColetas(rows, 'todas')).toHaveLength(4)
+    expect(filtrarColetas(rows, 'entrada').map((r) => r.id)).toEqual(['1'])
+    expect(filtrarColetas(rows, 'saida').map((r) => r.id)).toEqual(['2'])
+    expect(filtrarColetas(rows, 'indefinida').map((r) => r.id)).toEqual(['3', '4'])
+  })
+})

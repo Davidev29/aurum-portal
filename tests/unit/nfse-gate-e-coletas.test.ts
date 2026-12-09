@@ -2,7 +2,6 @@ import { gzipSync } from 'node:zlib'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { sql } from 'drizzle-orm'
 import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('electron', () => ({
@@ -10,7 +9,7 @@ vi.mock('electron', () => ({
 }))
 
 import { createDatabase } from '../../electron/main/db/database'
-import { certificates, clients as clientsTable } from '../../electron/main/db/schema'
+import { certificates } from '../../electron/main/db/schema'
 import { createClient } from '../../electron/main/db/repositories/clients'
 import * as coletasRepo from '../../electron/main/db/repositories/nfse-collected-notes'
 import {
@@ -19,187 +18,9 @@ import {
   listCertificatesForClient,
   upgradePfxCertificate,
 } from '../../electron/main/db/repositories/certificates'
-import * as taxSettingsRepo from '../../electron/main/db/repositories/nfse-tax-settings'
-import { registerNfseHandlers } from '../../electron/main/nfse/handlers'
 import { classificarDirecao } from '../../electron/main/nfse/domain/direcao-policy'
 import { buscarTomadas } from '../../electron/main/nfse/application/tomadas-service'
 import { createGateway } from '../../electron/main/nfse/infrastructure/sefin-adapter'
-import { isPrestadorFiscalCompleto } from '../../shared/nfse-emissao'
-
-type Handler = (input: unknown) => Promise<unknown>
-
-function makeHandlers(
-  db: ReturnType<typeof createDatabase>['db'],
-  settings: Record<string, unknown> = {},
-) {
-  const handlers = new Map<string, Handler>()
-  registerNfseHandlers({
-    handle: (channel: string, _schema: unknown, fn: Handler) => handlers.set(channel, fn),
-    db,
-    getSettings: () =>
-      ({
-        nfseModuleEnabled: true,
-        nfseRealTransportEnabled: false,
-        nfseProductionEnabled: false,
-        filesRoot: null,
-        ...settings,
-      }) as never,
-    isVaultUnlocked: () => true,
-    audit: () => undefined,
-    vault: null,
-  } as never)
-  return handlers
-}
-
-describe('Pré-requisito do emissor — regra única (regressão da regex com barra dupla)', () => {
-  it('aceita cMun/UF preenchidos e rejeita municipio zerado ou vazio', () => {
-    expect(isPrestadorFiscalCompleto('2304400', 'CE')).toBe(true)
-    expect(isPrestadorFiscalCompleto('230.440-0', ' ce ')).toBe(true)
-    expect(isPrestadorFiscalCompleto('0000000', 'CE')).toBe(false)
-    expect(isPrestadorFiscalCompleto('', 'CE')).toBe(false)
-    expect(isPrestadorFiscalCompleto('2304400', '')).toBe(false)
-  })
-
-  it('habilita o cliente quando dados fiscais e certificado estão completos', async () => {
-    const { db, close } = createDatabase(':memory:')
-    try {
-      const client = createClient(db, {
-        type: 'PJ',
-        name: 'Empresa Habilitada',
-        document: '11222333000181',
-      })
-      taxSettingsRepo.save(db, {
-        clientId: client.id,
-        prestadorCMun: '2304400',
-        prestadorUf: 'CE',
-      } as never)
-      const now = new Date().toISOString()
-      db.insert(certificates)
-        .values({
-          id: 'cert-teste',
-          clientId: client.id,
-          label: 'A1 teste',
-          holderName: 'Empresa Habilitada',
-          documentType: 'CNPJ',
-          subjectDn: 'CNPJ=11222333000181',
-          issuerDn: 'ICP-Brasil',
-          serialHex: '01',
-          thumbprintSha1: 'aa'.repeat(20),
-          thumbprintSha256: 'bb'.repeat(32),
-          validFrom: now,
-          validTo: new Date(Date.now() + 86400000).toISOString(),
-          source: 'windows',
-          installed: false,
-          createdAt: now,
-          updatedAt: now,
-        })
-        .run()
-
-      const handlers = makeHandlers(db)
-      const result = await handlers.get('nfse:clientsEnabled')!({
-        clientId: client.id,
-        enabled: true,
-        reason: 'teste',
-      })
-      expect(result).toBeTruthy()
-    } finally {
-      close()
-    }
-  })
-})
-
-describe('Gate de homologação', () => {
-  it('não rebaixa evidência manual ao recomputar checks e trata WARN como bloqueio', async () => {
-    const { db, close } = createDatabase(':memory:')
-    try {
-      const client = createClient(db, {
-        type: 'PJ',
-        name: 'Empresa Homologação',
-        document: '11222333000181',
-      })
-      const handlers = makeHandlers(db)
-      const input = { clientId: client.id, scope: 'client' }
-
-      await handlers.get('nfse:homologacao:evaluate')!(input)
-      const rows = () =>
-        db.all(
-          sql`SELECT item_key, status FROM nfse_homologacao_checklist WHERE scope = 'client' AND client_id = ${client.id}`,
-        ) as Array<{ item_key: string; status: string }>
-      expect(rows()).toHaveLength(8)
-
-      const contrato = 'contrato_swagger_congelado'
-      await handlers.get('nfse:homologacao:setEvidence')!({
-        ...input,
-        itemKey: contrato,
-        status: 'pass',
-        evidenceRef: 'https://swagger-oficial',
-        reason: 'evidência congelada',
-        confirmation: 'CIENTE',
-      })
-      await handlers.get('nfse:homologacao:evaluate')!(input)
-      expect(rows().find((r) => r.item_key === contrato)?.status).toBe('pass')
-
-      // Um único WARN mantém o gate bloqueado (antes: get considerava pronto).
-      db.run(
-        sql`UPDATE nfse_homologacao_checklist SET status = 'pass' WHERE scope = 'client' AND client_id = ${client.id}`,
-      )
-      db.run(
-        sql`UPDATE nfse_homologacao_checklist SET status = 'warn' WHERE scope = 'client' AND client_id = ${client.id} AND item_key = ${contrato}`,
-      )
-      const bloqueado = (await handlers.get('nfse:homologacao:get')!(input)) as { ready: boolean }
-      expect(bloqueado.ready).toBe(false)
-      db.run(
-        sql`UPDATE nfse_homologacao_checklist SET status = 'pass' WHERE scope = 'client' AND client_id = ${client.id}`,
-      )
-      const pronto = (await handlers.get('nfse:homologacao:get')!(input)) as { ready: boolean }
-      expect(pronto.ready).toBe(true)
-    } finally {
-      close()
-    }
-  })
-
-  it('reporta produção sem transporte como bloqueada, nunca como real', async () => {
-    const { db, close } = createDatabase(':memory:')
-    try {
-      const handlers = makeHandlers(db, {
-        nfseProductionEnabled: true,
-        nfseRealTransportEnabled: false,
-      })
-      const status = (await handlers.get('nfse:status')!({})) as {
-        simulado: boolean
-        producaoBloqueada: boolean
-      }
-      expect(status.simulado).toBe(false) // fail-closed não é "simulado"
-      expect(status.producaoBloqueada).toBe(true)
-    } finally {
-      close()
-    }
-  })
-
-  it('exige evidência para marcar um item como PASS', async () => {
-    const { db, close } = createDatabase(':memory:')
-    try {
-      const client = createClient(db, {
-        type: 'PJ',
-        name: 'Empresa Evidência',
-        document: '11222333000181',
-      })
-      const handlers = makeHandlers(db)
-      await expect(
-        handlers.get('nfse:homologacao:setEvidence')!({
-          clientId: client.id,
-          scope: 'client',
-          itemKey: 'auditoria_cadeia',
-          status: 'pass',
-          reason: 'sem evidência',
-          confirmation: 'CIENTE',
-        }),
-      ).rejects.toThrow()
-    } finally {
-      close()
-    }
-  })
-})
 
 describe('Coleta de NFS-e de entrada via ADN Contribuintes', () => {
   it('busca /contribuintes/DFe/{NSU} e converte o XML gzipado do lote', async () => {
@@ -396,30 +217,6 @@ describe('Coleta de NFS-e de entrada via ADN Contribuintes', () => {
           { clientId: client.id },
         ),
       ).rejects.toThrow(/PFX/)
-    } finally {
-      close()
-    }
-  })
-
-  it('diagnóstico aponta bloqueio quando a flag está ligada sem material mTLS', async () => {
-    const { db, close } = createDatabase(':memory:')
-    try {
-      createClient(db, {
-        type: 'PJ',
-        name: 'Tomadora Diagnóstico',
-        document: '11222333000181',
-      })
-      const handlers = makeHandlers(db, {
-        nfseRealTransportEnabled: true,
-        nfseProductionEnabled: true,
-      })
-      const clientId = db.select().from(clientsTable).all()[0]!.id
-      const diag = (await handlers.get('nfse:diagnostico:get')!({ clientId })) as {
-        blockers: Array<{ code: string }>
-        transport: { materialDisponivel: boolean }
-      }
-      expect(diag.blockers.some((b) => b.code === 'CERT_PFX_MISSING')).toBe(true)
-      expect(diag.transport.materialDisponivel).toBe(false)
     } finally {
       close()
     }

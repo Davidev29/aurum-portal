@@ -34,7 +34,6 @@ import { verifyChainChunked } from './files/audit'
 import { createFilesContainer, type FilesContainer } from './files/container'
 import { startPurgeScheduler } from './files/purge'
 import { startObligationReminderScheduler } from './notifications/obligations-scheduler'
-import { startNfseStatusWorker } from './nfse/application/status-worker'
 import { startDfeIntegrityWorker } from './dfe/dfe-integrity-worker'
 import { handleSaidaPortalDownload } from './dfe/dfe-saida-portal'
 import { startDfeSaidaWorker } from './dfe/dfe-saida-worker'
@@ -134,7 +133,6 @@ if (!singleInstance) {
   let quitting = false
   let askingToClose = false
   let stopObligationReminders: (() => void) | null = null
-  let stopNfseStatusWorkerFn: (() => void) | null = null
   let stopDfeIntegrityWorkerFn: (() => Promise<void>) | null = null
   let stopDfeSaidaWorkerFn: (() => Promise<void>) | null = null
   let shutdownCompleted = false
@@ -240,8 +238,6 @@ if (!singleInstance) {
     void (async () => {
       stopObligationReminders?.()
       stopObligationReminders = null
-      stopNfseStatusWorkerFn?.()
-      stopNfseStatusWorkerFn = null
       const stopSaida = stopDfeSaidaWorkerFn
       stopDfeSaidaWorkerFn = null
       if (stopSaida) {
@@ -464,7 +460,6 @@ if (!singleInstance) {
         databasePath,
         isShuttingDown: () => quitting,
         filesContainer: filesContainer ?? undefined,
-        openNfseWindow,
       })
 
       electronSession.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) =>
@@ -508,22 +503,6 @@ if (!singleInstance) {
       }
 
       stopObligationReminders = startObligationReminderScheduler({ db, broadcast })
-      if (getSettings(db).nfseModuleEnabled === true) {
-        stopNfseStatusWorkerFn = startNfseStatusWorker({
-          db,
-          getSettings: () => getSettings(db),
-          // O cofre é desbloqueado no boot (masterKey carregada). O bloqueio
-          // de UI é app-level; a varredura só roda com o módulo habilitado.
-          isVaultUnlocked: () => true,
-          broadcast,
-          vault,
-          // O worker resolve o certificado por nota (cliente -> certificado válido),
-          // com fallback para o certificado global informado aqui.
-          certificateId: null,
-          // Primeiro ciclo adiado: fundo nunca disputa o boot com a UI.
-          bootDelayMs: 10_000,
-        })
-      }
       if (getSettings(db).dfeModuleEnabled !== false) {
         stopDfeIntegrityWorkerFn = startDfeIntegrityWorker({
           db,
@@ -676,57 +655,6 @@ if (!singleInstance) {
       if (mainWindow === window) mainWindow = null
     })
     await window.loadURL(buildAppUrl('/'))
-  }
-
-  const nfseWindows = new Map<string, BrowserWindow>()
-
-  /** Painel NFS-e em janela separada, com o mesmo preload e isolamento da UI. */
-  function openNfseWindow(clientId: string, view: 'painel' | 'emitir' = 'painel'): void {
-    const key = `nfse-${view}-${clientId}`
-    const existing = nfseWindows.get(key)
-    if (existing && !existing.isDestroyed()) {
-      existing.show()
-      existing.focus()
-      return
-    }
-    const window = new BrowserWindow({
-      width: 1280,
-      height: 900,
-      minWidth: 1024,
-      minHeight: 720,
-      show: false,
-      title: view === 'emitir' ? `${APP_NAME} · NFS-e · Emissão` : `${APP_NAME} · NFS-e · Painel`,
-      backgroundColor: resolveBackgroundColor(currentTheme()),
-      autoHideMenuBar: true,
-      webPreferences: {
-        preload: path.join(__dirname, 'preload.cjs'),
-        sandbox: true,
-        contextIsolation: true,
-        nodeIntegration: false,
-        nodeIntegrationInSubFrames: false,
-        webSecurity: true,
-        spellcheck: false,
-        devTools: isDev,
-      },
-    })
-    nfseWindows.set(key, window)
-    trusted.add(window.webContents)
-    window.setMenu(null)
-    window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-    window.webContents.on('will-navigate', (event, url) => {
-      if (!isTrustedUiUrl(url)) event.preventDefault()
-    })
-    window.once('ready-to-show', () => {
-      if (!window.isDestroyed()) window.show()
-    })
-    window.on('closed', () => {
-      nfseWindows.delete(key)
-    })
-    const route =
-      view === 'emitir'
-        ? `/nfse/emitir?clientId=${encodeURIComponent(clientId)}&emitter=1`
-        : `/nfse/painel?clientId=${encodeURIComponent(clientId)}&emitter=1`
-    void window.loadURL(buildAppUrl(route))
   }
 
   function installMainWindowLifecycle(): void {

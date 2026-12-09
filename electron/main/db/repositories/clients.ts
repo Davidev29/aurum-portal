@@ -21,11 +21,6 @@ export function mapClient(row: ClientRow): Client {
     tags: row.tags ?? [],
     status: row.status,
     consentAt: row.consentAt,
-    nfseEmissionEnabled: row.nfseEmissionEnabled ?? false,
-    nfseEnabledAt: row.nfseEnabledAt ?? null,
-    nfseEnabledBy: row.nfseEnabledBy ?? null,
-    nfseEnabledReason: row.nfseEnabledReason ?? null,
-    nfseEnabledApprovedBy: row.nfseEnabledApprovedBy ?? null,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   }
@@ -104,11 +99,6 @@ export function createClient(db: AppDatabase, input: ClientInput): Client {
     tags: parsed.tags ?? [],
     status: 'active',
     consentAt: parsed.consent ? now : null,
-    nfseEmissionEnabled: false,
-    nfseEnabledAt: null,
-    nfseEnabledBy: null,
-    nfseEnabledReason: null,
-    nfseEnabledApprovedBy: null,
     createdAt: now,
     updatedAt: now,
   }
@@ -150,29 +140,6 @@ export function updateClient(db: AppDatabase, id: string, input: Partial<ClientI
       parsed.honorariosCents === undefined ? current.honorariosCents : parsed.honorariosCents,
     tags: parsed.tags ?? current.tags,
     consentAt: parsed.consent === true ? (current.consentAt ?? now) : current.consentAt,
-    updatedAt: now,
-  }
-  db.update(clients).set(row).where(eq(clients.id, id)).run()
-  return mapClient(row)
-}
-
-export function setNfseEmissionEnabled(
-  db: AppDatabase,
-  id: string,
-  enabled: boolean,
-  reason: string | null,
-  approvedBy?: string | null,
-): Client {
-  const current = db.select().from(clients).where(eq(clients.id, id)).get()
-  if (!current) throw new AppError('NOT_FOUND', 'Cliente nao encontrado')
-  const now = new Date().toISOString()
-  const row: ClientRow = {
-    ...current,
-    nfseEmissionEnabled: enabled,
-    nfseEnabledAt: now,
-    nfseEnabledBy: current.nfseEnabledBy ?? 'operator',
-    nfseEnabledReason: reason ?? current.nfseEnabledReason,
-    nfseEnabledApprovedBy: approvedBy ?? current.nfseEnabledApprovedBy,
     updatedAt: now,
   }
   db.update(clients).set(row).where(eq(clients.id, id)).run()

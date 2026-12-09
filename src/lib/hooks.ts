@@ -52,20 +52,6 @@ function readSearchParam(name: string): string | null {
   }
 }
 
-function readIsEmitter(): boolean {
-  if (typeof window === 'undefined') return false
-  try {
-    const params = new URLSearchParams(window.location.search)
-    if (params.get('emitter') === '1') return true
-    if (params.get('emitter') === '0') return false
-    const path = window.location.pathname.replace(/\/+$/, '')
-    const isNfseSubroute = path.startsWith('/nfse/') && path !== '/nfse'
-    return isNfseSubroute && document.documentElement.getAttribute('data-emitter') === '1'
-  } catch {
-    return false
-  }
-}
-
 /**
  * Atualiza query params na URL atual de forma síncrona (sem disparar fetch RSC
  * ou remount de rota do Next.js) e notifica todos os consumidores de
@@ -107,14 +93,6 @@ export function useSearchParam(name: string): string | null {
     () => readSearchParam(name),
     () => null,
   )
-}
-
-/**
- * Indica se a janela atual opera em modo isolado do emissor NFS-e (`?emitter=1`).
- * Sincronizado desde o 1º render no cliente para nunca piscar o `AppShell` principal.
- */
-export function useIsEmitter(): boolean {
-  return React.useSyncExternalStore(subscribeLocation, readIsEmitter, () => false)
 }
 
 export function useDebouncedValue<T>(value: T, delay = 250): T {

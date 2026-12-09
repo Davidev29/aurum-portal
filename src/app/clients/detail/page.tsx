@@ -68,7 +68,6 @@ import { ClientTypeBadge } from '@/components/clients/client-type-badge'
 import { ClientContactsManager } from '@/components/clients/client-contacts-manager'
 import { ClientFormDialog } from '@/components/clients/client-form-dialog'
 import { ClientNotesManager } from '@/components/clients/client-notes-manager'
-import { ClientTaxSection } from '@/components/clients/client-tax-section'
 import { ClientReportDialog } from '@/components/clients/client-report-dialog'
 import { CredentialFormDialog } from '@/components/credentials/credential-form-dialog'
 import { CredentialRevealDialog } from '@/components/credentials/credential-reveal-dialog'
@@ -348,7 +347,6 @@ export default function ClientDetailPage() {
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList>
           <TabsTrigger value="overview">Dados</TabsTrigger>
-          <TabsTrigger value="tax">Tributário</TabsTrigger>
           <TabsTrigger value="contacts">Contatos</TabsTrigger>
           <TabsTrigger value="certificates">Certificados ({certificates?.length ?? 0})</TabsTrigger>
           <TabsTrigger value="credentials">Credenciais ({credentials?.length ?? 0})</TabsTrigger>
@@ -378,10 +376,6 @@ export default function ClientDetailPage() {
             </Card>
             <ClientNotesManager clientId={client.id} clientName={client.name} />
           </div>
-        </TabsContent>
-
-        <TabsContent value="tax">
-          <ClientTaxSection clientId={client.id} document={client.document} />
         </TabsContent>
 
         <TabsContent value="contacts">

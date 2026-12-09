@@ -2,11 +2,13 @@ import { desc, eq } from 'drizzle-orm'
 import { randomUUID } from 'node:crypto'
 import type { AppDatabase } from '../database'
 import { AppError } from '../../errors'
-import { nfseCollectedNotes, type NfseCollectedNoteRow } from '../schema'
+import { clients, nfseCollectedNotes, type NfseCollectedNoteRow } from '../schema'
 
 export interface NfseCollectedNote {
   id: string
   clientId: string
+  /** Nome da empresa dona do acervo (preenchido nas listagens). */
+  clientName?: string | null
   chaveAcesso: string
   numero: string | null
   competencia: string | null
@@ -75,6 +77,26 @@ export function listByClient(db: AppDatabase, clientId: string): NfseCollectedNo
     .orderBy(desc(nfseCollectedNotes.competencia), desc(nfseCollectedNotes.createdAt))
     .all()
     .map(map)
+}
+
+/**
+ * Acervo global (todas as empresas), com o nome da empresa de cada nota.
+ * É a fonte da Central de notas sem seleção de empresa.
+ */
+export function listAll(db: AppDatabase): NfseCollectedNote[] {
+  const nomes = new Map(
+    db
+      .select({ id: clients.id, name: clients.name })
+      .from(clients)
+      .all()
+      .map((c) => [c.id, c.name] as const),
+  )
+  return db
+    .select()
+    .from(nfseCollectedNotes)
+    .orderBy(desc(nfseCollectedNotes.competencia), desc(nfseCollectedNotes.createdAt))
+    .all()
+    .map((row) => ({ ...map(row), clientName: nomes.get(row.clientId) ?? null }))
 }
 
 export function getByChave(

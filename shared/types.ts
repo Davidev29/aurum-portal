@@ -43,12 +43,6 @@ export interface Client {
   tags: string[]
   status: ClientStatus
   consentAt: string | null
-  /** NFS-e: habilitacao de emissao (necessaria, nunca suficiente). */
-  nfseEmissionEnabled: boolean
-  nfseEnabledAt: string | null
-  nfseEnabledBy: string | null
-  nfseEnabledReason: string | null
-  nfseEnabledApprovedBy: string | null
   createdAt: string
   updatedAt: string
 }
@@ -683,6 +677,12 @@ export interface AppSettings {
    */
   dfeCteEnabled: boolean
   dfeMdfeEnabled: boolean
+  /**
+   * Passo NFS-e (coleta ADN Contribuintes) no Worker DF-e. Default true;
+   * `false` é kill-switch. A coleta real continua exigindo transporte mTLS
+   * (`nfseRealTransportEnabled`) e, em produção, `nfseProductionEnabled`.
+   */
+  dfeNfseEnabled: boolean
   /**
    * Coleta autônoma de notas EMITIDAS (SAÍDA) de DF-e em segundo plano
    * (worker de portal SEFAZ/DT-e com inteligência fiscal + autocorreção).
