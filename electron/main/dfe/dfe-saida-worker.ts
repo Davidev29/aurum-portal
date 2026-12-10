@@ -13,12 +13,15 @@ import {
 } from './dfe-saida-intelligence'
 import {
   beginSaidaPortalCollection,
+  clearSaidaPortalCollectionFor,
   executeSaidaPortalStep,
   getPendingSaidaCollection,
   type SaidaPortalSessionsDep,
 } from './dfe-saida-portal'
 import { companySaidaCnpjSet, emitentePertenceAEmpresa } from './dfe-saida-ingest'
-import { certificateCnpjOf, listDfeCertificateCandidates } from './dfe-transport'
+import { sanitizeDfePortalError } from './dfe-error-sanitize'
+import { listDfeLinkedCertificateCandidates, resolveDfeAnchorCnpj } from './dfe-transport'
+import { runChaveRecoveryTick, type DfeChaveRecoveryResult } from './dfe-chave-recovery'
 import * as coverageRepo from './repositories/dfe-saida-coverage'
 
 /**
@@ -45,12 +48,16 @@ export interface DfeSaidaWorkerDeps {
     metadata?: Record<string, unknown>,
   ) => void
   sessions?: SaidaPortalSessionsDep
+  /** Cofre para resolver o mTLS da recuperação por chave no mesmo tick. */
+  vault?: unknown
   now?: () => number
   tickMs?: number
   bootDelayMs?: number
   maxPortalPerTick?: number
   pollTimeoutMs?: number
   sleep?: (ms: number) => Promise<void>
+  /** Encerramento em andamento: a espera por download desiste e fecha a sessão. */
+  shouldStop?: () => boolean
 }
 
 export interface DfeSaidaTickOutcome {
@@ -82,22 +89,44 @@ function onlyDigits(v: string | null | undefined): string {
   return (v ?? '').replace(/\D/g, '')
 }
 
-function sanitizePortalError(message: string): string {
-  return message
-    .replace(/\b\d{14}\b/g, '[REDACTED]')
-    .replace(/\b\d{44}\b/g, '[REDACTED]')
-    .slice(0, 240)
-}
+const sanitizePortalError = sanitizeDfePortalError
 
 function anchorCnpjOf(db: AppDatabase, companyId: string, document: string | null): string {
-  const doc = onlyDigits(document)
-  if (doc.length === 14) return doc
   try {
-    const candidates = listDfeCertificateCandidates(db, companyId)
-    return certificateCnpjOf(candidates[0] ?? {}) || ''
+    return resolveDfeAnchorCnpj(db, companyId, document)
   } catch {
-    return ''
+    const doc = onlyDigits(document)
+    return doc.length === 14 ? doc : ''
   }
+}
+
+/**
+ * Justiça entre empresas: rodízio de uma ação por empresa, preservando a
+ * prioridade interna de cada uma. Sem isso, uma empresa com 240 competências
+ * históricas consome o teto do tick e as demais nunca são atendidas.
+ */
+export function interleaveSaidaDecisionsByCompany(
+  decisions: readonly SaidaDecision[],
+): SaidaDecision[] {
+  const queues = new Map<string, SaidaDecision[]>()
+  for (const decision of decisions) {
+    const queue = queues.get(decision.companyId) ?? []
+    queue.push(decision)
+    queues.set(decision.companyId, queue)
+  }
+  const out: SaidaDecision[] = []
+  let added = true
+  while (added) {
+    added = false
+    for (const queue of queues.values()) {
+      const next = queue.shift()
+      if (next) {
+        out.push(next)
+        added = true
+      }
+    }
+  }
+  return out
 }
 
 export async function runDfeSaidaTick(deps: DfeSaidaWorkerDeps): Promise<DfeSaidaTickResult> {
@@ -155,7 +184,7 @@ export async function runDfeSaidaTick(deps: DfeSaidaWorkerDeps): Promise<DfeSaid
     const anchor = anchorCnpjOf(db, client.id, client.document)
     let hasCertificate = false
     try {
-      hasCertificate = listDfeCertificateCandidates(db, client.id).length > 0
+      hasCertificate = listDfeLinkedCertificateCandidates(db, client.id).length > 0
     } catch {
       hasCertificate = false
     }
@@ -245,18 +274,22 @@ export async function runDfeSaidaTick(deps: DfeSaidaWorkerDeps): Promise<DfeSaid
   }
 
   // Ações de portal (solicitar/baixar), com teto por tick e mediação de erro.
-  const portalDecisions = decisions.filter((d) => d.kind === 'solicitar' || d.kind === 'baixar')
+  const portalDecisions = interleaveSaidaDecisionsByCompany(
+    decisions.filter((d) => d.kind === 'solicitar' || d.kind === 'baixar'),
+  )
   const maxPortal = deps.maxPortalPerTick ?? 2
   let executed = 0
   for (const decision of portalDecisions) {
     if (executed >= maxPortal) break
+    if (deps.shouldStop?.()) break
     if (getPendingSaidaCollection()) {
       outcomes.push({
         ...decision,
         kind: 'aguardar-retry',
         detail: 'coleta de portal anterior ainda pendente',
       })
-      continue
+      // Uma pendência vale para a fila inteira: não repete o mesmo aviso.
+      break
     }
     const result = await executePortalDecision(deps, decision, nowMs, errors, outcomes)
     if (result) executed++
@@ -292,6 +325,37 @@ export async function runDfeSaidaTick(deps: DfeSaidaWorkerDeps): Promise<DfeSaid
   return tickResult
 }
 
+const BACKGROUND_DOWNLOAD_GRACE_MS = 60_000
+
+/**
+ * Encerra a sessão headless aberta pelo worker. Quando um download foi
+ * disparado, espera (com teto) a ingestão limpar a captura pendente antes de
+ * fechar; no encerramento do app desiste na hora. Nunca lança.
+ */
+async function closeBackgroundSession(
+  deps: DfeSaidaWorkerDeps,
+  sessionId: string,
+  waitForDownload: boolean,
+): Promise<void> {
+  if (waitForDownload) {
+    const sleep =
+      deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
+    // Contagem de tentativas em vez de relógio: em teste o sleep é no-op e o
+    // laço precisa terminar rápido; em produção são 60 esperas de 1 s.
+    const attempts = Math.ceil(BACKGROUND_DOWNLOAD_GRACE_MS / 1000)
+    for (let i = 0; i < attempts && !deps.shouldStop?.(); i++) {
+      if (getPendingSaidaCollection()?.sessionId !== sessionId) break
+      await sleep(1000)
+    }
+  }
+  clearSaidaPortalCollectionFor(sessionId)
+  try {
+    deps.sessions?.close?.(sessionId)
+  } catch {
+    /* sessão já encerrada */
+  }
+}
+
 async function executePortalDecision(
   deps: DfeSaidaWorkerDeps,
   decision: SaidaDecision,
@@ -306,15 +370,28 @@ async function executePortalDecision(
   const attemptsBefore = row?.attempts ?? 0
 
   const mediateFailure = (detail: string, manual: boolean): boolean => {
-    const attempts = attemptsBefore + 1
-    const exhausted = attempts >= SAIDA_MAX_ATTEMPTS
-    const nextRetryAt = exhausted
-      ? null
-      : new Date(nowMs + backoffMsForAttempt(attempts, manual)).toISOString()
+    // Intervenção humana não é falha do portal: não consome tentativa (senão
+    // 5 logins manuais levariam a empresa a "intervenção" sem nunca ter havido
+    // erro de coleta).
+    const attempts = manual ? attemptsBefore : attemptsBefore + 1
+    const exhausted = !manual && attempts >= SAIDA_MAX_ATTEMPTS
+    const nextRetryAt = new Date(
+      nowMs + backoffMsForAttempt(Math.max(attempts, 1), manual),
+    ).toISOString()
+    // Falha de "baixar" mantém o mês como solicitado: a inteligência tenta o
+    // download de novo em vez de re-solicitar e reiniciar a espera de 48 h.
+    const status =
+      kind === 'baixar'
+        ? 'solicitado'
+        : manual
+          ? row?.status === 'solicitado'
+            ? 'solicitado'
+            : 'pendente'
+          : 'erro'
     coverageRepo.upsert(db, companyId, cnpj, competencia, {
-      status: 'erro',
+      status,
       attempts,
-      nextRetryAt,
+      nextRetryAt: exhausted ? null : nextRetryAt,
       lastError: sanitizePortalError(detail),
       lastStep: kind,
       lastOutcome: manual ? 'manual' : 'erro',
@@ -354,7 +431,9 @@ async function executePortalDecision(
   }
   let certificateId = ''
   try {
-    certificateId = listDfeCertificateCandidates(db, companyId)[0]?.id ?? ''
+    // Só certificado VINCULADO ao cliente pode abrir sessão; escolher por
+    // CNPJ no cofre inteiro queimava tentativas com FORBIDDEN.
+    certificateId = listDfeLinkedCertificateCandidates(db, companyId)[0]?.id ?? ''
   } catch {
     certificateId = ''
   }
@@ -363,6 +442,7 @@ async function executePortalDecision(
   }
 
   let stepResult: Awaited<ReturnType<typeof executeSaidaPortalStep>>
+  let openedSessionId = ''
   try {
     stepResult = await executeSaidaPortalStep({
       sessions: deps.sessions,
@@ -370,16 +450,40 @@ async function executePortalDecision(
       certificateId,
       competencia,
       etapa: kind,
-      pollTimeoutMs: deps.pollTimeoutMs ?? 90_000,
+      // A receita pós-login pode levar 120 s; desistir em 90 s fechava a
+      // sessão enquanto o login ainda progredia.
+      pollTimeoutMs: deps.pollTimeoutMs ?? 150_000,
       sleep: deps.sleep,
-      onOpened: (sessionId) =>
-        beginSaidaPortalCollection({ companyId, cnpj, competencia, sessionId, etapa: kind }),
+      background: true,
+      reveal: false,
+      // Nunca reusa a sessão visível do operador: o worker a fecharia ao fim
+      // e dois scripts disputariam a mesma página.
+      forceNew: true,
+      onOpened: (sessionId) => {
+        openedSessionId = sessionId
+        beginSaidaPortalCollection({ companyId, cnpj, competencia, sessionId, etapa: kind })
+      },
     })
   } catch (err) {
+    // Falhou depois de abrir: fecha a sessão do worker antes de sair.
+    if (openedSessionId) await closeBackgroundSession(deps, openedSessionId, false)
     return mediateFailure(err instanceof Error ? err.message : String(err), false)
   }
 
+  // Sessão do worker é headless: ninguém a fecharia na tela. Aguarda o
+  // download (quando há um) e encerra para não vazar sessões a cada tick.
+  // Sessão reutilizada que o operador abriu (background=false) nunca é fechada.
+  const current = deps.sessions.list().find((item) => item.id === stepResult.sessionId)
+  if (current?.background === true) {
+    await closeBackgroundSession(deps, stepResult.sessionId, stepResult.ok && kind === 'baixar')
+  } else {
+    clearSaidaPortalCollectionFor(stepResult.sessionId)
+  }
+
   if (!stepResult.ok) {
+    // Slot ocupado por outra coleta não é falha desta competência: não conta
+    // tentativa nem aplica backoff.
+    if (stepResult.stage === 'ocupado') return false
     return mediateFailure(stepResult.detail, stepResult.stage === 'manual')
   }
 
@@ -418,29 +522,82 @@ async function executePortalDecision(
   return true
 }
 
+export interface DfeSaidaRunOptions {
+  /** Teto de ações no portal nesta execução (default do worker). */
+  maxPortalPerTick?: number
+  /** Máximo de chaves processadas nesta execução (default 3). */
+  maxChaves?: number
+}
+
+export interface DfeSaidaRunResult {
+  tick: DfeSaidaTickResult
+  chaves: DfeChaveRecoveryResult | null
+}
+
+let activeTickRunner: ((options?: DfeSaidaRunOptions) => Promise<DfeSaidaRunResult | null>) | null =
+  null
+
+/**
+ * Execução imediata (sob demanda) do worker de emitidas + recuperação por
+ * chave. Null quando o worker não está ativo (módulo DF-e desligado).
+ */
+export function runDfeSaidaTickNow(
+  options?: DfeSaidaRunOptions,
+): Promise<DfeSaidaRunResult | null> {
+  return activeTickRunner ? activeTickRunner(options) : Promise.resolve(null)
+}
+
 /**
  * Liga o worker autônomo de emitidas: primeiro tick após `bootDelayMs`
- * (nunca disputa o boot) e ticks periódicos de `tickMs` (default 15 min),
- * single-flight, com parada limpa no before-quit.
+ * (nunca disputa o boot) e UM tick por dia (`tickMs`, default 24 h), além da
+ * execução sob demanda via `runDfeSaidaTickNow`. Single-flight, com parada
+ * limpa no before-quit.
  */
+let activeWorkerStop: (() => Promise<void>) | null = null
+
 export function startDfeSaidaWorker(deps: DfeSaidaWorkerDeps): () => Promise<void> {
-  const tickMs = deps.tickMs ?? 15 * 60 * 1000
+  // Uma instância viva por vez: dois intervalos chamariam o mesmo tick.
+  if (activeWorkerStop) void activeWorkerStop()
+  const tickMs = deps.tickMs ?? 24 * 60 * 60 * 1000
   const bootDelayMs = deps.bootDelayMs ?? 30_000
   let stopped = false
-  let inFlight: Promise<void> | null = null
+  let inFlight: Promise<DfeSaidaRunResult | null> | null = null
   let interval: ReturnType<typeof setInterval> | null = null
   let bootTimer: ReturnType<typeof setTimeout> | null = null
 
-  const runTick = async (): Promise<void> => {
-    if (stopped) return
+  const runTick = (options?: DfeSaidaRunOptions): Promise<DfeSaidaRunResult | null> => {
+    if (stopped) return Promise.resolve(null)
     if (inFlight) return inFlight
     inFlight = (async () => {
       try {
-        await runDfeSaidaTick(deps)
+        const tick = await runDfeSaidaTick({
+          ...deps,
+          shouldStop: () => stopped,
+          maxPortalPerTick: options?.maxPortalPerTick ?? deps.maxPortalPerTick,
+        })
+        let chaves: DfeChaveRecoveryResult | null = null
+        try {
+          chaves = await runChaveRecoveryTick({
+            db: deps.db,
+            getSettings: deps.getSettings,
+            isVaultUnlocked: deps.isVaultUnlocked,
+            vault: deps.vault,
+            broadcast: deps.broadcast,
+            audit: deps.audit,
+            now: deps.now,
+            maxPerRun: options?.maxChaves ?? 3,
+          })
+        } catch (err) {
+          logger.warn('dfe.chave_recovery.tick_failed', {
+            message: err instanceof Error ? err.message : String(err),
+          })
+        }
+        return { tick, chaves }
       } catch (err) {
         logger.warn('dfe.saida_worker.tick_failed', {
           message: err instanceof Error ? err.message : String(err),
         })
+        return null
       } finally {
         inFlight = null
       }
@@ -448,6 +605,7 @@ export function startDfeSaidaWorker(deps: DfeSaidaWorkerDeps): () => Promise<voi
     return inFlight
   }
 
+  activeTickRunner = runTick
   bootTimer = setTimeout(() => {
     void runTick()
     interval = setInterval(() => void runTick(), tickMs)
@@ -455,12 +613,15 @@ export function startDfeSaidaWorker(deps: DfeSaidaWorkerDeps): () => Promise<voi
   }, bootDelayMs)
   bootTimer.unref?.()
 
-  return async () => {
+  const stop = async () => {
     stopped = true
+    if (activeTickRunner === runTick) activeTickRunner = null
     if (bootTimer) clearTimeout(bootTimer)
     if (interval) clearInterval(interval)
     bootTimer = null
     interval = null
+    lastTickResult = null
+    if (activeWorkerStop === stop) activeWorkerStop = null
     if (inFlight) {
       try {
         await inFlight
@@ -469,4 +630,6 @@ export function startDfeSaidaWorker(deps: DfeSaidaWorkerDeps): () => Promise<voi
       }
     }
   }
+  activeWorkerStop = stop
+  return stop
 }

@@ -168,6 +168,49 @@ export function listDfeCertificateCandidates(
 }
 
 /**
+ * Candidatos realmente VINCULADOS ao cliente. Abrir sessão exige vínculo
+ * cliente↔certificado (o SessionManager rejeita com FORBIDDEN), então o worker
+ * e as ações manuais nunca podem escolher um e-CNPJ só por coincidência de CNPJ
+ * no cofre.
+ */
+export function listDfeLinkedCertificateCandidates(
+  db: AppDatabase,
+  companyId: string,
+  nowMs: number = Date.now(),
+): Certificate[] {
+  const linked = new Set<string>()
+  try {
+    for (const cert of listCertificatesForClient(db, companyId) ?? []) linked.add(cert.id)
+  } catch {
+    return []
+  }
+  return listDfeCertificateCandidates(db, companyId, nowMs).filter((cert) => linked.has(cert.id))
+}
+
+/**
+ * CNPJ-âncora ÚNICO da empresa para cobertura/coleta: o do certificado
+ * vinculado (o portal autentica por ele), senão o CNPJ de 14 dígitos do
+ * cadastro. Evita linhas de cobertura duplicadas por âncoras divergentes entre
+ * worker e ação manual.
+ */
+export function resolveDfeAnchorCnpj(
+  db: AppDatabase,
+  companyId: string,
+  document?: string | null,
+  nowMs: number = Date.now(),
+): string {
+  const docDigits = onlyDfeDigits(document)
+  const certs = listDfeLinkedCertificateCandidates(db, companyId, nowMs)
+  if (docDigits.length === 14) {
+    const exato = certs.find((cert) => certificateCnpjOf(cert) === docDigits)
+    if (exato) return docDigits
+  }
+  const doCertificado = certificateCnpjOf(certs[0] ?? {})
+  if (doCertificado) return doCertificado
+  return docDigits.length === 14 ? docDigits : ''
+}
+
+/**
  * Resolve TODOS os transportes mTLS utilizáveis de uma empresa — um por
  * certificado e-CNPJ válido — preservando o CNPJ do titular de cada certificado.
  * A resolução de apenas um certificado era a causa de "apenas um cliente ser

@@ -1,6 +1,8 @@
 # UX Spec: Empresas emissoras e painel NFS-e
 
-**Status:** Aprovado para implementação
+**Status:** Histórico — a tela de empresas foi removida em 09/dez/2026. A NFS-e vive na
+Central de notas (`/central-notas-fiscais?tipo=nfse`) e a gestão em `/nfse/coletas`
+(ver `docs/NFSE_PADRAO_ATUAL.md`). O conteúdo abaixo descreve o fluxo da época da emissão.
 **Data:** 02/dez/2026
 **Complementa:** `design/ux/nfse-emissao.md`
 

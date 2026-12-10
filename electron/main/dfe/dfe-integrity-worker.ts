@@ -229,6 +229,8 @@ export interface DfeIntegritySweepResult {
     empresasConsultadas: number
     empresasPuladas: number
     empresasErro: number
+    /** Empresas puladas por não terem certificado A1 com PFX no cofre. */
+    empresasSemCertificado?: number
     encontradas: number
     novas: number
     atualizadas: number
@@ -2906,6 +2908,7 @@ export async function runDfeIntegritySweep(
           empresasConsultadas: nfseRound.empresasConsultadas,
           empresasPuladas: nfseRound.empresasPuladas,
           empresasErro: nfseRound.empresasErro,
+          empresasSemCertificado: nfseRound.empresasSemCertificado,
           encontradas: nfseRound.encontradas,
           novas: nfseRound.novas,
           atualizadas: nfseRound.atualizadas,

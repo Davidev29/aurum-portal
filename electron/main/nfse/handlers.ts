@@ -6,6 +6,7 @@ import type { AppSettings } from '../../../shared/types'
 import type { AppDatabase } from '../db/database'
 import { AppError } from '../errors'
 import * as tomadasService from './application/tomadas-service'
+import { runNfseColetaRound } from './application/coleta-worker'
 import { coletaKey, withColeta } from './application/coleta-lock'
 import * as coletasRepo from '../db/repositories/nfse-collected-notes'
 import * as nsuControlRepo from './infrastructure/nfse-nsu-control'
@@ -206,6 +207,36 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
       items,
     }
   })
+
+  handle(
+    IPC.nfse.coletas.counts,
+    z.object({ clientId: z.string().optional() }).optional(),
+    async (input) => {
+      assertEnabled(deps)
+      return coletasRepo.countByDirecao(db, input?.clientId ?? null)
+    },
+  )
+
+  // Ronda de coleta de TODAS as empresas sob demanda (botão "Buscar novas
+  // notas"): mesmo serviço do Worker, com cooldown zerado e sem teto de
+  // empresas. O lock por empresa continua impedindo consulta dupla.
+  handle(
+    IPC.nfse.coletas.buscarTodas,
+    z.object({ maxEmpresas: z.number().int().min(1).max(10000).optional() }).optional(),
+    async (input) => {
+      assertEnabled(deps)
+      if (!deps.isVaultUnlocked()) throw new AppError('FORBIDDEN', 'Cofre bloqueado')
+      return runNfseColetaRound({
+        db,
+        getSettings: deps.getSettings,
+        isVaultUnlocked: deps.isVaultUnlocked,
+        audit: (type, entity, entityId, metadata) => audit(deps, type, entity, entityId, metadata),
+        vault: deps.vault ?? null,
+        cooldownMs: 0,
+        maxEmpresas: input?.maxEmpresas ?? Number.POSITIVE_INFINITY,
+      })
+    },
+  )
 
   handle(IPC.nfse.status, null, async () => {
     assertEnabled(deps)

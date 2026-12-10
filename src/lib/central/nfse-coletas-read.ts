@@ -2,6 +2,7 @@
 
 import { useQuery } from '@tanstack/react-query'
 import { nfseApi } from '@/lib/nfse-api'
+import { nfseQueryKeys } from '@/lib/nfse-queries'
 import { baixarArquivoRelativo, lerArquivoRelativo } from '@/lib/coletas-files'
 import type { ColetaRow } from '@/lib/coletas-types'
 
@@ -12,13 +13,10 @@ import type { ColetaRow } from '@/lib/coletas-types'
  * importa, busca no ADN, remove do índice ou regenera PDFs. A escrita vive em
  * `/nfse/coletas` (`nfse-coletas-manage-panel`).
  */
-export const centralNfseQueryKeys = {
-  coletas: (clientId: string) => ['nfse', 'coletas', clientId] as const,
-}
-
 export function useCentralNfseColetas(clientId: string | null) {
   return useQuery({
-    queryKey: centralNfseQueryKeys.coletas(clientId ?? 'todas'),
+    // Mesma chave da gestão: o cache da aba NFS-e é o mesmo de /nfse/coletas.
+    queryKey: nfseQueryKeys.coletas(clientId ?? 'todas'),
     queryFn: () => nfseApi().coletas.list(clientId ?? undefined) as Promise<ColetaRow[]>,
     staleTime: 30_000,
   })

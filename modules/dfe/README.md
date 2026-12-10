@@ -23,6 +23,35 @@ A NFS-e via ADN é coletada pelo **mesmo Worker** (passo NFS-e, flag
 do cursor `nfse_nsu_control` e do acervo `nfse_collected_notes`. Com
 `dfeModuleEnabled=false`, a NFS-e manual continua funcionando.
 
+## Notas emitidas (SAÍDA), recuperação por chave e por período
+
+- A distribuição nacional nunca entrega a NF-e ao emitente (NT 2014.002):
+  emitidas vêm do portal SEFAZ/DT-e (worker + ações manuais) ou de importação
+  XML/ZIP.
+- O **worker de emitidas** roda **1× por dia** (primeiro tick 30 s após o boot)
+  e também **sob demanda** (`dfe:saidas:runNow`). Ele drena
+  `dfe_saida_coverage` por competência, com backoff, teto de portal por
+  execução e reconciliação pelos documentos já arquivados.
+- **Recuperação histórica por período:** `dfe:saidas:recuperarPeriodo`
+  enfileira qualquer faixa de competências (até 240 meses) na cobertura. A
+  inteligência fiscal processa também meses **fora** da janela automática
+  (mês corrente + 2), solicitando no portal, aguardando a SEFAZ e baixando.
+- **Recuperação por chave de acesso:** a fila durável `dfe_chave_jobs`
+  (migração v43) guarda cada chave colada/importada com status, tentativas e
+  backoff. O orquestrador (`dfe-chave-recovery.ts`) consulta `consChNFe`;
+  rejeição **641** (nota emitida) encaminha a competência extraída da própria
+  chave para o portal DT-e; **656** aplica backoff e interrompe o lote; falha
+  de uma chave não derruba as demais.
+- **Tela:** Central → "Recuperar notas"
+  (`src/components/dfe/dfe-recovery-dialog.tsx`). A fila de emitidas abre com
+  **todas as empresas** (empresa, situação, competências, documentos, próxima
+  ação e **conclusão estimada**), filtra ao escolher uma empresa na página ou no
+  diálogo, mostra o detalhe por competência e permite **reabrir** linhas travadas
+  (`dfe:saidas:retry`). A estimativa é pura e testável
+  (`shared/dfe-saida-eta.ts`): SIGET até ~48 h, carência de download e fila
+  serializada pelo teto de ações de portal. Há ainda fila por chave e execução
+  sob demanda.
+
 ## Fluxo NSU
 
 1. Para cada CNPJ ativo, controle próprio em `dfe_nsu_control`.
@@ -86,6 +115,22 @@ Confirmação/Desconhecimento/Operação não realizada são manuais via UI.
   dedupe todas-empresas e opções de contraparte.
 - `tests/stress/dfe-pagination-20k.test.ts` — primeira página, página profunda
   e filtros sobre 20.000 linhas semeadas.
+- `tests/unit/dfe-chave-recovery.test.ts` — fila por chave: enfileiramento
+  idempotente, download real via `consChNFe` (banco e acervo reais), 641 →
+  portal + cobertura, 656 → backoff, sem certificado → retry, erro terminal
+  fora da fila automática.
+- `tests/unit/dfe-saida-eta.test.ts` — prazo estimado: fases, terminalidade,
+  intervenção sem data inventada, serialização da fila e agrupamento por empresa.
+- `tests/unit/dfe-saida-portal-script.test.ts` — script de solicitação executado
+  num DOM real (jsdom): preenche `input[type=month]` e o último dia do mês
+  (inclui 29/02 em ano bissexto); regressão de sintaxe/semântica.
+- `tests/unit/dfe-saida-download.test.ts` — captura de download: sessão de
+  origem, expiração por TTL e liberação da pendência mesmo com arquivo
+  rejeitado (nunca trava a próxima coleta).
+- `tests/unit/dfe-recovery-dialog.test.tsx` — lista de emitidas por empresa:
+  todas por padrão, prazo estimado, intervenção e filtro ao escolher empresa.
+- `tests/e2e/dfe-recovery-electron.spec.ts` — tela "Recuperar notas" no Electron
+  real: fila por chave e período histórico renderizados.
 - A suíte de coleta NFS-e (`nfse-tomadas`, cursor NSU, acervo canônico) deve permanecer verde.
 
 ## Certificado

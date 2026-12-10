@@ -1156,6 +1156,24 @@ export function getById(db: AppDatabase, id: string): DfeDocument | null {
   return enrichDocument(map(row), loadSingleCompany(db, row.companyId), loadDirecaoContext(db))
 }
 
+/**
+ * Vários documentos por id, enriquecidos (direção/polos/nomes) numa única
+ * varredura de contexto. Usado por telas que listam filas com vínculo a um
+ * documento (ex.: recuperação por chave) sem N+1 de contexto de direção.
+ */
+export function listByIdsEnriched(db: AppDatabase, ids: string[]): DfeDocument[] {
+  const unique = [...new Set(ids.filter(Boolean))]
+  if (unique.length === 0) return []
+  const companyMap = loadCompanyMap(db)
+  const direcaoCtx = loadDirecaoContext(db)
+  return db
+    .select()
+    .from(dfeDocuments)
+    .where(inArray(dfeDocuments.id, unique))
+    .all()
+    .map((row) => enrichDocument(map(row), companyMap.get(row.companyId) ?? null, direcaoCtx))
+}
+
 export function upsert(
   db: AppDatabase,
   input: Partial<DfeDocument> & {

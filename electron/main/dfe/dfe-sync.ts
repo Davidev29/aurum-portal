@@ -1289,7 +1289,21 @@ export async function syncCompany(
  * (ex.: ciência fora do prazo de 10 dias, onde a distribuição só entrega resumo).
  * Retorna true se salvou/atualizou um documento completo.
  */
-export async function fetchCompleteXmlByChave(
+export interface FetchCompleteXmlByChaveResult {
+  saved: boolean
+  cStat: string
+  xMotivo?: string
+  reason?: string
+  documentId?: string
+}
+
+/**
+ * Baixa o XML COMPLETO de um documento pela chave (consChNFe) e o arquiva na
+ * pasta estruturada do cliente (XML + PDF). Versão detalhada: devolve o cStat
+ * da SEFAZ e o motivo, usada pela recuperação por chave (641 = nota emitida,
+ * encaminhar ao portal DT-e; 656 = consumo indevido, backoff).
+ */
+export async function fetchCompleteXmlByChaveDetailed(
   db: AppDatabase,
   companyId: string,
   cnpj: string,
@@ -1297,7 +1311,7 @@ export async function fetchCompleteXmlByChave(
   ambiente: 'producao' | 'homologacao',
   fetchImpl: typeof fetch,
   rootPath: string,
-): Promise<boolean> {
+): Promise<FetchCompleteXmlByChaveResult> {
   const res = await consultarPorChave(
     URLS[ambiente],
     cnpj,
@@ -1323,13 +1337,27 @@ export async function fetchCompleteXmlByChave(
     } catch {
       // proteção anti-656 não deve bloquear o retorno
     }
-    return false
+    return {
+      saved: false,
+      cStat: '656',
+      xMotivo: res.xMotivo,
+      reason: 'consumo indevido (656)',
+    }
   }
-  if (res.documentos.length === 0) return false
+  if (res.documentos.length === 0) {
+    return {
+      saved: false,
+      cStat: res.cStat,
+      xMotivo: res.xMotivo,
+      reason: 'sem documento para a chave',
+    }
+  }
   const consulted = cnpj.replace(/\D/g, '')
   const companyCnpjsChave = companyCnpjSet(db, companyId)
   companyCnpjsChave.add(consulted)
+  let lastReason: string | undefined
   const logCompletudeFalha = (erro: string) => {
+    lastReason = erro
     try {
       logRepo.create(db, {
         companyId,
@@ -1352,6 +1380,7 @@ export async function fetchCompleteXmlByChave(
     }
   }
   let saved = false
+  let savedDocumentId: string | undefined
   for (const d of res.documentos) {
     try {
       // NUNCA promover um <resNFe> devolvido por consChNFe para status COMPLETO:
@@ -1361,6 +1390,14 @@ export async function fetchCompleteXmlByChave(
       const parsed = parseProcNFe(d.xml)
       if (!parsed) {
         logCompletudeFalha(`completude por chave: parse nulo (chave ${maskChave(chaveAcesso)})`)
+        continue
+      }
+      // Nunca arquivar um documento que não é o pedido: a SEFAZ pode devolver
+      // outro XML (lote vizinho) e isso corromperia o acervo do cliente.
+      if (parsed.chaveAcesso !== chaveAcesso) {
+        logCompletudeFalha(
+          `completude por chave: documento retornado (${maskChave(parsed.chaveAcesso)}) diverge da chave solicitada (${maskChave(chaveAcesso)})`,
+        )
         continue
       }
       const emitD = (parsed.emitenteCnpj ?? '').replace(/\D/g, '')
@@ -1448,6 +1485,7 @@ export async function fetchCompleteXmlByChave(
         /* PDF pendente é drenado pelo Worker Bot */
       }
       saved = true
+      savedDocumentId = savedDoc.id
     } catch (err) {
       logCompletudeFalha(
         `completude por chave falhou (chave ${maskChave(chaveAcesso)}): ${sanitizeError(err, cnpj)}`,
@@ -1455,7 +1493,40 @@ export async function fetchCompleteXmlByChave(
       continue
     }
   }
-  return saved
+  return {
+    saved,
+    cStat: res.cStat,
+    xMotivo: res.xMotivo,
+    reason: saved ? undefined : (lastReason ?? 'documento não classificável'),
+    documentId: savedDocumentId,
+  }
+}
+
+/**
+ * Baixa o XML COMPLETO de um documento pela chave (consChNFe) e o arquiva na
+ * pasta estruturada do cliente (XML + PDF). Usado para notas ainda em resumo
+ * (ex.: ciência fora do prazo de 10 dias, onde a distribuição só entrega resumo).
+ * Retorna true se salvou/atualizou um documento completo.
+ */
+export async function fetchCompleteXmlByChave(
+  db: AppDatabase,
+  companyId: string,
+  cnpj: string,
+  chaveAcesso: string,
+  ambiente: 'producao' | 'homologacao',
+  fetchImpl: typeof fetch,
+  rootPath: string,
+): Promise<boolean> {
+  const result = await fetchCompleteXmlByChaveDetailed(
+    db,
+    companyId,
+    cnpj,
+    chaveAcesso,
+    ambiente,
+    fetchImpl,
+    rootPath,
+  )
+  return result.saved
 }
 
 export async function syncAllCompanies(

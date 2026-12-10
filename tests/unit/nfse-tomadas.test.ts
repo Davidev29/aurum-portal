@@ -145,3 +145,32 @@ describe('Bloco de tomadas — buscar + PDF/XML nas Entradas', () => {
     }
   })
 })
+
+describe('Contadores da aba NFS-e (Central)', () => {
+  it('agrega por direção no acervo inteiro e por empresa', () => {
+    const { db, close } = createDatabase(':memory:')
+    try {
+      const a = createClient(db, { type: 'PJ', name: 'Empresa A', document: CNPJ_CLIENTE })
+      const b = createClient(db, { type: 'PJ', name: 'Empresa B', document: '12345678000195' })
+      coletasRepo.upsert(db, { clientId: a.id, chaveAcesso: 'A-1', direcao: 'entrada' })
+      coletasRepo.upsert(db, { clientId: a.id, chaveAcesso: 'A-2', direcao: 'saida' })
+      coletasRepo.upsert(db, { clientId: b.id, chaveAcesso: 'B-1', direcao: 'indefinida' })
+
+      expect(coletasRepo.countByDirecao(db)).toEqual({
+        todas: 3,
+        entrada: 1,
+        saida: 1,
+        indefinida: 1,
+      })
+      expect(coletasRepo.countByDirecao(db, a.id)).toEqual({
+        todas: 2,
+        entrada: 1,
+        saida: 1,
+        indefinida: 0,
+      })
+      expect(coletasRepo.countByDirecao(db, 'all').todas).toBe(3)
+    } finally {
+      close()
+    }
+  })
+})

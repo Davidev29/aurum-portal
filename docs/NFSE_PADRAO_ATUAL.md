@@ -108,9 +108,14 @@ emissor de `clients`; a v41 removeu `nfse_tax_settings` (D3).
   → `runNfseColetaRound` em `electron/main/nfse/application/coleta-worker.ts`).
 - Gate fail-closed: `dfeModuleEnabled && dfeNfseEnabled && nfseModuleEnabled &&
   nfseRealTransportEnabled` (+ cofre desbloqueado); produção exige também
-  `nfseProductionEnabled`.
+  `nfseProductionEnabled`. Desde 09/dez/2026 as flags de transporte real e produção vêm
+  **ligadas por padrão** (decisão do dono: coletar todas as empresas sem habilitação
+  manual); continuam valendo como kill-switch em `/nfse/integracao`.
+- TODAS as empresas ativas com documento são percorridas por ronda (sem teto de 25).
+  Empresa sem certificado A1 com PFX é **pulada sem backoff** (entra assim que o
+  certificado for vinculado).
 - Cooldown de 60 min por empresa; backoff de 1 h → 6 h → 24 h em falha; teto de 500
-  documentos e 25 empresas por ronda.
+  documentos por empresa/ronda.
 - Falha de uma empresa nunca derruba as outras nem a ronda DF-e.
 - Auditoria `nfse.tomadas_buscadas` (sem PII, chaves via hash).
 
@@ -120,10 +125,10 @@ emissor de `clients`; a v41 removeu `nfse_tax_settings` (D3).
 
 | Superfície | Papel |
 |---|---|
-| `/central-notas-fiscais?tipo=nfse` | Consulta **somente leitura** de TODAS as empresas (sem seleção obrigatória): tabela, filtros Todas/Entradas/Saídas/Indefinidas, prévia, download XML/PDF |
-| `/nfse` | Lista de empresas ativas → abrir coletas / Central (sem item no menu lateral) |
-| `/nfse/coletas` | Gestão: buscar no ADN, importar, remover do índice, regenerar PDF, saúde do cursor |
-| `/nfse/integracao` | Flags: módulo, transporte real, produção |
+| `/central-notas-fiscais?tipo=nfse` | Consulta **somente leitura** de TODAS as empresas (sem seleção obrigatória): tabela, contadores Todas/Entradas/Saídas/Indefinidas, prévia, download XML/PDF |
+| `/nfse` | Redireciona para a Central (aba NFS-e) — a tela de cards de empresas foi removida em 09/dez/2026 |
+| `/nfse/coletas` | Gestão: seletor de empresa embutido, buscar no ADN, importar, remover do índice, regenerar PDF, saúde do cursor |
+| `/nfse/integracao` | Flags: módulo, transporte real, produção (kill-switches) |
 | `/clients` (+ detalhe) | Cadastro do cliente (sem flag de emissor e sem dados tributários do prestador) |
 
 A janela exclusiva do emissor (`?emitter=1`, `nfse:window:open`) foi removida.
@@ -132,12 +137,16 @@ A janela exclusiva do emissor (`?emitter=1`, `nfse:window:open`) foi removida.
 
 ## 9. Configurações
 
-| Flag | Efeito |
-|---|---|
-| `nfseModuleEnabled` | Liga o módulo NFS-e (coleta) |
-| `dfeNfseEnabled` | Kill-switch do passo NFS-e no Worker |
-| `nfseRealTransportEnabled` | mTLS real com o PFX do cofre |
-| `nfseProductionEnabled` | Segunda trava de produção (exige transporte real) |
+| Flag | Default | Efeito |
+|---|---|---|
+| `nfseModuleEnabled` | `true` | Liga o módulo NFS-e (coleta) |
+| `dfeNfseEnabled` | `true` | Kill-switch do passo NFS-e no Worker |
+| `nfseRealTransportEnabled` | `true` | mTLS real com o PFX do cofre (desligar = simulado explícito em homologação e fail-closed em produção) |
+| `nfseProductionEnabled` | `true` | Segunda trava de produção (exige transporte real) |
+
+As duas últimas vêm ligadas por padrão desde 09/dez/2026 (decisão do dono: consultar todas
+as empresas sem habilitação manual) e continuam existindo como kill-switch. Bancos
+existentes foram alinhados pela migração v42.
 
 ---
 

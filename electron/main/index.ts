@@ -36,6 +36,8 @@ import { startPurgeScheduler } from './files/purge'
 import { startObligationReminderScheduler } from './notifications/obligations-scheduler'
 import { startDfeIntegrityWorker } from './dfe/dfe-integrity-worker'
 import { handleSaidaPortalDownload } from './dfe/dfe-saida-portal'
+import { sanitizeDfePortalError } from './dfe/dfe-error-sanitize'
+import { isAppVaultUnlocked } from './app-lock-state'
 import { startDfeSaidaWorker } from './dfe/dfe-saida-worker'
 import { createDfeVerifyPool } from './dfe/dfe-worker-client'
 import { logger, initLogger } from './logger'
@@ -421,7 +423,10 @@ if (!singleInstance) {
             dfeChangedChannel: IPC.events.dfeChanged,
           }).catch((error: unknown) => {
             logger.warn('dfe.saidas.download_failed', {
-              message: error instanceof Error ? error.message : String(error),
+              message: sanitizeDfePortalError(
+                error instanceof Error ? error.message : String(error),
+                500,
+              ),
             })
           })
         },
@@ -507,7 +512,7 @@ if (!singleInstance) {
         stopDfeIntegrityWorkerFn = startDfeIntegrityWorker({
           db,
           getSettings: () => getSettings(db),
-          isVaultUnlocked: () => true,
+          isVaultUnlocked: isAppVaultUnlocked,
           broadcast,
           vault,
           ambiente: 'producao',
@@ -522,15 +527,16 @@ if (!singleInstance) {
           // fechamento do banco no before-quit.
           verifyExecutor: createDfeVerifyPool(),
         })
-        // Worker autônomo de notas EMITIDAS (SAÍDA): segundo plano, com
-        // inteligência fiscal por competência e mediação de erro/backoff.
-        // A distribuição nacional nunca entrega a NF-e ao emitente — este
-        // worker opera o portal SEFAZ/DT-e em ticks espaçados (15 min).
+        // Worker autônomo de notas EMITIDAS (SAÍDA): segundo plano, uma vez por
+        // dia (ou sob demanda), com inteligência fiscal por competência e
+        // mediação de erro/backoff. A distribuição nacional nunca entrega a
+        // NF-e ao emitente — este worker opera o portal SEFAZ/DT-e.
         stopDfeSaidaWorkerFn = startDfeSaidaWorker({
           db,
           getSettings: () => getSettings(db),
-          isVaultUnlocked: () => true,
+          isVaultUnlocked: isAppVaultUnlocked,
           broadcast,
+          vault,
           audit: (type, entity, entityId, metadata) => {
             try {
               appendAuditEvent(db, { type, entity, entityId, metadata: metadata ?? {} })

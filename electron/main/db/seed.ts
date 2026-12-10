@@ -31,6 +31,17 @@ export function shouldHealBuiltinRecipe(
   return recipeRevision(storedDefinition) < recipeRevision(seedDefinition)
 }
 
+/**
+ * URLs-base antigas de serviços nativos quebradas por mudança de rota do
+ * portal: curadas no boot somente quando a URL atual é exatamente a legada
+ * (uma URL personalizada pelo operador nunca é sobrescrita).
+ */
+const LEGACY_BUILTIN_BASE_URLS: Record<string, string[]> = {
+  // DT-e: #/certificado redireciona para o plugin Lacuna Web PKI; a raiz tem
+  // o CTA "Acesso GOV.BR", que dispara o SSO e o mTLS do app.
+  'builtin-dte-sefaz-ce': ['https://portal-dte.sefaz.ce.gov.br/#/certificado'],
+}
+
 export function seedBuiltins(db: AppDatabase, force = false): void {
   const now = new Date().toISOString()
   for (const [index, seed] of BUILTIN_SERVICES.entries()) {
@@ -92,10 +103,17 @@ export function seedBuiltins(db: AppDatabase, force = false): void {
         recipe !== null &&
         recipe.status === 'verified' &&
         recipeRevision(recipe.definition) < recipeRevision(seed.recipe)
-      if (domainsDiffer || shouldHealRecipe) {
-        if (domainsDiffer) {
+      const legacyBaseUrls = LEGACY_BUILTIN_BASE_URLS[seed.id] ?? []
+      const shouldHealBaseUrl =
+        existing.baseUrl !== seed.baseUrl && legacyBaseUrls.includes(existing.baseUrl)
+      if (domainsDiffer || shouldHealRecipe || shouldHealBaseUrl) {
+        if (domainsDiffer || shouldHealBaseUrl) {
           db.update(services)
-            .set({ allowedDomains: mergedDomains, updatedAt: now })
+            .set({
+              ...(domainsDiffer ? { allowedDomains: mergedDomains } : {}),
+              ...(shouldHealBaseUrl ? { baseUrl: seed.baseUrl } : {}),
+              updatedAt: now,
+            })
             .where(eq(services.id, seed.id))
             .run()
         }

@@ -992,6 +992,41 @@ export const dfeSaidaCoverage = sqliteTable(
   ],
 )
 
+/**
+ * Fila durável de recuperação de NF-e por CHAVE DE ACESSO (migração v43).
+ * Cada linha é um pedido do usuário (colagem/importação de chaves): o
+ * orquestrador tenta a distribuição por chave (consChNFe) e, quando a SEFAZ
+ * recusa por ser nota emitida (cStat 641), encaminha a competência da chave
+ * para a cobertura do portal DT-e. Nunca é estado volátil.
+ */
+export const dfeChaveJobs = sqliteTable(
+  'dfe_chave_jobs',
+  {
+    id: text('id').primaryKey(),
+    companyId: text('company_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    cnpj: text('cnpj').notNull(),
+    chaveAcesso: text('chave_acesso').notNull(),
+    /** pendente | consultando | baixado | portal | nao_encontrado | erro | cancelado */
+    status: text('status').notNull().default('pendente'),
+    /** manual | lote | arquivo */
+    origem: text('origem').notNull().default('manual'),
+    attempts: integer('attempts').notNull().default(0),
+    nextRetryAt: text('next_retry_at'),
+    lastError: text('last_error'),
+    cstat: text('cstat'),
+    documentId: text('document_id'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('dfe_chave_jobs_company_chave_unique').on(table.companyId, table.chaveAcesso),
+    index('dfe_chave_jobs_status_idx').on(table.status, table.nextRetryAt),
+    index('dfe_chave_jobs_company_idx').on(table.companyId),
+  ],
+)
+
 export const dfeDocuments = sqliteTable(
   'dfe_documents',
   {
@@ -1273,5 +1308,7 @@ export type DfeQuarantineRow = typeof dfeQuarantine.$inferSelect
 export type NewDfeQuarantineRow = typeof dfeQuarantine.$inferInsert
 export type DfeSaidaCoverageRow = typeof dfeSaidaCoverage.$inferSelect
 export type NewDfeSaidaCoverageRow = typeof dfeSaidaCoverage.$inferInsert
+export type DfeChaveJobRow = typeof dfeChaveJobs.$inferSelect
+export type NewDfeChaveJobRow = typeof dfeChaveJobs.$inferInsert
 export type DfeJobRow = typeof dfeJobs.$inferSelect
 export type NewDfeJobRow = typeof dfeJobs.$inferInsert

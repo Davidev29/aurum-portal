@@ -70,7 +70,22 @@ const STUB_SCRIPT = `
     jobs: {},
     obligations: {},
     mandates: {},
-    events: {},
+    events: Object.fromEntries(
+      [
+        'onSessionsChanged',
+        'onCertificatesChanged',
+        'onClientsChanged',
+        'onCredentialsChanged',
+        'onObligationsChanged',
+        'onNotificationsChanged',
+        'onServicesChanged',
+        'onImportProgress',
+        'onDownloadProgress',
+        'onSessionError',
+        'onAppLocked',
+        'onUpdateStatus',
+      ].map((name) => [name, () => () => {}]),
+    ),
     nfse: {
       status: () => ok({
         ok: true,
@@ -92,6 +107,7 @@ const STUB_SCRIPT = `
           flags: { nfseModuleEnabled: true, dfeNfseEnabled: true, transporteReal: false, producao: false },
           items: [{ clientId: 'cli-demo', cnpjConsulta: '11222333000181', ambiente: 'homologacao', ultNsu: '77', lastSyncAt: '2026-11-30T10:00:00.000Z', lastError: null, backoffUntil: null, errorCount: 0, proximoPermitido: null, emBackoff: false }],
         }),
+        counts: () => ok({ todas: 1, entrada: 1, saida: 0, indefinida: 0 }),
       },
     },
     dfe: {
@@ -121,22 +137,23 @@ async function expectNoBreakage(page: Page, pageErrors: Error[]): Promise<void> 
 }
 
 test.describe('NFS-e coleta — fluxo visual', () => {
-  test('lista de empresas abre a gestão de coletas com o acervo', async ({ page }) => {
+  test('tela de empresas redireciona para a Central e a gestão abre em /nfse/coletas', async ({
+    page,
+  }) => {
     const pageErrors: Error[] = []
     page.on('pageerror', (error) => pageErrors.push(error))
     await stubPortal(page)
 
+    // A lista de cards de empresas não existe mais: /nfse cai na aba NFS-e
+    // da Central de notas.
     await page.goto('/nfse')
-    await expect(page.getByText('Coleta de documentos fiscais')).toBeVisible()
-    await expect(page.getByText('Empresa Demo LTDA').first()).toBeVisible()
+    await expect(page).toHaveURL(/\/central-notas-fiscais\/?\?tipo=nfse/)
+    await expect(page.getByRole('tab', { name: /NFS-e/ })).toBeVisible()
     await expectNoBreakage(page, pageErrors)
-    await shot(page, '01-nfse-empresas.png')
+    await shot(page, '01-nfse-redirect-central.png')
 
-    await page
-      .getByRole('link', { name: /Abrir coletas/ })
-      .first()
-      .click()
-    await expect(page).toHaveURL(/\/nfse\/coletas\?clientId=cli-demo/)
+    // A gestão de coletas tem o próprio seletor de empresa (sem tela de cards).
+    await page.goto('/nfse/coletas?clientId=cli-demo')
     await expect(page.getByRole('button', { name: /Buscar no ADN/ }).first()).toBeVisible()
     await expect(page.getByText('Prestadora Demo')).toBeVisible()
     await expectNoBreakage(page, pageErrors)
@@ -162,6 +179,27 @@ test.describe('NFS-e coleta — fluxo visual', () => {
     await expect(page.getByRole('link', { name: /Gerenciar/ })).toBeVisible()
     await expectNoBreakage(page, pageErrors)
     await shot(page, '03-central-nfse-readonly.png')
+
+    expect(pageErrors).toEqual([])
+  })
+
+  test('pipeline de sincronização abre dentro do Bot, não na página da Central', async ({
+    page,
+  }) => {
+    const pageErrors: Error[] = []
+    page.on('pageerror', (error) => pageErrors.push(error))
+    await stubPortal(page)
+
+    await page.goto('/central-notas-fiscais')
+    await page.getByRole('button', { name: /Consultar todos os e-CNPJ/ }).click()
+
+    // O popup do Bot abre sozinho e o bloco do pipeline vive dentro dele.
+    const botPopover = page.getByRole('dialog', { name: 'Status do Bot DF-e' })
+    await expect(botPopover).toBeVisible()
+    await expect(botPopover.getByText(/Sincronização SEFAZ concluída/)).toBeVisible()
+    await expect(botPopover.getByText(/Empresa Demo LTDA/)).toBeVisible()
+    await expectNoBreakage(page, pageErrors)
+    await shot(page, '04-bot-pipeline.png')
 
     expect(pageErrors).toEqual([])
   })

@@ -191,7 +191,11 @@ export class SefinNacionalAdapter implements NfseGateway {
       /\D/g,
       '',
     )
-    if (cnpjConsulta) params.set('cnpjConsulta', cnpjConsulta)
+    if (cnpjConsulta) {
+      // A rota oficial separa pessoa jurídica (cnpjConsulta) de pessoa física
+      // (cpfConsulta); enviar CPF em cnpjConsulta faz o ADN recusar a consulta.
+      params.set(cnpjConsulta.length === 11 ? 'cpfConsulta' : 'cnpjConsulta', cnpjConsulta)
+    }
     const url = `${SEFIN_ENVIRONMENTS[this.ambiente].adn}/contribuintes/DFe/${Number.isFinite(nsu) ? nsu : 0}?${params.toString()}`
     const ctrl = new AbortController()
     const t = setTimeout(() => ctrl.abort(), 20000)

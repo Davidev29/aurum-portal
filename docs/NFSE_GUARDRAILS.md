@@ -12,7 +12,9 @@
    `raw.simulado = true` e a busca retorna lista vazia quando não há transporte real.
 3. **Produção é fail-closed em duas travas:** `nfseProductionEnabled` **e**
    `nfseRealTransportEnabled`; sem PFX válido a coleta em transporte real falha com
-   mensagem clara.
+   mensagem clara. Desde 09/dez/2026 as duas vêm ligadas por padrão (kill-switch em
+   `/nfse/integracao`), sem afrouxar a regra: desligadas, o comportamento fail-closed
+   anterior continua idêntico.
 4. **Dono único do cursor:** só `buscarTomadas()` grava `nfse_nsu_control`. Worker e
    gatilho manual compartilham `coleta-lock.ts` (uma consulta por empresa/ambiente).
 5. **Cursor nunca regride** e só avança **depois** de persistir a página. Página truncada

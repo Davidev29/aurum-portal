@@ -164,8 +164,6 @@ function EventBridge() {
 
     // Módulo de arquivos (opcionais até A3). Nenhuma inscrição é feita quando
     // o preload ainda não expõe os eventos — zero efeito nos fluxos atuais.
-    let detectedCount = 0
-    let detectedTimer: number | undefined
     const sessionsActive = () => {
       const sessions = queryClient.getQueryData(['sessions']) as Array<{ id: string }> | undefined
       return (sessions?.length ?? 0) > 0
@@ -209,22 +207,9 @@ function EventBridge() {
       unsubscribers.push(api.events.onFilesFoldersProgress(invalidateFiles))
     }
     if (api.events.onFilesWatcherDetected) {
-      unsubscribers.push(
-        api.events.onFilesWatcherDetected(() => {
-          detectedCount += 1
-          if (sessionsActive() || detectedTimer) return
-          detectedTimer = window.setTimeout(() => {
-            detectedTimer = undefined
-            const count = detectedCount
-            detectedCount = 0
-            toast.info(
-              count === 1
-                ? '1 arquivo detectado — ainda não movido.'
-                : `${count} arquivos detectados — ainda não movidos.`,
-            )
-          }, 600)
-        }),
-      )
+      // Sem toast: a tela de resumo de arquivos é a fonte de verdade. O
+      // evento só atualiza as queries para o resumo refletir o que chegou.
+      unsubscribers.push(api.events.onFilesWatcherDetected(invalidateFiles))
     }
     if (api.events.onObligationsDocumentsChanged) {
       unsubscribers.push(
@@ -261,7 +246,6 @@ function EventBridge() {
 
     return () => {
       for (const unsubscribe of unsubscribers) unsubscribe()
-      if (detectedTimer) window.clearTimeout(detectedTimer)
       if (filesInvalidateTimer !== undefined) window.clearTimeout(filesInvalidateTimer)
     }
   }, [queryClient])

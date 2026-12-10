@@ -8,6 +8,7 @@ import {
   Clock,
   FileWarning,
   HardDriveDownload,
+  Receipt,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
@@ -16,9 +17,11 @@ import {
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { useDfeWorkerStatus } from '@/lib/dfe-queries'
+import { useDfeRealtimeBridge, useDfeWorkerStatus } from '@/lib/dfe-queries'
+import { useDfeSyncStore } from '@/lib/dfe-sync-store'
 import { cn, timeAgo } from '@/lib/utils'
 import { DFE_BOT_MOODS, DFE_BOT_MOOD_LABEL, DfeBotFace, type DfeBotMood } from './dfe-bot-face'
+import { DfeSyncProgressPanel } from './dfe-sync-progress-panel'
 import {
   formatWorkerClock,
   formatWorkerCountdown,
@@ -80,6 +83,22 @@ export function DfeBotCenter() {
   const nowTick = useSecondTick(open)
   const reducedMotion = usePrefersReducedMotion()
 
+  // Pipeline de sincronização movido da Central para o Bot: o painel vive
+  // aqui e a sincronização (disparada na Central) continua alimentando o
+  // mesmo store mesmo se o usuário navegar para outra tela.
+  const syncVisible = useDfeSyncStore((s) => s.visible || s.running)
+  const syncRunning = useDfeSyncStore((s) => s.running)
+  const syncItems = useDfeSyncStore((s) => s.items)
+  const syncTotals = useDfeSyncStore((s) => s.totals)
+  const syncMessage = useDfeSyncStore((s) => s.message)
+  const syncStartSeq = useDfeSyncStore((s) => s.startSeq)
+  const dismissSync = useDfeSyncStore((s) => s.dismiss)
+  // Progresso de qualquer sweep/coleta (manual ou Worker) alimenta o painel.
+  useDfeRealtimeBridge((ev) => useDfeSyncStore.getState().applyProgress(ev))
+  React.useEffect(() => {
+    if (syncStartSeq > 0) setOpen(true)
+  }, [syncStartSeq])
+
   // Humor ocioso alterna entre trabalhando → cansado → animado → curioso.
   const [cycleIndex, setCycleIndex] = React.useState(0)
   React.useEffect(() => {
@@ -100,7 +119,7 @@ export function DfeBotCenter() {
     return () => window.clearTimeout(timer)
   }, [sweepMutation.isSuccess, sweepMutation.data])
 
-  const isRunning = status?.state === 'running' || sweepMutation.isPending
+  const isRunning = status?.state === 'running' || sweepMutation.isPending || syncRunning
   const isThrottled = status?.state === 'throttled'
   const docTotal = status?.totalDocuments ?? 0
   const cooldownCount = status?.companiesInCooldown ?? 0
@@ -155,7 +174,12 @@ export function DfeBotCenter() {
         : 'bg-[var(--pv-success)]'
 
   const saida = status?.saidaCoverage
-  const hasSaidaIssues = Boolean(saida && (saida.pendentes > 0 || saida.erros > 0))
+  // "Solicitadas" também é trabalho em andamento: antes a linha sumia
+  // justamente quando tudo estava aguardando a SEFAZ.
+  const hasSaidaIssues = Boolean(
+    saida && (saida.pendentes > 0 || saida.solicitados > 0 || saida.erros > 0),
+  )
+  const nfseRound = status?.lastSweepResult?.nfseCollection
   const sweepDetails = (status?.lastSweepPerCnpj ?? []).filter(
     (item) => item.severity !== 'info' || item.outcome === 'sem-saidas-no-periodo',
   ).length
@@ -184,7 +208,7 @@ export function DfeBotCenter() {
         align="end"
         sideOffset={10}
         aria-label="Status do Bot DF-e"
-        className="z-[var(--pv-z-floating)] w-[min(410px,calc(100vw-20px))] overflow-hidden p-0 shadow-[var(--pv-shadow-float)]"
+        className="pv-scroll z-[var(--pv-z-floating)] max-h-[min(82vh,720px)] w-[min(410px,calc(100vw-20px))] overflow-y-auto overscroll-contain p-0 shadow-[var(--pv-shadow-float)]"
       >
         <div className="relative overflow-hidden">
           {/* halo lavanda atrás da identidade do Bot */}
@@ -215,6 +239,23 @@ export function DfeBotCenter() {
               </div>
             </div>
           </div>
+
+          {syncVisible ? (
+            <div className="relative border-t border-[var(--pv-border-subtle)] p-2.5">
+              <DfeSyncProgressPanel
+                dense
+                visible
+                isRunning={syncRunning}
+                items={syncItems}
+                totalCompanies={syncTotals.totalCompanies}
+                processedCompanies={syncTotals.processedCompanies}
+                totalLocated={syncTotals.totalLocated}
+                totalSaved={syncTotals.totalSaved}
+                currentMessage={syncMessage}
+                onDismiss={dismissSync}
+              />
+            </div>
+          ) : null}
 
           <div className="relative border-t border-[var(--pv-border-subtle)] px-2.5 py-2">
             <p className="px-2 pb-1 pt-0.5 text-[9.5px] font-bold uppercase tracking-[0.16em] text-[var(--pv-faint)]">
@@ -270,11 +311,33 @@ export function DfeBotCenter() {
                   icon={FileWarning}
                   label="Emitidas (saída)"
                   tone="text-[var(--pv-warning)]"
+                  title="Cobertura de notas emitidas de TODAS as empresas. A fila por empresa, com prazo estimado e reabertura, fica em Central de notas → Recuperar notas."
                   value={`${saida.pendentes} pendente(s)${
                     saida.solicitados > 0 ? ` · ${saida.solicitados} aguardando` : ''
-                  }${saida.erros > 0 ? ` · ${saida.erros} com erro` : ''}`}
+                  }${saida.erros > 0 ? ` · ${saida.erros} com erro` : ''}${
+                    saida.baixados > 0 ? ` · ${saida.baixados} baixada(s)` : ''
+                  }`}
                 />
               ) : null}
+              <TelemetryRow
+                icon={Receipt}
+                label="NFS-e (ADN Contribuintes)"
+                tone={
+                  nfseRound?.empresasErro ? 'text-[var(--pv-warning)]' : 'text-[var(--pv-accent)]'
+                }
+                value={
+                  nfseRound
+                    ? nfseRound.ran
+                      ? `${nfseRound.empresasConsultadas} empresa(s) · ${nfseRound.novas} nova(s)${
+                          (nfseRound.empresasSemCertificado ?? 0) > 0
+                            ? ` · ${nfseRound.empresasSemCertificado} sem A1`
+                            : ''
+                        }${nfseRound.hasMore > 0 ? ` · ${nfseRound.hasMore} com mais no ADN` : ''}`
+                      : (nfseRound.reason ?? 'não executou')
+                    : 'Aguardando ronda'
+                }
+                title="Passo de coleta NFS-e (tomadas e prestadas) executado ao fim da ronda do Worker. O cursor NSU fica em /nfse/coletas."
+              />
             </div>
           </div>
 

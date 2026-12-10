@@ -114,14 +114,16 @@ describe('inteligência fiscal de emitidas — decisões', () => {
     expect(ready.find((d) => d.competencia === CUR)?.priority).toBe(0)
   })
 
-  it('download sem documentos: repara uma vez e depois encerra como sem-movimento', () => {
+  it('download sem documentos: tenta baixar de novo e encerra no limite', () => {
+    // Re-solicitar reiniciaria a espera de 48 h e duplicaria o pedido; o
+    // download vazio deve ser reparado por outra tentativa de download.
     const repair = decide({
       coverage: [row({ status: 'solicitado', lastStep: 'baixar', attempts: 1 })],
     })
-    expect(kindFor(repair, CUR)).toBe('solicitar')
+    expect(kindFor(repair, CUR)).toBe('baixar')
 
     const done = decide({
-      coverage: [row({ status: 'solicitado', lastStep: 'baixar', attempts: 2 })],
+      coverage: [row({ status: 'solicitado', lastStep: 'baixar', attempts: 5 })],
     })
     expect(kindFor(done, CUR)).toBe('marcar-sem-movimento')
   })
@@ -157,5 +159,14 @@ describe('inteligência fiscal de emitidas — decisões', () => {
     })
     const firstPortal = decisions.find((d) => d.kind === 'solicitar')
     expect(firstPortal?.companyId).toBe('c2')
+  })
+
+  it('processa competências históricas enfileiradas fora da janela automática', () => {
+    const decisions = decide({
+      coverage: [row({ competencia: '2020-03', status: 'pendente' })],
+    })
+    expect(kindFor(decisions, '2020-03')).toBe('solicitar')
+    // A janela automática continua sendo criada quando não há linha.
+    expect(decisions.filter((d) => d.kind === 'criar-pendente')).toHaveLength(3)
   })
 })

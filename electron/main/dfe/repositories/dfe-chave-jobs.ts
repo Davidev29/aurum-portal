@@ -1,0 +1,369 @@
+import { and, asc, eq, isNull, lt, lte, or, sql } from 'drizzle-orm'
+import { randomUUID } from 'node:crypto'
+import type { AppDatabase } from '../../db/database'
+import { dfeChaveJobs } from '../../db/schema'
+import type { DfeChaveJobRow } from '../../db/schema'
+
+/**
+ * Fila durável de recuperação de NF-e por chave de acesso.
+ *
+ * O usuário cola ou importa chaves de períodos passados; cada chave vira uma
+ * linha com estado, tentativas e backoff. O orquestrador
+ * (`dfe-chave-recovery.ts`) é o único consumidor e grava o resultado aqui —
+ * nada vive só em memória, então fechar o app não perde pedido.
+ */
+export type DfeChaveJobStatus =
+  'pendente' | 'consultando' | 'baixado' | 'portal' | 'nao_encontrado' | 'erro' | 'cancelado'
+
+export const DFE_CHAVE_TERMINAL_STATUSES: readonly DfeChaveJobStatus[] = [
+  'baixado',
+  'portal',
+  'nao_encontrado',
+  'cancelado',
+]
+
+export interface DfeChaveJob {
+  id: string
+  companyId: string
+  cnpj: string
+  chaveAcesso: string
+  status: DfeChaveJobStatus
+  origem: string
+  attempts: number
+  nextRetryAt: string | null
+  lastError: string | null
+  cstat: string | null
+  documentId: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+function map(row: DfeChaveJobRow): DfeChaveJob {
+  return {
+    id: row.id,
+    companyId: row.companyId,
+    cnpj: row.cnpj,
+    chaveAcesso: row.chaveAcesso,
+    status: (row.status as DfeChaveJobStatus) ?? 'pendente',
+    origem: row.origem,
+    attempts: row.attempts ?? 0,
+    nextRetryAt: row.nextRetryAt ?? null,
+    lastError: row.lastError ?? null,
+    cstat: row.cstat ?? null,
+    documentId: row.documentId ?? null,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  }
+}
+
+/** Chave de NF-e: exatamente 44 dígitos (a NFS-e tem 50 alfanuméricos e não entra aqui). */
+export function normalizeChaveNfe(value: string | null | undefined): string | null {
+  const digits = (value ?? '').replace(/\D/g, '')
+  return digits.length === 44 ? digits : null
+}
+
+/** Extrai competência (AAAA-MM) do AAMM embutido na chave de acesso. */
+export function competenciaFromChave(chaveAcesso: string): string | null {
+  const digits = (chaveAcesso ?? '').replace(/\D/g, '')
+  if (digits.length !== 44) return null
+  const aa = Number(digits.slice(2, 4))
+  const mm = Number(digits.slice(4, 6))
+  if (!Number.isInteger(aa) || !Number.isInteger(mm) || mm < 1 || mm > 12) return null
+  // NF-e existe desde 2006: AAMM com AA < 50 é 20xx; 5x+ seria 19xx (legado).
+  const ano = aa < 50 ? 2000 + aa : 1900 + aa
+  return `${ano}-${String(mm).padStart(2, '0')}`
+}
+
+/**
+ * Separa chaves válidas das inválidas de um texto colado (linhas, vírgulas,
+ * espaços, com ou sem máscara). A ordem é preservada e duplicatas são
+ * removidas mantendo a primeira ocorrência.
+ */
+export function parseChavesNfe(text: string): { validas: string[]; invalidas: string[] } {
+  const validas: string[] = []
+  const invalidas: string[] = []
+  const seen = new Set<string>()
+  // Uma chave por linha (aceita máscara: "3526 1112 3456 ...") ou várias na
+  // mesma linha separadas por vírgula. Espaços dentro do token são máscara.
+  for (const linha of (text ?? '').split(/[\r\n;]+/)) {
+    for (const token of linha.split(',')) {
+      const raw = token.trim()
+      if (!raw) continue
+      const chave = normalizeChaveNfe(raw)
+      if (!chave) {
+        invalidas.push(raw.slice(0, 60))
+        continue
+      }
+      if (seen.has(chave)) continue
+      seen.add(chave)
+      validas.push(chave)
+    }
+  }
+  return { validas, invalidas }
+}
+
+export interface EnqueueChavesInput {
+  companyId: string
+  cnpj: string
+  chaves: string[]
+  origem?: string
+}
+
+export interface EnqueueChavesResult {
+  enfileiradas: number
+  reabertas: number
+  duplicadas: number
+  invalidas: string[]
+}
+
+/**
+ * Enfileira chaves para uma empresa. Idempotente: chave já ativa (não terminal)
+ * é duplicada; chave terminal (erro/nao_encontrado/portal) é reaberta como
+ * pendente; chave baixada permanece baixada.
+ */
+export function enqueue(db: AppDatabase, input: EnqueueChavesInput): EnqueueChavesResult {
+  const now = new Date().toISOString()
+  const result: EnqueueChavesResult = {
+    enfileiradas: 0,
+    reabertas: 0,
+    duplicadas: 0,
+    invalidas: [],
+  }
+  for (const raw of input.chaves) {
+    const chave = normalizeChaveNfe(raw)
+    if (!chave) {
+      result.invalidas.push((raw ?? '').slice(0, 60))
+      continue
+    }
+    const existing = db
+      .select()
+      .from(dfeChaveJobs)
+      .where(and(eq(dfeChaveJobs.companyId, input.companyId), eq(dfeChaveJobs.chaveAcesso, chave)))
+      .get()
+    if (existing) {
+      const current = map(existing)
+      if (current.status === 'baixado') {
+        result.duplicadas += 1
+        continue
+      }
+      if (
+        current.status === 'pendente' ||
+        current.status === 'consultando' ||
+        current.status === 'cancelado'
+      ) {
+        result.duplicadas += 1
+        continue
+      }
+      // erro/nao_encontrado/portal: reabre para nova tentativa do usuário.
+      db.update(dfeChaveJobs)
+        .set({
+          status: 'pendente',
+          attempts: 0,
+          nextRetryAt: null,
+          lastError: null,
+          cstat: null,
+          documentId: null,
+          updatedAt: now,
+        })
+        .where(eq(dfeChaveJobs.id, current.id))
+        .run()
+      result.reabertas += 1
+      continue
+    }
+    db.insert(dfeChaveJobs)
+      .values({
+        id: randomUUID(),
+        companyId: input.companyId,
+        cnpj: input.cnpj,
+        chaveAcesso: chave,
+        status: 'pendente',
+        origem: input.origem ?? 'manual',
+        attempts: 0,
+        nextRetryAt: null,
+        lastError: null,
+        cstat: null,
+        documentId: null,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run()
+    result.enfileiradas += 1
+  }
+  return result
+}
+
+export function get(db: AppDatabase, id: string): DfeChaveJob | null {
+  const row = db.select().from(dfeChaveJobs).where(eq(dfeChaveJobs.id, id)).get()
+  return row ? map(row) : null
+}
+
+export interface ListChavesFilter {
+  companyId?: string | null
+  status?: DfeChaveJobStatus | 'all'
+  limit?: number
+}
+
+export function list(db: AppDatabase, filter: ListChavesFilter = {}): DfeChaveJob[] {
+  const scope = filter.companyId && filter.companyId !== 'all' ? filter.companyId : null
+  const where = [
+    ...(scope ? [eq(dfeChaveJobs.companyId, scope)] : []),
+    ...(filter.status && filter.status !== 'all' ? [eq(dfeChaveJobs.status, filter.status)] : []),
+  ]
+  const query = db
+    .select()
+    .from(dfeChaveJobs)
+    .where(where.length > 0 ? and(...where) : undefined)
+    .orderBy(asc(dfeChaveJobs.status), asc(dfeChaveJobs.createdAt))
+  const rows = filter.limit ? query.limit(filter.limit).all() : query.all()
+  return rows.map(map)
+}
+
+export interface DfeChaveJobCounts {
+  total: number
+  pendentes: number
+  processando: number
+  baixados: number
+  portal: number
+  naoEncontrados: number
+  erros: number
+  cancelados: number
+}
+
+export function counts(db: AppDatabase, companyId?: string | null): DfeChaveJobCounts {
+  const scope = companyId && companyId !== 'all' ? companyId : null
+  const rows = (
+    scope
+      ? db.select().from(dfeChaveJobs).where(eq(dfeChaveJobs.companyId, scope))
+      : db.select().from(dfeChaveJobs)
+  ).all()
+  const out: DfeChaveJobCounts = {
+    total: rows.length,
+    pendentes: 0,
+    processando: 0,
+    baixados: 0,
+    portal: 0,
+    naoEncontrados: 0,
+    erros: 0,
+    cancelados: 0,
+  }
+  for (const row of rows) {
+    const status = row.status as DfeChaveJobStatus
+    if (status === 'pendente') out.pendentes++
+    else if (status === 'consultando') out.processando++
+    else if (status === 'baixado') out.baixados++
+    else if (status === 'portal') out.portal++
+    else if (status === 'nao_encontrado') out.naoEncontrados++
+    else if (status === 'erro') out.erros++
+    else if (status === 'cancelado') out.cancelados++
+  }
+  return out
+}
+
+/**
+ * Jobs prontos para rodar: pendentes ou erros com retry vencido.
+ * `maxAttempts` impede que um erro TERMINAL (nextRetryAt nulo) volte para a fila
+ * a cada execução para sempre.
+ */
+export function listDue(
+  db: AppDatabase,
+  nowIso: string,
+  limit: number,
+  maxAttempts = 5,
+): DfeChaveJob[] {
+  return db
+    .select()
+    .from(dfeChaveJobs)
+    .where(
+      or(
+        eq(dfeChaveJobs.status, 'pendente'),
+        and(
+          eq(dfeChaveJobs.status, 'erro'),
+          lt(dfeChaveJobs.attempts, maxAttempts),
+          or(isNull(dfeChaveJobs.nextRetryAt), lte(dfeChaveJobs.nextRetryAt, nowIso)),
+        ),
+      ),
+    )
+    .orderBy(asc(dfeChaveJobs.createdAt))
+    .limit(limit)
+    .all()
+    .map(map)
+}
+
+/**
+ * Devolve à fila jobs presos em "consultando" por uma queda do app. Conta a
+ * tentativa: sem isso, uma consulta que derruba o app em loop nunca chega ao
+ * limite terminal.
+ */
+export function resetStaleConsultando(db: AppDatabase, olderThanIso: string): number {
+  const result = db
+    .update(dfeChaveJobs)
+    .set({
+      status: 'pendente',
+      attempts: sql`${dfeChaveJobs.attempts} + 1`,
+      updatedAt: new Date().toISOString(),
+    })
+    .where(and(eq(dfeChaveJobs.status, 'consultando'), lte(dfeChaveJobs.updatedAt, olderThanIso)))
+    .run()
+  return Number(result.changes ?? 0)
+}
+
+export type DfeChaveJobPatch = Partial<
+  Pick<
+    DfeChaveJob,
+    'status' | 'attempts' | 'nextRetryAt' | 'lastError' | 'cstat' | 'documentId' | 'cnpj'
+  >
+>
+
+export function patch(db: AppDatabase, id: string, input: DfeChaveJobPatch): DfeChaveJob | null {
+  db.update(dfeChaveJobs)
+    .set({ ...input, updatedAt: new Date().toISOString() })
+    .where(eq(dfeChaveJobs.id, id))
+    .run()
+  const row = db.select().from(dfeChaveJobs).where(eq(dfeChaveJobs.id, id)).get()
+  return row ? map(row) : null
+}
+
+/**
+ * Grava o resultado de uma consulta longa sem sobrescrever um cancelamento
+ * feito pelo usuário enquanto o job estava em andamento.
+ */
+export function patchUnlessCancelled(
+  db: AppDatabase,
+  id: string,
+  input: DfeChaveJobPatch,
+): DfeChaveJob | null {
+  const row = db.select().from(dfeChaveJobs).where(eq(dfeChaveJobs.id, id)).get()
+  if (!row) return null
+  if (row.status === 'cancelado') return map(row)
+  return patch(db, id, input)
+}
+
+/** Reabre um job terminal para nova consulta manual. */
+export function retry(db: AppDatabase, id: string): DfeChaveJob | null {
+  return patch(db, id, {
+    status: 'pendente',
+    attempts: 0,
+    nextRetryAt: null,
+    lastError: null,
+    cstat: null,
+    documentId: null,
+  })
+}
+
+/** Cancela um job ainda não terminal (baixado nunca é cancelado). */
+export function cancel(db: AppDatabase, id: string): DfeChaveJob | null {
+  const row = db.select().from(dfeChaveJobs).where(eq(dfeChaveJobs.id, id)).get()
+  if (!row) return null
+  if (map(row).status === 'baixado') return map(row)
+  return patch(db, id, { status: 'cancelado', nextRetryAt: null })
+}
+
+/** Contagem total (para a barra de progresso do diálogo). */
+export function total(db: AppDatabase): number {
+  return Number(
+    db
+      .select({ n: sql<number>`count(*)` })
+      .from(dfeChaveJobs)
+      .get()?.n ?? 0,
+  )
+}

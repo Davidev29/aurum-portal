@@ -147,7 +147,21 @@ export function decideSaidaActions(input: DecideSaidaInput): SaidaDecision[] {
       continue
     }
 
-    for (const competencia of windowMonths) {
+    // Janela automática + meses históricos enfileirados pelo usuário
+    // (recuperação de períodos passados). Sem isso, linhas antigas da
+    // cobertura ficariam para sempre fora das decisões.
+    const extraMonths = coverage
+      .filter(
+        (r) =>
+          r.companyId === company.companyId &&
+          r.cnpj === company.cnpj &&
+          !windowMonths.includes(r.competencia),
+      )
+      .map((r) => r.competencia)
+      .sort()
+    const monthsForCompany = [...windowMonths, ...extraMonths]
+
+    for (const competencia of monthsForCompany) {
       const row = byKey.get(`${company.companyId}|${company.cnpj}|${competencia}`)
       const docs = docsByCompanyMonth.get(`${company.companyId}|${competencia}`) ?? 0
 
@@ -216,21 +230,23 @@ export function decideSaidaActions(input: DecideSaidaInput): SaidaDecision[] {
         continue
       }
 
+      const isCurrentWindow = windowMonths.includes(competencia)
       if (row.status === 'solicitado') {
         if (row.lastStep === 'baixar') {
-          // Download já foi disparado: se nada chegou, é reparo ou fim da sondagem.
-          if (row.attempts < 2) {
+          // Download já foi disparado: se nada chegou, tenta baixar de novo.
+          // Re-solicitar reiniciaria a espera de 48 h e duplicaria o pedido.
+          if (row.attempts < SAIDA_MAX_ATTEMPTS) {
             push(
-              'solicitar',
+              'baixar',
               competencia,
-              'reparo: download anterior sem documentos — nova solicitação',
-              1,
+              'download anterior sem documentos — nova tentativa de download',
+              isCurrentWindow ? 0 : 5,
             )
           } else {
             push(
               'marcar-sem-movimento',
               competencia,
-              'download concluído sem documentos após 2 tentativas',
+              'download concluído sem documentos após o limite de tentativas',
               10,
             )
           }
@@ -246,14 +262,29 @@ export function decideSaidaActions(input: DecideSaidaInput): SaidaDecision[] {
             'baixar',
             competencia,
             'prazo de processamento da SEFAZ decorrido — baixar XMLs solicitados',
-            0,
+            isCurrentWindow ? 0 : 5,
           )
         }
         continue
       }
 
+      // Linhas legadas com falha no download: tentar baixar de novo em vez de
+      // re-solicitar (mesma regra do estado "solicitado" acima).
+      if (row.status === 'erro' && row.lastStep === 'baixar') {
+        push(
+          'baixar',
+          competencia,
+          'falha anterior no download — nova tentativa de download',
+          isCurrentWindow ? 0 : 5,
+        )
+        continue
+      }
+
       // pendente ou erro com retry devido
       const isCurrentMonth = competencia === windowMonths[windowMonths.length - 1]
+      // Janela automática (mês corrente + 2) fura a fila do histórico: um
+      // período de 240 meses nunca pode atrasar a operação do mês corrente.
+      const prioridadeFila = isCurrentWindow ? 1 : 6
       if (company.knownEmitter) {
         push(
           'solicitar',
@@ -261,14 +292,14 @@ export function decideSaidaActions(input: DecideSaidaInput): SaidaDecision[] {
           isCurrentMonth
             ? 'empresa emissora: coleta do mês corrente'
             : 'empresa emissora: fechamento da competência anterior',
-          1,
+          prioridadeFila,
         )
       } else {
         push(
           'solicitar',
           competencia,
           'sondagem de emitidas (empresa ainda sem SAÍDA arquivada conhecida)',
-          4,
+          isCurrentWindow ? 4 : 7,
         )
       }
     }

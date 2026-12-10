@@ -315,10 +315,14 @@ export const IPC = {
       import: 'nfse:coletas:import',
       /** Busca automatizada de tomadas na SEFIN (Entradas, com PDF+XML). */
       buscar: 'nfse:coletas:buscar',
+      /** Ronda de coleta de TODAS as empresas (tomadas + prestadas) sob demanda. */
+      buscarTodas: 'nfse:coletas:buscarTodas',
       get: 'nfse:coletas:get',
       remove: 'nfse:coletas:remove',
       regenerarPdf: 'nfse:coletas:regenerarPdf',
       health: 'nfse:coletas:health',
+      /** Contadores por direção (Todas/Entradas/Saídas/Indefinidas) da aba NFS-e. */
+      counts: 'nfse:coletas:counts',
     },
     status: 'nfse:status',
   },
@@ -345,6 +349,23 @@ export const IPC = {
       importar: 'dfe:saidas:importar',
       solicitarPortal: 'dfe:saidas:solicitarPortal',
       baixarPortal: 'dfe:saidas:baixarPortal',
+      /** Executa agora o worker de emitidas (tick + recuperação por chave). */
+      runNow: 'dfe:saidas:runNow',
+      /** Enfileira todas as competências de um período histórico. */
+      recuperarPeriodo: 'dfe:saidas:recuperarPeriodo',
+      /** Estado da cobertura por competência (fila do período). */
+      coverage: 'dfe:saidas:coverage',
+      /** Reabre competências travadas (erro esgotado/intervenção manual). */
+      retry: 'dfe:saidas:retry',
+    },
+    // Recuperação de NF-e por chave de acesso (fila durável).
+    chaves: {
+      enqueue: 'dfe:chaves:enqueue',
+      list: 'dfe:chaves:list',
+      counts: 'dfe:chaves:counts',
+      runNow: 'dfe:chaves:runNow',
+      retry: 'dfe:chaves:retry',
+      cancel: 'dfe:chaves:cancel',
     },
   },
   jobs: {
@@ -780,6 +801,8 @@ export const sessionOpenSchema = z.object({
    * `session.opened`/`credential` inclui `origin` no metadata — sem tipo novo.
    */
   origin: z.literal('verify-test').optional(),
+  /** Sessão headless de worker: janela oculta, sem revelação/foco automáticos. */
+  background: z.boolean().optional(),
 })
 
 export const sessionIdSchema = z.object({ sessionId: idSchema })
@@ -1869,6 +1892,8 @@ export interface DownloadProgress {
   receivedBytes: number
   totalBytes: number
   savePath: string | null
+  /** Sessão de origem quando identificável (isola capturas entre empresas). */
+  sessionId?: string
 }
 
 export interface AurumBitPortalEvents {
@@ -2257,6 +2282,8 @@ export interface AurumBitPortalApi {
         simulado: boolean
         tomadas: unknown[]
       }>
+      /** Ronda de coleta de todas as empresas (Worker NFS-e sob demanda). */
+      buscarTodas(input?: { maxEmpresas?: number }): Promise<unknown>
       get(id: string): Promise<unknown>
       remove(id: string): Promise<{ deleted: true }>
       regenerarPdf(
@@ -2282,6 +2309,12 @@ export interface AurumBitPortalApi {
           proximoPermitido: string | null
           emBackoff: boolean
         }>
+      }>
+      counts(clientId?: string | null): Promise<{
+        todas: number
+        entrada: number
+        saida: number
+        indefinida: number
       }>
     }
   }
@@ -2356,6 +2389,82 @@ export interface AurumBitPortalApi {
       importar?(input: { companyId: string }): Promise<unknown>
       solicitarPortal?(input: { companyId: string; competencia?: string }): Promise<unknown>
       baixarPortal?(input: { companyId: string; competencia?: string }): Promise<unknown>
+      runNow?(input?: { maxPortalPerTick?: number; maxChaves?: number }): Promise<unknown>
+      recuperarPeriodo?(input: {
+        companyId: string
+        from: string
+        to: string
+      }): Promise<{ ok: boolean; meses: number; anchor: string; total: number; criados: number }>
+      coverage?(input?: { companyId?: string | null }): Promise<
+        Array<{
+          companyId: string
+          cnpj: string
+          competencia: string
+          status: string
+          requestedAt: string | null
+          downloadedAt: string | null
+          attempts: number
+          nextRetryAt: string | null
+          lastError: string | null
+          lastStep: string | null
+          lastOutcome: string | null
+          docsCount: number
+          createdAt?: string
+          updatedAt?: string
+        }>
+      >
+      /** Reabre competências travadas (erro esgotado/intervenção manual). */
+      retry?(input: {
+        companyId: string
+        competencia?: string
+      }): Promise<{ ok: boolean; reabertas: number }>
+    }
+    chaves?: {
+      enqueue(input: { companyId: string; text: string; origem?: string }): Promise<{
+        enfileiradas: number
+        reabertas: number
+        duplicadas: number
+        invalidas: string[]
+      }>
+      list(input?: { companyId?: string | null; status?: string; limit?: number }): Promise<
+        Array<{
+          id: string
+          companyId: string
+          cnpj: string
+          chaveAcesso: string
+          status: string
+          origem: string
+          attempts: number
+          nextRetryAt: string | null
+          lastError: string | null
+          cstat: string | null
+          documentId: string | null
+          /** Documento arquivado, enriquecido só para exibição (competência/direção/arquivo). */
+          documento?: {
+            id: string
+            modelo: string
+            direcao: string
+            competencia: string | null
+            numero: string | null
+            xmlPath: string | null
+          } | null
+          createdAt: string
+          updatedAt: string
+        }>
+      >
+      counts(companyId?: string | null): Promise<{
+        total: number
+        pendentes: number
+        processando: number
+        baixados: number
+        portal: number
+        naoEncontrados: number
+        erros: number
+        cancelados: number
+      }>
+      runNow(input?: { maxPerRun?: number }): Promise<unknown>
+      retry(id: string): Promise<unknown>
+      cancel(id: string): Promise<unknown>
     }
   }
   app: {

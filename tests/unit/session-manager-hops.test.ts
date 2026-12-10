@@ -42,6 +42,8 @@ function fakeRecord(overrides: AnyRecord = {}): AnyRecord {
     requiresHumanAction: false,
     closed: false,
     recipeRunning: false,
+    background: false,
+    revealedByUser: false,
     watcher: null,
     popups: new Set(),
     win: {
@@ -163,5 +165,37 @@ describe('FGTS Digital — revelação do perfil mantém o watcher ativo', () =>
       auth: 'certificate',
     })
     expect(record.view.webContents.focus).toHaveBeenCalled()
+  })
+})
+
+describe('sessão headless de worker (background)', () => {
+  it('não mostra, não foca e não redimensiona a view sem pedido do operador', () => {
+    const record = fakeRecord({ background: true, revealedByUser: false })
+    ;(manager() as any).revealPortal(record)
+    expect(record.win.show).not.toHaveBeenCalled()
+    expect(record.win.focus).not.toHaveBeenCalled()
+    expect(record.view.setBounds).not.toHaveBeenCalled()
+    expect(record.view.webContents.focus).not.toHaveBeenCalled()
+  })
+
+  it('revela normalmente quando o operador pede (revealedByUser)', () => {
+    const record = fakeRecord({ background: true, revealedByUser: true })
+    ;(manager() as any).revealPortal(record)
+    expect(record.win.show).toHaveBeenCalled()
+    expect(record.win.focus).toHaveBeenCalled()
+    expect(record.view.setBounds).toHaveBeenCalled()
+  })
+
+  it('focus pela UI marca a sessão como revelada e mostra a janela', () => {
+    const instance = manager() as any
+    const record = fakeRecord({
+      background: true,
+      revealedByUser: false,
+      status: 'authenticated',
+    })
+    instance.sessions.set('sessao-teste', record)
+    instance.focus('sessao-teste')
+    expect(record.revealedByUser).toBe(true)
+    expect(record.win.show).toHaveBeenCalled()
   })
 })

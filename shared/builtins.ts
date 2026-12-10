@@ -2048,7 +2048,10 @@ export const BUILTIN_SERVICES: BuiltinServiceSeed[] = [
     slug: 'dte-sefaz-ce',
     name: 'DTE SEFAZ-CE',
     category: 'Governo Estadual',
-    baseUrl: 'https://portal-dte.sefaz.ce.gov.br/#/certificado',
+    // Raiz (#/index): a página tem o CTA "Acesso GOV.BR" (SSO gov.br + mTLS).
+    // A rota #/certificado redireciona para o plugin Lacuna Web PKI, que não
+    // existe no Electron e nunca dispara o handshake de certificado do app.
+    baseUrl: 'https://portal-dte.sefaz.ce.gov.br/',
     allowedDomains: [
       'portal-dte.sefaz.ce.gov.br',
       'sefaz.ce.gov.br',

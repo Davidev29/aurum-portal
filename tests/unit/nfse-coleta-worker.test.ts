@@ -151,7 +151,13 @@ describe('Worker NFS-e — passo de coleta do Worker DF-e', () => {
   it('falha grava backoff exponencial e a ronda seguinte pula a empresa', async () => {
     const { db, close, client, deps } = setup()
     try {
-      // Sem certificado válido: buscarTomadas lança e o Worker registra o erro.
+      addCertificate(db, client.id)
+      // Certificado presente, mas a consulta mTLS falha no ADN.
+      deps.gatewayFactory = () => ({
+        consultarTomadas: async () => {
+          throw new Error('falha mTLS no ADN')
+        },
+      })
       const first = await runNfseColetaRound(deps)
       expect(first.empresasErro).toBe(1)
       const cursor = nsuControlRepo.get(db, client.id, CNPJ, 'producao')
@@ -162,6 +168,22 @@ describe('Worker NFS-e — passo de coleta do Worker DF-e', () => {
       expect(second.empresasConsultadas).toBe(0)
       expect(second.empresasPuladas).toBe(1)
       expect(second.perCompany[0]?.message).toMatch(/backoff/)
+    } finally {
+      close()
+    }
+  })
+
+  it('pula empresa sem certificado A1 com PFX sem gravar backoff', async () => {
+    const { db, close, client, deps } = setup()
+    try {
+      const out = await runNfseColetaRound(deps)
+      expect(out.ran).toBe(true)
+      expect(out.empresasConsultadas).toBe(0)
+      expect(out.empresasErro).toBe(0)
+      expect(out.empresasPuladas).toBe(1)
+      expect(out.empresasSemCertificado).toBe(1)
+      expect(out.perCompany[0]?.message).toMatch(/certificado/)
+      expect(nsuControlRepo.get(db, client.id, CNPJ, 'producao')).toBeNull()
     } finally {
       close()
     }

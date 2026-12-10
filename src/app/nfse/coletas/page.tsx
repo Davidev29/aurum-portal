@@ -28,10 +28,10 @@ export default function NfseColetasPage() {
         icon={<Inbox className="h-5 w-5" />}
         actions={
           <>
-            <Link href="/nfse">
+            <Link href="/central-notas-fiscais?tipo=nfse">
               <Button variant="secondary">
                 <ArrowLeft className="h-4 w-4" />
-                Voltar
+                Voltar à Central
               </Button>
             </Link>
             {clientId ? (

@@ -12,6 +12,7 @@ export const nfseQueryKeys = {
   all: ['nfse'] as const,
   status: ['nfse', 'status'] as const,
   coletas: (clientId: string) => ['nfse', 'coletas', clientId] as const,
+  counts: ['nfse', 'coletas-counts'] as const,
 }
 
 function invalidateNfse(queryClient: ReturnType<typeof useQueryClient>) {
@@ -45,6 +46,18 @@ export function useNfseColetasHealth() {
     staleTime: PANEL_STALE,
     gcTime: GC_LONG,
     refetchInterval: 60_000,
+  })
+}
+
+/** Contadores da aba NFS-e (Todas/Entradas/Saídas/Indefinidas). */
+export function useNfseColetasCounts(clientId?: string | null, enabled = true) {
+  return useQuery({
+    queryKey: [...nfseQueryKeys.counts, clientId || 'all'] as const,
+    queryFn: () => nfseApi().coletas.counts(clientId || null),
+    enabled,
+    staleTime: PANEL_STALE,
+    gcTime: GC_LONG,
+    placeholderData: keepPreviousData,
   })
 }
 

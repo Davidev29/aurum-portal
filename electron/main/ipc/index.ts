@@ -11,6 +11,7 @@ import {
 import { stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { z, type ZodType } from 'zod'
+import { isAppVaultUnlocked, setAppVaultUnlocked } from '../app-lock-state'
 import type { IpcResponse } from '../../../shared/ipc'
 import {
   IPC,
@@ -353,10 +354,9 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     isVaultUnlocked,
   } = deps
   let brasilApiRefreshing = false
-  // Estado do cofre para os canais do módulo de arquivos; app:lock/unlock
-  // continuam com exatamente o mesmo comportamento de antes.
-  let vaultUnlocked = true
-  const vaultUnlockedNow = (): boolean => isVaultUnlocked?.() ?? vaultUnlocked
+  // Estado do cofre compartilhado com os workers autônomos (app:lock/unlock
+  // continuam com o mesmo comportamento de antes).
+  const vaultUnlockedNow = (): boolean => isVaultUnlocked?.() ?? isAppVaultUnlocked()
 
   /**
    * Semeadura silenciosa: falha de disco nunca bloqueia o cadastro do cliente
@@ -1567,13 +1567,13 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       )
     }
     sessions.closeAll()
-    vaultUnlocked = false
+    setAppVaultUnlocked(false)
     audit('app.locked', 'app', null, { reason: 'manual' })
     broadcast(IPC.events.appLocked, true)
     return undefined
   })
   handle(IPC.app.unlock, null, () => {
-    vaultUnlocked = true
+    setAppVaultUnlocked(true)
     audit('app.unlocked', 'app', null)
     broadcast(IPC.events.appLocked, false)
     return undefined

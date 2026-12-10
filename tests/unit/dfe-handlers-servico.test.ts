@@ -7,6 +7,7 @@ import { createClient } from '../../electron/main/db/repositories/clients'
 import { IPC } from '../../shared/contracts'
 import { registerDfeHandlers } from '../../electron/main/dfe/dfe-handlers'
 import * as docRepo from '../../electron/main/dfe/repositories/dfe-documents'
+import * as coverageRepo from '../../electron/main/dfe/repositories/dfe-saida-coverage'
 
 const CNPJ_A = '11222333000181'
 const CNPJ_TRANS = '22334455000166'
@@ -52,6 +53,58 @@ describe('DF-e handlers — serviço CT-e/MDF-e', () => {
       await expect(
         syncFn({ companyId: a.id, cnpj: CNPJ_A, servico: 'mdfe' } as never),
       ).rejects.toThrow(/MDF-e desativada/)
+    } finally {
+      close()
+    }
+  })
+
+  it('cobertura de saídas: filtra por empresa e lista todas quando ausente', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'dfe-hnd-cov-'))
+    const { db, close } = createDatabase(path.join(dir, 'test.db'))
+    try {
+      const a = createClient(db, { name: 'ALPHA LTDA', document: CNPJ_A, type: 'PJ' })
+      const b = createClient(db, { name: 'BETA LTDA', document: '12345678000195', type: 'PJ' })
+      coverageRepo.upsert(db, a.id, CNPJ_A, '2026-11', { status: 'solicitado' })
+      coverageRepo.upsert(db, b.id, '12345678000195', '2026-11', { status: 'erro', attempts: 5 })
+
+      const fns = captureHandlers(db, { dfeModuleEnabled: true })
+      const coverageFn = fns.get(IPC.dfe.saidas.coverage)!
+      const deA = (await coverageFn({ companyId: a.id } as never)) as Array<{ companyId: string }>
+      expect(deA).toHaveLength(1)
+      expect(deA[0]?.companyId).toBe(a.id)
+      const todas = (await coverageFn(null as never)) as Array<{ companyId: string }>
+      expect(todas).toHaveLength(2)
+    } finally {
+      close()
+    }
+  })
+
+  it('retry da cobertura reabre erro/intervenção e preserva baixado e pendente', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'dfe-hnd-retry-'))
+    const { db, close } = createDatabase(path.join(dir, 'test.db'))
+    try {
+      const a = createClient(db, { name: 'ALPHA LTDA', document: CNPJ_A, type: 'PJ' })
+      coverageRepo.upsert(db, a.id, CNPJ_A, '2026-09', {
+        status: 'erro',
+        attempts: 5,
+        lastError: 'portal indisponível',
+      })
+      coverageRepo.upsert(db, a.id, CNPJ_A, '2026-10', { status: 'baixado', docsCount: 3 })
+      coverageRepo.upsert(db, a.id, CNPJ_A, '2026-11', { status: 'pendente' })
+
+      const fns = captureHandlers(db, { dfeModuleEnabled: true })
+      const retryFn = fns.get(IPC.dfe.saidas.retry)!
+      const res = (await retryFn({ companyId: a.id } as never)) as { reabertas: number }
+      expect(res.reabertas).toBe(1)
+
+      expect(coverageRepo.get(db, a.id, CNPJ_A, '2026-09')?.status).toBe('pendente')
+      expect(coverageRepo.get(db, a.id, CNPJ_A, '2026-09')?.attempts).toBe(0)
+      expect(coverageRepo.get(db, a.id, CNPJ_A, '2026-10')?.status).toBe('baixado')
+      expect(coverageRepo.get(db, a.id, CNPJ_A, '2026-11')?.status).toBe('pendente')
+
+      // Segundo clique não reabre o que já está na fila.
+      const res2 = (await retryFn({ companyId: a.id } as never)) as { reabertas: number }
+      expect(res2.reabertas).toBe(0)
     } finally {
       close()
     }

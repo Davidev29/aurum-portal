@@ -163,6 +163,10 @@ interface ManagedSession {
   autopilotDone?: boolean
   /** Sessão descartável sem cliente — não persiste em `sessions`/`partitionUsage`. */
   adhoc?: boolean
+  /** Sessão de segundo plano (worker): janela oculta sem revelação automática. */
+  background: boolean
+  /** O operador pediu para ver esta sessão (focar/revelar) — vence o background. */
+  revealedByUser: boolean
 }
 
 /** Estado main-side da gravação ativa (por sessão). */
@@ -230,6 +234,7 @@ export interface SessionManagerDeps {
     receivedBytes: number
     totalBytes: number
     savePath: string | null
+    sessionId?: string
   }) => void
   onImportProgress: (progress: ImportProgressEvent) => void
   /** Gravação Assistida (Fase 1): broadcast leve de progresso (throttled 1/s). */
@@ -372,7 +377,9 @@ export class SessionManager {
         (session) => session.reuseKey === reuseKey && !session.closed,
       )
       if (existing) {
-        this.focus(existing.id)
+        // Worker em segundo plano nunca traz a janela existente para frente;
+        // só o operador (abertura interativa) pode focar uma sessão.
+        if (!request.background) this.focus(existing.id)
         return { sessionId: existing.id, reused: true }
       }
     }
@@ -513,6 +520,8 @@ export class SessionManager {
       requiresHumanAction: false,
       bootSafetyTimer: null,
       recording: null,
+      background: request.background === true,
+      revealedByUser: false,
     }
     this.sessions.set(id, record)
     this.armBootSafetyTimer(record)
@@ -522,7 +531,8 @@ export class SessionManager {
     win.on('maximize', () => this.layout(record))
     win.on('unmaximize', () => this.layout(record))
     win.once('ready-to-show', () => {
-      if (!record.closed) {
+      // Sessão de worker só aparece se o operador a tiver pedido explicitamente.
+      if (!record.closed && (!record.background || record.revealedByUser)) {
         win.show()
         win.focus()
       }
@@ -713,6 +723,13 @@ export class SessionManager {
       }
       ses.on('will-download', (_event, item) => {
         const filename = item.getFilename()
+        // Sessão de origem do download: a captura de notas emitidas só pode
+        // consumir o arquivo da sessão que ela mesma abriu. Partição com mais
+        // de uma sessão aberta é ambígua → sem id (a captura recusa).
+        const daParticao = Array.from(this.sessions.values()).filter(
+          (session) => session.partition === partition && !session.closed,
+        )
+        const sessionId = daParticao.length === 1 ? daParticao[0]!.id : undefined
         const extension = path.extname(filename).toLowerCase()
         if (BLOCKED_DOWNLOAD_EXTENSIONS.has(extension)) {
           item.cancel()
@@ -723,6 +740,7 @@ export class SessionManager {
             receivedBytes: 0,
             totalBytes: item.getTotalBytes(),
             savePath: null,
+            sessionId,
           })
           return
         }
@@ -743,6 +761,7 @@ export class SessionManager {
           receivedBytes: 0,
           totalBytes: item.getTotalBytes(),
           savePath,
+          sessionId,
         })
         item.on('updated', (_event, state) => {
           this.deps.onDownloadProgress({
@@ -752,6 +771,7 @@ export class SessionManager {
             receivedBytes: item.getReceivedBytes(),
             totalBytes: item.getTotalBytes(),
             savePath,
+            sessionId,
           })
         })
         item.once('done', (_event, state) => {
@@ -762,6 +782,7 @@ export class SessionManager {
             receivedBytes: item.getReceivedBytes(),
             totalBytes: item.getTotalBytes(),
             savePath: state === 'completed' ? savePath : null,
+            sessionId,
           })
         })
       })
@@ -805,6 +826,7 @@ export class SessionManager {
       record.popups.add(child)
       if (this.shouldHidePopupsNow(record.partition)) {
         child.once('ready-to-show', () => {
+          if (record.background && !record.revealedByUser) return
           if (record.status === 'authenticated' || record.requiresHumanAction) child.show()
         })
       }
@@ -975,6 +997,7 @@ export class SessionManager {
       (session) => session.partition === partition && !session.closed,
     )
     if (!record) return false
+    if (record.background && !record.revealedByUser) return true
     return (
       record.authMethod === 'certificate' &&
       record.status !== 'authenticated' &&
@@ -1472,6 +1495,9 @@ export class SessionManager {
 
   private revealPortal(record: ManagedSession): void {
     if (record.closed) return
+    // Worker em segundo plano permanece oculto: só uma ação explícita do
+    // operador (reveal/focus pela UI) pode mostrar a janela.
+    if (record.background && !record.revealedByUser) return
     try {
       if (record.win.isMinimized()) record.win.restore()
       record.win.show()
@@ -1502,6 +1528,7 @@ export class SessionManager {
   reveal(id: string): void {
     const record = this.requireSession(id)
     record.requiresHumanAction = true
+    record.revealedByUser = true
     this.clearBootSafetyTimer(record)
     this.revealPortal(record)
     this.record('session.reveal_requested', record.id, { serviceId: record.serviceId })
@@ -1555,6 +1582,7 @@ export class SessionManager {
 
   focus(id: string): void {
     const record = this.requireSession(id)
+    record.revealedByUser = true
     if (record.status === 'authenticated' || record.requiresHumanAction) {
       this.revealPortal(record)
     }
@@ -2115,6 +2143,8 @@ export class SessionManager {
       portalHidden: false,
       requiresHumanAction: false,
       bootSafetyTimer: null,
+      background: false,
+      revealedByUser: true,
       recording: {
         wizardId,
         token,
@@ -2651,6 +2681,7 @@ export class SessionManager {
       openedAt: record.openedAt,
       closedAt: null,
       lastError: record.lastError,
+      background: record.background,
     }
   }
 

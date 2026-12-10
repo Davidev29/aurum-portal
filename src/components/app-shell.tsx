@@ -22,6 +22,7 @@ import { navMark, navMeasure } from '@/lib/nav-perf'
 import { useSessions, useSettings } from '@/lib/queries'
 import { Badge } from './ui/badge'
 import { DfeBotCenter } from './dfe/dfe-bot-center'
+import { BuscaNotasDock } from './dfe/busca-notas-dock'
 import { LiveClock } from './live-clock'
 import { NotificationCenter } from './notification-center'
 import { ThemeToggle } from './theme-toggle'
@@ -298,6 +299,7 @@ export function AppShell({
           <PageTransition fullHeight={fullHeight}>{children}</PageTransition>
         </div>
       </main>
+      <BuscaNotasDock />
     </div>
   )
 }

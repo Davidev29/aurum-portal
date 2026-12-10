@@ -1487,4 +1487,51 @@ ALTER TABLE clients DROP COLUMN nfse_enabled_approved_by;
 DROP TABLE IF EXISTS nfse_tax_settings;
 `,
   },
+  {
+    // Decisão do dono (09/dez/2026): a coleta NFS-e consulta todas as empresas
+    // sem habilitação manual. Os padrões novos já nascem ligados; esta migração
+    // alinha bancos existentes. As flags continuam valendo como kill-switch em
+    // /nfse/integracao (desligar mantém o comportamento fail-closed anterior).
+    version: 42,
+    name: 'nfse_coleta_automatica_por_padrao',
+    sql: `
+UPDATE settings
+SET value_json = json_set(
+      value_json,
+      '$.nfseRealTransportEnabled', json('true'),
+      '$.nfseProductionEnabled', json('true')
+    ),
+    updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+WHERE key = 'app' AND json_valid(value_json);
+`,
+  },
+  {
+    // Fila durável de recuperação de NF-e por chave de acesso: o usuário
+    // cola/importa chaves de períodos passados e o orquestrador consulta uma a
+    // uma (consChNFe), encaminhando notas emitidas (641) para o portal DT-e.
+    version: 43,
+    name: 'dfe_chave_jobs',
+    sql: `
+CREATE TABLE IF NOT EXISTS dfe_chave_jobs (
+  id TEXT PRIMARY KEY NOT NULL,
+  company_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  cnpj TEXT NOT NULL,
+  chave_acesso TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pendente',
+  origem TEXT NOT NULL DEFAULT 'manual',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_retry_at TEXT,
+  last_error TEXT,
+  cstat TEXT,
+  document_id TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS dfe_chave_jobs_company_chave_unique
+  ON dfe_chave_jobs(company_id, chave_acesso);
+CREATE INDEX IF NOT EXISTS dfe_chave_jobs_status_idx
+  ON dfe_chave_jobs(status, next_retry_at);
+CREATE INDEX IF NOT EXISTS dfe_chave_jobs_company_idx ON dfe_chave_jobs(company_id);
+`,
+  },
 ]

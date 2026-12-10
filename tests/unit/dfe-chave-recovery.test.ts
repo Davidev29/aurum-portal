@@ -1,0 +1,237 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { gzipSync } from 'node:zlib'
+import { describe, expect, it } from 'vitest'
+import { createDatabase } from '../../electron/main/db/database'
+import { createClient } from '../../electron/main/db/repositories/clients'
+import * as docRepo from '../../electron/main/dfe/repositories/dfe-documents'
+import * as chaveJobsRepo from '../../electron/main/dfe/repositories/dfe-chave-jobs'
+import * as coverageRepo from '../../electron/main/dfe/repositories/dfe-saida-coverage'
+import {
+  competenciaFromChave,
+  parseChavesNfe,
+} from '../../electron/main/dfe/repositories/dfe-chave-jobs'
+import {
+  enqueueChavesText,
+  runChaveRecoveryTick,
+  type DfeChaveRecoveryDeps,
+} from '../../electron/main/dfe/dfe-chave-recovery'
+
+const ALPHA = '11222333000181'
+
+/** Monta uma chave de 44 dígitos com o AAMM informado (posições 3–6). */
+function chaveCom(aamm: string, seq: number): string {
+  const base = `35${aamm}1234567800019955001${String(seq).padStart(9, '0')}1${String(seq).padStart(8, '0')}`
+  return `${base}0`
+}
+
+const CHAVE_OK = '35261112345678000199550030000012341000012340'
+const CHAVE_PORTAL = chaveCom('2003', 2) // competência 2020-03
+const CHAVE_656 = chaveCom('2004', 3)
+
+const PROC_NFE = `<?xml version="1.0" encoding="UTF-8"?>
+<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">
+  <NFe xmlns="http://www.portalfiscal.inf.br/nfe">
+    <infNFe Id="NFe${CHAVE_OK}" versao="4.00">
+      <ide>
+        <cUF>35</cUF>
+        <natOp>VENDA</natOp>
+        <mod>55</mod>
+        <serie>3</serie>
+        <nNF>1234</nNF>
+        <dhEmi>2026-11-20T10:30:00-03:00</dhEmi>
+        <tpNF>1</tpNF>
+      </ide>
+      <emit><CNPJ>12345678000199</CNPJ><xNome>FORNECEDOR NACIONAL S/A</xNome></emit>
+      <dest><CNPJ>${ALPHA}</CNPJ><xNome>EMPRESA ALFA LTDA</xNome></dest>
+      <det nItem="1"><prod><cProd>1</cProd><xProd>SERVICO</xProd><CFOP>5102</CFOP></prod></det>
+      <total><ICMSTot><vNF>1000.00</vNF></ICMSTot></total>
+    </infNFe>
+  </NFe>
+  <protNFe versao="4.00">
+    <infProt><chNFe>${CHAVE_OK}</chNFe><dhRecbto>2026-11-20T10:31:00-03:00</dhRecbto><nProt>999999999999999</nProt><cStat>100</cStat><xMotivo>Autorizado o uso da NF-e</xMotivo></infProt>
+  </protNFe>
+</nfeProc>`
+
+/** Fetch falso da SEFAZ: responde por chave conforme o cenário. */
+function fakeSefazFetch(): typeof fetch {
+  return (async (_url: string | URL | Request, init?: RequestInit) => {
+    const body = String(init?.body ?? '')
+    const chave = /<chNFe>(\d{44})<\/chNFe>/.exec(body)?.[1] ?? ''
+    if (chave === CHAVE_656) {
+      return new Response(
+        '<retDistDFeInt><cStat>656</cStat><xMotivo>Consumo indevido</xMotivo></retDistDFeInt>',
+      )
+    }
+    if (chave === CHAVE_PORTAL) {
+      return new Response(
+        '<retDistDFeInt><cStat>641</cStat><xMotivo>Rejeicao: NF-e nao disponivel para o destinatario informado</xMotivo></retDistDFeInt>',
+      )
+    }
+    const docZip = gzipSync(Buffer.from(PROC_NFE, 'utf8')).toString('base64')
+    return new Response(
+      `<retDistDFeInt><cStat>138</cStat><xMotivo>Documento localizado</xMotivo><ultNSU>1</ultNSU><maxNSU>1</maxNSU>` +
+        `<loteDistDFeInt><docZip NSU="1" schema="procNFe_v4.00.xsd">${docZip}</docZip></loteDistDFeInt></retDistDFeInt>`,
+    )
+  }) as unknown as typeof fetch
+}
+
+function setup() {
+  const root = mkdtempSync(path.join(tmpdir(), 'dfe-chave-recovery-'))
+  const { db, close } = createDatabase(':memory:')
+  const client = createClient(db, { type: 'PJ', name: 'EMPRESA ALFA LTDA', document: ALPHA })
+  const fetchImpl = fakeSefazFetch()
+  const tick = (patch: Partial<DfeChaveRecoveryDeps> = {}) =>
+    runChaveRecoveryTick({
+      db,
+      getSettings: () =>
+        ({
+          dfeModuleEnabled: true,
+          filesRoot: {
+            path: root,
+            canonicalPath: root,
+            rootId: 'root-test',
+            validatedAt: new Date().toISOString(),
+          },
+        }) as never,
+      isVaultUnlocked: () => true,
+      vault: {},
+      resolveTransports: async () => [{ cnpj: ALPHA, fetchImpl }],
+      rootPath: root,
+      audit: () => undefined,
+      broadcast: () => undefined,
+      ...patch,
+    })
+  return { db, close, client, tick, root }
+}
+
+describe('recuperação de NF-e por chave — fluxo real', () => {
+  it('enfileira chaves válidas, ignora inválidas e deduplica', () => {
+    const { db, close, client } = setup()
+    try {
+      const primeiro = enqueueChavesText(db, {
+        companyId: client.id,
+        cnpj: ALPHA,
+        text: `${CHAVE_OK}\n${CHAVE_PORTAL}\n12345`,
+      })
+      expect(primeiro.enfileiradas).toBe(2)
+      expect(primeiro.invalidas).toHaveLength(1)
+      expect(chaveJobsRepo.list(db)).toHaveLength(2)
+
+      const segundo = enqueueChavesText(db, {
+        companyId: client.id,
+        cnpj: ALPHA,
+        text: `${CHAVE_OK}\n${CHAVE_OK}`,
+      })
+      expect(segundo.enfileiradas).toBe(0)
+      expect(segundo.duplicadas).toBe(1)
+      expect(chaveJobsRepo.list(db)).toHaveLength(2)
+    } finally {
+      close()
+    }
+  })
+
+  it('baixa por consChNFe, arquiva na Central e vincula o documento ao job', async () => {
+    const { db, close, client, tick } = setup()
+    try {
+      enqueueChavesText(db, { companyId: client.id, cnpj: ALPHA, text: CHAVE_OK })
+      const out = await tick()
+      expect(out.ran).toBe(true)
+      expect(out.baixados).toBe(1)
+
+      const job = chaveJobsRepo.list(db).find((j) => j.chaveAcesso === CHAVE_OK)
+      expect(job?.status).toBe('baixado')
+      expect(job?.documentId).toBeTruthy()
+      const doc = docRepo.getById(db, job!.documentId!)
+      expect(doc?.chaveAcesso).toBe(CHAVE_OK)
+      expect(doc?.modelo).toBe('55')
+      expect(doc?.status).toBe('COMPLETO')
+      expect(doc?.xmlPath).toBeTruthy()
+    } finally {
+      close()
+    }
+  })
+
+  it('nota emitida (641) vai para o portal e cria a competência na cobertura', async () => {
+    const { db, close, client, tick } = setup()
+    try {
+      enqueueChavesText(db, { companyId: client.id, cnpj: ALPHA, text: CHAVE_PORTAL })
+      const out = await tick()
+      expect(out.portal).toBe(1)
+
+      const job = chaveJobsRepo.list(db).find((j) => j.chaveAcesso === CHAVE_PORTAL)
+      expect(job?.status).toBe('portal')
+      expect(job?.cstat).toBe('641')
+      expect(job?.lastError).toMatch(/DT-e/)
+
+      const competencia = competenciaFromChave(CHAVE_PORTAL)
+      expect(competencia).toBe('2020-03')
+      const coverage = coverageRepo
+        .listByCompany(db, client.id)
+        .find((row) => row.competencia === competencia)
+      expect(coverage).toBeTruthy()
+    } finally {
+      close()
+    }
+  })
+
+  it('consumo indevido (656) vira backoff e interrompe o lote', async () => {
+    const { db, close, client, tick } = setup()
+    try {
+      enqueueChavesText(db, {
+        companyId: client.id,
+        cnpj: ALPHA,
+        text: `${CHAVE_656}\n${CHAVE_OK}`,
+      })
+      const out = await tick()
+      expect(out.processed).toBe(1) // parou no 656
+      const job = chaveJobsRepo.list(db).find((j) => j.chaveAcesso === CHAVE_656)
+      expect(job?.status).toBe('erro')
+      expect(job?.nextRetryAt).toBeTruthy()
+      expect(job?.lastError).toMatch(/656/)
+    } finally {
+      close()
+    }
+  })
+
+  it('erro terminal (tentativas esgotadas) só volta por retry manual', async () => {
+    const { db, close, client, tick } = setup()
+    try {
+      enqueueChavesText(db, { companyId: client.id, cnpj: ALPHA, text: CHAVE_656 })
+      const job = chaveJobsRepo.list(db)[0]!
+      chaveJobsRepo.patch(db, job.id, { status: 'erro', attempts: 5, nextRetryAt: null })
+
+      const out = await tick()
+      expect(out.processed).toBe(0)
+      expect(out.ran).toBe(false)
+      expect(out.skipped).toBe('sem-chaves-pendentes')
+
+      expect(chaveJobsRepo.retry(db, job.id)?.status).toBe('pendente')
+    } finally {
+      close()
+    }
+  })
+
+  it('sem certificado o job fica em erro com retry (nunca some da fila)', async () => {
+    const { db, close, client, tick } = setup()
+    try {
+      enqueueChavesText(db, { companyId: client.id, cnpj: ALPHA, text: CHAVE_OK })
+      const out = await tick({ resolveTransports: async () => [] })
+      expect(out.semCertificado).toBe(1)
+      const job = chaveJobsRepo.list(db).find((j) => j.chaveAcesso === CHAVE_OK)
+      expect(job?.status).toBe('erro')
+      expect(job?.nextRetryAt).toBeTruthy()
+      expect(job?.lastError).toMatch(/certificado/i)
+    } finally {
+      close()
+    }
+  })
+
+  it('parser aceita chaves com máscara e descarta as de tamanho errado', () => {
+    const masked = CHAVE_OK.replace(/(\d{4})(?=\d)/g, '$1 ')
+    const parsed = parseChavesNfe(`${masked}\n${CHAVE_OK}\n123`)
+    expect(parsed.validas).toEqual([CHAVE_OK])
+    expect(parsed.invalidas).toEqual(['123'])
+  })
+})

@@ -1,7 +1,6 @@
 'use client'
 
 import * as React from 'react'
-import Link from 'next/link'
 import { toast } from 'sonner'
 import { FileText, Import, RefreshCw } from 'lucide-react'
 import {
@@ -14,10 +13,13 @@ import {
 import { nfseApi } from '@/lib/nfse-api'
 import { errorMessage } from '@/lib/api'
 import { baixarArquivoRelativo, lerArquivoRelativo } from '@/lib/coletas-files'
+import { setSearchParams } from '@/lib/hooks'
+import { useClients } from '@/lib/queries'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
 import { EmptyState } from '@/components/ui/empty-state'
+import { DfeCombobox } from '@/components/dfe/dfe-combobox'
 import { ColetasTable } from '@/components/fiscal/coletas-table'
 import { ColetasPreviewDialog } from '@/components/fiscal/coletas-preview-dialog'
 import {
@@ -34,6 +36,7 @@ import {
  * índice e regenerar DANFSe auxiliar. Único lugar com mutations de coleta.
  */
 export function NfseColetasManagePanel({ clientId }: { clientId?: string }) {
+  const { data: clients } = useClients({ status: 'active' })
   const { data: coletas } = useNfseColetas(clientId || null)
   const importar = useNfseColetasImport()
   const buscarTomadas = useNfseColetasBuscar()
@@ -207,18 +210,36 @@ export function NfseColetasManagePanel({ clientId }: { clientId?: string }) {
     }
   }
 
+  const empresaSelector = (
+    <div className="mb-3 flex flex-wrap items-center gap-2 rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] px-3 py-2">
+      <span className="text-xs font-semibold text-[var(--pv-muted)]">Empresa:</span>
+      <div className="min-w-0 flex-1 sm:w-72 sm:flex-initial">
+        <DfeCombobox
+          ariaLabel="Empresa da gestão de coletas NFS-e"
+          options={(clients ?? []).map((client) => ({
+            id: client.id,
+            name: client.name,
+            document: client.document,
+          }))}
+          value={clientId ?? ''}
+          onChange={(id) => setSearchParams({ clientId: id ? id : null }, 'replace')}
+          allLabel="Todas as empresas"
+          searchPlaceholder="Buscar empresa ou CNPJ…"
+          hint={`${(clients ?? []).length} clientes cadastrados`}
+          align="start"
+        />
+      </div>
+    </div>
+  )
+
   if (!clientId && todasColetas.length === 0) {
     return (
       <>
+        {empresaSelector}
         <EmptyState
           icon={<FileText className="h-6 w-6" />}
           title="Nenhuma NFS-e coletada"
-          description="Escolha uma empresa para buscar no ADN Contribuintes ou importar XML/PDF."
-          action={
-            <Link href="/nfse">
-              <Button>Escolher empresa</Button>
-            </Link>
-          }
+          description="Escolha uma empresa acima para buscar no ADN Contribuintes ou importar XML/PDF."
         />
       </>
     )
@@ -226,9 +247,16 @@ export function NfseColetasManagePanel({ clientId }: { clientId?: string }) {
 
   return (
     <>
+      {empresaSelector}
+
       <div className="mb-3 flex flex-wrap items-center gap-2 rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] px-3 py-2 text-xs text-[var(--pv-muted)]">
-        <Badge variant={health?.flags.dfeNfseEnabled ? 'success' : 'secondary'}>
-          Worker NFS-e {health?.flags.dfeNfseEnabled ? 'ativo' : 'desligado'}
+        <Badge
+          variant={
+            health?.flags.dfeNfseEnabled && health?.flags.transporteReal ? 'success' : 'secondary'
+          }
+        >
+          Worker NFS-e{' '}
+          {health?.flags.dfeNfseEnabled && health?.flags.transporteReal ? 'ativo' : 'desligado'}
         </Badge>
         <span>Ambiente: {health?.ambiente ?? '—'}</span>
         <span>{health?.items.length ?? 0} cursor(es) NSU</span>
@@ -262,9 +290,9 @@ export function NfseColetasManagePanel({ clientId }: { clientId?: string }) {
                 </Button>
               </div>
             ) : (
-              <Link href="/nfse">
-                <Button>Escolher empresa</Button>
-              </Link>
+              <span className="text-xs text-[var(--pv-muted)]">
+                Escolha uma empresa no seletor acima para buscar no ADN ou importar.
+              </span>
             )
           }
         />
@@ -317,16 +345,9 @@ export function NfseColetasManagePanel({ clientId }: { clientId?: string }) {
                 </Button>
               </>
             ) : (
-              <>
-                <span className="text-xs text-[var(--pv-muted)]">
-                  Para buscar no ADN ou importar, escolha uma empresa.
-                </span>
-                <Link href="/nfse">
-                  <Button variant="secondary" size="sm">
-                    Escolher empresa
-                  </Button>
-                </Link>
-              </>
+              <span className="text-xs text-[var(--pv-muted)]">
+                Para buscar no ADN ou importar, escolha uma empresa no seletor acima.
+              </span>
             )
           }
         />

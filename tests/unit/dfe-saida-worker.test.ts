@@ -49,10 +49,11 @@ function seedCert(
 function fakeSessions(stepResult: string) {
   return {
     open: vi.fn(async () => ({ sessionId: 'sess-1', reused: false })),
-    list: () => [{ id: 'sess-1', status: 'authenticated' }],
+    list: () => [{ id: 'sess-1', status: 'authenticated', background: true }],
     executeInSession: vi.fn(async () => stepResult),
     reveal: vi.fn(),
     focus: vi.fn(),
+    close: vi.fn(),
   }
 }
 
@@ -119,7 +120,7 @@ describe('worker autônomo de emitidas — tick', () => {
     }
   })
 
-  it('falha manual do portal vira erro mediado com backoff, sem travar a rodada', async () => {
+  it('falha manual do portal não consome tentativa e agenda nova janela', async () => {
     const { db, close } = setup()
     try {
       const client = createClient(db, { name: 'ALPHA LTDA', document: ALPHA, type: 'PJ' })
@@ -129,12 +130,33 @@ describe('worker autônomo de emitidas — tick', () => {
       expect(res.executed).toBe(1)
       expect(res.errors.length).toBeGreaterThan(0)
 
-      const erro = coverageRepo.listByCompany(db, client.id).find((r) => r.status === 'erro')
-      expect(erro).toBeTruthy()
-      expect(erro?.attempts).toBe(1)
-      expect(erro?.nextRetryAt).toBeTruthy()
-      expect(Date.parse(erro!.nextRetryAt!)).toBeGreaterThan(Date.now())
-      expect(erro?.lastError).toContain('campo-de-periodo')
+      // Intervenção humana não é falha do portal: a competência continua na
+      // fila, com a mesma tentativa e uma nova janela de retry.
+      const pendente = coverageRepo.listByCompany(db, client.id).find((r) => r.lastError)
+      expect(pendente).toBeTruthy()
+      expect(pendente?.status).toBe('pendente')
+      expect(pendente?.attempts).toBe(0)
+      expect(pendente?.nextRetryAt).toBeTruthy()
+      expect(Date.parse(pendente!.nextRetryAt!)).toBeGreaterThan(Date.now())
+      expect(pendente?.lastError).toContain('campo-de-periodo')
+      clearSaidaPortalCollection()
+    } finally {
+      close()
+    }
+  })
+
+  it('worker abre sessão headless: sem revelar/focar e fecha ao terminar', async () => {
+    const { db, close } = setup()
+    try {
+      const client = createClient(db, { name: 'ALPHA LTDA', document: ALPHA, type: 'PJ' })
+      seedCert(db, 'cert-a', client.id, ALPHA)
+      const sessions = fakeSessions('ok:solicitacao-enviada')
+      const res = await runDfeSaidaTick(deps(db, { sessions, maxPortalPerTick: 1 }))
+      expect(res.executed).toBe(1)
+      expect(sessions.open).toHaveBeenCalledWith(expect.objectContaining({ background: true }))
+      expect(sessions.reveal).not.toHaveBeenCalled()
+      expect(sessions.focus).not.toHaveBeenCalled()
+      expect(sessions.close).toHaveBeenCalledWith('sess-1')
       clearSaidaPortalCollection()
     } finally {
       close()

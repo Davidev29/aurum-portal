@@ -179,9 +179,18 @@ export function extractZipEntries(buffer: Buffer): ZipEntry[] {
     const dataStart = localOffset + 30 + localNameLen + localExtraLen
     const raw = buffer.subarray(dataStart, dataStart + compressedSize)
     let data: Buffer
-    if (method === 0) data = Buffer.from(raw)
-    else if (method === 8) data = inflateRawSync(raw)
-    else continue
+    try {
+      if (method === 0) data = Buffer.from(raw)
+      else if (method === 8) data = inflateRawSync(raw)
+      else continue
+    } catch {
+      // Uma entrada corrompida não pode descartar o ZIP inteiro: as demais
+      // notas do lote continuam sendo importadas.
+      continue
+    }
+    // Teto real pós-descompressão: o tamanho declarado no cabeçalho pode
+    // mentir (zip bomb).
+    if (data.length > MAX_XML_BYTES) continue
     entries.push({ name, data })
   }
   return entries

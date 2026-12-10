@@ -74,12 +74,14 @@ export const DEFAULT_SETTINGS: AppSettings = {
   // Coleta autônoma de notas emitidas (SAÍDA) em segundo plano: ligada por
   // padrão junto ao módulo DF-e; `false` é kill-switch do worker de portal.
   dfeSaidaAutoEnabled: true,
-  // Transporte mTLS real da NFS-e (Fase 0+2): desligado por padrão; ligado, o
-  // adapter usa o PFX do cofre em vez de responder simulado.
-  nfseRealTransportEnabled: false,
-  // Segunda trava de produção (Fase 5, sem go-live): default false. Rollback
-  // de 1 linha = voltar para false (ou desligar nfseRealTransportEnabled).
-  nfseProductionEnabled: false,
+  // Transporte mTLS real da NFS-e: ligado por padrão (decisão do dono,
+  // 09/dez/2026) para a coleta consultar todas as empresas sem habilitação
+  // manual. A flag continua existindo como kill-switch (desligar = gateway
+  // simulado explícito em homologação e fail-closed em produção).
+  nfseRealTransportEnabled: true,
+  // Segunda trava de produção: ligada por padrão junto com o transporte real.
+  // Continua valendo como kill-switch: produção exige as duas ligadas.
+  nfseProductionEnabled: true,
   filesMaxBytes: FILES_MAX_BYTES,
   filesRobotConcurrency: 5,
   filesDuplicateMode: 'strict',

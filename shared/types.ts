@@ -330,6 +330,8 @@ export interface PortalSession {
   openedAt: string
   closedAt: string | null
   lastError: string | null
+  /** Sessão aberta por worker em segundo plano (janela oculta até o operador pedir). */
+  background?: boolean
 }
 
 export type WizardWarningCode =
@@ -745,6 +747,12 @@ export interface SessionOpenRequest {
   forceNew?: boolean
   /** Origem do teste explícito do robô gravado (§14-F) — vai para o metadata do audit. */
   origin?: 'verify-test'
+  /**
+   * Sessão de segundo plano (workers): a janela nasce oculta e nunca é
+   * revelada/focada automaticamente. Só uma ação explícita do operador
+   * (focar/revelar pela lista de sessões) a mostra.
+   */
+  background?: boolean
 }
 
 export interface SessionOpenResult {

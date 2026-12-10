@@ -101,6 +101,21 @@ export interface DfeWorkerStatus {
   anti656Protected?: boolean
   lastMessage?: string | null
   lastSweepPerCnpj?: DfeCnpjSweepResult[]
+  /** Resumo da última ronda; inclui o passo de coleta NFS-e (ADN). */
+  lastSweepResult?: {
+    nfseCollection?: {
+      ran: boolean
+      reason?: string
+      empresasConsultadas: number
+      empresasPuladas: number
+      empresasErro: number
+      empresasSemCertificado?: number
+      encontradas: number
+      novas: number
+      atualizadas: number
+      hasMore: number
+    } | null
+  } | null
   saidaCoverage?: {
     pendentes: number
     solicitados: number
@@ -215,7 +230,20 @@ type ExtendedDfeApi = BaseDfeApi & {
     importar?: (input: { companyId: string }) => Promise<unknown>
     solicitarPortal?: (input: { companyId: string; competencia?: string }) => Promise<unknown>
     baixarPortal?: (input: { companyId: string; competencia?: string }) => Promise<unknown>
+    runNow?: (input?: { maxPortalPerTick?: number; maxChaves?: number }) => Promise<unknown>
+    recuperarPeriodo?: (input: {
+      companyId: string
+      from: string
+      to: string
+    }) => Promise<{ ok: boolean; meses: number; anchor: string; total: number; criados: number }>
+    coverage?: (input?: { companyId?: string | null }) => Promise<unknown[]>
+    /** Reabre competências travadas (erro esgotado/intervenção manual). */
+    retry?: (input: {
+      companyId: string
+      competencia?: string
+    }) => Promise<{ ok: boolean; reabertas: number }>
   }
+  chaves?: NonNullable<BaseDfeApi['chaves']>
 }
 
 export function dfeApi(): ExtendedDfeApi {
@@ -907,6 +935,46 @@ export async function dfeSyncAll(input?: {
   }
 }
 
+/**
+ * Extrai do `lastSweepResult` apenas o resumo do passo NFS-e (ADN) usado pelo
+ * Bot. Campos ausentes/inválidos viram zero/false; nunca lança.
+ */
+function normalizeNfseCollection(rawSweep: unknown): DfeWorkerStatus['lastSweepResult'] {
+  if (!rawSweep || typeof rawSweep !== 'object') return null
+  const nfse = (rawSweep as Record<string, unknown>).nfseCollection
+  if (!nfse || typeof nfse !== 'object') return { nfseCollection: null }
+  const item = nfse as Record<string, unknown>
+  const num = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : 0)
+  return {
+    nfseCollection: {
+      ran: item.ran === true,
+      reason: typeof item.reason === 'string' ? item.reason : undefined,
+      empresasConsultadas: num(item.empresasConsultadas),
+      empresasPuladas: num(item.empresasPuladas),
+      empresasErro: num(item.empresasErro),
+      empresasSemCertificado: num(item.empresasSemCertificado),
+      encontradas: num(item.encontradas),
+      novas: num(item.novas),
+      atualizadas: num(item.atualizadas),
+      hasMore: num(item.hasMore),
+    },
+  }
+}
+
+/** Cobertura das notas emitidas (saída) para a linha do Bot. */
+function normalizeSaidaCoverage(raw: unknown): DfeWorkerStatus['saidaCoverage'] {
+  if (!raw || typeof raw !== 'object') return undefined
+  const item = raw as Record<string, unknown>
+  const num = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : 0)
+  return {
+    pendentes: num(item.pendentes),
+    solicitados: num(item.solicitados),
+    baixados: num(item.baixados),
+    semMovimento: num(item.semMovimento),
+    erros: num(item.erros),
+  }
+}
+
 export async function dfeWorkerStatus(): Promise<DfeWorkerStatus> {
   const api = dfeApi()
   if (typeof api.workerStatus === 'function') {
@@ -936,6 +1004,11 @@ export async function dfeWorkerStatus(): Promise<DfeWorkerStatus> {
             typeof raw.pendingCienciaCount === 'number' ? raw.pendingCienciaCount : 0,
           anti656Protected: raw.anti656Protected !== false,
           lastMessage: typeof raw.lastMessage === 'string' ? raw.lastMessage : null,
+          lastSweepResult: normalizeNfseCollection(raw.lastSweepResult),
+          lastSweepPerCnpj: Array.isArray(raw.lastSweepPerCnpj)
+            ? (raw.lastSweepPerCnpj as DfeCnpjSweepResult[])
+            : undefined,
+          saidaCoverage: normalizeSaidaCoverage(raw.saidaCoverage),
         }
       }
     } catch {
@@ -1056,6 +1129,137 @@ export async function dfeSaidasBaixarPortal(input: {
   if (typeof fn !== 'function') throw new Error('Coleta pelo portal indisponível.')
   return (await fn(input)) as DfeSaidasPortalResult
 }
+
+// ---------------------------------------------------------------------------
+// Worker de emitidas sob demanda + recuperação histórica + fila por chave
+// ---------------------------------------------------------------------------
+
+/** Executa agora o worker de emitidas (tick + recuperação por chave). */
+export async function dfeSaidasRunNow(input?: {
+  maxPortalPerTick?: number
+  maxChaves?: number
+}): Promise<unknown> {
+  const fn = saidasApi().runNow
+  if (typeof fn !== 'function') throw new Error('Execução sob demanda indisponível.')
+  return fn(input)
+}
+
+/** Enfileira todas as competências de um período histórico para uma empresa. */
+export async function dfeSaidasRecuperarPeriodo(input: {
+  companyId: string
+  from: string
+  to: string
+}): Promise<{ ok: boolean; meses: number; anchor: string; total: number; criados: number }> {
+  const fn = saidasApi().recuperarPeriodo
+  if (typeof fn !== 'function') throw new Error('Recuperação de período indisponível.')
+  return fn(input)
+}
+
+export interface DfeSaidaCoverageView {
+  companyId: string
+  cnpj: string
+  competencia: string
+  status: string
+  requestedAt: string | null
+  downloadedAt: string | null
+  attempts: number
+  nextRetryAt: string | null
+  lastError: string | null
+  lastStep: string | null
+  lastOutcome: string | null
+  docsCount: number
+  createdAt?: string
+  updatedAt?: string
+}
+
+/** Estado da cobertura de emitidas por competência (fila do período). */
+export async function dfeSaidasCoverage(
+  companyId?: string | null,
+): Promise<DfeSaidaCoverageView[]> {
+  const fn = saidasApi().coverage
+  if (typeof fn !== 'function') throw new Error('Cobertura de emitidas indisponível.')
+  return (await fn({ companyId: companyId ?? null })) as DfeSaidaCoverageView[]
+}
+
+/** Reabre competências de saída travadas (erro esgotado/intervenção). */
+export async function dfeSaidasRetryCoverage(input: {
+  companyId: string
+  competencia?: string
+}): Promise<{ ok: boolean; reabertas: number }> {
+  const fn = saidasApi().retry
+  if (typeof fn !== 'function') throw new Error('Reabertura da fila de emitidas indisponível.')
+  return fn(input)
+}
+
+export interface DfeChaveJobView {
+  id: string
+  companyId: string
+  cnpj: string
+  chaveAcesso: string
+  status: string
+  origem: string
+  attempts: number
+  nextRetryAt: string | null
+  lastError: string | null
+  cstat: string | null
+  documentId: string | null
+  /** Documento arquivado (competência/direção/arquivo), só para exibição. */
+  documento?: {
+    id: string
+    modelo: string
+    direcao: string
+    competencia: string | null
+    numero: string | null
+    xmlPath: string | null
+  } | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface DfeChaveCountsView {
+  total: number
+  pendentes: number
+  processando: number
+  baixados: number
+  portal: number
+  naoEncontrados: number
+  erros: number
+  cancelados: number
+}
+
+function chavesApi(): NonNullable<ReturnType<typeof dfeApi>['chaves']> {
+  const chaves = dfeApi().chaves
+  if (!chaves) throw new Error('Recuperação por chave indisponível nesta versão.')
+  return chaves
+}
+
+export const dfeChavesEnqueue = (input: {
+  companyId: string
+  text: string
+  origem?: string
+}): Promise<{
+  enfileiradas: number
+  reabertas: number
+  duplicadas: number
+  invalidas: string[]
+  excedentes?: number
+}> => chavesApi().enqueue(input)
+
+export const dfeChavesList = (input?: {
+  companyId?: string | null
+  status?: string
+  limit?: number
+}): Promise<DfeChaveJobView[]> => chavesApi().list(input) as Promise<DfeChaveJobView[]>
+
+export const dfeChavesCounts = (companyId?: string | null): Promise<DfeChaveCountsView> =>
+  chavesApi().counts(companyId)
+
+export const dfeChavesRunNow = (input?: { maxPerRun?: number }): Promise<unknown> =>
+  chavesApi().runNow(input)
+
+export const dfeChavesRetry = (id: string): Promise<unknown> => chavesApi().retry(id)
+
+export const dfeChavesCancel = (id: string): Promise<unknown> => chavesApi().cancel(id)
 
 export function subscribeDfeEvents(handlers: {
   onProgress?: (ev: DfeProgressEvent) => void

@@ -1,6 +1,7 @@
 import type { AppDatabase } from '../../db/database'
 import type { AppSettings } from '@shared/types'
 import { listClients } from '../../db/repositories/clients'
+import { listCertificatesForClient } from '../../db/repositories/certificates'
 import * as nsuControlRepo from '../infrastructure/nfse-nsu-control'
 import { buscarTomadas, resolverAmbienteNfse, type TomadasDeps } from './tomadas-service'
 import { coletaKey, releaseColeta, tryAcquireColeta } from './coleta-lock'
@@ -32,7 +33,10 @@ export interface NfseColetaWorkerDeps {
   cooldownMs?: number
   /** Teto de documentos por empresa/ronda (default 500). */
   limitePorEmpresa?: number
-  /** Máximo de empresas por ronda (default 25). */
+  /**
+   * Máximo de empresas por ronda. Default: todas as empresas ativas (a janela
+   * de 60 min por empresa e o backoff continuam sendo o controle de consumo).
+   */
   maxEmpresas?: number
 }
 
@@ -55,6 +59,8 @@ export interface NfseColetaRoundResult {
   empresasConsultadas: number
   empresasPuladas: number
   empresasErro: number
+  /** Empresas puladas por não terem certificado A1 com PFX no cofre. */
+  empresasSemCertificado: number
   encontradas: number
   novas: number
   atualizadas: number
@@ -78,6 +84,7 @@ function vazio(reason: string): NfseColetaRoundResult {
     empresasConsultadas: 0,
     empresasPuladas: 0,
     empresasErro: 0,
+    empresasSemCertificado: 0,
     encontradas: 0,
     novas: 0,
     atualizadas: 0,
@@ -103,7 +110,7 @@ export async function runNfseColetaRound(
   const ambiente = resolverAmbienteNfse(settings)
   const cooldownMs = deps.cooldownMs ?? HORA_MS
   const limite = deps.limitePorEmpresa ?? 500
-  const maxEmpresas = deps.maxEmpresas ?? 25
+  const maxEmpresas = deps.maxEmpresas ?? Number.POSITIVE_INFINITY
 
   const empresas = listClients(deps.db, { status: 'active' }).filter(
     (client) => (client.document ?? '').replace(/\D/g, '').length > 0,
@@ -115,6 +122,7 @@ export async function runNfseColetaRound(
     empresasConsultadas: 0,
     empresasPuladas: 0,
     empresasErro: 0,
+    empresasSemCertificado: 0,
     encontradas: 0,
     novas: 0,
     atualizadas: 0,
@@ -148,6 +156,23 @@ export async function runNfseColetaRound(
         companyName: empresa.name,
         outcome: 'pulado',
         message: 'janela de consulta ainda não venceu',
+      })
+      continue
+    }
+
+    // Sem certificado A1 com PFX não há mTLS possível: pula SEM penalizar com
+    // backoff (assim que o certificado for vinculado, a empresa entra na
+    // próxima ronda). O erro de transporte real fica reservado a falhas reais.
+    const certificados = listCertificatesForClient(deps.db, empresa.id)
+    const temCertificado = certificados.some((c) => c.hasPfx && c.status !== 'expired')
+    if (!temCertificado) {
+      resultado.empresasPuladas += 1
+      resultado.empresasSemCertificado += 1
+      resultado.perCompany.push({
+        companyId: empresa.id,
+        companyName: empresa.name,
+        outcome: 'pulado',
+        message: 'sem certificado A1 com PFX no cofre',
       })
       continue
     }

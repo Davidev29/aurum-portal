@@ -262,6 +262,26 @@ describe('NFS-e tomadas — cursor NSU persistido (v37)', () => {
     expect(res.raw).toMatchObject({ ignoradosSemXml: 1, ultimoNSU: 9 })
   })
 
+  it('(d3) adapter real: pessoa física consulta com cpfConsulta (nunca cnpjConsulta)', async () => {
+    let urlChamada = ''
+    const fetchImpl = (async (url: string | URL | Request) => {
+      urlChamada = String(url)
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ StatusProcessamento: 'SEM_DADOS' }),
+      }
+    }) as unknown as typeof fetch
+    const adapter = new SefinNacionalAdapter('homologacao', fetchImpl)
+    await adapter.consultarTomadas({
+      tomadorDocumento: '12345678901',
+      cnpjConsulta: '12345678901',
+      nsu: 0,
+    })
+    expect(urlChamada).toContain('cpfConsulta=12345678901')
+    expect(urlChamada).not.toContain('cnpjConsulta=')
+  })
+
   it('teto explícito trunca a página pelo maior NSU consumido, sinaliza hasMore e retoma do cursor', async () => {
     const { db, close, client, deps } = setup()
     try {

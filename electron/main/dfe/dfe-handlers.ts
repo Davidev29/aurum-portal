@@ -22,18 +22,24 @@ import { readFile } from 'node:fs/promises'
 import { getClient } from '../db/repositories/clients'
 import type { SessionOpenRequest, SessionOpenResult } from '../../../shared/types'
 import {
-  certificateCnpjOf,
-  listDfeCertificateCandidates,
+  listDfeLinkedCertificateCandidates,
+  resolveDfeAnchorCnpj,
   resolveDfeTransportsAsync,
 } from './dfe-transport'
 import { ingestEmittedBatch } from './dfe-saida-ingest'
+import { sanitizeDfePortalError } from './dfe-error-sanitize'
 import {
   beginSaidaPortalCollection,
+  clearSaidaPortalCollectionFor,
   executeSaidaPortalStep,
   getPendingSaidaCollection,
   type DfeSaidaPortalStage,
 } from './dfe-saida-portal'
 import * as coverageRepo from './repositories/dfe-saida-coverage'
+import * as chaveJobsRepo from './repositories/dfe-chave-jobs'
+import { runDfeSaidaTickNow } from './dfe-saida-worker'
+import { enqueueChavesText, runChaveRecoveryTick } from './dfe-chave-recovery'
+import { addMonths } from './dfe-saida-intelligence'
 import { isCompleteDfeXml, readStoredXml } from './dfe-storage'
 import { generateDfePdf, reconstructDfeXml } from './dfe-pdf'
 import { getDfeWorkerStatus, runDfeIntegritySweepNow } from './dfe-integrity-worker'
@@ -1063,14 +1069,14 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
     if (client.status === 'archived') {
       throw new AppError('FORBIDDEN', 'Cliente arquivado nao pode abrir sessoes')
     }
-    const candidates = listDfeCertificateCandidates(db, args.companyId)
+    const candidates = listDfeLinkedCertificateCandidates(db, args.companyId)
     if (candidates.length === 0) {
       throw new AppError(
         'CERTIFICATE_MISSING',
         'Nenhum e-CNPJ valido vinculado a esta empresa. Vincule o certificado digital no cofre antes de coletar as notas emitidas.',
       )
     }
-    const anchor = certificateCnpjOf(candidates[0]!) || null
+    const anchor = resolveDfeAnchorCnpj(db, args.companyId, client.document) || null
     const result = await executeSaidaPortalStep({
       sessions: deps.sessions,
       companyId: args.companyId,
@@ -1089,8 +1095,11 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
     deps.audit?.(`dfe.saidas_portal_${args.etapa}`, 'client', args.companyId, {
       competencia: args.competencia,
       outcome: result.ok ? 'ok' : result.stage,
-      detail: result.detail,
+      detail: sanitizeDfePortalError(result.detail),
     })
+    // Solicitar não produz download: a captura armada só serviria para
+    // consumir um arquivo alheio nos próximos 30 min.
+    if (args.etapa === 'solicitar') clearSaidaPortalCollectionFor(result.sessionId)
     // O handler manual também alimenta a cobertura fiscal (autocorreção):
     // solicitar marca o mês; baixar deixa o watcher reconciliar pelos docs.
     try {
@@ -1173,8 +1182,7 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
       for (const filePath of picked.filePaths) {
         files.push({ name: path.basename(filePath), data: await readFile(filePath) })
       }
-      const anchor =
-        certificateCnpjOf(listDfeCertificateCandidates(db, input.companyId)[0] ?? {}) || null
+      const anchor = resolveDfeAnchorCnpj(db, input.companyId, client.document) || null
       const result = await ingestEmittedBatch(db, getRootPath(deps), input.companyId, files, {
         consultaCnpj: anchor,
       })
@@ -1225,4 +1233,267 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
         etapa: 'baixar',
       }),
   )
+
+  // ---------------------------------------------------------------------------
+  // Worker de emitidas SOB DEMANDA + recuperação histórica por período
+  // ---------------------------------------------------------------------------
+  const competenciaSchema = z
+    .string()
+    .regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'competencia invalida (AAAA-MM)')
+
+  handle(
+    IPC.dfe.saidas.runNow,
+    z
+      .object({
+        maxPortalPerTick: z.number().int().min(1).max(10).optional(),
+        maxChaves: z.number().int().min(1).max(50).optional(),
+      })
+      .optional(),
+    async (input) => {
+      assertEnabled(deps)
+      const out = await runDfeSaidaTickNow(input ?? undefined)
+      if (!out) {
+        return {
+          ok: false,
+          skipped: 'worker-inativo',
+          message: 'Worker de emitidas não está ativo (módulo DF-e desligado).',
+        }
+      }
+      return { ok: true, ...out }
+    },
+  )
+
+  handle(
+    IPC.dfe.saidas.recuperarPeriodo,
+    z.object({ companyId: z.string().min(1), from: competenciaSchema, to: competenciaSchema }),
+    async (input) => {
+      assertEnabled(deps)
+      const client = getClient(db, input.companyId)
+      if (!client) throw new AppError('NOT_FOUND', 'Cliente nao encontrado')
+      if (input.from > input.to) {
+        throw new AppError('VALIDATION', 'Período inválido: competência inicial após a final')
+      }
+      const meses: string[] = []
+      let cursor = input.from
+      for (let i = 0; i < 240 && cursor <= input.to; i++) {
+        meses.push(cursor)
+        cursor = addMonths(cursor, 1)
+      }
+      if (cursor <= input.to) {
+        throw new AppError('VALIDATION', 'Período máximo: 240 competências (20 anos)')
+      }
+      const anchor = resolveDfeAnchorCnpj(db, input.companyId, client.document)
+      if (!anchor) {
+        throw new AppError(
+          'CERTIFICATE_MISSING',
+          'Empresa sem CNPJ-âncora: vincule um certificado e-CNPJ ou cadastre o CNPJ.',
+        )
+      }
+      const antes = coverageRepo.listByCompany(db, input.companyId).length
+      coverageRepo.ensureCompetencias(db, input.companyId, anchor, meses)
+      const total = coverageRepo.listByCompany(db, input.companyId).length
+      deps.audit?.('dfe.saidas_recuperar_periodo', 'client', input.companyId, {
+        from: input.from,
+        to: input.to,
+        meses: meses.length,
+      })
+      return { ok: true, meses: meses.length, anchor, total, criados: total - antes }
+    },
+  )
+
+  handle(
+    IPC.dfe.saidas.coverage,
+    z.object({ companyId: z.string().optional().nullable() }).optional(),
+    async (input) => {
+      assertEnabled(deps)
+      return input?.companyId && input.companyId !== 'all'
+        ? coverageRepo.listByCompany(db, input.companyId)
+        : coverageRepo.listAll(db)
+    },
+  )
+
+  // Reabre competências travadas: erro esgotado (nextRetryAt nulo) ou
+  // intervenção manual não têm como sair sozinhas sem este canal.
+  handle(
+    IPC.dfe.saidas.retry,
+    z.object({ companyId: z.string().min(1), competencia: competenciaSchema.optional() }),
+    async (input) => {
+      assertEnabled(deps)
+      const client = getClient(db, input.companyId)
+      if (!client) throw new AppError('NOT_FOUND', 'Cliente nao encontrado')
+      const rows = coverageRepo
+        .listByCompany(db, input.companyId)
+        .filter((row) => !input.competencia || row.competencia === input.competencia)
+      let reabertas = 0
+      for (const row of rows) {
+        if (row.status === 'baixado') continue
+        // Só reabre o que está travado/degradado: uma linha já na fila não é
+        // "reaberta" de novo a cada clique.
+        const precisaReabrir =
+          row.status === 'erro' ||
+          row.status === 'sem-movimento' ||
+          row.attempts > 0 ||
+          row.nextRetryAt !== null
+        if (!precisaReabrir) continue
+        coverageRepo.upsert(db, row.companyId, row.cnpj, row.competencia, {
+          status: row.docsCount > 0 ? 'baixado' : 'pendente',
+          attempts: 0,
+          nextRetryAt: null,
+          lastError: null,
+          lastOutcome: 'manual-retry',
+        })
+        reabertas++
+      }
+      deps.audit?.('dfe.saidas_coverage_retry', 'client', input.companyId, {
+        competencia: input.competencia ?? 'all',
+        reabertas,
+      })
+      return { ok: true, reabertas }
+    },
+  )
+
+  // ---------------------------------------------------------------------------
+  // Recuperação por CHAVE DE ACESSO (fila durável)
+  // ---------------------------------------------------------------------------
+  const anchorForCompany = (companyId: string): string => {
+    const client = getClient(db, companyId)
+    if (!client) throw new AppError('NOT_FOUND', 'Cliente nao encontrado')
+    const anchor = resolveDfeAnchorCnpj(db, companyId, client.document)
+    if (!anchor) {
+      throw new AppError(
+        'CERTIFICATE_MISSING',
+        'Empresa sem CNPJ-âncora: vincule um certificado e-CNPJ ou cadastre o CNPJ.',
+      )
+    }
+    return anchor
+  }
+
+  handle(
+    IPC.dfe.chaves.enqueue,
+    z.object({
+      companyId: z.string().min(1),
+      text: z.string().min(1).max(2_000_000),
+      origem: z.string().max(40).optional(),
+    }),
+    async (input) => {
+      assertEnabled(deps)
+      const cnpj = anchorForCompany(input.companyId)
+      const res = enqueueChavesText(db, {
+        companyId: input.companyId,
+        cnpj,
+        text: input.text,
+        origem: input.origem,
+      })
+      deps.audit?.('dfe.chaves_enqueued', 'client', input.companyId, {
+        enfileiradas: res.enfileiradas,
+        reabertas: res.reabertas,
+        duplicadas: res.duplicadas,
+        invalidas: res.invalidas.length,
+      })
+      return res
+    },
+  )
+
+  handle(
+    IPC.dfe.chaves.list,
+    z
+      .object({
+        companyId: z.string().optional().nullable(),
+        status: z
+          .enum([
+            'all',
+            'pendente',
+            'consultando',
+            'baixado',
+            'portal',
+            'nao_encontrado',
+            'erro',
+            'cancelado',
+          ])
+          .optional(),
+        limit: z.number().int().min(1).max(1000).optional(),
+      })
+      .optional(),
+    async (input) => {
+      assertEnabled(deps)
+      const jobs = chaveJobsRepo.list(db, {
+        companyId: input?.companyId ?? null,
+        status: input?.status ?? 'all',
+        limit: input?.limit,
+      })
+      // Enriquecimento só de leitura para a UI agrupar por competência/direção
+      // e mostrar o arquivo de cada chave baixada.
+      const docs = docRepo.listByIdsEnriched(
+        db,
+        jobs.map((job) => job.documentId).filter((id): id is string => Boolean(id)),
+      )
+      const byId = new Map(docs.map((doc) => [doc.id, doc]))
+      return jobs.map((job) => {
+        const doc = job.documentId ? byId.get(job.documentId) : null
+        return {
+          ...job,
+          documento: doc
+            ? {
+                id: doc.id,
+                modelo: doc.modelo,
+                direcao: doc.direcao ?? 'INDETERMINADA',
+                competencia: (doc.emissionYmd ?? doc.dataEmissao ?? '').slice(0, 7) || null,
+                numero: doc.numero,
+                xmlPath: doc.xmlPath,
+              }
+            : null,
+        }
+      })
+    },
+  )
+
+  handle(
+    IPC.dfe.chaves.counts,
+    z.object({ companyId: z.string().optional().nullable() }).optional(),
+    async (input) => {
+      assertEnabled(deps)
+      return chaveJobsRepo.counts(db, input?.companyId ?? null)
+    },
+  )
+
+  handle(
+    IPC.dfe.chaves.runNow,
+    z.object({ maxPerRun: z.number().int().min(1).max(50).optional() }).optional(),
+    async (input) => {
+      assertEnabled(deps)
+      return runChaveRecoveryTick({
+        db,
+        getSettings: deps.getSettings,
+        isVaultUnlocked: deps.isVaultUnlocked,
+        vault: deps.vault,
+        broadcast: deps.broadcast,
+        audit: deps.audit,
+        maxPerRun: input?.maxPerRun,
+      })
+    },
+  )
+
+  handle(IPC.dfe.chaves.retry, z.object({ id: z.string().min(1) }), async (input) => {
+    assertEnabled(deps)
+    const antes = chaveJobsRepo.get(db, input.id)
+    const depois = chaveJobsRepo.retry(db, input.id)
+    deps.audit?.('dfe.chave_retry', 'dfe_chave_jobs', input.id, {
+      companyId: antes?.companyId ?? null,
+      statusAnterior: antes?.status ?? null,
+      statusNovo: depois?.status ?? null,
+    })
+    return depois
+  })
+
+  handle(IPC.dfe.chaves.cancel, z.object({ id: z.string().min(1) }), async (input) => {
+    assertEnabled(deps)
+    const antes = chaveJobsRepo.get(db, input.id)
+    const depois = chaveJobsRepo.cancel(db, input.id)
+    deps.audit?.('dfe.chave_cancel', 'dfe_chave_jobs', input.id, {
+      companyId: antes?.companyId ?? null,
+      statusAnterior: antes?.status ?? null,
+      statusNovo: depois?.status ?? null,
+    })
+    return depois
+  })
 }

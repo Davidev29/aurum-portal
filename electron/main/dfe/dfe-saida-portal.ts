@@ -43,19 +43,60 @@ export interface DfeSaidaPortalPending {
   sessionId: string
   etapa: DfeSaidaPortalStage
   requestedAt: string
+  /** Expiração da captura: download que nunca chega não bloqueia para sempre. */
+  expiresAt: number
 }
 
+/** Teto de vida da captura de download (uma coleta pendente não é eterna). */
+export const SAIDA_PORTAL_PENDING_TTL_MS = 30 * 60_000
+/** Reserva síncrona do slot entre a checagem e a abertura da sessão. */
+export const SAIDA_PORTAL_CLAIM_TTL_MS = 5 * 60_000
+
 let pendingCollection: DfeSaidaPortalPending | null = null
+let collectionClaim: { expiresAt: number } | null = null
+
+function activePending(nowMs: number = Date.now()): DfeSaidaPortalPending | null {
+  if (pendingCollection && pendingCollection.expiresAt <= nowMs) pendingCollection = null
+  return pendingCollection
+}
 
 export function getPendingSaidaCollection(): DfeSaidaPortalPending | null {
-  return pendingCollection
+  return activePending()
+}
+
+/** true quando há coleta pendente OU abertura de sessão em andamento. */
+export function isSaidaCollectionBusy(nowMs: number = Date.now()): boolean {
+  return (
+    Boolean(activePending(nowMs)) || Boolean(collectionClaim && collectionClaim.expiresAt > nowMs)
+  )
+}
+
+/**
+ * Reserva ATÔMICA (síncrona no event loop) do slot de coleta. Fecha a corrida
+ * entre dois fluxos que checam a pendência antes de abrir a sessão (worker ×
+ * operador). Devolve false quando já há coleta pendente ou abertura em curso.
+ */
+export function acquireSaidaCollectionSlot(nowMs: number = Date.now()): boolean {
+  if (activePending(nowMs)) return false
+  if (collectionClaim && collectionClaim.expiresAt > nowMs) return false
+  collectionClaim = { expiresAt: nowMs + SAIDA_PORTAL_CLAIM_TTL_MS }
+  return true
+}
+
+export function releaseSaidaCollectionSlot(): void {
+  collectionClaim = null
 }
 
 /** Arma a captura do próximo download XML/ZIP. Uma coleta por vez (single-flight). */
 export function beginSaidaPortalCollection(
-  input: Omit<DfeSaidaPortalPending, 'requestedAt'>,
+  input: Omit<DfeSaidaPortalPending, 'requestedAt' | 'expiresAt'> & { expiresAt?: number },
 ): DfeSaidaPortalPending {
-  pendingCollection = { ...input, requestedAt: new Date().toISOString() }
+  const requestedAt = new Date().toISOString()
+  pendingCollection = {
+    ...input,
+    requestedAt,
+    expiresAt: input.expiresAt ?? Date.now() + SAIDA_PORTAL_PENDING_TTL_MS,
+  }
   return pendingCollection
 }
 
@@ -63,18 +104,44 @@ export function clearSaidaPortalCollection(): void {
   pendingCollection = null
 }
 
+/** Limpa a captura pendente somente se ela pertence à sessão informada. */
+export function clearSaidaPortalCollectionFor(sessionId: string): void {
+  if (pendingCollection?.sessionId === sessionId) pendingCollection = null
+}
+
+/**
+ * Mantém a captura armada por uma janela curta após um download que rendeu
+ * notas: o SIGET pode entregar os XMLs em vários arquivos seguidos.
+ */
+export const SAIDA_PORTAL_CAPTURE_GRACE_MS = 60_000
+
+export function extendSaidaPortalCollectionFor(
+  sessionId: string,
+  ttlMs: number = SAIDA_PORTAL_CAPTURE_GRACE_MS,
+): void {
+  if (pendingCollection?.sessionId === sessionId) {
+    pendingCollection.expiresAt = Date.now() + ttlMs
+  }
+}
+
 export interface SaidaDownloadProgress {
   filename: string
   state: string
   savePath: string | null
+  /** Sessão de origem (quando identificável): só a dona da coleta pode capturar. */
+  sessionId?: string
 }
 
-/** O download é da coleta de emitidas? Somente com coleta pendente e arquivo XML/ZIP concluído. */
+/** O download é da coleta de emitidas? Coleta pendente + sessão + XML/ZIP concluído. */
 export function matchSaidaDownload(progress: SaidaDownloadProgress): DfeSaidaPortalPending | null {
-  if (!pendingCollection) return null
+  const pending = activePending()
+  if (!pending) return null
   if (progress.state !== 'completed' || !progress.savePath) return null
+  // Estrito: download de sessão ambígua (sem id) NUNCA é capturado. Melhor
+  // deixar expirar e reimportar do que arquivar XML de outra empresa.
+  if (pending.sessionId && progress.sessionId !== pending.sessionId) return null
   if (!/\.(zip|xml)$/i.test(progress.filename || progress.savePath)) return null
-  return pendingCollection
+  return pending
 }
 
 export function parsePortalStepResult(raw: unknown): {
@@ -92,9 +159,10 @@ export function parsePortalStepResult(raw: unknown): {
 export interface SaidaPortalSessionsDep {
   open(input: SessionOpenRequest): Promise<SessionOpenResult>
   executeInSession(id: string, script: string, timeoutMs?: number): Promise<unknown>
-  list(): Array<{ id: string; status: string }>
+  list(): Array<{ id: string; status: string; background?: boolean }>
   reveal?(id: string): void
   focus?(id: string): void
+  close?(id: string): void
 }
 
 export interface ExecuteSaidaPortalStepInput {
@@ -107,11 +175,21 @@ export interface ExecuteSaidaPortalStepInput {
   onOpened?: (sessionId: string) => void
   pollTimeoutMs?: number
   sleep?: (ms: number) => Promise<void>
+  /**
+   * Sessão headless: a janela do portal nasce oculta e não é revelada/focada.
+   * Usado pelo worker autônomo, que nunca pode roubar a atenção do operador.
+   */
+  background?: boolean
+  /** Revela a janela quando o login exigir ação humana (default true). */
+  reveal?: boolean
+  /** Abre sessão nova em vez de reutilizar a existente (worker autônomo). */
+  forceNew?: boolean
 }
 
 export interface ExecuteSaidaPortalStepResult {
   ok: boolean
-  stage: 'solicitado' | 'baixando' | 'manual' | 'erro'
+  /** `ocupado`: outra coleta já detém o slot — não é falha do portal. */
+  stage: 'solicitado' | 'baixando' | 'manual' | 'erro' | 'ocupado'
   detail: string
   sessionId: string
   message: string
@@ -142,73 +220,94 @@ async function pollSessionAuthenticated(
  * revela a janela e executa o passo (solicitar/baixar). Qualquer etapa não
  * localizada vira `manual` — o operador termina na tela e o download
  * continua sendo capturado pelo registro pendente.
+ *
+ * A reserva do slot é síncrona (antes do primeiro await): worker e operador
+ * nunca disputam a mesma captura nem sobrescrevem a pendência um do outro.
  */
 export async function executeSaidaPortalStep(
   input: ExecuteSaidaPortalStepInput,
 ): Promise<ExecuteSaidaPortalStepResult> {
-  const sleep = input.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)))
-  const opened = await input.sessions.open({
-    serviceId: DTE_SEFAZ_CE_SERVICE_ID,
-    clientId: input.companyId,
-    certificateId: input.certificateId,
-    authMethod: 'certificate',
-  })
-  input.onOpened?.(opened.sessionId)
-  const auth = await pollSessionAuthenticated(
-    input.sessions,
-    opened.sessionId,
-    input.pollTimeoutMs ?? 90_000,
-    sleep,
-  )
-  try {
-    input.sessions.reveal?.(opened.sessionId)
-  } catch {
-    /* operador pode revelar pela lista de sessões */
-  }
-  if (auth !== 'authenticated') {
+  if (!acquireSaidaCollectionSlot()) {
     return {
       ok: false,
-      stage: 'manual',
-      detail: auth,
-      sessionId: opened.sessionId,
+      stage: 'ocupado',
+      detail: 'coleta-ja-em-andamento',
+      sessionId: '',
       message:
-        'Sessão do portal aberta: conclua o login/certificado na janela e termine a solicitação manualmente — o download será capturado automaticamente ao concluir.',
+        'Já existe uma coleta de notas emitidas em andamento. Conclua o download, feche a pendência ou aguarde a expiração (30 min).',
     }
   }
-  const script =
-    input.etapa === 'solicitar'
-      ? buildSolicitarXmlScript(input.competencia)
-      : buildBaixarXmlSolicitadoScript()
-  let parsed: ReturnType<typeof parsePortalStepResult>
   try {
-    parsed = parsePortalStepResult(
-      await input.sessions.executeInSession(opened.sessionId, script, 30_000),
+    const sleep = input.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)))
+    const opened = await input.sessions.open({
+      serviceId: DTE_SEFAZ_CE_SERVICE_ID,
+      clientId: input.companyId,
+      certificateId: input.certificateId,
+      authMethod: 'certificate',
+      background: input.background === true,
+      forceNew: input.forceNew === true,
+    })
+    input.onOpened?.(opened.sessionId)
+    const auth = await pollSessionAuthenticated(
+      input.sessions,
+      opened.sessionId,
+      input.pollTimeoutMs ?? 150_000,
+      sleep,
     )
-  } catch (err) {
-    parsed = {
-      outcome: 'erro',
-      detail: (err instanceof Error ? err.message : String(err)).slice(0, 160),
+    if (input.reveal !== false) {
+      try {
+        input.sessions.reveal?.(opened.sessionId)
+      } catch {
+        /* operador pode revelar pela lista de sessões */
+      }
     }
-  }
-  if (parsed.outcome === 'ok') {
+    if (auth !== 'authenticated') {
+      return {
+        ok: false,
+        stage: 'manual',
+        detail: auth,
+        sessionId: opened.sessionId,
+        message:
+          'Sessão do portal aberta: conclua o login/certificado na janela e termine a solicitação manualmente — o download será capturado automaticamente ao concluir.',
+      }
+    }
+    const script =
+      input.etapa === 'solicitar'
+        ? buildSolicitarXmlScript(input.competencia)
+        : buildBaixarXmlSolicitadoScript()
+    let parsed: ReturnType<typeof parsePortalStepResult>
+    try {
+      parsed = parsePortalStepResult(
+        await input.sessions.executeInSession(opened.sessionId, script, 30_000),
+      )
+    } catch (err) {
+      parsed = {
+        outcome: 'erro',
+        detail: (err instanceof Error ? err.message : String(err)).slice(0, 160),
+      }
+    }
+    if (parsed.outcome === 'ok') {
+      return {
+        ok: true,
+        stage: input.etapa === 'solicitar' ? 'solicitado' : 'baixando',
+        detail: parsed.detail,
+        sessionId: opened.sessionId,
+        message:
+          input.etapa === 'solicitar'
+            ? 'Solicitação enviada à SEFAZ. Os XMLs ficam disponíveis após o processamento — use "Baixar emitidas solicitadas" para concluir.'
+            : 'Download iniciado no portal. Os XMLs serão incorporados à Central assim que concluírem.',
+      }
+    }
     return {
-      ok: true,
-      stage: input.etapa === 'solicitar' ? 'solicitado' : 'baixando',
+      ok: false,
+      stage: parsed.outcome === 'manual' ? 'manual' : 'erro',
       detail: parsed.detail,
       sessionId: opened.sessionId,
       message:
-        input.etapa === 'solicitar'
-          ? 'Solicitação enviada à SEFAZ. Os XMLs ficam disponíveis após o processamento — use "Baixar emitidas solicitadas" para concluir.'
-          : 'Download iniciado no portal. Os XMLs serão incorporados à Central assim que concluírem.',
+        'O robô não encontrou um alvo no portal (ele pode ter mudado). A sessão ficou aberta: termine manualmente — o download continua sendo capturado automaticamente.',
     }
-  }
-  return {
-    ok: false,
-    stage: parsed.outcome === 'manual' ? 'manual' : 'erro',
-    detail: parsed.detail,
-    sessionId: opened.sessionId,
-    message:
-      'O robô não encontrou um alvo no portal (ele pode ter mudado). A sessão ficou aberta: termine manualmente — o download continua sendo capturado automaticamente.',
+  } finally {
+    releaseSaidaCollectionSlot()
   }
 }
 
@@ -239,6 +338,19 @@ const __setValue = (el, value) => {
     return true;
   } catch { return false; }
 };
+// Clique restrito a controles de ação (evita reclicar o item de menu que
+// abriu o formulário quando o texto do botão de envio é parecido).
+const __clickControl = (fragments) => {
+  const matches = (node) => fragments.some((f) => __text(node).includes(f));
+  const noMenu = (node) => Boolean(node.closest('nav,aside,header,[role=menu],[role=menubar],[role=menuitem]'));
+  const submit = Array.from(document.querySelectorAll('button[type=submit], input[type=submit]'))
+    .filter(__visible).find((node) => !noMenu(node) && matches(node));
+  if (submit) { try { submit.click(); return true; } catch { return false; } }
+  const els = Array.from(document.querySelectorAll('button, input[type=submit], [role=button]'));
+  const el = els.filter(__visible).find((node) => !noMenu(node) && matches(node));
+  if (!el) return false;
+  try { el.click(); return true; } catch { return false; }
+};
 `
 
 /**
@@ -256,7 +368,7 @@ export function buildSolicitarXmlScript(competencia: string): string {
 ${PORTAL_HELPERS}
   const anoMes = ${JSON.stringify(competencia)};
   const mesAno = ${JSON.stringify(`${mes}/${ano}`)};
-  const ultimoDia = new Date(Number(${JSON.stringify(ano)}), Number(${JSON.stringify(mes)}, 0).getDate();
+  const ultimoDia = new Date(Number(${JSON.stringify(ano)}), Number(${JSON.stringify(mes)}), 0).getDate();
   const dia = (d) => String(d).padStart(2, '0') + '/' + ${JSON.stringify(mes)} + '/' + ${JSON.stringify(ano)};
 
   if (!__clickByText(['documentos fiscais'])) return 'manual:menu-documentos-fiscais-nao-encontrado';
@@ -272,7 +384,7 @@ ${PORTAL_HELPERS}
       return /compet|periodo|mes|data/.test(hint);
     });
     if (textoAlvo.length >= 2) {
-      periodoOk = __setValue(textoAlvo[0], dia(1)) && __setValue(textoAlvo[1], dia(ultimoDia.getDate()));
+      periodoOk = __setValue(textoAlvo[0], dia(1)) && __setValue(textoAlvo[1], dia(ultimoDia));
     } else if (textoAlvo.length === 1) {
       periodoOk = __setValue(textoAlvo[0], mesAno) || __setValue(textoAlvo[0], anoMes);
     }
@@ -287,7 +399,7 @@ ${PORTAL_HELPERS}
     try { select.value = opt.value; select.dispatchEvent(new Event('change', { bubbles: true })); } catch { return 'manual:tipo-notas-emitidas-nao-selecionavel'; }
   }
 
-  if (!__clickByText(['solicitar', 'enviar'])) return 'manual:botao-solicitar-nao-encontrado';
+  if (!__clickControl(['solicitar', 'enviar'])) return 'manual:botao-solicitar-nao-encontrado';
   return 'ok:solicitacao-enviada';
 })()
 `
@@ -299,7 +411,11 @@ export function buildBaixarXmlSolicitadoScript(): string {
 (() => {
 ${PORTAL_HELPERS}
   __clickByText(['documentos fiscais']);
-  const baixar = __clickByText(['baixar xml', 'download do documento', 'download']);
+  // Prefere o controle específico de download do XML; o fallback genérico
+  // fica restrito a controles de ação visíveis (nunca um link qualquer).
+  const baixar =
+    __clickControl(['baixar xml', 'download do documento', 'baixar documento']) ||
+    __clickControl(['download']);
   if (!baixar) return 'manual:nenhum-download-disponivel-na-lista';
   return 'ok:download-iniciado';
 })()
@@ -323,6 +439,8 @@ export interface SaidaPortalDownloadDeps {
  * dona da coleta. Fora do fluxo pendente é no-op total (outros downloads de
  * portais não são tocados).
  */
+let downloadInFlight = false
+
 export async function handleSaidaPortalDownload(
   db: AppDatabase,
   settings: AppSettings,
@@ -331,24 +449,34 @@ export async function handleSaidaPortalDownload(
 ): Promise<DfeSaidaIngestResult | null> {
   const pending = matchSaidaDownload(progress)
   if (!pending || !progress.savePath) return null
-  const rootPath = settings.filesRoot?.path ?? path.join(os.homedir(), 'AurumBit', 'dfe-storage')
-  const data = await readFile(progress.savePath)
-  const result = await ingestEmittedBatch(db, rootPath, pending.companyId, [
-    { name: path.basename(progress.savePath), data },
-  ])
+  // Dois downloads concluídos ao mesmo tempo não ingerem a mesma pendência em
+  // paralelo (o segundo seria duplicado e disputaria a limpeza).
+  if (downloadInFlight) return null
+  downloadInFlight = true
+  let importou = false
   try {
-    deps.audit?.('dfe.saidas_portal_baixadas', 'dfe_document', pending.companyId, {
-      competencia: pending.competencia,
-      etapa: pending.etapa,
-      importados: result.importados,
-      atualizados: result.atualizados,
-      rejeitados: result.rejeitados.length,
-    })
-  } catch {
-    /* auditoria nunca bloqueia a coleta */
-  }
-  if (result.importados > 0 || result.atualizados > 0) {
-    // Autocorreção da cobertura: meses com SAÍDA arquivada viram "baixado".
+    const rootPath = settings.filesRoot?.path ?? path.join(os.homedir(), 'AurumBit', 'dfe-storage')
+    const data = await readFile(progress.savePath)
+    const result = await ingestEmittedBatch(
+      db,
+      rootPath,
+      pending.companyId,
+      [{ name: path.basename(progress.savePath), data }],
+      { consultaCnpj: pending.cnpj },
+    )
+    try {
+      deps.audit?.('dfe.saidas_portal_baixadas', 'dfe_document', pending.companyId, {
+        competencia: pending.competencia,
+        etapa: pending.etapa,
+        importados: result.importados,
+        atualizados: result.atualizados,
+        rejeitados: result.rejeitados.length,
+      })
+    } catch {
+      /* auditoria nunca bloqueia a coleta */
+    }
+    // Autocorreção da cobertura mesmo quando o arquivo é duplicado: o mês
+    // pode já ter documentos e a linha ainda estar pendente/solicitada.
     try {
       const companySet = companySaidaCnpjSet(db, pending.companyId, pending.cnpj)
       const docsByMonth = new Map<string, number>()
@@ -368,13 +496,21 @@ export async function handleSaidaPortalDownload(
     } catch {
       /* reconciliação roda de novo no tick do worker */
     }
-    clearSaidaPortalCollection()
     if (deps.broadcast && deps.dfeChangedChannel) {
       deps.broadcast(deps.dfeChangedChannel, {
         importedSaidas: result.importados + result.atualizados,
         companyId: pending.companyId,
+        competencia: pending.competencia,
       })
     }
+    importou = result.importados > 0 || result.atualizados > 0
+    return result
+  } finally {
+    // Download duplicado/rejeitado/falho libera na hora (nunca trava a
+    // próxima coleta); download que rendeu notas mantém a captura por uma
+    // janela curta, pois o SIGET pode entregar vários arquivos seguidos.
+    if (importou) extendSaidaPortalCollectionFor(pending.sessionId)
+    else clearSaidaPortalCollectionFor(pending.sessionId)
+    downloadInFlight = false
   }
-  return result
 }

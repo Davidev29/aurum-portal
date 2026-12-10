@@ -46,6 +46,18 @@ const stateMeta: Record<
   dlq: { label: 'DLQ', variant: 'danger', icon: <AlertCircle className="h-3 w-3" /> },
   pendente: { label: 'Pendente', variant: 'warning', icon: <Clock className="h-3 w-3" /> },
   rejeitada: { label: 'Rejeitada', variant: 'danger', icon: <XCircle className="h-3 w-3" /> },
+  // Situações do acervo de coleta (nfse_collected_notes.situacao).
+  coletada: { label: 'Coletada', variant: 'success', icon: <CheckCircle2 className="h-3 w-3" /> },
+  autorizada: {
+    label: 'Autorizada',
+    variant: 'success',
+    icon: <CheckCircle2 className="h-3 w-3" />,
+  },
+  rascunho_nao_fiscal: {
+    label: 'Rascunho (sem chave)',
+    variant: 'warning',
+    icon: <AlertCircle className="h-3 w-3" />,
+  },
 }
 
 export function NfseStateBadge({

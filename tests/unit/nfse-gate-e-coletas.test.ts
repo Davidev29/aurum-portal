@@ -221,6 +221,58 @@ describe('Coleta de NFS-e de entrada via ADN Contribuintes', () => {
       close()
     }
   })
+
+  it('produção sem material mTLS falha fechado (nunca simula) mesmo com certificateId explícito', async () => {
+    const { db, close } = createDatabase(':memory:')
+    try {
+      const client = createClient(db, {
+        type: 'PJ',
+        name: 'Tomadora Sem Material',
+        document: '11222333000181',
+      })
+      const now = new Date().toISOString()
+      db.insert(certificates)
+        .values({
+          id: 'cert-windows-only',
+          clientId: client.id,
+          label: 'A1 do Windows',
+          holderName: 'Tomadora Sem Material',
+          documentType: 'CNPJ',
+          subjectDn: 'CNPJ=11222333000181',
+          issuerDn: 'ICP-Brasil',
+          serialHex: '02',
+          thumbprintSha1: 'ab'.repeat(20),
+          thumbprintSha256: 'cd'.repeat(32),
+          validFrom: now,
+          validTo: new Date(Date.now() + 86400000).toISOString(),
+          source: 'windows',
+          installed: true,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run()
+      await expect(
+        buscarTomadas(
+          db,
+          {
+            getSettings: () =>
+              ({
+                nfseModuleEnabled: true,
+                nfseRealTransportEnabled: true,
+                nfseProductionEnabled: true,
+                filesRoot: null,
+              }) as never,
+            isVaultUnlocked: () => true,
+            audit: () => undefined,
+            vault: null,
+          },
+          { clientId: client.id, certificateId: 'cert-windows-only' },
+        ),
+      ).rejects.toThrow(/material mTLS/)
+    } finally {
+      close()
+    }
+  })
 })
 
 describe('Reimportação de PFX duplicado', () => {

@@ -1,4 +1,4 @@
-import { desc, eq } from 'drizzle-orm'
+import { desc, eq, sql } from 'drizzle-orm'
 import { randomUUID } from 'node:crypto'
 import type { AppDatabase } from '../database'
 import { AppError } from '../../errors'
@@ -97,6 +97,37 @@ export function listAll(db: AppDatabase): NfseCollectedNote[] {
     .orderBy(desc(nfseCollectedNotes.competencia), desc(nfseCollectedNotes.createdAt))
     .all()
     .map((row) => ({ ...map(row), clientName: nomes.get(row.clientId) ?? null }))
+}
+
+export interface NfseColetaContagens {
+  todas: number
+  entrada: number
+  saida: number
+  indefinida: number
+}
+
+/**
+ * Contadores da aba NFS-e da Central (mesmo shape dos chips da tabela).
+ * Barato (GROUP BY no índice de direção), independente da listagem completa.
+ */
+export function countByDirecao(db: AppDatabase, clientId?: string | null): NfseColetaContagens {
+  const scope = clientId && clientId !== 'all' ? clientId : null
+  const query = db
+    .select({ direcao: nfseCollectedNotes.direcao, n: sql<number>`count(*)` })
+    .from(nfseCollectedNotes)
+    .groupBy(nfseCollectedNotes.direcao)
+  const rows = (scope ? query.where(eq(nfseCollectedNotes.clientId, scope)) : query).all()
+  const contagens: NfseColetaContagens = { todas: 0, entrada: 0, saida: 0, indefinida: 0 }
+  for (const row of rows) {
+    const total = Number(row.n)
+    contagens.todas += total
+    if (row.direcao === 'entrada' || row.direcao === 'saida') {
+      contagens[row.direcao] += total
+    } else {
+      contagens.indefinida += total
+    }
+  }
+  return contagens
 }
 
 export function getByChave(

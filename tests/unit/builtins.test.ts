@@ -86,7 +86,8 @@ describe('serviços nativos (store)', () => {
       'https://www8.receita.fazenda.gov.br/SimplesNacional/Servicos/Grupo.aspx?grp=t&area=1',
     )
     expect(bySlug.get('registrato')).toBe('https://meubc.bcb.gov.br/meubc/')
-    expect(bySlug.get('dte-sefaz-ce')).toBe('https://portal-dte.sefaz.ce.gov.br/#/certificado')
+    // DT-e: raiz tem o CTA gov.br; #/certificado cai no plugin Web PKI (fora do Electron).
+    expect(bySlug.get('dte-sefaz-ce')).toBe('https://portal-dte.sefaz.ce.gov.br/')
   })
 
   it('Paracuru é somente senha e usa os campos reais do login SpeedGov', () => {

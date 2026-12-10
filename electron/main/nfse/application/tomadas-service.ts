@@ -267,17 +267,27 @@ export async function buscarTomadas(
     }
   }
 
+  let fetchImpl: typeof fetch | undefined
+  if (!deps.gatewayFactory) {
+    fetchImpl = resolveRealTransportFetch({
+      db,
+      vault: deps.vault ?? null,
+      certificateId,
+      realTransportEnabled: realTransport,
+    })
+    // Fail-closed: sem material mTLS não existe consulta real. Em produção
+    // isso é erro explícito — nunca uma resposta "simulada" disfarçada de
+    // coleta (o adapter sem fetch devolve lista vazia com simulado=true).
+    if (ambiente === 'producao' && !fetchImpl) {
+      throw new AppError(
+        'FORBIDDEN',
+        'Produção NFS-e sem material mTLS: vincule um certificado A1 com PFX ao cliente.',
+      )
+    }
+  }
   const gateway = deps.gatewayFactory
     ? deps.gatewayFactory(ambiente)
-    : createGateway(
-        ambiente,
-        resolveRealTransportFetch({
-          db,
-          vault: deps.vault ?? null,
-          certificateId,
-          realTransportEnabled: realTransport,
-        }),
-      )
+    : createGateway(ambiente, fetchImpl)
 
   // Teto TOTAL desta coleta (segurança, não estrutural): a coleta pagina
   // até esgotar o lote ou atingir este teto. Default 500 (antes era 50, teto

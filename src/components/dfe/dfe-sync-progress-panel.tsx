@@ -15,21 +15,10 @@ import {
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import type { DfeCnpjSyncTrackerItem } from '@/lib/dfe-sync-store'
 import { formatCnpjFull } from './dfe-pdf-preview-dialog'
 
-export type DfeCnpjSyncState =
-  'waiting' | 'consulting' | 'saving' | 'completed' | 'throttled' | 'no_certificate' | 'error'
-
-export interface DfeCnpjSyncTrackerItem {
-  companyId: string
-  companyName: string
-  cnpj: string
-  state: DfeCnpjSyncState
-  cStat?: string
-  qtdDocumentos: number
-  qtdEventos: number
-  statusDetail?: string
-}
+export type { DfeCnpjSyncState, DfeCnpjSyncTrackerItem } from '@/lib/dfe-sync-store'
 
 export interface DfeSyncProgressPanelProps {
   visible: boolean
@@ -41,6 +30,11 @@ export interface DfeSyncProgressPanelProps {
   totalSaved: number
   currentMessage?: string | null
   onDismiss: () => void
+  /**
+   * Versão embutida (popup do Bot): sem margem externa, padding menor e grade
+   * de CNPJs mais baixa. Mantém todo o conteúdo do painel da página.
+   */
+  dense?: boolean
 }
 
 function getStateUi(item: DfeCnpjSyncTrackerItem) {
@@ -138,6 +132,7 @@ export function DfeSyncProgressPanel({
   totalSaved,
   currentMessage,
   onDismiss,
+  dense = false,
 }: DfeSyncProgressPanelProps) {
   if (!visible) return null
 
@@ -168,7 +163,11 @@ export function DfeSyncProgressPanel({
       role="status"
       aria-live="polite"
       aria-label="Progresso em tempo real da consulta SEFAZ por CNPJ"
-      className="pv-anim-slide-up mb-4 w-full min-w-0 overflow-hidden rounded-xl border border-[var(--pv-accent-soft-border)] bg-[var(--pv-panel)] p-4 shadow-[var(--pv-shadow-md)]"
+      className={
+        dense
+          ? 'w-full min-w-0 overflow-hidden rounded-lg border border-[var(--pv-accent-soft-border)] bg-[var(--pv-panel)] p-3'
+          : 'pv-anim-slide-up mb-4 w-full min-w-0 overflow-hidden rounded-xl border border-[var(--pv-accent-soft-border)] bg-[var(--pv-panel)] p-4 shadow-[var(--pv-shadow-md)]'
+      }
     >
       {/* Cabeçalho do Pipeline */}
       <div className="flex min-w-0 flex-col justify-between gap-3 sm:flex-row sm:items-center">
@@ -251,7 +250,11 @@ export function DfeSyncProgressPanel({
 
       {/* Grid de status real de cada CNPJ */}
       {items.length > 0 ? (
-        <div className="pv-scroll mt-3.5 grid max-h-60 grid-cols-1 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-2 lg:grid-cols-3">
+        <div
+          className={`pv-scroll mt-3.5 grid grid-cols-1 gap-2 overflow-y-auto pr-0.5 ${
+            dense ? 'max-h-44' : 'max-h-60 sm:grid-cols-2 lg:grid-cols-3'
+          }`}
+        >
           {items.map((item) => {
             const ui = getStateUi(item)
             return (
