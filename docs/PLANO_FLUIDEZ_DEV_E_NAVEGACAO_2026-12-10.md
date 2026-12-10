@@ -1,0 +1,229 @@
+# Plano de fluidez definitiva — `npm run dev` e transição de menus
+
+Data: 2026-12-10 · Escopo: causa raiz da lentidão extrema do `npm run dev` (que chega a travar processos do Windows) e da troca de menus lenta/travada.
+
+**Promessa central:** nenhuma ferramenta será desativada. Coletas DF-e/NFS-e, sessões, assinatura, arquivos, auditoria e cofre continuam com **a mesma semântica, os mesmos contadores e a mesma interface**. O que muda é **onde e quando** o trabalho acontece, e **quantas vezes** a interface é reconstruída.
+
+---
+
+## 0. Premissas, herança e restrições
+
+### 0.1 Isto não começa do zero
+O repositório já contém correções reais e commitadas — não serão refeitas, apenas protegidas contra regressão:
+
+| Já entregue (commit) | Efeito |
+|---|---|
+| `c35c46f` — perfil leve, doctor, limpeza | `dev:light`, `tsup.dev.config.ts`, lazy imports, `wait-main-ready` |
+| `ce44314` — medições formais | `measure-initial-js`, `measure-dev-load`, gates visuais |
+| `6ec08c5` — boot cooperativo + pool | janela primeiro, `verifyChainChunked`, pool de workers, 1 varredura |
+| `4c39425` — shell sem framer-motion | code splitting de PDFs/diálogos, remoção da dependência |
+| `bd8fd6d` — watcher sem ciclo fiscal | storage interno ignorado, sem realimentação |
+| `75781aa` — relatórios | diagnóstico e medições de baseline |
+
+Baseline medido em 09/12: **warm start 9,2 s / RSS pico 1.363 MB / CPU média 16,8% / pico 30,9%**, build de dev **27,56 → 9,59 MB por save**. O plano usa esses números como orçamento, não como meta frouxa.
+
+### 0.2 Por que o problema persiste mesmo depois disso
+As mitigaçãoes existentes são **opt-in** ou **ineficazes no caminho que o usuário roda**:
+
+- `README.md:42` manda rodar `npm run dev` — que **não** herda `dev:light`.
+- `scripts/dev-light.mjs:31` só seta `AURUMBIT_USER_DATA` e chama `npm run dev`: **não reduz um único watcher, build ou rota**.
+- `next.config.ts:22` (`preloadEntriesOnStart: false`) é **no-op em `next dev`** — o flag só é lido quando `!options.dev` (`next/dist/server/next-server.js:471`).
+
+### 0.3 Invariantes (ADRs e plano anterior)
+1. **Main é dono** de SQLite, SEFAZ/mTLS, cofre/DPAPI, auditoria e IPC. Worker recebe só DTOs/caminhos — nunca chave-mestra, PFX ou handle de banco.
+2. **Semântica funcional intocada:** mesmos contadores do sweep, mesmo cursor NSU (dono único), mesmo lock Worker × manual, mesma ordem de escrita, mesmos eventos de auditoria.
+3. **Fallback permanente:** caminho inline cooperativo continua existindo; falha de worker degrada, nunca derruba o app.
+4. **Beleza = design system:** nenhum token, espaçamento ou layout muda; animações equivalentes em CSS; `prefers-reduced-motion` respeitado.
+5. **Nada entra sem gate:** cada fase só avança com `typecheck + lint + format:check + npm test` verdes, build limpo e e2e afetados verdes.
+6. **Preservar trabalho não comitado:** há **78 arquivos** alterados/novos (frente NF-e/DF-e em andamento). `[src/components/app-shell.tsx]`, `[src/app/globals.css]` e `[package.json]` são **mistos** — editar por hunk, nunca reformatar em bloco, nunca rodar `npm run format` global.
+
+### 0.4 Orquestração dos especialistas
+| Frente | Especialista | Donos de arquivo (disjuntos) |
+|---|---|---|
+| A | Build/dev & tooling | `package.json`, `tsup.dev.config.ts`, `next.config.ts`, `scripts/*` |
+| B | Electron main & workers | `electron/main/**` |
+| C | Renderer & navegação | `src/app/**`, `src/components/**`, `src/lib/**` |
+| D | QA & compliance | `tests/**`, `docs/**`, gates |
+| Orquestrador | Consolidação, medição e relatório | — |
+
+Cada frente entrega com gates verdes antes de devolver. Conflitos de arquivo misto são resolvidos por diff de hunk na presença do dono do trabalho pré-existente.
+
+---
+
+## 1. Causas raiz consolidadas
+
+### 1.1 Cluster A — por que o dev trava o Windows
+
+| ID | Causa | Evidência | Impacto |
+|---|---|---|---|
+| **A1 (P0)** | `npm run dev` abre o **perfil de produção**: banco real, 9.144 arquivos no watcher, todos os workers fiscais | `package.json:12,18` não seta `AURUMBIT_USER_DATA`; `electron/main/index.ts:99-101,288-290`; `shared/settings.ts:63-64` | CPU + IO + RAM disputando com Next e tsup em 4 núcleos |
+| **A2 (P0)** | `tsup --watch` sem caminho cria **3 watchers chokidar** sobre todo o repo (`.next` 540 MB, `dist` 564 MB, `media` 373 MB) | `package.json:15`; `tsup.dev.config.ts:21-83`; `tsup/dist/index.js:1655-1673,1699-1703` | Cada save em `shared/` dispara **3 builds completos** em paralelo |
+| **A3 (P0)** | `.next` com 540 MB + Turbopack gravando centenas de MB; flag `preloadEntriesOnStart` não atua no dev | `package.json:14`; `next.config.ts:22`; `next/dist/server/next-server.js:471` | IO no boot e em cada navegação; falsa sensação otimização |
+| **A4 (P1)** | `wait-on` consulta HTTP + `stat` a cada **250 ms** em 2 recursos | `package.json:18`; `wait-on/lib/wait-on.js:30,83,229-239` | Cada hit HTTP pode iniciar compilação no Next enquanto o tsup compila |
+| **A5 (P1)** | Boot do main com sweep/canonical/purge do perfil real (20 s, 30 s, 5 s, 30 s, 60 s) | `electron/main/index.ts:479,510-529,534-549,557-569,597-610`; `files/handlers.ts:426-435` | Rajadas de IO/CPU logo após a janela abrir |
+| **A6 (P1)** | Hash do watcher lê o arquivo **inteiro** na RAM (limite 50 MB) | `electron/main/documents/watcher.ts:113-125`; `shared/constants.ts:345` | Picos de RAM e CPU por evento |
+| **A7 (P1)** | `verifyChainChunked` pagina com `OFFSET` (degrada linearmente) | `electron/main/files/audit.ts:410-450` | Custo cresce com a trilha; já cooperativo, mas cedo demais |
+| **A8 (P1)** | Varredura canônica a cada 30 s + `recoverBytesBySha256` com `readdir` recursivo | `files/handlers.ts:399-435`; `files/canonical-worker.ts:161-197` | IO em rajadas e pior caso com milhares de arquivos internos |
+| **A9 (P2)** | O próprio medidor adiciona carga: `Get-CimInstance Win32_Process` a cada 1 s; `dev-doctor` varre 2,1 GB de forma síncrona | `scripts/measure-dev-load.mjs:49,100-115,238-260`; `dev-doctor.mjs:33-57,112-117` | Medição distorce o próprio orçamento de 85% CPU |
+
+**Correção de contexto:** "26 rotas" está defasado. Há **15 `page.tsx`** (o commit `54c841c` removeu a emissão NFS-e). O problema não é o número de páginas — é tooling + perfil + remontagem.
+
+### 1.2 Cluster B — por que a troca de menu trava
+
+| ID | Causa | Evidência | Impacto |
+|---|---|---|---|
+| **B1 (P0)** | `AppShell` é renderizado **dentro de cada página**, não no layout raiz: **19 usos em 15 páginas** | `src/app/layout.tsx:18-35`; `app-shell.tsx:128-155`; `app/page.tsx:226`, `central-notas-fiscais/page.tsx:706`, `settings/page.tsx:391/429`, etc. | Cada clique destrói/recria sidebar, header, `LiveClock`, `DfeBotCenter`, `NotificationCenter`, `BuscaNotasDock` — timers, subscrições IPC e animações reiniciados |
+| **B2 (P0/P1 dev)** | Chunks de `import()` são compilados **no clique** (`turbopackLazyDynamicImports`); `/obrigacoes` tem 7 alvos dinâmicos, `/central-notas-fiscais` 6; `reactStrictMode` dobra efeitos no dev | `next.config.ts:7,18-19`; `obrigacoes/page.tsx:21-77`; `central-notas-fiscais/page.tsx:43-66` | Primeira ida a cada menu paga compilação + hidratação no caminho crítico |
+| **B3 (P1)** | `PageTransition` executa `getAnimations().cancel()` + duplo `rAF` em `useLayoutEffect` — e é **nova** a cada navegação por causa de B1 | `app-shell.tsx:76-113`; `globals.css:873-877` | Recálculo de estilo no commit da pintura |
+| **B4 (P1)** | Central de notas faz 5–6 IPC na entrada; o painel de saúde roda 2 queries (uma com 200 itens) mesmo fechado | `central-notas-fiscais/page.tsx:104,105,124,125,516`; `dfe-collection-health-panel.tsx:217-219` | Skeleton em dois estágios no primeiro frame da rota |
+| **B5 (P1)** | `EventBridge` invalida `services` e `audit` a cada uma das ~34 emissões de `sessionsChanged` (inclui cada navegação dentro do portal) | `providers.tsx:94-100,101-128`; `sessions/manager.ts:2219-2238` | Refetch no pior momento, coincidindo com a troca de menu |
+| **B6 (P2)** | Re-renders e cálculos por linha: `AccessCard` sem memo + 9 callbacks inline; `certSummaryFor()` filtra/ordena por linha; stores retornam objeto novo | `app/page.tsx:129-142,416-430,532`; `clients/page.tsx:66-112,469`; `queries.ts:145-165` | Digitar na busca re-renderiza todos os cards |
+| **B7 (P2)** | Cada evento de progresso da busca cria objeto novo no store e re-renderiza o dock fixo | `busca-notas.ts:90-97,126-140`; `busca-notas-store.ts:115-140`; `busca-notas-dock.tsx:57-68` | Sensação de travamento durante buscas com muitas empresas |
+| **B8 (P2)** | SVG do Bot com animação infinita + `backdrop-blur` no header/sidebar repintam continuamente | `dfe-bot-center.tsx:104-111`; `globals.css:322-326,1482-1530` | Consumo de GPU/CPU mesmo parado |
+
+**Já está correto e não deve ser refeito:** `staleTime: 30_000` / `gcTime: 10min` / `refetchOnWindowFocus: false` / `keepPreviousData` (`providers.tsx:319-334`); coalescimento de invalidações de arquivos em ~750 ms (`:178-188`); paginação server-side da tabela DF-e; PDF/qrcode/pdfjs já dinâmicos; stores Zustand com funções estáveis; sem webfont para baixar.
+
+---
+
+## 2. Plano de execução por fases
+
+### Fase 0 — Baseline ancorado e instrumentação (QA)
+**Objetivo:** poder provar ganho sem comparar contra artefato contaminado (o `out/` atual contém trabalho concorrente não comitado).
+
+1. Copiar `out/` atual para `.baseline-out/` (ignore via `.gitignore`) e fixar `HEAD` de referência.
+2. Rodar e arquivar: `npm run dev:doctor`, `node scripts/measure-dev-load.mjs --allow-running --duration 30`, `node scripts/measure-initial-js.mjs`, e a timeline `nav-perf` (5 navegações repetidas: Acessos → Obrigações → Central → Clientes → Acessos).
+3. Registrar `clickMs → commitMs → reflowMs → paintMs` por rota, quente e fria.
+
+**Gate:** números arquivados; nenhum código de produto alterado.
+
+---
+
+### Fase 1 — Ferramentas e perfil de dev (Frente A)
+
+| Ação | Arquivo | Detalhe |
+|---|---|---|
+| **Inverter o default do dev** | `package.json:12`, `scripts/dev-light.mjs:29-38` | `"dev": "node scripts/dev-light.mjs"`; o launcher passa a spawna `npm run dev:full` com `AURUMBIT_USER_DATA` — sem recursão. `"dev:full"` recebe o comando `concurrently` atual, para quem precisar de dados reais. `dev:light` vira alias de `dev`. Manter `dev:renderer`, `dev:main`, `dev:electron`, `dev:clean`. |
+| **Reduzir pool no dev sem desligar** | `scripts/dev-light.mjs` | Setar `AURUMBIT_DFE_WORKERS=1` (respeitado em `electron/main/dfe/dfe-worker-client.ts:75-83`). `0` **nunca** é usado no dev — nenhuma ferramenta é desativada. |
+| **Estreitar os 3 watchers do tsup** | `package.json:15`, `tsup.dev.config.ts` (3 objetos) | `tsup --watch electron --watch shared --config tsup.dev.config.ts` e `ignoreWatch: ['.next/**','dist/**','media/**','out/**','coverage/**','docs/**','tests/**','playwright-report/**','test-results/**']`. Entries, externals, `define`, `outDir` e `minify/sourcemap: false` **inalterados**. |
+| **Ajustar polling do wait-on** | `package.json:18` | `wait-on --interval 500 --window 1000 http://127.0.0.1:3002 dist-electron/main.cjs` (mantém estabilização; `127.0.0.1` evita resolução IPv6/IPv4 no Windows). |
+| **Remover flag ineficaz com nota** | `next.config.ts:20-23` | Retirar `preloadEntriesOnStart: false` e comentar que ele só vale em build/`next start`. Manter `turbopackLazyDynamicImports*` (são reais, consumidos em `hot-reloader-turbopack.js:305-306`). |
+| **Aquecer chunks por intenção** | `src/components/app-shell.tsx` (links) + `src/lib/route-prefetch.ts` (novo) | `onMouseEnter`/`onFocus` nos `<Link>` do sidebar disparam `import()` dos módulos dinâmicos mapeados por rota. Mantém o ganho de memória do lazy e elimina a compilação no clique. |
+| **Medidor mais leve e orçamento real** | `scripts/measure-dev-load.mjs:49`, `:42-44`, `:286-290` | `sampleMs = 2000-5000` (cálculo de CPU já usa delta de tempo); trocar `Get-CimInstance` por `Get-Process` com mapa PID→pai, ou manter CIM a 5 s. Endurecer orçamentos para **RSS ≤ 1.800 MB, CPU média ≤ 45%, ready ≤ 20 s**. Adicionar `dev:measure` ao `package.json`. |
+| **Doctor sob demanda, não no predev** | `scripts/dev-doctor.mjs:33-57` | Assíncrono (`fs.promises`) ou limitado a `.next`/`dist-electron`. Não colocar em `predev`: a varredura de 2,1 GB pioraria o boot. |
+
+**Ganho esperado:** boot com perfil vazio (sem watcher de 9.144 arquivos nem workers com dados reais), 3 watchers → 1 escopo, saves sem 3 builds paralelos, ready ≤ 20 s.
+
+**Validação:** `node scripts/measure-dev-load.mjs --duration 120` com a porta livre; comparar com o baseline ancorado; `npm run build` com as mesmas 7 saídas e rotas.
+
+---
+
+### Fase 2 — Main leve, sem mudar semântica (Frente B)
+
+| Ação | Arquivo | Detalhe |
+|---|---|---|
+| **Hash por stream** | `electron/main/documents/watcher.ts:113-125` | `createReadStream` + `hash.update()` incremental; `digest()` idêntico ao `sha256Hex(bytes)` atual. Manter limite de 50 MB e erro `FILE_TOO_LARGE`. Elevar `pollInterval` de 200 → 500-1000 ms mantendo `stabilityThreshold: 2000`; dedupe em `:185-211` intacto. Pré-computar raiz resolvida uma vez em `:80`. |
+| **Auditoria por keyset** | `electron/main/files/audit.ts:430-438` | `.where(gt(auditChain.seq, lastSeq))` em vez de `.offset(offset)`; mesmo `chunkSize`, mesmos `seenSeq`/`seenEvent`, mesmo veredito. Paridade coberta por `tests/unit/audit-chain.test.ts`. |
+| **Sweep canônico configurável** | `files/handlers.ts:399-435` | Intervalo via `AURUMBIT_CANONICAL_SWEEP_MS` (default **30.000** em produção, **120.000** no perfil de dev). `scheduleCanonicalSweep` e debounce/single-flight inalterados. |
+| **Recuperação por índice antes do scan cego** | `files/canonical-worker.ts:161-197` | Consultar `document_files.sourcePath`/`storedName` primeiro; manter `recoverBytesBySha256` como fallback. Mesmo resultado de arquivamento. |
+| **Boot coordena, não bloqueia** | `electron/main/index.ts:510-569` | Manter janela-primeiro e `bootDelayMs` 20/30 s. No perfil de dev, o atraso já é suficiente; não antecipar nada. |
+
+**Ganho esperado:** picos de RAM por evento eliminados; custo de auditoria constante por lote; IO do sweep canônico 4× menor no dev.
+
+**Validação:** testes de watcher/audit/canonical existentes verdes; suíte de volume 20k; p95 de IPC trivial < 100 ms durante sweep (gate G1 do plano de multithread).
+
+---
+
+### Fase 3 — Shell persistente e transição de menus (Frente C)
+
+**Estratégia de baixo risco:** não mover 15 páginas para um route group (isso colidiria com o trabalho não comitado). Em vez disso, tornar `AppShell` **idempotente**:
+
+1. **Wrapper persistente** (novo): `src/components/persistent-shell.tsx` — `'use client'`, lê `usePathname()`, e:
+   - `/session` → retorna `children` direto (tela cheia, como hoje);
+   - demais rotas → `<AppShellContext.Provider value={{ persistent: true }}><AppShell fullHeight={isFullHeight(pathname)}>{children}</AppShell></AppShellContext.Provider>`, onde `isFullHeight` cobre `/arquivos` e `/assinaturas` (mesmo comportamento atual).
+2. **Root layout** (`src/app/layout.tsx:33-35`): `<Providers><PersistentShell>{children}</PersistentShell></Providers>`.
+3. **`AppShell`** (`app-shell.tsx:128`): se `useAppShellContext()?.persistent`, retorna `children` direto (ou só o wrapper de `PageTransition` movido para o persistent shell). Os 19 `<AppShell>` das páginas **continuam no código, mas viram no-op** — migração incremental sem tocar nas páginas agora.
+4. **`PageTransition`** (`app-shell.tsx:76-113`): sai do `useLayoutEffect`; restart da animação em `requestAnimationFrame` simples, mantendo as marcas `ab.nav.*`. Agora a instância é única, então o efeito roda só na troca real de rota — não na montagem do chrome.
+5. **Prefetch de intenção** (da Fase 1) ligado aos `<Link>` do sidebar (`app-shell.tsx:201-210`).
+6. **`prefers-reduced-motion`** e tokens inalterados; `globals.css` **`pv-page-transition` com `backwards`** preservado.
+
+**Resultado:** sidebar, relógio, Bot DF-e, central de avisos e dock deixam de ser desmontados. `useSessions` (15 s), `useNotifications` (60 s), o tick de 1 s e as animações do bot passam a ter **uma** instância por sessão do app.
+
+**Validação:** React DevTools "Highlight updates" — o shell não pode piscar; `nav-perf`: `renderMs` (commit→paint) cai e a identidade do DOM do shell permanece estável; gates visuais `shell-visual-gate.spec.ts` claro/escuro.
+
+---
+
+### Fase 4 — Dados sob demanda e re-renders (Frente C, donos disjuntos da Fase 3)
+
+| Ação | Arquivo | Detalhe |
+|---|---|---|
+| Health panel só quando aberto | `dfe-collection-health-panel.tsx:217-219`, `src/lib/dfe-queries.ts:334-353` | `enabled: open` nas duas queries, ou montar o painel só no clique mantendo um trigger leve visível |
+| Preload síncrono | `central-notas-fiscais/page.tsx:89-99` | Checar namespace com guard `typeof window !== 'undefined'` (ou `useSyncExternalStore`) em vez de `useEffect` — elimina um frame de skeleton |
+| `DfeRecoveryDialog` dinâmico | `central-notas-fiscais/page.tsx:28` | `dynamic(..., { ssr: false })` — só carrega no clique (`:709`) |
+| Prefetch das abas | `central-notas-fiscais/page.tsx:543-569`, `obrigacoes/page.tsx:90-141` | `import()` no hover/foco das tabs; skeletons atuais permanecem como fallback |
+| Invalidação incremental | `providers.tsx:94-100,101-128` | `services` invalidado só quando o **conjunto** de sessões abre/fecha muda (não em `loading`/`url`/`status`); `audit` com `refetchType: 'active'` e coalescido em 500-750 ms como `['files']` |
+| Extrair `formatCnpjFull` | `dfe-pdf-preview-dialog.tsx` → `src/lib/dfe-format.ts` | Evita arrastar diálogo de 632 linhas para 4 componentes; reexporta para compatibilidade |
+| Memoização | `app/page.tsx:129-142,416-430,532`; `clients/page.tsx:66-112,469`; `matrix-grid.tsx:405-410` | `useMemo` para `expiring`/`filtered`/mapa de certificados/links ativos; `React.memo(AccessCard)` + `useCallback` nos handlers |
+| Coalescer progresso da busca | `busca-notas-store.ts:115-140`, `busca-notas-dock.tsx:57-68` | Lote por `rAF`/150 ms com último progresso por `companyId`; derivados com `useMemo` — feedback visual idêntico |
+| Animação ociosa | `dfe-bot-center.tsx:104-111`, `globals.css:1482-1530` | Pausar SVGs infinitos quando `document.visibilityState !== 'visible'`; manter reduced-motion |
+
+---
+
+### Fase 5 — Ambiente (DevEx, fora do código)
+
+1. **Exclusões do Defender** para a pasta do projeto, `node_modules`, `.next`, `dist-electron` e a raiz fiscal — via script opt-in `scripts/dev-defender-exclusions.ps1` (exige admin; documentado, nunca aplicado automaticamente).
+2. **Dev Drive** para o checkout (recomendação oficial do Next para watchers).
+3. **`npm run dev:clean` periódico** com o dev parado (`.next` é cache regenerável).
+4. **Documentar** no `README.md:40-55`: `dev` = perfil isolado rápido; `dev:full` = dados reais; `dev:doctor` antes de abrir; `dev:measure` como gate.
+
+> Nota: a pasta `OneDrive` **não** tem sincronização ativa (confirmado em 09/12) — é disco local comum. A recomendação de exclusão é por Defender/IO, não por sincronização.
+
+---
+
+### Fase 6 — Gates, validação e rollout (Frente D)
+
+#### Orçamentos de aceite
+| # | Objetivo | Critério |
+|---|---|---|
+| **G1** | Boot do dev | ready ≤ **20 s**, RSS pico ≤ **1.800 MB**, CPU média ≤ **45%**, pico ≤ **70%** |
+| **G2** | Save no dev | no máximo **1 rebuild**, ≤ **10 MB** reescritos por save |
+| **G3** | Perfil | `dev` isolado por default; `dev:full` preserva dados reais; **nenhuma ferramenta desligada** (`AURUMBIT_DFE_WORKERS=1`, não `0`) |
+| **G4** | Menu | `nav-perf` quente: `click → paint` ≤ **150 ms**; frio (chunk novo) ≤ **400 ms**; shell com DOM estável entre rotas |
+| **G5** | Visual | Screenshots claro/escuro idênticos (shell, avisos, abas, toast); reduced-motion com durações zeradas |
+| **G6** | Funcional | Suítes existentes verdes **sem alterar expectativas**: sweep, fila PDF, paginação, NFS-e, sessões, assinatura, arquivos |
+| **G7** | Integridade | SHA-256 do watcher idêntico ao antes (teste de paridade); cadeia de auditoria idêntica; sweep canônico com mesmo resultado |
+| **G8** | Regressão | `measure-dev-load` com orçamento endurecido no CI; `dev:doctor` sem FAIL; build de produção com mesmas rotas/saídas |
+
+#### Sequência de gates por fase
+```powershell
+npm run typecheck
+npm run lint
+npm run format:check      # somente arquivos da frente — nunca global
+npm test
+npm run build             # pare o dev antes
+npm run test:e2e          # ao menos shell-visual-gate + toast-contrast
+node scripts/measure-initial-js.mjs
+node scripts/measure-dev-load.mjs --duration 120   # porta livre; orçamentos novos
+```
+
+#### Rollout
+Uma frente = um PR = um dono. Ordem: **F0 → F1 → F2 → F3 → F4 → F5 → F6**. Nenhuma fase toca arquivos de outra frente. Arquivos mistos (`app-shell.tsx`, `globals.css`, `package.json`) são revisados hunk a hunk; se o trabalho NF-e/DF-e ainda estiver em voo, a frente C espera ou aplica apenas o wrapper idempotente (que não altera o corpo do `AppShell`).
+
+---
+
+## 3. Riscos e mitigação
+
+| Risco | Mitigação |
+|---|---|
+| Usuário precise de dados reais no dia a dia | `dev:full` explícito e documentado; nada é removido, só o default muda |
+| `AppShell` idempotente esconda uma exceção legítima | Wrapper só no-op quando o contexto `persistent` existe; `/session` fora; gates visuais comparam as duas rotas |
+| Hash por stream mude resultado | Teste de paridade byte-a-byte contra `sha256Hex`; limite de 50 MB preservado |
+| Keyset da auditoria mude veredito | Teste de paridade chunked × sync já existente; sockets de `seenSeq` mantidos |
+| Prefetch traga módulo pesado para o bundle inicial | Mapa com `import()` dinâmico **dentro do handler**, nunca no topo do módulo; medir com `measure-initial-js` |
+| Invalidação incremental perca atualização em tempo real | Comparar conjunto de IDs; manter `setQueryData` imediato; só o refetch amplo é condicionado |
+| Exclusões do Defender alterem postura de segurança | Script opt-in, explicito, com aviso; não é necessário para o funcionamento do app |
+
+---
+
+## 4. Resumo executivo em uma frase
+
+O travamento não é um bug único: é **perfil de produção no dev + 3 watchers varrendo 1,5 GB + chunks compilados no clique + shell remontado 19 vezes**. A correção definitiva é **inverter o default para perfil isolado, estreitar os watchers, tornar o shell persistente e idempotente, e transformar "buscar/compilar" em "aquecer por intenção"** — com orçamentos endurecidos e gates que provam que nenhuma ferramenta parou de funcionar.
