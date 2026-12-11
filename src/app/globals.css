@@ -1451,9 +1451,9 @@ body::after {
 }
 
 /* ==========================================================================
-   Bot DF-e (header) — microexpressões do rosto.
-   Humores: trabalhando, cansado, animado, curioso. Só transform/opacity;
-   o bloco final de prefers-reduced-motion desliga tudo.
+   Bot DF-e (header) — rosto expressivo.
+   Sete humores previstos pelo estado real do app. Só transform/opacity/d
+   animam; o bloco final de prefers-reduced-motion desliga tudo.
    ========================================================================== */
 .pv-bot-face {
   overflow: visible;
@@ -1464,70 +1464,216 @@ body::after {
   transform-origin: center;
 }
 
-.pv-bot-face .pv-bot-lids {
-  opacity: 0;
-  transition: opacity 200ms ease;
+.pv-bot-face .pv-bot-mouth {
+  transition:
+    d 460ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 300ms ease,
+    stroke-width 300ms ease;
 }
 
-.pv-bot-face .pv-bot-cheeks {
-  opacity: 0.28;
+.pv-bot-face .pv-bot-brow,
+.pv-bot-face .pv-bot-eye,
+.pv-bot-face .pv-bot-cheeks,
+.pv-bot-face .pv-bot-antenna,
+.pv-bot-face .pv-bot-antenna-ring,
+.pv-bot-face .pv-bot-signal,
+.pv-bot-face .pv-bot-spark,
+.pv-bot-face .pv-bot-ear-light {
+  transition:
+    transform 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 420ms ease;
 }
 
+/* Respiração, piscada e pulso de antena valem em TODOS os humores. */
+.pv-bot-face .pv-bot-head {
+  animation: pv-bot-breathe 5.6s ease-in-out infinite;
+}
+.pv-bot-face .pv-bot-eye-shape {
+  animation: pv-bot-blink 7.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+.pv-bot-face .pv-bot-antenna {
+  animation: pv-bot-antenna-pulse 3.4s ease-in-out infinite;
+}
+.pv-bot-face .pv-bot-antenna-ring {
+  animation: pv-bot-antenna-ring 3.4s ease-out infinite;
+}
+.pv-bot-face .pv-bot-signal,
 .pv-bot-face .pv-bot-spark {
   opacity: 0;
 }
+.pv-bot-face .pv-bot-cheeks {
+  opacity: 0.3;
+}
+.pv-bot-face .pv-bot-ear-light {
+  opacity: 0.55;
+}
 
-/* trabalhando: olhos varrem, antena pulsa, boca processa */
-.pv-bot-face[data-mood='working'] .pv-bot-eyes {
+/* sereno: sorriso mínimo, respiração calma. */
+.pv-bot-face[data-mood='calm'] .pv-bot-cheeks {
+  opacity: 0.36;
+}
+
+/* curioso: inclina, olha para os lados, uma sobrancelha sobe. */
+.pv-bot-face[data-mood='curious'] {
+  animation: pv-bot-tilt 5.6s ease-in-out infinite;
+}
+.pv-bot-face[data-mood='curious'] .pv-bot-gaze {
+  animation: pv-bot-look 5.6s ease-in-out infinite;
+}
+.pv-bot-face[data-mood='curious'] .pv-bot-brow--r {
+  transform: translateY(-1.2px) rotate(-7deg);
+}
+.pv-bot-face[data-mood='curious'] .pv-bot-cheeks {
+  opacity: 0.5;
+}
+.pv-bot-face[data-mood='curious'] .pv-bot-antenna {
+  animation-duration: 2.2s;
+}
+
+/* satisfeito: olhos entrecerrados, bochechas acesas, balanço curto. */
+.pv-bot-face[data-mood='happy'] {
+  animation: pv-bot-bob 3.6s ease-in-out infinite;
+}
+.pv-bot-face[data-mood='happy'] .pv-bot-eye {
+  transform: scaleY(0.8);
+}
+.pv-bot-face[data-mood='happy'] .pv-bot-brow--l {
+  transform: translateY(-0.8px) rotate(-5deg);
+}
+.pv-bot-face[data-mood='happy'] .pv-bot-brow--r {
+  transform: translateY(-0.8px) rotate(5deg);
+}
+.pv-bot-face[data-mood='happy'] .pv-bot-cheeks {
+  opacity: 0.85;
+}
+.pv-bot-face[data-mood='happy'] .pv-bot-ear-light {
+  opacity: 0.9;
+}
+
+/* trabalhando: olhos varrem, sobrancelhas concentram, boca processa, sinal sai. */
+.pv-bot-face[data-mood='working'] .pv-bot-gaze {
   animation: pv-bot-scan 2.2s ease-in-out infinite;
 }
-.pv-bot-face[data-mood='working'] .pv-bot-antenna {
-  animation: pv-bot-antenna-pulse 1.1s ease-in-out infinite;
+.pv-bot-face[data-mood='working'] .pv-bot-brow--l {
+  transform: translateY(0.9px) rotate(8deg);
+}
+.pv-bot-face[data-mood='working'] .pv-bot-brow--r {
+  transform: translateY(0.9px) rotate(-8deg);
 }
 .pv-bot-face[data-mood='working'] .pv-bot-mouth {
   animation: pv-bot-mouth-work 1.4s ease-in-out infinite;
+  stroke-width: 1.8;
+}
+.pv-bot-face[data-mood='working'] .pv-bot-antenna {
+  animation-duration: 1.05s;
+}
+.pv-bot-face[data-mood='working'] .pv-bot-signal {
+  animation: pv-bot-signal 1.8s ease-out infinite;
+}
+.pv-bot-face[data-mood='working'] .pv-bot-signal--r {
+  animation-delay: 0.35s;
+}
+.pv-bot-face[data-mood='working'] .pv-bot-head {
+  animation-duration: 3.4s;
 }
 
-/* cansado: pálpebras caem, cabeça oscila devagar, antena apaga */
-.pv-bot-face[data-mood='tired'] {
-  animation: pv-bot-droop 3.6s ease-in-out infinite;
-}
-.pv-bot-face[data-mood='tired'] .pv-bot-eyes {
-  transform: scaleY(0.38);
-}
-.pv-bot-face[data-mood='tired'] .pv-bot-lids {
-  opacity: 1;
-}
-.pv-bot-face[data-mood='tired'] .pv-bot-antenna {
-  animation: pv-bot-antenna-dim 3.6s ease-in-out infinite;
-}
-
-/* animado: quique com overshoot contido, olhos e brilho pulsando */
+/* animado: quique com overshoot, olhos arregalados, bochechas e faísca. */
 .pv-bot-face[data-mood='excited'] {
   animation: pv-bot-bounce 1.15s var(--pv-ease-spring-soft) infinite;
 }
-.pv-bot-face[data-mood='excited'] .pv-bot-eyes {
+.pv-bot-face[data-mood='excited'] .pv-bot-eye {
   animation: pv-bot-eye-pop 0.7s ease-in-out infinite;
 }
+.pv-bot-face[data-mood='excited'] .pv-bot-brow--l {
+  transform: translateY(-1.6px) rotate(-9deg);
+}
+.pv-bot-face[data-mood='excited'] .pv-bot-brow--r {
+  transform: translateY(-1.6px) rotate(9deg);
+}
+.pv-bot-face[data-mood='excited'] .pv-bot-cheeks {
+  opacity: 1;
+  animation: pv-bot-cheek-glow 1.15s ease-in-out infinite;
+}
+.pv-bot-face[data-mood='excited'] .pv-bot-mouth {
+  stroke-width: 2.3;
+}
 .pv-bot-face[data-mood='excited'] .pv-bot-antenna {
-  animation: pv-bot-antenna-pulse 0.7s ease-in-out infinite;
+  animation-duration: 0.6s;
 }
 .pv-bot-face[data-mood='excited'] .pv-bot-spark {
   animation: pv-bot-spark 1.15s ease-in-out infinite;
 }
 
-/* curioso: cabeça inclina para os lados, olhar acompanha e pisca */
-.pv-bot-face[data-mood='curious'] {
-  animation: pv-bot-tilt 4.8s ease-in-out infinite;
+/* cansado: pálpebras pesadas, sobrancelhas caem, antena esmaece. */
+.pv-bot-face[data-mood='tired'] {
+  animation: pv-bot-droop 4.4s ease-in-out infinite;
 }
-.pv-bot-face[data-mood='curious'] .pv-bot-eyes {
-  animation: pv-bot-look 4.8s ease-in-out infinite;
+.pv-bot-face[data-mood='tired'] .pv-bot-eye {
+  transform: scaleY(0.42);
 }
-.pv-bot-face[data-mood='curious'] .pv-bot-eye {
-  animation: pv-bot-blink 4.8s ease-in-out infinite;
+.pv-bot-face[data-mood='tired'] .pv-bot-brow--l {
+  transform: translateY(0.8px) rotate(-8deg);
 }
-.pv-bot-face[data-mood='curious'] .pv-bot-antenna {
-  animation: pv-bot-antenna-pulse 2.4s ease-in-out infinite;
+.pv-bot-face[data-mood='tired'] .pv-bot-brow--r {
+  transform: translateY(0.8px) rotate(8deg);
+}
+.pv-bot-face[data-mood='tired'] .pv-bot-cheeks {
+  opacity: 0.14;
+}
+.pv-bot-face[data-mood='tired'] .pv-bot-antenna {
+  animation-duration: 5.2s;
+  opacity: 0.55;
+}
+.pv-bot-face[data-mood='tired'] .pv-bot-antenna-ring {
+  animation-duration: 5.2s;
+}
+
+/* atenção: sobrancelhas preocupadas, cabeça oscila, antena chama. */
+.pv-bot-face[data-mood='concerned'] {
+  animation: pv-bot-fret 3.4s ease-in-out infinite;
+}
+.pv-bot-face[data-mood='concerned'] .pv-bot-brow--l {
+  transform: translateY(-0.3px) rotate(-14deg);
+}
+.pv-bot-face[data-mood='concerned'] .pv-bot-brow--r {
+  transform: translateY(-0.3px) rotate(14deg);
+}
+.pv-bot-face[data-mood='concerned'] .pv-bot-mouth {
+  stroke-width: 1.6;
+}
+.pv-bot-face[data-mood='concerned'] .pv-bot-cheeks {
+  opacity: 0.1;
+}
+.pv-bot-face[data-mood='concerned'] .pv-bot-antenna {
+  animation-duration: 1.4s;
+}
+
+@keyframes pv-bot-breathe {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+  50% {
+    transform: translateY(-0.35px) scale(1.006);
+  }
+}
+
+/* Duas piscadas em ritmo irregular: nunca parece um metrônomo. */
+@keyframes pv-bot-blink {
+  0%,
+  6%,
+  8%,
+  51%,
+  53%,
+  100% {
+    transform: scaleY(1);
+  }
+  7% {
+    transform: scaleY(0.08);
+  }
+  52% {
+    transform: scaleY(0.08);
+  }
 }
 
 @keyframes pv-bot-scan {
@@ -1535,11 +1681,14 @@ body::after {
   100% {
     transform: translateX(0);
   }
-  25% {
-    transform: translateX(-1.1px);
+  22% {
+    transform: translateX(-1.4px);
   }
-  60% {
-    transform: translateX(1.1px);
+  55% {
+    transform: translateX(1.3px);
+  }
+  78% {
+    transform: translateX(-0.4px);
   }
 }
 
@@ -1549,29 +1698,45 @@ body::after {
     transform: scaleX(1);
   }
   50% {
-    transform: scaleX(0.68);
+    transform: scaleX(0.62);
   }
 }
 
 @keyframes pv-bot-antenna-pulse {
   0%,
   100% {
-    opacity: 0.5;
+    opacity: 0.55;
     transform: scale(0.86);
   }
   50% {
     opacity: 1;
-    transform: scale(1.18);
+    transform: scale(1.16);
   }
 }
 
-@keyframes pv-bot-antenna-dim {
-  0%,
-  100% {
-    opacity: 0.35;
+@keyframes pv-bot-antenna-ring {
+  0% {
+    opacity: 0.5;
+    transform: scale(0.7);
   }
-  50% {
+  70%,
+  100% {
+    opacity: 0;
+    transform: scale(1.35);
+  }
+}
+
+@keyframes pv-bot-signal {
+  0% {
+    opacity: 0;
+    transform: scale(0.7);
+  }
+  35% {
     opacity: 0.7;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.25);
   }
 }
 
@@ -1598,6 +1763,26 @@ body::after {
   }
 }
 
+@keyframes pv-bot-bob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-0.8px);
+  }
+}
+
+@keyframes pv-bot-fret {
+  0%,
+  100% {
+    transform: rotate(-1.2deg) translateY(0.3px);
+  }
+  50% {
+    transform: rotate(1.2deg) translateY(0.6px);
+  }
+}
+
 @keyframes pv-bot-eye-pop {
   0%,
   100% {
@@ -1605,6 +1790,18 @@ body::after {
   }
   50% {
     transform: scale(1.16);
+  }
+}
+
+@keyframes pv-bot-cheek-glow {
+  0%,
+  100% {
+    opacity: 0.6;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.08);
   }
 }
 
@@ -1647,20 +1844,6 @@ body::after {
   62%,
   88% {
     transform: translateX(1.2px);
-  }
-}
-
-@keyframes pv-bot-blink {
-  0%,
-  91%,
-  100% {
-    transform: scaleY(1);
-  }
-  94% {
-    transform: scaleY(0.12);
-  }
-  97% {
-    transform: scaleY(1);
   }
 }
 

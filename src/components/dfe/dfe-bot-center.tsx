@@ -19,7 +19,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { useDfeRealtimeBridge, useDfeWorkerStatus } from '@/lib/dfe-queries'
 import { useDfeSyncStore } from '@/lib/dfe-sync-store'
 import { cn, timeAgo } from '@/lib/utils'
-import { DFE_BOT_MOODS, DFE_BOT_MOOD_LABEL, DfeBotFace, type DfeBotMood } from './dfe-bot-face'
+import { DFE_BOT_IDLE_MOODS, DFE_BOT_MOOD_LABEL, DfeBotFace, predictBotMood } from './dfe-bot-face'
 import { DfeSyncProgressPanel } from './dfe-sync-progress-panel'
 import {
   formatWorkerClock,
@@ -122,13 +122,14 @@ export function DfeBotCenter() {
     if (syncStartSeq > 0) setOpen(true)
   }, [syncStartSeq])
 
-  // Humor ocioso alterna entre trabalhando → cansado → animado → curioso.
+  // Humor ocioso alterna entre sereno → curioso → satisfeito. Estados reais
+  // (erro, coleta, cooldown, pendências) têm precedência via predictBotMood.
   const [cycleIndex, setCycleIndex] = React.useState(0)
   React.useEffect(() => {
     if (reducedMotion) return
     const timer = window.setInterval(
-      () => setCycleIndex((index) => (index + 1) % DFE_BOT_MOODS.length),
-      6000,
+      () => setCycleIndex((index) => (index + 1) % DFE_BOT_IDLE_MOODS.length),
+      7000,
     )
     return () => window.clearInterval(timer)
   }, [reducedMotion])
@@ -151,21 +152,21 @@ export function DfeBotCenter() {
     ? Date.parse(status.nextConsultationAt) - nowTick
     : NaN
 
-  const triggerMood: DfeBotMood = isRunning
-    ? 'working'
-    : isThrottled
-      ? 'tired'
-      : reducedMotion
-        ? 'curious'
-        : (DFE_BOT_MOODS[cycleIndex] ?? 'curious')
-
-  const panelMood: DfeBotMood = isRunning
-    ? 'working'
-    : isThrottled
-      ? 'tired'
-      : celebrate
-        ? 'excited'
-        : 'curious'
+  const moodInput = {
+    error: isError,
+    running: isRunning,
+    throttled: isThrottled,
+    pending: pendingCiencia,
+    reducedMotion,
+    idleIndex: cycleIndex,
+  }
+  const triggerMood = predictBotMood(moodInput)
+  // Com o popup aberto o Bot presta atenção no usuário (humor curioso do ciclo).
+  const panelMood = predictBotMood({
+    ...moodInput,
+    idleIndex: open ? 1 : cycleIndex,
+    celebrating: celebrate,
+  })
 
   const stateBadge = isError ? (
     <Badge variant="secondary" className="gap-1">
@@ -269,7 +270,7 @@ export function DfeBotCenter() {
           style={beatStyle}
           aria-label={`Bot DF-e: ${beatLabel}`}
           title={`Bot DF-e — ${beatLabel}`}
-          className="pv-bot-button pv-icon-btn group relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--pv-border)] bg-[var(--pv-panel-2)] text-[var(--pv-accent)] transition-colors hover:border-[var(--pv-accent-soft-border)] hover:bg-[var(--pv-accent-soft)] data-[state=open]:border-[var(--pv-accent-soft-border)] data-[state=open]:bg-[var(--pv-accent-soft)] focus-visible:ring-2 focus-visible:ring-brand-600/30"
+          className="pv-bot-button pv-icon-btn group relative flex h-[43px] w-[43px] shrink-0 items-center justify-center rounded-full border border-[var(--pv-border)] bg-[var(--pv-panel-2)] text-[var(--pv-accent)] transition-colors hover:border-[var(--pv-accent-soft-border)] hover:bg-[var(--pv-accent-soft)] data-[state=open]:border-[var(--pv-accent-soft-border)] data-[state=open]:bg-[var(--pv-accent-soft)] focus-visible:ring-2 focus-visible:ring-brand-600/30"
         >
           <span className="pv-bot-heart" aria-hidden="true">
             <span className="pv-bot-heart__ring" />
@@ -277,7 +278,7 @@ export function DfeBotCenter() {
             <span className="pv-bot-heart__glow" />
           </span>
           <span className="pv-bot-heart__face relative z-[1] flex items-center justify-center">
-            <DfeBotFace mood={triggerMood} className="h-[22px] w-[22px]" />
+            <DfeBotFace mood={triggerMood} className="h-[29px] w-[29px]" />
           </span>
           <span
             className={cn(
