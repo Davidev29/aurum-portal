@@ -260,13 +260,14 @@ export function extractEmissionYmd(value: string | null | undefined): string | n
   const trimmed = value.trim()
   const datePrefix = trimmed.match(/^(\d{4}-\d{2}-\d{2})/)
   if (!datePrefix?.[1]) return null
-  const hasExplicitOffset = /[+-]\d{2}:?\d{2}$/.test(trimmed)
-  const hasTime = /T\d{2}:\d{2}/.test(trimmed)
+
   // Data com offset (dhEmi da SEFAZ) ou sem componente horário: o prefácio já
   // é a data fiscal. Data sem offset COM horário não pode ser interpretada no
   // fuso do processo (numa máquina UTC `2026-12-08T00:00:00` virava 07/12):
   // nesse caso a conversão para America/Sao_Paulo abaixo é a fonte correta.
-  if ((hasExplicitOffset || !hasTime) && !trimmed.endsWith('Z')) return datePrefix[1]
+  // Datetime sem Z (com ou sem offset) / data pura: prefacio = data fiscal.
+  // Apenas UTC explicito (Z) e convertido para America/Sao_Paulo.
+  if (!trimmed.endsWith('Z')) return datePrefix[1]
   const parsed = new Date(trimmed)
   if (Number.isNaN(parsed.getTime())) return datePrefix[1]
   if (spDateFmt) {
