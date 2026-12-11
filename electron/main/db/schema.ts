@@ -999,6 +999,37 @@ export const dfeSaidaCoverage = sqliteTable(
  * recusa por ser nota emitida (cStat 641), encaminha a competência da chave
  * para a cobertura do portal DT-e. Nunca é estado volátil.
  */
+/**
+ * Historico de execucoes da coleta de SAIDA (migracao v44). Uma linha por
+ * tentativa/acao (solicitar/baixar/importar/captura/download) para rastreabilidade
+ * completa na ferramenta. Append-only (nunca sobrescreve execucoes anteriores).
+ */
+export const dfeSaidaRuns = sqliteTable(
+  'dfe_saida_runs',
+  {
+    id: text('id').primaryKey(),
+    companyId: text('company_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    cnpj: text('cnpj'),
+    competencia: text('competencia'),
+    action: text('action').notNull(),
+    origin: text('origin').notNull(),
+    status: text('status').notNull(),
+    reasonCode: text('reason_code'),
+    detail: text('detail'),
+    sessionId: text('session_id'),
+    docsImported: integer('docs_imported').notNull().default(0),
+    docsUpdated: integer('docs_updated').notNull().default(0),
+    docsRejected: integer('docs_rejected').notNull().default(0),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    index('dfe_saida_runs_company_idx').on(table.companyId, table.createdAt),
+    index('dfe_saida_runs_competencia_idx').on(table.companyId, table.competencia),
+  ],
+)
+
 export const dfeChaveJobs = sqliteTable(
   'dfe_chave_jobs',
   {
@@ -1307,6 +1338,8 @@ export type NewDfeInboxItemRow = typeof dfeInboxItems.$inferInsert
 export type DfeQuarantineRow = typeof dfeQuarantine.$inferSelect
 export type NewDfeQuarantineRow = typeof dfeQuarantine.$inferInsert
 export type DfeSaidaCoverageRow = typeof dfeSaidaCoverage.$inferSelect
+export type DfeSaidaRunRow = typeof dfeSaidaRuns.$inferSelect
+export type NewDfeSaidaRunRow = typeof dfeSaidaRuns.$inferInsert
 export type NewDfeSaidaCoverageRow = typeof dfeSaidaCoverage.$inferInsert
 export type DfeChaveJobRow = typeof dfeChaveJobs.$inferSelect
 export type NewDfeChaveJobRow = typeof dfeChaveJobs.$inferInsert

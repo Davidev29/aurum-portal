@@ -237,6 +237,11 @@ type ExtendedDfeApi = BaseDfeApi & {
       to: string
     }) => Promise<{ ok: boolean; meses: number; anchor: string; total: number; criados: number }>
     coverage?: (input?: { companyId?: string | null }) => Promise<unknown[]>
+    runs?: (input: {
+      companyId: string
+      competencia?: string | null
+      limit?: number
+    }) => Promise<unknown[]>
     /** Reabre competências travadas (erro esgotado/intervenção manual). */
     retry?: (input: {
       companyId: string

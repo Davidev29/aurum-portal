@@ -320,6 +320,7 @@ const api: Omit<AurumBitPortalApi, 'dfe'> & { dfe: DfeWithObservability } = {
       runNow: (input) => call('dfe:saidas:runNow', input),
       recuperarPeriodo: (input) => call('dfe:saidas:recuperarPeriodo', input),
       coverage: (input) => call('dfe:saidas:coverage', input),
+      runs: (input) => call('dfe:saidas:runs', input),
       retry: (input) => call('dfe:saidas:retry', input),
     },
     chaves: {

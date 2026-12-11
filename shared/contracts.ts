@@ -355,6 +355,8 @@ export const IPC = {
       recuperarPeriodo: 'dfe:saidas:recuperarPeriodo',
       /** Estado da cobertura por competência (fila do período). */
       coverage: 'dfe:saidas:coverage',
+      /** Historico de execucoes da coleta de saida (rastreabilidade). */
+      runs: 'dfe:saidas:runs',
       /** Reabre competências travadas (erro esgotado/intervenção manual). */
       retry: 'dfe:saidas:retry',
     },
@@ -2411,6 +2413,24 @@ export interface AurumBitPortalApi {
           docsCount: number
           createdAt?: string
           updatedAt?: string
+        }>
+      >
+      runs?(input: { companyId: string; competencia?: string | null; limit?: number }): Promise<
+        Array<{
+          id: string
+          companyId: string
+          cnpj: string | null
+          competencia: string | null
+          action: string
+          origin: string
+          status: string
+          reasonCode: string | null
+          detail: string | null
+          sessionId: string | null
+          docsImported: number
+          docsUpdated: number
+          docsRejected: number
+          createdAt: string
         }>
       >
       /** Reabre competências travadas (erro esgotado/intervenção manual). */

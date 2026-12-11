@@ -1534,4 +1534,30 @@ CREATE INDEX IF NOT EXISTS dfe_chave_jobs_status_idx
 CREATE INDEX IF NOT EXISTS dfe_chave_jobs_company_idx ON dfe_chave_jobs(company_id);
 `,
   },
+  {
+    // Historico append-only da coleta de SAIDA (rastreabilidade completa):
+    // cada tentativa/acao (solicitar/baixar/importar/captura) vira registro.
+    version: 44,
+    name: 'dfe_saida_runs_history',
+    sql: `
+CREATE TABLE IF NOT EXISTS dfe_saida_runs (
+  id TEXT PRIMARY KEY NOT NULL,
+  company_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  cnpj TEXT,
+  competencia TEXT,
+  action TEXT NOT NULL,
+  origin TEXT NOT NULL,
+  status TEXT NOT NULL,
+  reason_code TEXT,
+  detail TEXT,
+  session_id TEXT,
+  docs_imported INTEGER NOT NULL DEFAULT 0,
+  docs_updated INTEGER NOT NULL DEFAULT 0,
+  docs_rejected INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS dfe_saida_runs_company_idx ON dfe_saida_runs(company_id, created_at);
+CREATE INDEX IF NOT EXISTS dfe_saida_runs_competencia_idx ON dfe_saida_runs(company_id, competencia);
+`,
+  },
 ]

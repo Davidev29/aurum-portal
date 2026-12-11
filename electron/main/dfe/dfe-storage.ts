@@ -137,19 +137,27 @@ export async function saveRawXml(
     fileName?: string
   },
 ): Promise<StoredXml> {
+  if (typeof xml !== 'string' || xml.trim().length === 0)
+    throw new Error('xml vazio para armazenamento')
+  if (xml.length > 50 * 1024 * 1024) throw new Error('xml excede limite de armazenamento')
   if (!/^[A-Za-z0-9_-]+$/.test(chaveAcesso))
     throw new Error('chave de acesso invalida para armazenamento')
   if (typeof companyId !== 'string' || !/^[A-Za-z0-9_-]+$/.test(companyId))
     throw new Error('companyId invalido para armazenamento')
 
-  const safeSubDir = options?.subDir ? options.subDir.replace(/\.\./g, '') : null
+  const safeSubDir = options?.subDir
+    ? options.subDir.replace(/\.\./g, '').replace(/^([/\\\\])+/, '')
+    : null
   const safeFileName = options?.fileName
-    ? options.fileName.replace(/[<>:"/\\|?*]/g, '_')
+    ? options.fileName.replace(/[<>:"/\\\\|?*]/g, '_').slice(0, 180)
     : `${chaveAcesso}.xml`
 
   const dir = safeSubDir ? path.join(rootPath, safeSubDir) : path.join(rootPath, 'dfe', companyId)
-  await fs.mkdir(dir, { recursive: true })
-  let fullPath = path.join(dir, safeFileName)
+  const resolvedDir = path.resolve(dir)
+  const resolvedRoot = path.resolve(rootPath)
+  if (!resolvedDir.startsWith(resolvedRoot)) throw new Error('caminho de armazenamento invalido')
+  await fs.mkdir(resolvedDir, { recursive: true })
+  let fullPath = path.join(resolvedDir, safeFileName)
   let relativePath = safeSubDir
     ? path.join(safeSubDir, safeFileName)
     : path.join('dfe', companyId, safeFileName)

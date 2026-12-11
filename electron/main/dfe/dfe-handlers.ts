@@ -36,6 +36,7 @@ import {
   type DfeSaidaPortalStage,
 } from './dfe-saida-portal'
 import * as coverageRepo from './repositories/dfe-saida-coverage'
+import * as saidaRunsRepo from './repositories/dfe-saida-runs'
 import * as chaveJobsRepo from './repositories/dfe-chave-jobs'
 import { runDfeSaidaTickNow } from './dfe-saida-worker'
 import { enqueueChavesText, runChaveRecoveryTick } from './dfe-chave-recovery'
@@ -73,9 +74,10 @@ export interface DfeHandlerDeps {
   sessions?: {
     open(input: SessionOpenRequest): Promise<SessionOpenResult>
     executeInSession(id: string, script: string, timeoutMs?: number): Promise<unknown>
-    list(): Array<{ id: string; status: string }>
+    list(): Array<{ id: string; status: string; background?: boolean }>
     reveal?(id: string): void
     focus?(id: string): void
+    close?(id: string): void
   }
   /** Diálogo de arquivos injetado pelo registro IPC (janela pai correta). */
   showOpenDialog?: (
@@ -1077,12 +1079,77 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
       )
     }
     const anchor = resolveDfeAnchorCnpj(db, args.companyId, client.document) || null
+
+    // Gate de idempotencia/rastreabilidade: evita re-solicitar sem necessidade.
+    if (anchor) {
+      const cov = coverageRepo.get(db, args.companyId, anchor, args.competencia)
+      const nowMs = Date.now()
+      const requestedAtMs = cov?.requestedAt ? Date.parse(cov.requestedAt) : 0
+      const dentroJanela48h = requestedAtMs > 0 && nowMs - requestedAtMs < 48 * 60 * 60 * 1000
+      if (cov?.status === 'baixado' && (cov.docsCount ?? 0) > 0) {
+        try {
+          saidaRunsRepo.recordDfeSaidaRun(db, {
+            companyId: args.companyId,
+            cnpj: anchor,
+            competencia: args.competencia,
+            action: args.etapa,
+            origin: 'manual',
+            status: 'skipped',
+            reasonCode: 'ja_baixado',
+            detail: 'Competencia ja baixada com documentos armazenados.',
+          })
+        } catch {
+          /* ignore */
+        }
+        return {
+          ok: true,
+          stage: args.etapa === 'solicitar' ? 'solicitado' : 'baixando',
+          detail: 'ja_baixado',
+          message:
+            'Esta competencia ja possui notas de saida baixadas/armazenadas. Nenhuma nova solicitacao foi feita.',
+          sessionId: '',
+          competencia: args.competencia,
+          etapa: args.etapa,
+        }
+      }
+      if (args.etapa === 'solicitar' && cov?.status === 'solicitado' && dentroJanela48h) {
+        try {
+          saidaRunsRepo.recordDfeSaidaRun(db, {
+            companyId: args.companyId,
+            cnpj: anchor,
+            competencia: args.competencia,
+            action: 'solicitar',
+            origin: 'manual',
+            status: 'skipped',
+            reasonCode: 'aguardando_processamento',
+            detail: 'Solicitacao ja enviada; aguardando processamento SEFAZ (janela 48h).',
+          })
+        } catch {
+          /* ignore */
+        }
+        return {
+          ok: true,
+          stage: 'solicitado',
+          detail: 'aguardando_processamento',
+          message:
+            'Ja existe solicitacao recente para esta competencia (aguardando processamento da SEFAZ). Use "Baixar" apos o processamento.',
+          sessionId: '',
+          competencia: args.competencia,
+          etapa: args.etapa,
+        }
+      }
+    }
+
     const result = await executeSaidaPortalStep({
       sessions: deps.sessions,
       companyId: args.companyId,
       certificateId: candidates[0]!.id,
       competencia: args.competencia,
       etapa: args.etapa,
+      // Totalmente autonomo: sem janela, sem intervencao humana.
+      background: true,
+      reveal: false,
+      autonomous: true,
       onOpened: (sessionId) =>
         beginSaidaPortalCollection({
           companyId: args.companyId,
@@ -1097,11 +1164,59 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
       outcome: result.ok ? 'ok' : result.stage,
       detail: sanitizeDfePortalError(result.detail),
     })
-    // Solicitar não produz download: a captura armada só serviria para
-    // consumir um arquivo alheio nos próximos 30 min.
-    if (args.etapa === 'solicitar') clearSaidaPortalCollectionFor(result.sessionId)
-    // O handler manual também alimenta a cobertura fiscal (autocorreção):
-    // solicitar marca o mês; baixar deixa o watcher reconciliar pelos docs.
+    try {
+      saidaRunsRepo.recordDfeSaidaRun(db, {
+        companyId: args.companyId,
+        cnpj: anchor,
+        competencia: args.competencia,
+        action: args.etapa,
+        origin: 'manual',
+        status: result.ok
+          ? 'ok'
+          : result.stage === 'manual'
+            ? 'manual'
+            : result.stage === 'ocupado'
+              ? 'ocupado'
+              : 'erro',
+        reasonCode: result.ok
+          ? args.etapa === 'solicitar'
+            ? 'solicitado'
+            : 'download_iniciado'
+          : sanitizeDfePortalError(result.detail),
+        detail: result.message,
+        sessionId: result.sessionId || null,
+      })
+    } catch {
+      /* rastreabilidade nunca bloqueia o fluxo */
+    }
+    // Solicitar nao produz download imediato: captura armada so consumiria arquivo alheio.
+    // Baixar ok: manter captura armada para o download concluir.
+    // Erro/timeout: liberar captura (autonomo, sem operador).
+    if (args.etapa === 'solicitar' || !result.ok) {
+      clearSaidaPortalCollectionFor(result.sessionId)
+    }
+    if (result.sessionId) {
+      const keepOpenForDownload = args.etapa === 'baixar' && result.ok
+      if (keepOpenForDownload) {
+        // baixar ok: aguarda a captura do download e fecha depois.
+        setTimeout(() => {
+          try {
+            clearSaidaPortalCollectionFor(result.sessionId)
+            deps.sessions?.close?.(result.sessionId)
+          } catch {
+            /* ignore */
+          }
+        }, 90_000)
+      } else {
+        try {
+          deps.sessions?.close?.(result.sessionId)
+        } catch {
+          /* sessao ja encerrada */
+        }
+      }
+    }
+    // O handler manual tambem alimenta a cobertura fiscal (autocorrecao):
+    // solicitar marca o mes; baixar deixa o watcher reconciliar pelos docs.
     try {
       if (anchor && result.ok && args.etapa === 'solicitar') {
         coverageRepo.upsert(db, args.companyId, anchor, args.competencia, {
@@ -1192,6 +1307,26 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
         rejeitados: result.rejeitados.length,
         eventos: result.eventos,
       })
+      try {
+        saidaRunsRepo.recordDfeSaidaRun(db, {
+          companyId: input.companyId,
+          cnpj: anchor,
+          competencia: null,
+          action: 'importar',
+          origin: 'import',
+          status:
+            result.importados > 0 || result.atualizados > 0 || result.rejeitados.length === 0
+              ? 'ok'
+              : 'erro',
+          reasonCode: 'importacao_manual',
+          detail: `xmls=${result.xmls} importados=${result.importados} atualizados=${result.atualizados} rejeitados=${result.rejeitados.length}`,
+          docsImported: result.importados,
+          docsUpdated: result.atualizados,
+          docsRejected: result.rejeitados.length,
+        })
+      } catch {
+        /* ignore */
+      }
       if (result.importados > 0 || result.atualizados > 0) {
         queueChanged(input.companyId)
         flushChanged()
@@ -1309,6 +1444,23 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
       return input?.companyId && input.companyId !== 'all'
         ? coverageRepo.listByCompany(db, input.companyId)
         : coverageRepo.listAll(db)
+    },
+  )
+
+  handle(
+    IPC.dfe.saidas.runs,
+    z.object({
+      companyId: z.string().min(1),
+      competencia: z.string().optional().nullable(),
+      limit: z.number().int().min(1).max(200).optional(),
+    }),
+    async (input) => {
+      assertEnabled(deps)
+      return saidaRunsRepo.listDfeSaidaRuns(db, {
+        companyId: input.companyId,
+        competencia: input.competencia ?? undefined,
+        limit: input.limit,
+      })
     },
   )
 

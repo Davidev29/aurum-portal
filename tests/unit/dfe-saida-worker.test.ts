@@ -120,7 +120,7 @@ describe('worker autônomo de emitidas — tick', () => {
     }
   })
 
-  it('falha manual do portal não consome tentativa e agenda nova janela', async () => {
+  it('falha de seletor no modo autonomo vira erro transiente com backoff (sem intervencao humana)', async () => {
     const { db, close } = setup()
     try {
       const client = createClient(db, { name: 'ALPHA LTDA', document: ALPHA, type: 'PJ' })
@@ -130,15 +130,16 @@ describe('worker autônomo de emitidas — tick', () => {
       expect(res.executed).toBe(1)
       expect(res.errors.length).toBeGreaterThan(0)
 
-      // Intervenção humana não é falha do portal: a competência continua na
-      // fila, com a mesma tentativa e uma nova janela de retry.
-      const pendente = coverageRepo.listByCompany(db, client.id).find((r) => r.lastError)
-      expect(pendente).toBeTruthy()
-      expect(pendente?.status).toBe('pendente')
-      expect(pendente?.attempts).toBe(0)
-      expect(pendente?.nextRetryAt).toBeTruthy()
-      expect(Date.parse(pendente!.nextRetryAt!)).toBeGreaterThan(Date.now())
-      expect(pendente?.lastError).toContain('campo-de-periodo')
+      // Autonomo: nao abre janela nem pede humano; classifica e agenda retry.
+      const row = coverageRepo.listByCompany(db, client.id).find((r) => r.lastError)
+      expect(row).toBeTruthy()
+      expect(row?.status).toBe('erro')
+      expect(row?.attempts).toBe(1)
+      expect(row?.nextRetryAt).toBeTruthy()
+      expect(Date.parse(row!.nextRetryAt!)).toBeGreaterThan(Date.now())
+      expect(row?.lastError).toContain('campo-de-periodo')
+      expect(sessions.reveal).not.toHaveBeenCalled()
+      expect(sessions.focus).not.toHaveBeenCalled()
       clearSaidaPortalCollection()
     } finally {
       close()

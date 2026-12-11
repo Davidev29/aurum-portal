@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm'
 import { IPC } from '../../../shared/contracts'
 import type { AppSettings } from '../../../shared/types'
 import type { AppDatabase } from '../db/database'
@@ -23,6 +24,7 @@ import { sanitizeDfePortalError } from './dfe-error-sanitize'
 import { listDfeLinkedCertificateCandidates, resolveDfeAnchorCnpj } from './dfe-transport'
 import { runChaveRecoveryTick, type DfeChaveRecoveryResult } from './dfe-chave-recovery'
 import * as coverageRepo from './repositories/dfe-saida-coverage'
+import * as saidaRunsRepo from './repositories/dfe-saida-runs'
 
 /**
  * Worker autônomo de notas EMITIDAS (SAÍDA) em segundo plano.
@@ -199,24 +201,32 @@ export async function runDfeSaidaTick(deps: DfeSaidaWorkerDeps): Promise<DfeSaid
   }
 
   // Documentos de SAÍDA já arquivados, por empresa × competência.
+  // Agregação no SQL (empresa × emitente × mês) em vez de varrer a tabela
+  // inteira em memória a cada tick: o resultado por empresa/mês é idêntico.
   const docsByCompanyMonth = new Map<string, number>()
   try {
     const rows = db
       .select({
         companyId: dfeDocuments.companyId,
         emitenteCnpj: dfeDocuments.emitenteCnpj,
-        emissionYmd: dfeDocuments.emissionYmd,
+        month: sql<string>`substr(${dfeDocuments.emissionYmd}, 1, 7)`,
+        n: sql<number>`count(*)`,
       })
       .from(dfeDocuments)
+      .groupBy(
+        dfeDocuments.companyId,
+        dfeDocuments.emitenteCnpj,
+        sql`substr(${dfeDocuments.emissionYmd}, 1, 7)`,
+      )
       .all()
     for (const row of rows) {
-      const mes = (row.emissionYmd ?? '').slice(0, 7)
+      const mes = row.month ?? ''
       if (!mes) continue
       const set = companySetById.get(row.companyId)
       if (!set || set.size === 0) continue
       if (emitentePertenceAEmpresa(onlyDigits(row.emitenteCnpj), set)) {
         const key = `${row.companyId}|${mes}`
-        docsByCompanyMonth.set(key, (docsByCompanyMonth.get(key) ?? 0) + 1)
+        docsByCompanyMonth.set(key, (docsByCompanyMonth.get(key) ?? 0) + (row.n ?? 0))
       }
     }
   } catch {
@@ -291,8 +301,24 @@ export async function runDfeSaidaTick(deps: DfeSaidaWorkerDeps): Promise<DfeSaid
       // Uma pendência vale para a fila inteira: não repete o mesmo aviso.
       break
     }
-    const result = await executePortalDecision(deps, decision, nowMs, errors, outcomes)
-    if (result) executed++
+    try {
+      const result = await executePortalDecision(deps, decision, nowMs, errors, outcomes)
+      if (result) executed++
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      errors.push(`portal:${decision.companyId}:${decision.competencia}:${msg.slice(0, 200)}`)
+      try {
+        coverageRepo.upsert(db, decision.companyId, decision.cnpj, decision.competencia, {
+          status: decision.kind === 'baixar' ? 'solicitado' : 'erro',
+          lastError: msg.slice(0, 300),
+          lastStep: decision.kind,
+          lastOutcome: 'erro',
+          nextRetryAt: new Date(nowMs + 60 * 60_000).toISOString(),
+        })
+      } catch {
+        /* nunca derruba o tick */
+      }
+    }
   }
 
   const tickResult: DfeSaidaTickResult = {
@@ -405,6 +431,20 @@ async function executePortalDecision(
       detail: sanitizePortalError(detail),
     })
     try {
+      saidaRunsRepo.recordDfeSaidaRun(db, {
+        companyId,
+        cnpj,
+        competencia,
+        action: kind,
+        origin: 'worker',
+        status: manual ? 'manual' : 'erro',
+        reasonCode: exhausted ? 'intervencao' : manual ? 'manual' : 'erro_portal',
+        detail: sanitizePortalError(detail),
+      })
+    } catch {
+      /* ignore */
+    }
+    try {
       deps.audit?.(`dfe.saida_worker_${kind}`, 'client', companyId, {
         competencia,
         outcome: exhausted ? 'intervencao' : manual ? 'manual' : 'erro',
@@ -456,6 +496,7 @@ async function executePortalDecision(
       sleep: deps.sleep,
       background: true,
       reveal: false,
+      autonomous: true,
       // Nunca reusa a sessão visível do operador: o worker a fecharia ao fim
       // e dois scripts disputariam a mesma página.
       forceNew: true,
@@ -515,6 +556,21 @@ async function executePortalDecision(
       competencia,
       outcome: 'ok',
       attempts,
+    })
+  } catch {
+    /* ignore */
+  }
+  try {
+    saidaRunsRepo.recordDfeSaidaRun(db, {
+      companyId,
+      cnpj,
+      competencia,
+      action: kind,
+      origin: 'worker',
+      status: 'ok',
+      reasonCode: kind === 'solicitar' ? 'solicitado' : 'download_iniciado',
+      detail: stepResult.detail,
+      sessionId: stepResult.sessionId,
     })
   } catch {
     /* ignore */
