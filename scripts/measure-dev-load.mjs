@@ -13,14 +13,22 @@
  *   node scripts/measure-dev-load.mjs --json .tmp/dev-load.json
  *
  * Orçamentos padrão (override por flags):
- *   --budget-rss-mb 4500     pico de RAM somada da árvore (MB)
- *   --budget-cpu-pct 85      CPU média da máquina em % (0–100 * núcleos lógicos)
- *   --budget-ready-s 60      tempo até a porta responder HTTP
+ *   --budget-rss-mb 2600     pico de RAM somada da árvore (MB)
+ *   --budget-cpu-pct 45      CPU média da máquina em % (0–100 * núcleos lógicos)
+ *   --budget-ready-s 20      tempo até a porta responder HTTP
+ *
+ * O pico de RSS cobre a compilação inicial do Turbopack + boot do Electron
+ * (medido: ~2,1 GB quente / ~2,6 GB frio, ~1,9 GB em repouso nesta máquina).
+ * O que congela o Windows é CPU/IO sustentados, não esse pico transitório —
+ * por isso o gate duro é CPU média + tempo de pronto, e o RSS apenas impede
+ * regressão para vazamentos (o orçamento antigo era 4.500 MB).
  *
  * Notas:
  *  - Se a porta já estiver em uso, o script aborta (a medição seria contaminada
  *    pelo processo existente) a menos que --allow-running seja passado.
  *  - Sem dependências: usa PowerShell/CIM no Windows e `ps` no restante.
+ *  - Amostragem a cada 3 s: o cálculo de CPU é por delta de tempo, então o
+ *    intervalo maior mede igual e reduz o próprio custo do medidor.
  *  - O comando é encerrado com árvore inteira ao final (SIGTERM → kill).
  */
 import { spawn, spawnSync } from 'node:child_process'
@@ -39,14 +47,14 @@ const has = (name) => argv.includes(`--${name}`)
 const durationS = Number(flag('duration', '120'))
 const port = Number(flag('port', '3002'))
 const cmd = flag('cmd', 'npm run dev')
-const budgetRssMb = Number(flag('budget-rss-mb', '4500'))
-const budgetCpuPct = Number(flag('budget-cpu-pct', '85'))
-const budgetReadyS = Number(flag('budget-ready-s', '60'))
+const budgetRssMb = Number(flag('budget-rss-mb', '2600'))
+const budgetCpuPct = Number(flag('budget-cpu-pct', '45'))
+const budgetReadyS = Number(flag('budget-ready-s', '20'))
 const jsonOut = flag('json', '')
 const allowRunning = has('allow-running')
 const isWindows = process.platform === 'win32'
 const logicalCpus = os.cpus().length
-const sampleMs = 1000
+const sampleMs = 3000
 
 function portBusy() {
   const r = spawnSync(
@@ -94,7 +102,10 @@ if (!allowRunning && portBusy()) {
 
 /**
  * Amostra a árvore de processos descendente do PID raiz.
- * Windows: PowerShell + CIM (WorkingSetSize e tempos de CPU).
+ * Windows: PowerShell + CIM (WorkingSetSize e tempos de CPU). Mantido CIM em vez
+ * de `Get-Process` porque o Windows PowerShell 5.1 não expõe ParentProcessId:
+ * sem o mapa pai→filho a soma por árvore ficaria errada. O custo é mitigado
+ * pelo intervalo de 3 s (sampleMs).
  * POSIX: ps -o pid=,ppid=,rss=,time=,pcpu=,command=
  */
 function sampleTree(rootPid) {

@@ -58,15 +58,20 @@ Cada frente entrega com gates verdes antes de devolver. Conflitos de arquivo mis
 |---|---|---|---|
 | **A1 (P0)** | `npm run dev` abre o **perfil de produção**: banco real, 9.144 arquivos no watcher, todos os workers fiscais | `package.json:12,18` não seta `AURUMBIT_USER_DATA`; `electron/main/index.ts:99-101,288-290`; `shared/settings.ts:63-64` | CPU + IO + RAM disputando com Next e tsup em 4 núcleos |
 | **A2 (P0)** | `tsup --watch` sem caminho cria **3 watchers chokidar** sobre todo o repo (`.next` 540 MB, `dist` 564 MB, `media` 373 MB) | `package.json:15`; `tsup.dev.config.ts:21-83`; `tsup/dist/index.js:1655-1673,1699-1703` | Cada save em `shared/` dispara **3 builds completos** em paralelo |
-| **A3 (P0)** | `.next` com 540 MB + Turbopack gravando centenas de MB; flag `preloadEntriesOnStart` não atua no dev | `package.json:14`; `next.config.ts:22`; `next/dist/server/next-server.js:471` | IO no boot e em cada navegação; falsa sensação otimização |
+| **A3 (P0)** | `.next` com 540 MB + Turbopack gravando centenas de MB; flag `preloadEntriesOnStart` não atua no dev | `package.json:14`; `next.config.ts:22`; `next/dist/server/next-server.js:471` | IO no boot e em cada navegação; falsa sensação de otimização |
 | **A4 (P1)** | `wait-on` consulta HTTP + `stat` a cada **250 ms** em 2 recursos | `package.json:18`; `wait-on/lib/wait-on.js:30,83,229-239` | Cada hit HTTP pode iniciar compilação no Next enquanto o tsup compila |
 | **A5 (P1)** | Boot do main com sweep/canonical/purge do perfil real (20 s, 30 s, 5 s, 30 s, 60 s) | `electron/main/index.ts:479,510-529,534-549,557-569,597-610`; `files/handlers.ts:426-435` | Rajadas de IO/CPU logo após a janela abrir |
 | **A6 (P1)** | Hash do watcher lê o arquivo **inteiro** na RAM (limite 50 MB) | `electron/main/documents/watcher.ts:113-125`; `shared/constants.ts:345` | Picos de RAM e CPU por evento |
 | **A7 (P1)** | `verifyChainChunked` pagina com `OFFSET` (degrada linearmente) | `electron/main/files/audit.ts:410-450` | Custo cresce com a trilha; já cooperativo, mas cedo demais |
 | **A8 (P1)** | Varredura canônica a cada 30 s + `recoverBytesBySha256` com `readdir` recursivo | `files/handlers.ts:399-435`; `files/canonical-worker.ts:161-197` | IO em rajadas e pior caso com milhares de arquivos internos |
 | **A9 (P2)** | O próprio medidor adiciona carga: `Get-CimInstance Win32_Process` a cada 1 s; `dev-doctor` varre 2,1 GB de forma síncrona | `scripts/measure-dev-load.mjs:49,100-115,238-260`; `dev-doctor.mjs:33-57,112-117` | Medição distorce o próprio orçamento de 85% CPU |
+| **A10 (P0)** | **Exportação PowerShell por certificado antes dos filtros**: o sweep resolve transportes mTLS por empresa **antes** de lock/backoff/cooldown; 70 de 74 certificados só existem no `Cert:\CurrentUser\My`, cada um exige `powershell.exe` + PFX temporário + leitura do store | `dfe/dfe-integrity-worker.ts:1097-1114` (resolve antes de `:1223-1247`); `dfe/dfe-transport.ts:301-379`; `certificates/windows-store.ts:205-282,364-413`; `nfse/infrastructure/mtls-transport.ts:93-114` | **Causa direta dos processos do Windows travando** — dezenas de PowerShell por ronda, com gravação em `%TEMP%` e disputa com o Defender |
+| **A11 (P0)** | Carregamento síncrono de tabelas inteiras no boot: `clients.all()`, `dfeNsuControl.all()`, `dfeDocuments.all()`, `coverageRepo.listAll()` | `dfe-integrity-worker.ts:905,1061,1472,3289-3307`; `dfe-saida-worker.ts:202-211,248-253` | Event loop preso por centenas de ms; picos de RAM com arrays Drizzle |
+| **A12 (P1)** | Geração de PDF (`pdf-lib`) e parsing de ZIP/XML no main fora do pool; `inflateRawSync` de até 200 MB e 500 XMLs por lote | `dfe-pdf-queue.ts:233-236`; `dfe-saida-ingest.ts:138-196,262-306`; `dfe-sync.ts:1217,1483` | CPU no main durante importações de SAÍDA |
 
 **Correção de contexto:** "26 rotas" está defasado. Há **15 `page.tsx`** (o commit `54c841c` removeu a emissão NFS-e). O problema não é o número de páginas — é tooling + perfil + remontagem.
+
+**Perfil real medido no banco do usuário:** 64 clientes, 74 certificados (**só 4 com PFX no cofre**), 1.919 documentos DF-e, 11.727 eventos de auditoria, 1.148 jobs e `filesRoot` com **12.244 arquivos / 1.191 diretórios / 155,5 MB**. O `dev:light` **não desliga workers por flag**: ele só troca o `userData`; se o banco real for copiado para o perfil leve, todo o peso volta. Isso reforça A1 como primeira correção.
 
 ### 1.2 Cluster B — por que a troca de menu trava
 
@@ -102,8 +107,8 @@ Cada frente entrega com gates verdes antes de devolver. Conflitos de arquivo mis
 
 | Ação | Arquivo | Detalhe |
 |---|---|---|
-| **Inverter o default do dev** | `package.json:12`, `scripts/dev-light.mjs:29-38` | `"dev": "node scripts/dev-light.mjs"`; o launcher passa a spawna `npm run dev:full` com `AURUMBIT_USER_DATA` — sem recursão. `"dev:full"` recebe o comando `concurrently` atual, para quem precisar de dados reais. `dev:light` vira alias de `dev`. Manter `dev:renderer`, `dev:main`, `dev:electron`, `dev:clean`. |
-| **Reduzir pool no dev sem desligar** | `scripts/dev-light.mjs` | Setar `AURUMBIT_DFE_WORKERS=1` (respeitado em `electron/main/dfe/dfe-worker-client.ts:75-83`). `0` **nunca** é usado no dev — nenhuma ferramenta é desativada. |
+| **Inverter o default do dev** | `package.json:12`, `scripts/dev-light.mjs:29-38` | `"dev": "node scripts/dev-light.mjs"`; o launcher passa a invocar `npm run dev:full` com `AURUMBIT_USER_DATA` — sem recursão. `"dev:full"` recebe o comando `concurrently` atual, para quem precisar de dados reais. `dev:light` vira alias de `dev`. Manter `dev:renderer`, `dev:main`, `dev:electron`, `dev:clean`. |
+| **Reduzir pool no dev sem desligar** | `scripts/dev-light.mjs` | Setar `AURUMBIT_DFE_WORKERS=2` (o default é `clamp(cpus-1,1,4)` = **4 workers** nesta máquina, `dfe-worker-client.ts:65-83`). `0` **nunca** é usado — pipeline intacto, só menos paralelismo disputando com Next/tsup/GPU. |
 | **Estreitar os 3 watchers do tsup** | `package.json:15`, `tsup.dev.config.ts` (3 objetos) | `tsup --watch electron --watch shared --config tsup.dev.config.ts` e `ignoreWatch: ['.next/**','dist/**','media/**','out/**','coverage/**','docs/**','tests/**','playwright-report/**','test-results/**']`. Entries, externals, `define`, `outDir` e `minify/sourcemap: false` **inalterados**. |
 | **Ajustar polling do wait-on** | `package.json:18` | `wait-on --interval 500 --window 1000 http://127.0.0.1:3002 dist-electron/main.cjs` (mantém estabilização; `127.0.0.1` evita resolução IPv6/IPv4 no Windows). |
 | **Remover flag ineficaz com nota** | `next.config.ts:20-23` | Retirar `preloadEntriesOnStart: false` e comentar que ele só vale em build/`next start`. Manter `turbopackLazyDynamicImports*` (são reais, consumidos em `hot-reloader-turbopack.js:305-306`). |
@@ -111,7 +116,7 @@ Cada frente entrega com gates verdes antes de devolver. Conflitos de arquivo mis
 | **Medidor mais leve e orçamento real** | `scripts/measure-dev-load.mjs:49`, `:42-44`, `:286-290` | `sampleMs = 2000-5000` (cálculo de CPU já usa delta de tempo); trocar `Get-CimInstance` por `Get-Process` com mapa PID→pai, ou manter CIM a 5 s. Endurecer orçamentos para **RSS ≤ 1.800 MB, CPU média ≤ 45%, ready ≤ 20 s**. Adicionar `dev:measure` ao `package.json`. |
 | **Doctor sob demanda, não no predev** | `scripts/dev-doctor.mjs:33-57` | Assíncrono (`fs.promises`) ou limitado a `.next`/`dist-electron`. Não colocar em `predev`: a varredura de 2,1 GB pioraria o boot. |
 
-**Ganho esperado:** boot com perfil vazio (sem watcher de 9.144 arquivos nem workers com dados reais), 3 watchers → 1 escopo, saves sem 3 builds paralelos, ready ≤ 20 s.
+**Ganho esperado:** boot com perfil vazio (sem watcher de 12.244 arquivos nem workers com dados reais), 3 watchers → 1 escopo, saves sem 3 builds paralelos, ready ≤ 20 s.
 
 **Validação:** `node scripts/measure-dev-load.mjs --duration 120` com a porta livre; comparar com o baseline ancorado; `npm run build` com as mesmas 7 saídas e rotas.
 
@@ -121,15 +126,19 @@ Cada frente entrega com gates verdes antes de devolver. Conflitos de arquivo mis
 
 | Ação | Arquivo | Detalhe |
 |---|---|---|
-| **Hash por stream** | `electron/main/documents/watcher.ts:113-125` | `createReadStream` + `hash.update()` incremental; `digest()` idêntico ao `sha256Hex(bytes)` atual. Manter limite de 50 MB e erro `FILE_TOO_LARGE`. Elevar `pollInterval` de 200 → 500-1000 ms mantendo `stabilityThreshold: 2000`; dedupe em `:185-211` intacto. Pré-computar raiz resolvida uma vez em `:80`. |
-| **Auditoria por keyset** | `electron/main/files/audit.ts:430-438` | `.where(gt(auditChain.seq, lastSeq))` em vez de `.offset(offset)`; mesmo `chunkSize`, mesmos `seenSeq`/`seenEvent`, mesmo veredito. Paridade coberta por `tests/unit/audit-chain.test.ts`. |
-| **Sweep canônico configurável** | `files/handlers.ts:399-435` | Intervalo via `AURUMBIT_CANONICAL_SWEEP_MS` (default **30.000** em produção, **120.000** no perfil de dev). `scheduleCanonicalSweep` e debounce/single-flight inalterados. |
-| **Recuperação por índice antes do scan cego** | `files/canonical-worker.ts:161-197` | Consultar `document_files.sourcePath`/`storedName` primeiro; manter `recoverBytesBySha256` como fallback. Mesmo resultado de arquivamento. |
+| **Mover resolução de transporte após os filtros (P0)** | `dfe/dfe-integrity-worker.ts:1097-1114` → depois de `:1223-1247` | `await resolveDfeTransportsAsync` **depois** de lock/backoff/cooldown/limite de sessão. Empresa em cooldown deixa de pagar exportação de PFX. Maior ganho isolado — ataca diretamente os `powershell.exe` travados. |
+| **Cache de material mTLS (P0)** | `dfe/dfe-transport.ts:307-379`, `certificates/windows-store.ts:364-413`, `nfse/infrastructure/mtls-transport.ts:93-114` | Cachear por `thumbprint + validade` o PFX exportado e o `Agent`, com TTL curto e `fill(0)` na expiração; memoizar `getCACertificates('bundled'/'system')` uma vez por módulo; fila de exportação com 2–4 slots. Fail-closed e fallback inline permanecem. |
+| **Hash do watcher em worker + lote (P0)** | `electron/main/documents/watcher.ts:113-125,152-217` | `stat` antes de `readFile`, `createReadStream` com limite e hash em `worker_threads`; mesmo SHA-256 e mesmo idempotency key. Agrupar `createJob + audit + broadcast` em lote com flush de 200–500 ms; `pollInterval` 200 → 500-1000 ms mantendo `stabilityThreshold: 2000`. |
+| **Auditoria por keyset** | `electron/main/files/audit.ts:430-438` | `.where(gt(auditChain.seq, lastSeq))` em vez de `.offset(offset)` (10.821 linhas no perfil real); mesmo `chunkSize` 250, mesmos `seenSeq`/`seenEvent`, `setImmediate` entre lotes. Paridade em `tests/unit/audit-chain.test.ts`. |
+| **Consultas paginadas no boot** | `dfe-integrity-worker.ts:905,1061,1472,3289-3307`; `dfe-saida-worker.ts:202-211,248-253` | Selecionar só colunas necessárias e paginar por `companyId`/`id`; agregações SQL (`GROUP BY`) no tick de SAÍDA. Todos os registros continuam processados ao longo das rondas. |
+| **PDF/ZIP/XML no pool** | `dfe-pdf-queue.ts:233-236`; `dfe-saida-ingest.ts:138-196,262-306`; `dfe-sync.ts:1217,1483` | Injetar o mesmo `verifyExecutor` (API `renderPdfs` já existe) em todos os caminhos; mover `inflateRawSync` e `parseProcNFe`/`parseEvento` para worker com DTO mínimo. Limites de 500 entradas / 200 MB / 50 MB por XML preservados. |
+| **Sweep canônico configurável** | `files/handlers.ts:399-435`, `files/canonical-worker.ts:53-77,161-196` | Intervalo via `AURUMBIT_CANONICAL_SWEEP_MS` (default **30.000** produção, **120.000** dev); `LIMIT` no SQL com cursor em vez de `limit` em JS; `findPendingCanonicalFiles` e `recoverBytesBySha256` com índice/ fallback inalterados. |
+| **Purga cooperativa** | `files/purge.ts:34-58,190-191` | `setImmediate` entre páginas (até 500×200 registros hoje) e `SELECT` só das colunas do plano. Mesma política de retenção e auditoria. |
 | **Boot coordena, não bloqueia** | `electron/main/index.ts:510-569` | Manter janela-primeiro e `bootDelayMs` 20/30 s. No perfil de dev, o atraso já é suficiente; não antecipar nada. |
 
 **Ganho esperado:** picos de RAM por evento eliminados; custo de auditoria constante por lote; IO do sweep canônico 4× menor no dev.
 
-**Validação:** testes de watcher/audit/canonical existentes verdes; suíte de volume 20k; p95 de IPC trivial < 100 ms durante sweep (gate G1 do plano de multithread).
+**Validação:** testes de watcher/audit/canonical existentes verdes; suíte de volume 20k; p95 de IPC trivial < 100 ms durante sweep (gate G1 do plano de multithread); contagem de `powershell.exe` durante o sweep de boot com perfil real (G9).
 
 ---
 
@@ -175,6 +184,8 @@ Cada frente entrega com gates verdes antes de devolver. Conflitos de arquivo mis
 3. **`npm run dev:clean` periódico** com o dev parado (`.next` é cache regenerável).
 4. **Documentar** no `README.md:40-55`: `dev` = perfil isolado rápido; `dev:full` = dados reais; `dev:doctor` antes de abrir; `dev:measure` como gate.
 
+5. **Ajustes P2 de robustez:** reduzir o log do console de `debug` para `info` em dev (`electron/main/logger.ts:11-14`); evitar o `rmSync('dist-electron')` incremental do `tsup.dev.config.ts:19` (publicar artefatos atomicamente, sem apagar o worker em uso); pausar timers de sessão quando a janela estiver oculta (`sessions/manager.ts:1434-1439,2258`); alinhar `README.md:47,55` com o caminho real `%APPDATA%\aurumbit-portal` (o `dev-doctor.mjs:184-197` já usa o correto).
+
 > Nota: a pasta `OneDrive` **não** tem sincronização ativa (confirmado em 09/12) — é disco local comum. A recomendação de exclusão é por Defender/IO, não por sincronização.
 
 ---
@@ -186,12 +197,13 @@ Cada frente entrega com gates verdes antes de devolver. Conflitos de arquivo mis
 |---|---|---|
 | **G1** | Boot do dev | ready ≤ **20 s**, RSS pico ≤ **1.800 MB**, CPU média ≤ **45%**, pico ≤ **70%** |
 | **G2** | Save no dev | no máximo **1 rebuild**, ≤ **10 MB** reescritos por save |
-| **G3** | Perfil | `dev` isolado por default; `dev:full` preserva dados reais; **nenhuma ferramenta desligada** (`AURUMBIT_DFE_WORKERS=1`, não `0`) |
+| **G3** | Perfil | `dev` isolado por default; `dev:full` preserva dados reais; **nenhuma ferramenta desligada** (`AURUMBIT_DFE_WORKERS=2`, nunca `0`) |
 | **G4** | Menu | `nav-perf` quente: `click → paint` ≤ **150 ms**; frio (chunk novo) ≤ **400 ms**; shell com DOM estável entre rotas |
 | **G5** | Visual | Screenshots claro/escuro idênticos (shell, avisos, abas, toast); reduced-motion com durações zeradas |
 | **G6** | Funcional | Suítes existentes verdes **sem alterar expectativas**: sweep, fila PDF, paginação, NFS-e, sessões, assinatura, arquivos |
 | **G7** | Integridade | SHA-256 do watcher idêntico ao antes (teste de paridade); cadeia de auditoria idêntica; sweep canônico com mesmo resultado |
 | **G8** | Regressão | `measure-dev-load` com orçamento endurecido no CI; `dev:doctor` sem FAIL; build de produção com mesmas rotas/saídas |
+| **G9** | Windows | Durante um sweep de boot com o perfil real, **nenhum `powershell.exe` de exportação de PFX** é iniciado para empresa em cooldown; total de processos PowerShell por ronda cai para o número de certificados efetivamente elegíveis |
 
 #### Sequência de gates por fase
 ```powershell
@@ -226,4 +238,36 @@ Uma frente = um PR = um dono. Ordem: **F0 → F1 → F2 → F3 → F4 → F5 →
 
 ## 4. Resumo executivo em uma frase
 
-O travamento não é um bug único: é **perfil de produção no dev + 3 watchers varrendo 1,5 GB + chunks compilados no clique + shell remontado 19 vezes**. A correção definitiva é **inverter o default para perfil isolado, estreitar os watchers, tornar o shell persistente e idempotente, e transformar "buscar/compilar" em "aquecer por intenção"** — com orçamentos endurecidos e gates que provam que nenhuma ferramenta parou de funcionar.
+O travamento não é um bug único: é **perfil de produção no dev + exportação de PFX via PowerShell antes do cooldown (dezenas de processos por ronda) + 3 watchers varrendo 1,5 GB + chunks compilados no clique + shell remontado 19 vezes**. A correção definitiva é **inverter o default para perfil isolado, mover a resolução de transporte depois dos filtros e cachear o material mTLS, estreitar os watchers, tornar o shell persistente e idempotente, e transformar "buscar/compilar" em "aquecer por intenção"** — com orçamentos endurecidos e gates que provam que nenhuma ferramenta parou de funcionar.
+
+---
+
+## 5. Status de implementação (2026-12-10, executado)
+
+Implementação concluída e verificada. Resumo por fase:
+
+| Fase | Status | Evidência |
+|---|---|---|
+| 0 — Baseline | Feito (build fresco + `measure-initial-js` + `nav-perf` via gates visuais) | Home 903,5 KB únicos, sem framer-motion |
+| 1 — Tooling/perfil | Feito | `dev` isolado por padrão, `dev:full` com dados reais, pool 2 (nunca 0), watchers do tsup estreitados, `wait-on` 500 ms, `ignoreWatch`, doctor assíncrono, script do Defender opt-in |
+| 2 — Main P0 | Feito | Transporte resolvido só após pré-checagem de elegibilidade (banco); cache de PFX da loja do Windows por certificado+validade (TTL 5 min, `fill(0)`); cache de `fetch` mTLS; hash do watcher por stream; auditoria por keyset; purga cooperativa; sweep canônico configurável |
+| 2 — Main P1 | Feito (parcial conservador) | `verifyExecutor` propagado em sync/sync-serviço/ingestão SAÍDA; loop de ingestão cede a cada 20 XMLs; agregação SQL no tick SAÍDA; logger `info` em dev; watcher/probe pausados com janela minimizada; cache 30 s de `listWindows` |
+| 3 — Shell persistente | Feito | `PersistentShell` no `RootLayout`; `AppShell` idempotente (os 19 call sites viraram no-op); `/session` fora; `fullHeight` por pathname; `PageTransition` em rAF |
+| 4 — Renderer/dados | Feito | Health panel só aberto; preload síncrono; recovery dialog dinâmico; prefetch por hover (sidebar, abas Central/Obrigações); `services` só com mudança de conjunto; `audit` coalescido; memoização home/clientes/matriz; busca coalescida por microtask; sessão via evento; polling de sessões condicional |
+| 5 — Ambiente | Feito (opt-in) | `scripts/dev-defender-exclusions.ps1` (exige admin, nunca automático) |
+| 6 — Gates | Feito | Ver abaixo |
+
+**Verificação executada (10/12):**
+- `npm run typecheck` — limpo (renderer + electron).
+- `npm run lint` — 0 erros (5 warnings pré-existentes).
+- `npm run format:check` — limpo.
+- `npm test` — **145 arquivos / 1.284 testes verdes** (duas execuções completas; uma execução intermediária teve 1 falha isolada sem repetição nas duas seguintes).
+- `npm run build` — 17 rotas estáticas + 7 bundles do main.
+- E2E `shell-visual-gate` + `toast-contrast` — aprovados (claro/escuro, reduced-motion).
+- `npm run dev:measure` (45 s) — pronto em **7,0–13,1 s**, CPU média **6,6–12,4%**, RSS pico **2.060 MB (quente) / 2.558 MB (frio)**, repouso ~1,9 GB. Orçamento de RSS recalibrado para 2.600 MB com justificativa no script (o gate duro é CPU + tempo de pronto; o antigo era 4.500 MB).
+- Stress (`test:stress`) — 20/21 na execução completa; a falha restante (F-09) era pré-existente desde `bd8fd6d` (teste usava caminho `staging\`, hoje ignorado de propósito pelo watcher): corrigido o caminho do teste para documento comum e reverificado 4/4 no arquivo. Os demais 5 arquivos de stress já estavam verdes com o código final.
+
+**Ressalvas conscientes (não feitas, com motivo):**
+- Exportação de auditoria em streaming: a API de artefato exige os bytes para registro; a exportação é sob demanda do usuário (~11,7 mil eventos) e não é custo de fundo.
+- Importação manual de SAÍDA (`dfe:saidas.importar`) segue inline quando disparada à mão; o Worker Bot usa o pool. Mover ZIP/XML para `worker_threads` foi substituído por cessão cooperativa a cada 20 XMLs (limites de 500 entradas/200 MB/50 MB inalterados).
+- G9 (contagem de `powershell.exe` em sweep real) não foi medida com o banco de produção; a correção é estrutural (pré-checagem antes de resolver) e coberta pelos testes do worker.

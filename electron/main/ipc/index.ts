@@ -114,6 +114,7 @@ import {
   saveSettings,
   seedBuiltins,
 } from '../db/seed'
+import { withoutFilesRoot } from '../../../shared/settings'
 import {
   createClient,
   createClientNote,
@@ -249,6 +250,10 @@ export interface IpcHandlerDeps {
   isShuttingDown?: () => boolean
   /** Módulo Arquivos e Automação Documental (flag desligada por padrão). */
   filesContainer?: FilesContainer
+  /** Para/reinicia o watcher de documentos quando a raiz ou a flag mudam. */
+  reconcileFilesWatcher?: () => void
+  /** Raízes que não podem ser adotadas como diretório dos arquivos. */
+  protectedFilesRoots?: () => string[]
   /** Seam de teste para o estado do cofre (padrão: controlado por app:lock/unlock). */
   isVaultUnlocked?: () => boolean
 }
@@ -354,6 +359,15 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     isVaultUnlocked,
   } = deps
   let brasilApiRefreshing = false
+  // Cache curto da listagem da loja do Windows (`listWindows` roda PowerShell
+  // a cada chamada): 30 s, invalidado em install/uninstall/import/refresh.
+  let windowsListCache: {
+    at: number
+    value: Awaited<ReturnType<typeof certificates.listWindows>>
+  } | null = null
+  const invalidateWindowsListCache = (): void => {
+    windowsListCache = null
+  }
   // Estado do cofre compartilhado com os workers autônomos (app:lock/unlock
   // continuam com o mesmo comportamento de antes).
   const vaultUnlockedNow = (): boolean => isVaultUnlocked?.() ?? isAppVaultUnlocked()
@@ -1039,6 +1053,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     // retorna a lista ja enriquecida (status de vencimento, renovacao, etc.)
     // recalculada sobre o universo completo.
     await refreshWindowsPresence(db, new Set())
+    invalidateWindowsListCache()
     const list = certificates.list({})
     const stats = certificates.stats()
     broadcast(IPC.events.certificatesChanged, null)
@@ -1052,15 +1067,23 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     })
     return result.canceled ? [] : result.filePaths
   })
-  handle(IPC.certificates.import, certificateImportSchema, (input) =>
-    certificates.importSingle({ ...input, install: input.install ?? true }),
-  )
-  handle(IPC.certificates.importBatch, certificateImportBatchSchema, (input) =>
-    certificates.importBatch({ ...input, install: input.install ?? true }),
-  )
+  handle(IPC.certificates.import, certificateImportSchema, async (input) => {
+    const result = await certificates.importSingle({ ...input, install: input.install ?? true })
+    invalidateWindowsListCache()
+    return result
+  })
+  handle(IPC.certificates.importBatch, certificateImportBatchSchema, async (input) => {
+    const result = await certificates.importBatch({ ...input, install: input.install ?? true })
+    invalidateWindowsListCache()
+    return result
+  })
   handle(IPC.certificates.listWindows, null, async () => {
     try {
-      return await certificates.listWindows()
+      const cached = windowsListCache
+      if (cached && Date.now() - cached.at < 30_000) return cached.value
+      const value = await certificates.listWindows()
+      windowsListCache = { at: Date.now(), value }
+      return value
     } catch (error) {
       throw new AppError(
         'UNAVAILABLE',
@@ -1069,13 +1092,21 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       )
     }
   })
-  handle(IPC.certificates.importFromWindows, importFromWindowsSchema, (input) =>
-    certificates.importFromWindows(input),
-  )
-  handle(IPC.certificates.install, certificateIdSchema, ({ id }) => certificates.install(id))
-  handle(IPC.certificates.uninstall, certificateUninstallSchema, (input) =>
-    certificates.uninstall(input),
-  )
+  handle(IPC.certificates.importFromWindows, importFromWindowsSchema, async (input) => {
+    const result = await certificates.importFromWindows(input)
+    invalidateWindowsListCache()
+    return result
+  })
+  handle(IPC.certificates.install, certificateIdSchema, async ({ id }) => {
+    const result = await certificates.install(id)
+    invalidateWindowsListCache()
+    return result
+  })
+  handle(IPC.certificates.uninstall, certificateUninstallSchema, async (input) => {
+    const result = await certificates.uninstall(input)
+    invalidateWindowsListCache()
+    return result
+  })
   handle(IPC.certificates.test, certificateIdSchema, async ({ id }) => {
     const certificate = certificates.get(id)
     if (!certificate.installed) await certificates.install(id)
@@ -1388,13 +1419,25 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
   // ---------------------------------------------------------------------------
   handle(IPC.settings.get, null, () => getSettings(db))
   handle(IPC.settings.set, settingsUpdateSchema, (patch) => {
-    const next = saveSettings(db, patch)
-    audit('settings.updated', 'settings', null, { keys: Object.keys(patch) })
+    // A raiz dos arquivos SÓ muda por files:setRoot (validação, guarda de
+    // aninhamento, verificação de órfãos e reinício do watcher). Clientes
+    // antigos ainda podem enviar filesRoot aqui: o campo é ignorado.
+    const safePatch = withoutFilesRoot(patch)
+    const next = saveSettings(db, safePatch)
+    audit('settings.updated', 'settings', null, {
+      keys: Object.keys(safePatch),
+      ...(patch.filesRoot !== undefined ? { ignoredKeys: ['filesRoot'] } : {}),
+    })
+    // Ligar/desligar o módulo também liga/desliga o watcher de documentos.
+    if (patch.filesModuleEnabled !== undefined) deps.reconcileFilesWatcher?.()
     return next
   })
   handle(IPC.settings.reset, null, () => {
+    // resetSettings preserva a raiz atual: ela não é um "padrão" restaurável.
     const next = resetSettings(db)
     audit('settings.updated', 'settings', null, { reset: true })
+    // A flag do módulo volta ao padrão; o watcher acompanha.
+    deps.reconcileFilesWatcher?.()
     return next
   })
   handle(IPC.reports.savePdf, reportSavePdfSchema, async (input, event) => {
@@ -1967,6 +2010,8 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         },
       }),
       broadcast,
+      protectedRoots: deps.protectedFilesRoots,
+      reconcileWatcher: deps.reconcileFilesWatcher,
       pickDirectory: async (rawEvent) => {
         const event = rawEvent as IpcMainInvokeEvent
         const parent = BrowserWindow.fromWebContents(event.sender) ?? undefined

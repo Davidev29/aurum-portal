@@ -16,7 +16,11 @@ const alias = {
 // `dist-electron` — um `clean: true` dentro de um deles poderia apagar a saída de
 // outro no meio da build. A limpeza acontece aqui, uma única vez, antes de
 // qualquer config buildar (o config file é carregado por completo primeiro).
-rmSync(path.resolve('dist-electron'), { recursive: true, force: true })
+// Em `--watch` NÃO limpamos: apagar `dist-electron` enquanto o Electron roda
+// remove o main.cjs e os workers em uso (alvo de corrupção/erro no Windows).
+if (!process.argv.includes('--watch')) {
+  rmSync(path.resolve('dist-electron'), { recursive: true, force: true })
+}
 
 export default defineConfig([
   {
@@ -24,6 +28,19 @@ export default defineConfig([
       main: 'electron/main/index.ts',
     },
     outDir: 'dist-electron',
+    // Watchers chokidar do tsup não devem varrer artefatos gerados nem pastas
+    // grandes: cada save em shared/ disparava 3 builds completos em paralelo.
+    ignoreWatch: [
+      '.next/**',
+      'dist/**',
+      'media/**',
+      'out/**',
+      'coverage/**',
+      'docs/**',
+      'tests/**',
+      'playwright-report/**',
+      'test-results/**',
+    ],
     format: ['cjs'],
     platform: 'node',
     target: 'node22',
@@ -48,6 +65,19 @@ export default defineConfig([
       preload: 'electron/preload/index.ts',
     },
     outDir: 'dist-electron',
+    // Watchers chokidar do tsup não devem varrer artefatos gerados nem pastas
+    // grandes: cada save em shared/ disparava 3 builds completos em paralelo.
+    ignoreWatch: [
+      '.next/**',
+      'dist/**',
+      'media/**',
+      'out/**',
+      'coverage/**',
+      'docs/**',
+      'tests/**',
+      'playwright-report/**',
+      'test-results/**',
+    ],
     format: ['cjs'],
     platform: 'node',
     target: 'node22',
@@ -68,6 +98,19 @@ export default defineConfig([
       'dfe-verify-worker': 'electron/main/workers/dfe-verify-worker.ts',
     },
     outDir: 'dist-electron',
+    // Watchers chokidar do tsup não devem varrer artefatos gerados nem pastas
+    // grandes: cada save em shared/ disparava 3 builds completos em paralelo.
+    ignoreWatch: [
+      '.next/**',
+      'dist/**',
+      'media/**',
+      'out/**',
+      'coverage/**',
+      'docs/**',
+      'tests/**',
+      'playwright-report/**',
+      'test-results/**',
+    ],
     format: ['cjs'],
     platform: 'node',
     target: 'node22',

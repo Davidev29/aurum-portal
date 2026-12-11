@@ -1,6 +1,6 @@
 // Launcher de desenvolvimento com perfil isolado: userData fora do OneDrive e
 // sem os dados reais do usuário (certificados, documentos, filesRoot, workers).
-// Uso: npm run dev:light
+// Default de `npm run dev` (alias: `npm run dev:light`).
 // Sem dependências: só módulos nativos do Node.
 import { spawn } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
@@ -17,24 +17,32 @@ const profileDir =
 
 mkdirSync(profileDir, { recursive: true })
 
-console.log(`[dev-light] Perfil de desenvolvimento isolado: ${profileDir}`)
+const devEnv = {
+  ...process.env,
+  AURUMBIT_USER_DATA: profileDir,
+  // Nunca 0: o pipeline fiscal continua ativo, só com menos paralelismo para
+  // não disputar CPU com Next/tsup/GPU na máquina de desenvolvimento.
+  AURUMBIT_DFE_WORKERS: '2',
+}
+
+console.log(`[dev-light] Perfil de desenvolvimento isolado por padrão: ${profileDir}`)
 console.log(
-  '[dev-light] Aviso: perfil de dev isolado, sem certificados/documentos reais (banco novo e vazio).',
+  '[dev-light] Banco novo e vazio, sem certificados/documentos reais; workers fiscais com 2 threads.',
 )
-console.log('[dev-light] Para o perfil real do usuário, use: npm run dev')
+console.log('[dev-light] Para usar os dados reais do usuário, rode: npm run dev:full')
 
 // No Windows, .cmd não é executável direto pelo CreateProcess (EINVAL no
 // Node >= 20): roda via cmd.exe. Sem `shell: true` para não perder o grupo de
 // processos no Ctrl+C.
 const child =
   process.platform === 'win32'
-    ? spawn(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', 'npm run dev'], {
+    ? spawn(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', 'npm run dev:full'], {
         stdio: 'inherit',
-        env: { ...process.env, AURUMBIT_USER_DATA: profileDir },
+        env: devEnv,
       })
-    : spawn('npm', ['run', 'dev'], {
+    : spawn('npm', ['run', 'dev:full'], {
         stdio: 'inherit',
-        env: { ...process.env, AURUMBIT_USER_DATA: profileDir },
+        env: devEnv,
       })
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
@@ -44,7 +52,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
 }
 
 child.on('error', (error) => {
-  console.error(`[dev-light] Falha ao iniciar npm run dev: ${error.message}`)
+  console.error(`[dev-light] Falha ao iniciar npm run dev:full: ${error.message}`)
   process.exit(1)
 })
 

@@ -29,7 +29,10 @@ import { createCertificateTester } from './diagnostics/certificate-test'
 import { TrustedContentsRegistry } from './ipc/trusted'
 import { registerIpcHandlers } from './ipc/index'
 import { releaseDocumentJobLeases } from './documents/automation'
-import { startDocumentWatcher } from './documents/watcher'
+import {
+  createDocumentWatcherSupervisor,
+  type DocumentWatcherSupervisor,
+} from './documents/watcher'
 import { verifyChainChunked } from './files/audit'
 import { createFilesContainer, type FilesContainer } from './files/container'
 import { startPurgeScheduler } from './files/purge'
@@ -138,7 +141,7 @@ if (!singleInstance) {
   let stopDfeIntegrityWorkerFn: (() => Promise<void>) | null = null
   let stopDfeSaidaWorkerFn: (() => Promise<void>) | null = null
   let shutdownCompleted = false
-  let stopDocumentWatcherFn: (() => void) | null = null
+  let documentWatcherSupervisor: DocumentWatcherSupervisor | null = null
   let stopPurgeSchedulerFn: (() => void) | null = null
   let filesContainer: FilesContainer | null = null
   const trusted = new TrustedContentsRegistry()
@@ -264,8 +267,8 @@ if (!singleInstance) {
         ])
       }
       // Watcher, retenção e workers param ANTES do banco — nenhum evento pós-close.
-      stopDocumentWatcherFn?.()
-      stopDocumentWatcherFn = null
+      documentWatcherSupervisor?.stop()
+      documentWatcherSupervisor = null
       stopPurgeSchedulerFn?.()
       stopPurgeSchedulerFn = null
       filesContainer?.cancelActiveExtractions()
@@ -374,6 +377,9 @@ if (!singleInstance) {
         broadcast,
         masterKey,
       })
+      // Dono do ciclo de vida do watcher: o mesmo supervisor atende o boot,
+      // o canal files:setRoot e settings:set (flag do módulo).
+      documentWatcherSupervisor = createDocumentWatcherSupervisor(filesContainer.watcher)
 
       let certificateTester: ReturnType<typeof createCertificateTester> | null = null
       const certificates = new CertificateService({
@@ -465,12 +471,21 @@ if (!singleInstance) {
         databasePath,
         isShuttingDown: () => quitting,
         filesContainer: filesContainer ?? undefined,
+        reconcileFilesWatcher: () => {
+          documentWatcherSupervisor?.reconcile()
+        },
+        protectedFilesRoots: () => [app.getPath('home'), app.getPath('documents')],
       })
 
-      electronSession.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) =>
-        callback(false),
+      // Menor privilégio: o renderer só pode ESCREVER no clipboard de forma
+      // sanitizada (copiar caminhos/chaves exibidos na UI). Leitura de clipboard
+      // ('clipboard-read') segue negada, e todo o resto também.
+      electronSession.defaultSession.setPermissionRequestHandler((_wc, permission, callback) =>
+        callback(permission === 'clipboard-sanitized-write'),
       )
-      electronSession.defaultSession.setPermissionCheckHandler(() => false)
+      electronSession.defaultSession.setPermissionCheckHandler(
+        (_wc, permission) => permission === 'clipboard-sanitized-write',
+      )
 
       // A janela abre ANTES de qualquer trabalho de fundo: o processo
       // principal é single-thread e atende todo IPC — nada que rode em
@@ -549,10 +564,10 @@ if (!singleInstance) {
         })
       }
 
-      // Watcher SOMENTE com a flag ligada (D18/F-18); `startDocumentWatcher`
-      // devolve uma limpeza no-op quando desligada ou sem root configurado.
+      // Watcher: o supervisor decide conforme a flag e a raiz atuais (sem
+      // raiz ou com o módulo desligado ele simplesmente não inicia).
+      if (filesContainer) documentWatcherSupervisor?.reconcile()
       if (filesContainer && getSettings(db).filesModuleEnabled === true) {
-        stopDocumentWatcherFn = startDocumentWatcher(filesContainer.watcher)
         // Política de retenção do dono: varredura diária, primeira em ~1 min.
         stopPurgeSchedulerFn = startPurgeScheduler({
           db,

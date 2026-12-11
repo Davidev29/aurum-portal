@@ -3,7 +3,7 @@
 // Uso: npm run dev:doctor
 // Sem dependências: só módulos nativos do Node. Não altera nada.
 import { spawnSync } from 'node:child_process'
-import { existsSync, readdirSync, statfsSync, statSync } from 'node:fs'
+import { existsSync, promises as fsPromises, statfsSync } from 'node:fs'
 import { connect } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
@@ -30,14 +30,14 @@ function formatBytes(bytes) {
   return `${Math.round(bytes / 1024)} KB`
 }
 
-function directorySize(dir) {
+async function directorySize(dir) {
   let total = 0
   const stack = [dir]
   while (stack.length > 0) {
     const current = stack.pop()
     let entries
     try {
-      entries = readdirSync(current, { withFileTypes: true })
+      entries = await fsPromises.readdir(current, { withFileTypes: true })
     } catch {
       continue
     }
@@ -46,7 +46,7 @@ function directorySize(dir) {
       if (entry.isDirectory()) stack.push(fullPath)
       else if (entry.isFile()) {
         try {
-          total += statSync(fullPath).size
+          total += (await fsPromises.stat(fullPath)).size
         } catch {
           // arquivo removido no meio da varredura (ex.: build rodando): ignora
         }
@@ -109,10 +109,11 @@ if (repoRoot.toLowerCase().includes('onedrive')) {
 }
 
 // 2. Tamanho dos artefatos de build/mídia
-const sizes = ARTIFACT_DIRS.map((dir) => {
+const sizes = []
+for (const dir of ARTIFACT_DIRS) {
   const fullPath = path.join(repoRoot, dir)
-  return { dir, bytes: existsSync(fullPath) ? directorySize(fullPath) : 0 }
-})
+  sizes.push({ dir, bytes: existsSync(fullPath) ? await directorySize(fullPath) : 0 })
+}
 const totalArtifacts = sizes.reduce((sum, item) => sum + item.bytes, 0)
 const sizeDetails = sizes.map((item) => `${item.dir} ${formatBytes(item.bytes)}`).join(', ')
 if (totalArtifacts > WARN_ARTIFACTS_BYTES) {
@@ -181,7 +182,7 @@ if (existsSync(path.join(repoRoot, 'node_modules'))) {
   report('FAIL', 'node_modules ausente', 'Rode npm install antes de iniciar o dev.')
 }
 
-// 8. Banco real do usuário (o dev usa o mesmo perfil do app instalado)
+// 8. Banco real do usuário (só o dev:full o abre; o dev padrão é isolado)
 const appData = process.env.APPDATA
 if (appData) {
   const dbPath = path.join(appData, 'aurumbit-portal', 'aurumbit-portal.db')
@@ -189,10 +190,49 @@ if (appData) {
     report(
       'WARN',
       `Banco real do usuário existe: ${dbPath}`,
-      "O dev:electron usa esse banco por padrão. Para um perfil isolado: $env:AURUMBIT_USER_DATA='C:/tmp/aurumbit-dev'; npm run dev (PowerShell) ou AURUMBIT_USER_DATA=C:/tmp/aurumbit-dev npm run dev.",
+      'O `npm run dev` padrão é isolado (perfil vazio em %LOCALAPPDATA%\\aurumbit-portal-dev); este banco real só é aberto com `npm run dev:full`.',
     )
   } else {
     report('PASS', 'Banco real do usuário ausente (o dev criará um novo)')
+  }
+}
+
+// 9. Conflitos de Server HMR do Turbopack no log da sessão de dev atual
+// Bug upstream conhecido: vercel/next.js#102210 (correção no PR #102217, aberto).
+// O Turbopack grava o mesmo caminho de chunk com conteúdos diferentes vindos de
+// contextos distintos (ex.: módulo importado por next/dynamic na página E por
+// import() no prefetch de rota) e passa a reavaliar todos os módulos do server a
+// cada request -> "[Server HMR] Update failed ... conflicting effects" e chunks
+// inválidos no navegador ("Invalid or unexpected token").
+const devLogPath = path.join(repoRoot, '.next', 'dev', 'logs', 'next-development.log')
+if (existsSync(devLogPath)) {
+  const tailBytes = 256 * 1024
+  let logTail = ''
+  try {
+    const handle = await fsPromises.open(devLogPath, 'r')
+    try {
+      const { size } = await handle.stat()
+      const length = Math.min(size, tailBytes)
+      const buffer = Buffer.alloc(length)
+      await handle.read(buffer, 0, length, size - length)
+      logTail = buffer.toString('utf8')
+    } finally {
+      await handle.close()
+    }
+  } catch {
+    logTail = ''
+  }
+  const conflictCount = logTail
+    .split('\n')
+    .filter((line) => line.includes('conflicting effects for the same key')).length
+  if (conflictCount > 0) {
+    report(
+      'WARN',
+      `Server HMR do Turbopack falhou ${conflictCount}x no log recente do dev (chunk gravado com conteúdos diferentes)`,
+      'Reinicie o dev; se repetir, pare o dev e rode npm run dev:clean antes de reiniciar. Causa raiz do upstream: vercel/next.js#102210.',
+    )
+  } else {
+    report('PASS', 'Sem conflitos de Server HMR no log recente do dev')
   }
 }
 

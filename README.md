@@ -42,17 +42,31 @@ npm install
 npm run dev
 ```
 
-O `dev` sobe o renderer na porta **3002**, recompila o processo principal em watch e abre o Electron quando tudo está pronto.
+O `dev` sobe o renderer na porta **3002**, recompila apenas `electron/` e `shared/` em watch e abre o Electron quando tudo está pronto. **Por padrão ele já usa o perfil isolado e rápido**: banco novo em `%LOCALAPPDATA%\aurumbit-portal-dev`, sem certificados/documentos de produção, sem watcher sobre a raiz fiscal e com os workers fiscais limitados a 2 threads (`AURUMBIT_DFE_WORKERS=2` — nunca `0`, nenhuma ferramenta é desligada). `npm run dev:light` é apenas um alias do `dev`.
 
-Para desenvolver sem o peso do perfil real (banco isolado em `%LOCALAPPDATA%\aurumbit-portal-dev`, sem certificados/documentos de produção, sem workers fiscais varrendo a pasta de trabalho real e sem watcher sobre ela):
+Quando precisar testar coleta/emissão com os **dados reais** do usuário, peça isso explicitamente:
 
 ```powershell
-npm run dev:light    # perfil de desenvolvimento isolado
+npm run dev:full     # perfil real: certificados, documentos e filesRoot do usuário
+```
+
+Outros comandos do dia a dia:
+
+```powershell
 npm run dev:doctor   # diagnostica sincronização ativa, artefatos, RAM, porta e banco real
+npm run dev:measure  # mede boot/RAM/CPU contra os orçamentos: ≤20 s, ≤1800 MB, ≤45% CPU média
 npm run dev:clean    # apaga .next e dist-electron (pare o dev antes)
 ```
 
-O `dev:light` cria um banco novo na primeira execução. Quando precisar testar coleta/emissão com os dados reais, use o `npm run dev` normal.
+Se o Microsoft Defender estiver claramente travando o I/O do checkout, existe um script **opt-in** para exclusões da pasta do projeto, `node_modules`, `.next`, `dist-electron` e — somente se você informar — da raiz fiscal:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev-defender-exclusions.ps1
+# com a raiz fiscal:
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev-defender-exclusions.ps1 -FilesRoot 'D:\Fiscal'
+```
+
+Ele exige execução como Administrador, imprime um aviso de segurança e **nunca** é chamado automaticamente por `npm run dev`, hooks ou CI. Exclusões reduzem a proteção em tempo real: use apenas depois de medir que o Defender é o gargalo (e reverta com `Remove-MpPreference -ExclusionPath '<caminho>'`).
 
 Quando quiser a versão "de verdade":
 
@@ -177,7 +191,11 @@ Antes de usar em produção, leia `docs/SECURITY.md`, `docs/PRIVACY.md` e `docs/
 
 | Comando | Para que serve |
 | --- | --- |
-| `npm run dev` | Ambiente completo: renderer + main em watch + Electron. |
+| `npm run dev` / `dev:light` | Dev rápido com perfil isolado (padrão): renderer + main em watch + Electron. |
+| `npm run dev:full` | Mesmo dev, mas com os dados reais do usuário (certificados, documentos e raiz fiscal). |
+| `npm run dev:doctor` | Diagnóstico do ambiente antes de abrir o dev. |
+| `npm run dev:measure` | Gate de carga: mede boot/RAM/CPU e cobra os orçamentos (≤20 s, ≤1800 MB, ≤45% CPU média). |
+| `scripts/dev-defender-exclusions.ps1` | Opt-in: exclusões do Defender para o checkout/artefatos (exige Admin; veja [Comece em 5 minutos](#comece-em-5-minutos)). |
 | `npm run build` / `npm start` | Compila tudo e abre o artefato. |
 | `npm run typecheck` / `lint` / `format` | Os três gates de código. |
 | `npm run verify` | O portão único: typecheck + lint + format + testes. Rode antes de abrir PR. |
@@ -267,7 +285,7 @@ Todo software tem bordas. Estas são as nossas, declaradas de propósito:
 | Certificado não é oferecido | Confira instalação em `CurrentUser\My`, chave privada, validade, cadeia ICP-Brasil e vínculo com o cliente. |
 | Senha do PFX rejeitada | Teclado e maiúsculas; o app nunca guarda a senha em claro. |
 | Assinatura PAdES falha | Validade do certificado, URL da TSA (botão "Testar TSA") e se o PDF tem senha. |
-| App não abre | Veja `%APPDATA%\AurumBit Portal\logs\aurumbit-portal.log` e rode `npm run spike -- --check-only`. |
+| App não abre | Veja `%APPDATA%\aurumbit-portal\logs\aurumbit-portal.log` e rode `npm run spike -- --check-only`. |
 | Portal recusado por cadeia incompleta | Instale a cadeia ICP-Brasil no Windows e repita o teste. |
 | Push bloqueado | `npm run verify`, corrija, tente de novo. Emergência: `AURUMBIT_SKIP_PUSH_GATES=1 git push`. |
 
