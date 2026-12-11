@@ -413,11 +413,90 @@ async function exportPfxWithScript(
   }
 }
 
-/** Exportação transitória padrão (assinatura local; sem cadeia). */
-export async function exportPfxFromWindowsStore(
+/** Material PFX transitório exportado da loja do Windows. */
+export interface WindowsPfxMaterial {
+  pfx: Buffer
+  password: string
+}
+
+export interface WindowsPfxCacheOptions {
+  /**
+   * Chave estável do material (ex.: `thumbprint|validTo`). Sem ela a exportação
+   * continua avulsa, como antes — API pública existente inalterada.
+   */
+  cacheKey?: string
+  /** TTL do material em memória (default 5 min, teto 10 min). */
+  ttlMs?: number
+}
+
+const DEFAULT_PFX_CACHE_TTL_MS = 5 * 60 * 1000
+const MAX_PFX_CACHE_TTL_MS = 10 * 60 * 1000
+
+interface CachedWindowsPfx {
+  material: WindowsPfxMaterial
+  expiresAt: number
+  timer: ReturnType<typeof setTimeout>
+}
+
+const pfxMaterialCache = new Map<string, CachedWindowsPfx>()
+/** Uma exportação por chave: chamadas concorrentes compartilham o mesmo PowerShell. */
+const pfxExportsInFlight = new Map<string, Promise<WindowsPfxMaterial>>()
+
+function dropCachedPfx(key: string, entry: CachedWindowsPfx): void {
+  if (pfxMaterialCache.get(key) !== entry) return
+  pfxMaterialCache.delete(key)
+  clearTimeout(entry.timer)
+  entry.material.pfx.fill(0)
+}
+
+/** Descarta TODO o material em cache, zerando os buffers (shutdown/testes). */
+export function clearWindowsPfxCache(): void {
+  for (const [key, entry] of [...pfxMaterialCache.entries()]) dropCachedPfx(key, entry)
+}
+
+/**
+ * Exportação transitória padrão (assinatura local; sem cadeia).
+ * Com `cacheKey`, o material é reutilizado por TTL curto e zerado ao expirar;
+ * a falha de exportação continua fail-closed (nada é cacheado).
+ */
+export function exportPfxFromWindowsStore(
   thumbprintSha1: string,
-): Promise<{ pfx: Buffer; password: string }> {
-  return exportPfxWithScript(thumbprintSha1, buildExportScript)
+  options: WindowsPfxCacheOptions = {},
+): Promise<WindowsPfxMaterial> {
+  const key = options.cacheKey ? `${normalizeSha1(thumbprintSha1)}|${options.cacheKey}` : null
+  if (!key) return exportPfxWithScript(thumbprintSha1, buildExportScript)
+
+  const now = Date.now()
+  const hit = pfxMaterialCache.get(key)
+  if (hit) {
+    if (hit.expiresAt > now) return Promise.resolve(hit.material)
+    dropCachedPfx(key, hit)
+  }
+  const inflight = pfxExportsInFlight.get(key)
+  if (inflight) return inflight
+
+  const ttlMs = Math.min(
+    MAX_PFX_CACHE_TTL_MS,
+    Math.max(1000, Math.round(options.ttlMs ?? DEFAULT_PFX_CACHE_TTL_MS)),
+  )
+  const task = exportPfxWithScript(thumbprintSha1, buildExportScript).then((material) => {
+    const timer = setTimeout(() => {
+      const entry = pfxMaterialCache.get(key)
+      if (entry) dropCachedPfx(key, entry)
+    }, ttlMs)
+    timer.unref?.()
+    pfxMaterialCache.set(key, {
+      material,
+      expiresAt: Date.now() + ttlMs,
+      timer,
+    })
+    return material
+  })
+  pfxExportsInFlight.set(key, task)
+  void task.finally(() => {
+    if (pfxExportsInFlight.get(key) === task) pfxExportsInFlight.delete(key)
+  })
+  return task
 }
 
 /** Exportação transitória COM cadeia — para mTLS contra servidores que validam o cliente (SEFAZ). */
