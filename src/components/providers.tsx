@@ -90,34 +90,56 @@ function EventBridge() {
 
   React.useEffect(() => {
     const api = aurumBitPortal()
+    // Auditoria: vários eventos de domínio invalidam ['audit'] — coalesce em
+    // ~750ms como os arquivos e só refaz queries ativas (inativas ficam stale
+    // e refazem na montagem). Antes, cada evento disparava um refetch.
+    let auditInvalidateTimer: number | undefined
+    const invalidateAudit = () => {
+      if (auditInvalidateTimer !== undefined) return
+      auditInvalidateTimer = window.setTimeout(() => {
+        auditInvalidateTimer = undefined
+        void queryClient.invalidateQueries({ queryKey: ['audit'], refetchType: 'active' })
+      }, 750)
+    }
     const unsubscribers = [
       api.events.onSessionsChanged((sessions) => {
+        // `services` só muda quando o CONJUNTO de sessões muda (abre/fecha):
+        // loading/url/status mudam a cada navegação no portal, mas não os
+        // contadores por serviço. Invalidar nesses casos refazia IPC no meio
+        // da troca de menu sem nenhum dado novo para mostrar.
+        const previous = queryClient.getQueryData<Array<{ id: string }>>(['sessions'])
+        const previousIds = new Set((previous ?? []).map((s) => s.id))
+        const nextIds = new Set((sessions ?? []).map((s) => s.id))
+        const membershipChanged =
+          previousIds.size !== nextIds.size || [...nextIds].some((id) => !previousIds.has(id))
         queryClient.setQueryData(['sessions'], sessions)
         // Atualiza as telas de sessao (/session/:id) imediatamente — inclusive o
         // momento da revelacao do portal quando a autenticacao chega.
         void queryClient.invalidateQueries({ queryKey: ['session'] })
-        void queryClient.invalidateQueries({ queryKey: ['services'] })
+        if (membershipChanged) {
+          void queryClient.invalidateQueries({ queryKey: ['services'] })
+        }
       }),
       api.events.onCertificatesChanged(() => {
         void queryClient.invalidateQueries({ queryKey: ['certificates'] })
         void queryClient.invalidateQueries({ queryKey: ['certificateStats'] })
-        void queryClient.invalidateQueries({ queryKey: ['audit'] })
+        invalidateAudit()
       }),
       api.events.onClientsChanged(() => {
         void queryClient.invalidateQueries({ queryKey: ['clients'] })
-        void queryClient.invalidateQueries({ queryKey: ['audit'] })
+        invalidateAudit()
       }),
       api.events.onCredentialsChanged(() => {
         void queryClient.invalidateQueries({ queryKey: ['credentials'] })
-        void queryClient.invalidateQueries({ queryKey: ['audit'] })
+        invalidateAudit()
       }),
       api.events.onObligationsChanged(() => {
         void queryClient.invalidateQueries({ queryKey: ['obligations'] })
-        void queryClient.invalidateQueries({ queryKey: ['audit'] })
+        invalidateAudit()
       }),
       api.events.onNotificationsChanged((payload) => {
         void queryClient.invalidateQueries({ queryKey: ['notifications'] })
-        void queryClient.invalidateQueries({ queryKey: ['audit'] })
+        invalidateAudit()
         if (payload?.created && payload.created > 0) {
           toast.info(
             payload.created === 1
@@ -247,6 +269,7 @@ function EventBridge() {
     return () => {
       for (const unsubscribe of unsubscribers) unsubscribe()
       if (filesInvalidateTimer !== undefined) window.clearTimeout(filesInvalidateTimer)
+      if (auditInvalidateTimer !== undefined) window.clearTimeout(auditInvalidateTimer)
     }
   }, [queryClient])
 

@@ -1,5 +1,6 @@
 'use client'
 
+import * as React from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { aurumBitPortal } from './api'
 import type {
@@ -60,10 +61,11 @@ export function useClientContacts(clientId: string | null) {
   })
 }
 
-export function useClientPartners(companyId?: string) {
+export function useClientPartners(companyId?: string, options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: queryKeys.clientPartners(companyId),
     queryFn: () => aurumBitPortal().clients.listPartners(companyId ? { companyId } : undefined),
+    enabled: options?.enabled ?? true,
   })
 }
 
@@ -115,7 +117,13 @@ export function useSessions() {
   return useQuery({
     queryKey: queryKeys.sessions,
     queryFn: () => aurumBitPortal().sessions.list(),
-    refetchInterval: 15_000,
+    // Polling só enquanto há sessão aberta: sem sessões, o EventBridge
+    // (`onSessionsChanged` → setQueryData) já empurra cada mudança; polling
+    // ocioso a cada 15 s era IPC puro sem dado novo.
+    refetchInterval: (query) => {
+      const sessions = query.state.data as Array<unknown> | undefined
+      return (sessions?.length ?? 0) > 0 ? 15_000 : false
+    },
   })
 }
 
@@ -144,24 +152,27 @@ export function useAppInfo() {
 
 export function useInvalidate() {
   const queryClient = useQueryClient()
-  return {
-    clients: () => queryClient.invalidateQueries({ queryKey: ['clients'] }),
-    client: (id: string) => queryClient.invalidateQueries({ queryKey: ['client', id] }),
-    clientNotes: (clientId: string) =>
-      queryClient.invalidateQueries({ queryKey: ['clientNotes', clientId] }),
-    clientContacts: (clientId: string) =>
-      queryClient.invalidateQueries({ queryKey: ['clientContacts', clientId] }),
-    clientPartners: () => queryClient.invalidateQueries({ queryKey: ['clientPartners'] }),
-    credentials: () => queryClient.invalidateQueries({ queryKey: ['credentials'] }),
-    certificates: () => queryClient.invalidateQueries({ queryKey: ['certificates'] }),
-    certificateStats: () => queryClient.invalidateQueries({ queryKey: ['certificateStats'] }),
-    generatedArtifacts: () => queryClient.invalidateQueries({ queryKey: ['generatedArtifacts'] }),
-    services: () => queryClient.invalidateQueries({ queryKey: ['services'] }),
-    sessions: () => queryClient.invalidateQueries({ queryKey: ['sessions'] }),
-    settings: () => queryClient.invalidateQueries({ queryKey: ['settings'] }),
-    audit: () => queryClient.invalidateQueries({ queryKey: ['audit'] }),
-    appInfo: () => queryClient.invalidateQueries({ queryKey: ['appInfo'] }),
-  }
+  return React.useMemo(
+    () => ({
+      clients: () => queryClient.invalidateQueries({ queryKey: ['clients'] }),
+      client: (id: string) => queryClient.invalidateQueries({ queryKey: ['client', id] }),
+      clientNotes: (clientId: string) =>
+        queryClient.invalidateQueries({ queryKey: ['clientNotes', clientId] }),
+      clientContacts: (clientId: string) =>
+        queryClient.invalidateQueries({ queryKey: ['clientContacts', clientId] }),
+      clientPartners: () => queryClient.invalidateQueries({ queryKey: ['clientPartners'] }),
+      credentials: () => queryClient.invalidateQueries({ queryKey: ['credentials'] }),
+      certificates: () => queryClient.invalidateQueries({ queryKey: ['certificates'] }),
+      certificateStats: () => queryClient.invalidateQueries({ queryKey: ['certificateStats'] }),
+      generatedArtifacts: () => queryClient.invalidateQueries({ queryKey: ['generatedArtifacts'] }),
+      services: () => queryClient.invalidateQueries({ queryKey: ['services'] }),
+      sessions: () => queryClient.invalidateQueries({ queryKey: ['sessions'] }),
+      settings: () => queryClient.invalidateQueries({ queryKey: ['settings'] }),
+      audit: () => queryClient.invalidateQueries({ queryKey: ['audit'] }),
+      appInfo: () => queryClient.invalidateQueries({ queryKey: ['appInfo'] }),
+    }),
+    [queryClient],
+  )
 }
 
 export function useRefreshAll() {

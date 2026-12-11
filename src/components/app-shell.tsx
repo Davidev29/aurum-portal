@@ -19,6 +19,7 @@ import {
 import { APP_DISPLAY_NAME, APP_LOGO_URL } from '@shared/constants'
 import { cn } from '@/lib/utils'
 import { navMark, navMeasure } from '@/lib/nav-perf'
+import { warmRoute } from '@/lib/route-prefetch'
 import { useSessions, useSettings } from '@/lib/queries'
 import { Badge } from './ui/badge'
 import { DfeBotCenter } from './dfe/dfe-bot-center'
@@ -26,6 +27,23 @@ import { BuscaNotasDock } from './dfe/busca-notas-dock'
 import { LiveClock } from './live-clock'
 import { NotificationCenter } from './notification-center'
 import { ThemeToggle } from './theme-toggle'
+
+/**
+ * Sinaliza que o chrome já é fornecido uma única vez por `PersistentShell` no
+ * layout raiz. Os `<AppShell>` das páginas continuam presentes, mas viram
+ * no-op quando este contexto está ativo — a migração das páginas é incremental.
+ */
+export interface AppShellContextValue {
+  persistent: boolean
+}
+
+export const AppShellContext = React.createContext<AppShellContextValue>({
+  persistent: false,
+})
+
+export function usePersistentAppShell(): AppShellContextValue {
+  return React.useContext(AppShellContext)
+}
 
 const navigation = [
   {
@@ -82,33 +100,42 @@ function PageTransition({
 }) {
   const pathname = usePathname()
   const ref = React.useRef<HTMLDivElement>(null)
-  React.useLayoutEffect(() => {
-    const el = ref.current
-    if (!el) return
-    navMark('ab.nav.commit')
-    navMark('ab.nav.reflow.start')
-    // Reinicia a animação CSS sem trocar a key (o DOM não é destruído) e sem
-    // forçar layout síncrono: remove a classe, deixa o navegador atualizar só
-    // o estilo (getAnimations), cancela a animação vigente e reaplica a
-    // classe — a animação começa do zero no próximo frame.
-    el.classList.remove('pv-page-transition')
-    if (typeof el.getAnimations === 'function') {
-      for (const animation of el.getAnimations({ subtree: false })) animation.cancel()
-    } else {
-      // Fallback: força apenas o recálculo de estilo (nunca o layout).
-      void getComputedStyle(el).animationName
-    }
-    navMark('ab.nav.reflow.end')
-    el.classList.add('pv-page-transition')
-    if (typeof requestAnimationFrame !== 'undefined') {
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
+  React.useEffect(() => {
+    if (typeof requestAnimationFrame === 'undefined') return
+    let measurementFrame = 0
+    let paintFrame = 0
+    // O restart da animação acontece no frame, fora do commit do React: o
+    // navegador não paga recálculo de estilo no caminho crítico da navegação.
+    const restartFrame = requestAnimationFrame(() => {
+      const el = ref.current
+      if (!el) return
+      navMark('ab.nav.commit')
+      navMark('ab.nav.reflow.start')
+      // Remove a classe, cancela a animação vigente e reaplica — começa do
+      // zero sem trocar a key (o DOM não é destruído) e sem offsetWidth.
+      el.classList.remove('pv-page-transition')
+      if (typeof el.getAnimations === 'function') {
+        for (const animation of el.getAnimations({ subtree: false })) animation.cancel()
+      } else {
+        // Fallback: força apenas o recálculo de estilo (nunca o layout).
+        void getComputedStyle(el).animationName
+      }
+      navMark('ab.nav.reflow.end')
+      el.classList.add('pv-page-transition')
+      // Duplo rAF de medição: marca a pintura seguinte ao restart.
+      measurementFrame = requestAnimationFrame(() => {
+        paintFrame = requestAnimationFrame(() => {
           navMark('ab.nav.paint')
           navMeasure('ab.nav.total', 'ab.nav.click', 'ab.nav.paint')
           navMeasure('ab.nav.render', 'ab.nav.commit', 'ab.nav.paint')
           navMeasure('ab.nav.reflow', 'ab.nav.reflow.start', 'ab.nav.reflow.end')
         })
       })
+    })
+    return () => {
+      cancelAnimationFrame(restartFrame)
+      cancelAnimationFrame(measurementFrame)
+      cancelAnimationFrame(paintFrame)
     }
   }, [pathname])
   return (
@@ -125,7 +152,12 @@ function PageTransition({
   )
 }
 
-export function AppShell({
+/**
+ * Implementação do chrome. Fica montada apenas no shell persistente do layout
+ * raiz: `useSessions`, `useSettings`, relógio, notificações, Bot, dock e a
+ * `PageTransition` passam a existir uma única vez por sessão do app.
+ */
+export function AppShellChrome({
   children,
   fullHeight = false,
 }: {
@@ -204,6 +236,8 @@ export function AppShell({
                     aria-current={active ? 'page' : undefined}
                     aria-label={item.label}
                     title={item.label}
+                    onMouseEnter={() => warmRoute(item.href)}
+                    onFocus={() => warmRoute(item.href)}
                     className={cn(
                       'pv-nav-link group relative flex items-center justify-center gap-0 overflow-hidden rounded-[var(--pv-radius-control)] py-2.5 px-2 text-[13.5px] font-medium focus-visible:ring-2 focus-visible:ring-[var(--pv-accent-solid)] lg:justify-start lg:gap-3 lg:py-2 lg:px-3',
                       active ? 'is-active' : 'hover:bg-[var(--pv-panel-2)]',
@@ -302,4 +336,22 @@ export function AppShell({
       <BuscaNotasDock />
     </div>
   )
+}
+
+/**
+ * Wrapper fino usado pelas páginas (19 call sites). Com o shell persistente
+ * ativo, não chama nenhum hook de dados e não assina nada: repassa apenas o
+ * conteúdo. Fora desse contexto (ex.: uso isolado em testes) mantém o
+ * comportamento legado, montando o chrome completo.
+ */
+export function AppShell({
+  children,
+  fullHeight = false,
+}: {
+  children: React.ReactNode
+  fullHeight?: boolean
+}) {
+  const { persistent } = usePersistentAppShell()
+  if (persistent) return <>{children}</>
+  return <AppShellChrome fullHeight={fullHeight}>{children}</AppShellChrome>
 }

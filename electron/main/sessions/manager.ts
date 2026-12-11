@@ -1431,10 +1431,24 @@ export class SessionManager {
     }
   }
 
+  /**
+   * Janela minimizada: o usuário não está olhando — checks caros de pós-login
+   * e probe de gravação são pulados até restaurar. Sessões em segundo plano
+   * (janela oculta, não minimizada) continuam ativas de propósito.
+   */
+  private isSessionWindowMinimized(record: ManagedSession): boolean {
+    try {
+      return record.win.isDestroyed() || record.win.isMinimized()
+    } catch {
+      return false
+    }
+  }
+
   private startWatcher(record: ManagedSession, definition: RecipeDefinition): void {
     this.stopWatcher(record)
     record.watcherStartedAt = Date.now()
     record.watcher = setInterval(() => {
+      if (this.isSessionWindowMinimized(record)) return
       void this.watchPostLogin(record, definition)
     }, 5_000)
   }
@@ -2256,6 +2270,7 @@ export class SessionManager {
       })
     }, RECORDING_MAX_DURATION_MS)
     rec.probeTimer = setInterval(() => {
+      if (this.isSessionWindowMinimized(record)) return
       void this.probeRecorder(record)
     }, 2_000)
 

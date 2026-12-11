@@ -140,6 +140,18 @@ export default function ClientsPage() {
     }
     return map
   }, [certificates])
+  // Resumo por cliente pré-calculado uma vez (antes: filter+sort por linha a
+  // cada render da lista inteira).
+  const certSummaryByClient = React.useMemo(() => {
+    const map = new Map<
+      string,
+      { variant: 'success' | 'warning' | 'danger'; label: string; title: string } | null
+    >()
+    for (const [clientId, clientCerts] of certsByClient) {
+      map.set(clientId, certSummaryFor(clientCerts))
+    }
+    return map
+  }, [certsByClient])
   const { data: partners } = useClientPartners()
   const partnersByCompany = React.useMemo(() => {
     const map = new Map<string, number>()
@@ -466,7 +478,7 @@ export default function ClientsPage() {
                   </TableCell>
                   <TableCell className="hidden lg:table-cell">
                     {(() => {
-                      const summary = certSummaryFor(certsByClient.get(client.id) ?? [])
+                      const summary = certSummaryByClient.get(client.id) ?? null
                       if (!summary) return <span className="text-xs text-[var(--pv-muted)]">—</span>
                       return (
                         <Badge variant={summary.variant} title={`Certificado: ${summary.title}`}>

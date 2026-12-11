@@ -23,10 +23,14 @@ import { useDebouncedValue } from '@/lib/hooks'
 import { formatDateTime } from '@/lib/utils'
 // pdf-lib (via report-document) só carrega no clique de gerar relatório:
 // fora do caminho crítico da abertura da página (code-split sob demanda).
+// O loader vem de route-prefetch: uma única expressão import() por módulo,
+// compartilhada com o aquecimento por hover (evita conflito de chunk do
+// Turbopack no Server HMR — vercel/next.js#102210).
 type GenerateReportPdfFn = (typeof import('@/lib/pdf/report-document'))['generateReportPdf']
 const generateReportPdf: GenerateReportPdfFn = async (...args) =>
-  (await import('@/lib/pdf/report-document')).generateReportPdf(...args)
+  (await loadReportDocument()).generateReportPdf(...args)
 import { saveReportPdf } from '@/lib/pdf/save-report'
+import { loadReportDocument } from '@/lib/route-prefetch'
 import { AppShell } from '@/components/app-shell'
 import { PageHeader } from '@/components/page-header'
 import { Button } from '@/components/ui/button'

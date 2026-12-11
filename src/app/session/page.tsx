@@ -38,7 +38,10 @@ export default function SessionPage() {
     queryKey: ['session', sessionId],
     queryFn: () => aurumBitPortal().sessions.details(sessionId as string),
     enabled: Boolean(sessionId),
-    refetchInterval: 1_500,
+    // Atualização primária vem do evento IPC (`onSessionsChanged` invalida
+    // ['session'] no EventBridge a cada mudança no main). O polling vira só
+    // rede de segurança lenta — antes eram 2 IPC/s só para esta tela.
+    refetchInterval: 10_000,
   })
 
   const [url, setUrl] = React.useState('')

@@ -6,14 +6,14 @@ import { AppShell } from '@/components/app-shell'
 import { FILES_UI_STRINGS } from '@/lib/files-api'
 import { useSettings } from '@/lib/queries'
 import { useFoldersTree } from '@/lib/files-queries'
+import { Alert } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
 import { ScreenSkeleton } from '@/components/ui/primitives'
+import { loadDiskExplorer } from '@/lib/route-prefetch'
 
 // Explorador sob demanda: o chunk (e o seu bundle pesado) só carrega quando o
 // módulo Arquivos está realmente habilitado.
-const DiskExplorer = dynamic(
-  () => import('@/components/files/disk-explorer').then((m) => m.DiskExplorer),
-  { ssr: false },
-)
+const DiskExplorer = dynamic(() => loadDiskExplorer().then((m) => m.DiskExplorer), { ssr: false })
 
 /**
  * Página Arquivos: só o explorador, sem scroll de página — apenas a área das
@@ -24,7 +24,7 @@ export default function ArquivosPage() {
   const { data: settings, isLoading } = useSettings()
   const enabled = settings?.filesModuleEnabled === true
   const hasRoot = Boolean(settings?.filesRoot)
-  const { data: tree } = useFoldersTree(enabled && hasRoot)
+  const { data: tree, isError, isFetching, refetch } = useFoldersTree(enabled && hasRoot)
 
   return (
     <AppShell fullHeight>
@@ -51,6 +51,26 @@ export default function ArquivosPage() {
               </Link>
               .
             </p>
+          ) : null}
+          {hasRoot && isError ? (
+            <Alert
+              variant="danger"
+              title="Não foi possível carregar a árvore de pastas"
+              className="mb-3 shrink-0"
+              action={
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => void refetch()}
+                  disabled={isFetching}
+                >
+                  {isFetching ? 'Tentando…' : 'Tentar de novo'}
+                </Button>
+              }
+            >
+              O explorador continua disponível, mas ações que dependem do vínculo com clientes ficam
+              limitadas até a árvore carregar.
+            </Alert>
           ) : null}
           <DiskExplorer enabled={enabled && hasRoot} tree={tree ?? []} />
         </div>

@@ -41,7 +41,9 @@ export function ThemeToggle() {
     setSaving(true)
     const next = isDark ? 'light' : 'dark'
     try {
-      await aurumBitPortal().settings.set({ ...settings, theme: next })
+      // Só o tema: reenviar o snapshot inteiro poderia reverter a raiz de
+      // arquivos (alterada exclusivamente por files:setRoot).
+      await aurumBitPortal().settings.set({ theme: next })
       await invalidate.settings()
     } catch (error) {
       toast.error(errorMessage(error))

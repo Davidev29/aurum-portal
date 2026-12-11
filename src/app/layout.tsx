@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from 'next'
 import './globals.css'
 import { Providers } from '@/components/providers'
+import { PersistentShell } from '@/components/persistent-shell'
 import { APP_DISPLAY_NAME } from '@shared/constants'
 
 export const metadata: Metadata = {
@@ -31,7 +32,9 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
         />
       </head>
       <body>
-        <Providers>{children}</Providers>
+        <Providers>
+          <PersistentShell>{children}</PersistentShell>
+        </Providers>
       </body>
     </html>
   )

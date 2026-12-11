@@ -118,6 +118,18 @@ export function MatrixGrid() {
     return map
   }, [links])
 
+  // Contagem de vínculos ativos por cliente, uma vez (antes: spread+filter
+  // dos valores do Map a cada linha renderizada).
+  const activeCountByClient = React.useMemo(() => {
+    const map = new Map<string, number>()
+    for (const [clientId, byObligation] of linksByClient) {
+      let count = 0
+      for (const link of byObligation.values()) if (link.active) count += 1
+      map.set(clientId, count)
+    }
+    return map
+  }, [linksByClient])
+
   const toggleDepartment = (departmentId: string) => {
     setDeptSelection((current) => {
       const base = new Set(current ?? (departments ?? []).map((department) => department.id))
@@ -404,9 +416,7 @@ export function MatrixGrid() {
             ) : (
               rows.map((client) => {
                 const clientLinks = linksByClient.get(client.id)
-                const activeCount = [...(clientLinks?.values() ?? [])].filter(
-                  (link) => link.active,
-                ).length
+                const activeCount = activeCountByClient.get(client.id) ?? 0
                 return (
                   <tr
                     key={client.id}

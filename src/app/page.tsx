@@ -126,73 +126,109 @@ export default function AcessosPage() {
     }
   }, [editParam, services, router])
 
-  const expiring = (certificates ?? []).filter(
-    (certificate) => certificate.status === 'expiring' || certificate.status === 'expired',
+  const expiring = React.useMemo(
+    () =>
+      (certificates ?? []).filter(
+        (certificate) => certificate.status === 'expiring' || certificate.status === 'expired',
+      ),
+    [certificates],
   )
 
-  const filtered = (services ?? []).filter((service) => {
-    if (onlyFavorites && !service.favorite) return false
-    if (category !== 'all' && service.category !== category) return false
+  const filtered = React.useMemo(() => {
     const search = query.trim().toLowerCase()
-    if (!search) return true
-    return [service.name, service.category, service.baseUrl]
-      .join(' ')
-      .toLowerCase()
-      .includes(search)
-  })
+    return (services ?? []).filter((service) => {
+      if (onlyFavorites && !service.favorite) return false
+      if (category !== 'all' && service.category !== category) return false
+      if (!search) return true
+      return [service.name, service.category, service.baseUrl]
+        .join(' ')
+        .toLowerCase()
+        .includes(search)
+    })
+  }, [services, onlyFavorites, category, query])
 
-  const toggleFavorite = async (service: Service) => {
-    try {
-      await aurumBitPortal().services.update(service.id, { favorite: !service.favorite })
-      await invalidate.services()
-    } catch (error) {
-      toast.error(errorMessage(error))
-    }
-  }
+  // Handlers estáveis (useCallback) + AccessCard memoizado: digitar na busca
+  // ou alternar favoritos não re-renderiza os demais cards.
+  const toggleFavorite = React.useCallback(
+    async (service: Service) => {
+      try {
+        await aurumBitPortal().services.update(service.id, { favorite: !service.favorite })
+        await invalidate.services()
+      } catch (error) {
+        toast.error(errorMessage(error))
+      }
+    },
+    [invalidate],
+  )
 
   const openNew = () => {
     setEditingService(null)
     setServiceFormOpen(true)
   }
 
-  const update = async (service: Service, patch: Partial<Service>) => {
-    try {
-      await aurumBitPortal().services.update(service.id, patch)
-      await invalidate.services()
-    } catch (error) {
-      toast.error(errorMessage(error))
-    }
-  }
+  const update = React.useCallback(
+    async (service: Service, patch: Partial<Service>) => {
+      try {
+        await aurumBitPortal().services.update(service.id, patch)
+        await invalidate.services()
+      } catch (error) {
+        toast.error(errorMessage(error))
+      }
+    },
+    [invalidate],
+  )
 
-  const duplicate = async (service: Service) => {
-    try {
-      const copy = await aurumBitPortal().services.duplicate(service.id)
-      toast.success(`Acesso duplicado como "${copy.name}".`)
-      await Promise.all([invalidate.services(), invalidate.audit()])
-    } catch (error) {
-      toast.error(errorMessage(error))
-    }
-  }
+  const duplicate = React.useCallback(
+    async (service: Service) => {
+      try {
+        const copy = await aurumBitPortal().services.duplicate(service.id)
+        toast.success(`Acesso duplicado como "${copy.name}".`)
+        await Promise.all([invalidate.services(), invalidate.audit()])
+      } catch (error) {
+        toast.error(errorMessage(error))
+      }
+    },
+    [invalidate],
+  )
 
-  const fetchLogo = async (service: Service) => {
-    try {
-      await aurumBitPortal().services.fetchLogo(service.id)
-      toast.success('Favicon carregado do dominio permitido.')
-      await invalidate.services()
-    } catch (error) {
-      toast.error(errorMessage(error))
-    }
-  }
+  const fetchLogo = React.useCallback(
+    async (service: Service) => {
+      try {
+        await aurumBitPortal().services.fetchLogo(service.id)
+        toast.success('Favicon carregado do dominio permitido.')
+        await invalidate.services()
+      } catch (error) {
+        toast.error(errorMessage(error))
+      }
+    },
+    [invalidate],
+  )
 
-  const uploadLogo = async (service: Service) => {
-    try {
-      await aurumBitPortal().services.uploadLogo(service.id)
-      toast.success('Logomarca atualizada.')
-      await invalidate.services()
-    } catch (error) {
-      toast.error(errorMessage(error))
-    }
-  }
+  const uploadLogo = React.useCallback(
+    async (service: Service) => {
+      try {
+        await aurumBitPortal().services.uploadLogo(service.id)
+        toast.success('Logomarca atualizada.')
+        await invalidate.services()
+      } catch (error) {
+        toast.error(errorMessage(error))
+      }
+    },
+    [invalidate],
+  )
+
+  const handleOpenCard = React.useCallback((service: Service) => setLaunchService(service), [])
+  const handleEditCard = React.useCallback((service: Service) => {
+    setEditingService(service)
+    setServiceFormOpen(true)
+  }, [])
+  const handleDeleteCard = React.useCallback((service: Service) => setDeleting(service), [])
+  const handleToggleEnabledCard = React.useCallback(
+    (service: Service, enabled: boolean) => {
+      void update(service, { enabled })
+    },
+    [update],
+  )
 
   const remove = async () => {
     if (!deleting) return
@@ -416,17 +452,14 @@ export default function AcessosPage() {
                 <AccessCard
                   key={service.id}
                   service={service}
-                  onOpen={() => setLaunchService(service)}
-                  onEdit={() => {
-                    setEditingService(service)
-                    setServiceFormOpen(true)
-                  }}
-                  onFavorite={() => void toggleFavorite(service)}
-                  onFetchLogo={() => void fetchLogo(service)}
-                  onUploadLogo={() => void uploadLogo(service)}
-                  onDuplicate={() => void duplicate(service)}
-                  onDelete={() => setDeleting(service)}
-                  onToggleEnabled={(enabled) => void update(service, { enabled })}
+                  onOpen={handleOpenCard}
+                  onEdit={handleEditCard}
+                  onFavorite={toggleFavorite}
+                  onFetchLogo={fetchLogo}
+                  onUploadLogo={uploadLogo}
+                  onDuplicate={duplicate}
+                  onDelete={handleDeleteCard}
+                  onToggleEnabled={handleToggleEnabledCard}
                 />
               ))}
             </div>
@@ -529,7 +562,7 @@ function FilterChip({
   )
 }
 
-function AccessCard({
+const AccessCard = React.memo(function AccessCard({
   service,
   onOpen,
   onEdit,
@@ -541,14 +574,14 @@ function AccessCard({
   onToggleEnabled,
 }: {
   service: Service
-  onOpen: () => void
-  onEdit: () => void
-  onFavorite: () => void
-  onFetchLogo: () => void
-  onUploadLogo: () => void
-  onDuplicate: () => void
-  onDelete: () => void
-  onToggleEnabled: (enabled: boolean) => void
+  onOpen: (service: Service) => void
+  onEdit: (service: Service) => void
+  onFavorite: (service: Service) => void
+  onFetchLogo: (service: Service) => void
+  onUploadLogo: (service: Service) => void
+  onDuplicate: (service: Service) => void
+  onDelete: (service: Service) => void
+  onToggleEnabled: (service: Service, enabled: boolean) => void
 }) {
   const [starPop, setStarPop] = React.useState(false)
   const govBr = isGovBrDerived(service)
@@ -562,7 +595,7 @@ function AccessCard({
 
   const handleFavorite = () => {
     if (!service.favorite) setStarPop(true)
-    onFavorite()
+    onFavorite(service)
   }
 
   return (
@@ -661,7 +694,7 @@ function AccessCard({
           <Switch
             id={`service-enabled-${service.id}`}
             checked={service.enabled}
-            onCheckedChange={(checked) => onToggleEnabled(checked === true)}
+            onCheckedChange={(checked) => onToggleEnabled(service, checked === true)}
             aria-label={`${service.enabled ? 'Desativar' : 'Ativar'} acesso ${service.name}`}
           />
           <label
@@ -682,7 +715,7 @@ function AccessCard({
         }}
       >
         <Button
-          onClick={onOpen}
+          onClick={() => onOpen(service)}
           disabled={!service.enabled}
           className="h-10 flex-1 rounded-[32px] text-[13px] font-medium"
         >
@@ -692,7 +725,7 @@ function AccessCard({
         <Button
           variant="soft"
           size="icon"
-          onClick={onEdit}
+          onClick={() => onEdit(service)}
           title="Editar acesso"
           aria-label="Editar acesso"
           className="h-10 w-10 rounded-full"
@@ -713,22 +746,22 @@ function AccessCard({
           </DropdownMenuTrigger>
           <DropdownMenuContent sideOffset={8}>
             <DropdownMenuLabel>Ações do acesso</DropdownMenuLabel>
-            <DropdownMenuItem onSelect={onFetchLogo}>
+            <DropdownMenuItem onSelect={() => onFetchLogo(service)}>
               <Globe2 className="h-4 w-4 text-[var(--pv-muted)]" aria-hidden="true" />
               Carregar favicon do domínio
             </DropdownMenuItem>
-            <DropdownMenuItem onSelect={onUploadLogo}>
+            <DropdownMenuItem onSelect={() => onUploadLogo(service)}>
               <ImagePlus className="h-4 w-4 text-[var(--pv-muted)]" aria-hidden="true" />
               Enviar logomarca
             </DropdownMenuItem>
-            <DropdownMenuItem onSelect={onDuplicate}>
+            <DropdownMenuItem onSelect={() => onDuplicate(service)}>
               <Copy className="h-4 w-4 text-[var(--pv-muted)]" aria-hidden="true" />
               Duplicar acesso
             </DropdownMenuItem>
             {!service.isBuiltin ? (
               <>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem variant="danger" onSelect={onDelete}>
+                <DropdownMenuItem variant="danger" onSelect={() => onDelete(service)}>
                   <Trash2 className="h-4 w-4" aria-hidden="true" />
                   Excluir acesso
                 </DropdownMenuItem>
@@ -739,7 +772,7 @@ function AccessCard({
       </div>
     </div>
   )
-}
+})
 
 function QuickCard({
   icon,

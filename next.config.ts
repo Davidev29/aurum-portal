@@ -15,11 +15,18 @@ const nextConfig: NextConfig = {
     // compilar só o que é pedido. Adia a compilação dos alvos de import()
     // dinâmico até o primeiro pedido do navegador (cliente) e até o primeiro
     // render no servidor (SSR), em vez de montar o grafo inteiro no start.
+    //
+    // Aviso: lazy imports duplicam o mesmo módulo em vários contextos de chunk
+    // (proxy lazy, manifest do next/dynamic, chunk list). Bug conhecido do
+    // Turbopack upstream (vercel/next.js#102210, PR #102217 aberto) faz o
+    // Server HMR falhar com "conflicting effects for the same key". Se voltar:
+    // reinicie o dev e, se persistir, pare o dev, rode `npm run dev:clean` e
+    // teste com estas duas flags desligadas para isolar a causa.
     turbopackLazyDynamicImports: true,
     turbopackLazyDynamicImportsSSR: true,
-    // Não pré-carrega as entradas de todas as páginas na subida do servidor de
-    // dev: menor pico de memória no boot, pagando a compilação sob demanda.
-    preloadEntriesOnStart: false,
+    // `preloadEntriesOnStart` só é lido em build/`next start`: o Next ignora o
+    // flag em `next dev`, então mantê-lo aqui dava falsa sensação de otimização
+    // sem reduzir um único byte do boot do dev.
   },
 }
 

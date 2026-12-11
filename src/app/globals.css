@@ -1664,6 +1664,350 @@ body::after {
   }
 }
 
+/* --------------------------------------------------------------------------
+   Bot DF-e — batimento cardíaco de saúde no próprio botão (36 px).
+   A cor/intensidade vem do estado (`data-beat`); a variação vem de dois anéis
+   incomensuráveis (φ) + respiração longa, então o padrão nunca parece igual.
+   Só transform/opacity animam; o alvo de toque não cresce.
+   -------------------------------------------------------------------------- */
+.pv-bot-button {
+  --pv-beat-color: var(--pv-success);
+  --pv-beat-duration: 1040ms;
+  --pv-beat-amp: 0.035;
+  --pv-beat-glow: 0.7;
+  --pv-beat-ring-alpha: 0.5;
+}
+
+.pv-bot-button[data-beat='error'] {
+  --pv-beat-color: var(--pv-danger);
+  --pv-beat-duration: 560ms;
+  --pv-beat-amp: 0.05;
+  --pv-beat-glow: 0.9;
+  --pv-beat-ring-alpha: 0.7;
+}
+
+.pv-bot-button[data-beat='running'] {
+  --pv-beat-color: var(--pv-accent);
+  --pv-beat-duration: 640ms;
+  --pv-beat-amp: 0.06;
+  --pv-beat-glow: 1;
+  --pv-beat-ring-alpha: 0.65;
+}
+
+.pv-bot-button[data-beat='throttled'] {
+  --pv-beat-color: var(--pv-warning);
+  --pv-beat-duration: 1480ms;
+  --pv-beat-amp: 0.022;
+  --pv-beat-glow: 0.5;
+  --pv-beat-ring-alpha: 0.4;
+}
+
+.pv-bot-button[data-beat='pending'] {
+  --pv-beat-color: color-mix(in srgb, var(--pv-warning) 58%, var(--pv-danger));
+  --pv-beat-duration: 820ms;
+  --pv-beat-amp: 0.045;
+  --pv-beat-glow: 0.85;
+  --pv-beat-ring-alpha: 0.55;
+}
+
+.pv-bot-heart {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  animation: pv-bot-heart-breath calc(7.3s * var(--pv-breath-factor, 1)) ease-in-out infinite;
+}
+
+.pv-bot-heart__ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  border: 1.5px solid color-mix(in srgb, currentColor 55%, transparent);
+  color: var(--pv-beat-color);
+  animation: pv-bot-heart-ring calc(var(--pv-beat-duration) * var(--pv-beat-speed, 1)) ease-out
+    infinite;
+  transition: color var(--pv-dur-slow) var(--pv-ease-out-expo);
+  will-change: transform, opacity;
+}
+
+.pv-bot-heart__ring--b {
+  border-color: color-mix(in srgb, currentColor 30%, transparent);
+  animation-duration: calc(
+    var(--pv-beat-duration) * var(--pv-beat-speed, 1) * var(--pv-beat-ring-ratio, 1.618)
+  );
+  animation-delay: calc(var(--pv-beat-duration) * var(--pv-beat-speed, 1) * -0.38);
+}
+
+.pv-bot-heart__glow {
+  position: absolute;
+  inset: 3px;
+  border-radius: 9999px;
+  color: var(--pv-beat-color);
+  background: radial-gradient(
+    circle,
+    color-mix(in srgb, currentColor 30%, transparent),
+    transparent 70%
+  );
+  animation: pv-bot-heart-glow calc(var(--pv-beat-duration) * var(--pv-beat-speed, 1)) ease-in-out
+    infinite;
+  transition: color var(--pv-dur-slow) var(--pv-ease-out-expo);
+  will-change: transform, opacity;
+}
+
+.pv-bot-heart__face {
+  animation: pv-bot-heartbeat calc(var(--pv-beat-duration) * var(--pv-beat-speed, 1)) ease-in-out
+    infinite;
+  will-change: transform;
+}
+
+.pv-bot-button:hover .pv-bot-heart__ring {
+  filter: brightness(1.15);
+}
+
+.pv-bot-button:focus-visible .pv-bot-heart {
+  opacity: 0.45;
+}
+
+/* Popup aberto: o usuário está lendo os detalhes, então o ritmo desacelera. */
+.pv-bot-button[data-state='open'] .pv-bot-heart__ring,
+.pv-bot-button[data-state='open'] .pv-bot-heart__glow {
+  animation-duration: calc(var(--pv-beat-duration) * var(--pv-beat-speed, 1) * 1.35);
+}
+
+.pv-bot-button[data-state='open'] .pv-bot-heart__face {
+  animation-duration: calc(var(--pv-beat-duration) * var(--pv-beat-speed, 1) * 1.5);
+}
+
+/* lub-dub: contração rápida, relaxamento lento */
+@keyframes pv-bot-heartbeat {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  5% {
+    transform: scale(calc(1 + var(--pv-beat-amp) * var(--pv-beat-amp-factor, 1)));
+    animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  11% {
+    transform: scale(calc(1 - var(--pv-beat-amp) * 0.25 * var(--pv-beat-amp-factor, 1)));
+    animation-timing-function: cubic-bezier(0.65, 0.05, 0.36, 1);
+  }
+  19% {
+    transform: scale(calc(1 + var(--pv-beat-amp) * 0.55 * var(--pv-beat-amp-factor, 1)));
+    animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  30% {
+    transform: scale(1);
+  }
+}
+
+@keyframes pv-bot-heart-ring {
+  0% {
+    transform: scale(0.8);
+    opacity: var(--pv-beat-ring-alpha);
+  }
+  6% {
+    transform: scale(0.92);
+    opacity: calc(var(--pv-beat-ring-alpha) * 0.9);
+  }
+  100% {
+    transform: scale(1.28);
+    opacity: 0;
+  }
+}
+
+@keyframes pv-bot-heart-glow {
+  0%,
+  100% {
+    opacity: calc(0.14 * var(--pv-beat-glow));
+    transform: scale(0.94);
+  }
+  5% {
+    opacity: calc(0.5 * var(--pv-beat-glow));
+    transform: scale(1.1);
+  }
+  11% {
+    opacity: calc(0.22 * var(--pv-beat-glow));
+    transform: scale(0.98);
+  }
+  19% {
+    opacity: calc(0.38 * var(--pv-beat-glow));
+    transform: scale(1.04);
+  }
+  30% {
+    opacity: calc(0.14 * var(--pv-beat-glow));
+    transform: scale(0.94);
+  }
+}
+
+/* modulação longa: o batimento "respira" e nunca repete idêntico */
+@keyframes pv-bot-heart-breath {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  31% {
+    opacity: 0.62;
+  }
+  57% {
+    opacity: 0.88;
+  }
+  79% {
+    opacity: 0.55;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Monitor cardíaco no botão "Verificar integridade" (popup do Bot).
+   O traçado de ECG rola no fundo do botão na mesma cor do estado de saúde;
+   o ritmo acompanha o estado. Puro transform/opacity, sem ampliar o alvo.
+   -------------------------------------------------------------------------- */
+.pv-ecg-button {
+  --pv-beat-color: var(--pv-success);
+  --pv-ecg-duration: 5.2s;
+  --pv-ecg-opacity: 0.42;
+  /* Tela antiga rebaixada: o texto permanece na camada da frente, legível. */
+  background-color: var(--pv-inset);
+  border-color: color-mix(in srgb, var(--pv-beat-color) 24%, var(--pv-border-strong));
+  color: var(--pv-text);
+  box-shadow:
+    inset 0 1px 3px rgb(0 0 0 / 0.2),
+    inset 0 0 0 1px color-mix(in srgb, var(--pv-beat-color) 8%, transparent);
+}
+
+.pv-ecg-button:hover {
+  background-color: var(--pv-inset);
+  border-color: color-mix(in srgb, var(--pv-beat-color) 42%, var(--pv-border-strong));
+  color: var(--pv-text);
+}
+
+.pv-ecg-button[data-beat='error'] {
+  --pv-beat-color: var(--pv-danger);
+  --pv-ecg-duration: 2.8s;
+  --pv-ecg-opacity: 0.5;
+}
+
+.pv-ecg-button[data-beat='running'] {
+  --pv-beat-color: var(--pv-accent);
+  --pv-ecg-duration: 3.4s;
+  --pv-ecg-opacity: 0.52;
+}
+
+.pv-ecg-button[data-beat='throttled'] {
+  --pv-beat-color: var(--pv-warning);
+  --pv-ecg-duration: 7s;
+  --pv-ecg-opacity: 0.4;
+}
+
+.pv-ecg-button[data-beat='pending'] {
+  --pv-beat-color: color-mix(in srgb, var(--pv-warning) 58%, var(--pv-danger));
+  --pv-ecg-duration: 4.4s;
+  --pv-ecg-opacity: 0.46;
+}
+
+.pv-ecg {
+  pointer-events: none;
+  position: absolute;
+  inset: 2px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: radial-gradient(120% 120% at 50% 50%, transparent 55%, rgb(0 0 0 / 0.18) 100%);
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+}
+
+/* Grade fina de monitor + scanlines de display antigo. */
+.pv-ecg::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(
+      to right,
+      color-mix(in srgb, var(--pv-beat-color) 8%, transparent) 1px,
+      transparent 1px
+    ),
+    linear-gradient(
+      to bottom,
+      color-mix(in srgb, var(--pv-beat-color) 8%, transparent) 1px,
+      transparent 1px
+    );
+  background-size: 9px 9px;
+  opacity: 0.55;
+}
+
+.pv-ecg::after {
+  content: '';
+  position: absolute;
+  inset: -2px 0 0;
+  background: repeating-linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--pv-text) 6%, transparent) 0 1px,
+    transparent 1px 3px
+  );
+  opacity: 0.45;
+  animation: pv-ecg-scanlines 1.6s linear infinite;
+}
+
+.pv-ecg-track {
+  display: flex;
+  width: max-content;
+  height: 100%;
+  color: var(--pv-beat-color);
+  opacity: var(--pv-ecg-opacity);
+  animation: pv-ecg-scroll calc(var(--pv-ecg-duration) * var(--pv-ecg-jitter, 1)) linear infinite;
+  transition:
+    color var(--pv-dur-slow) var(--pv-ease-out-expo),
+    opacity var(--pv-dur-slow) ease;
+  will-change: transform;
+}
+
+.pv-ecg-wave {
+  width: 200px;
+  height: 100%;
+  flex: none;
+}
+
+/* Fósforo: o traço brilha no escuro; no claro ele permanece sólido (LCD). */
+.dark .pv-ecg-track {
+  filter: drop-shadow(0 0 2px color-mix(in srgb, currentColor 60%, transparent));
+}
+
+.pv-ecg-label {
+  letter-spacing: 0.01em;
+}
+
+.dark .pv-ecg-label {
+  text-shadow: 0 0 6px color-mix(in srgb, var(--pv-beat-color) 35%, transparent);
+}
+
+@keyframes pv-ecg-scanlines {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(3px);
+  }
+}
+
+.pv-ecg-wave path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+@keyframes pv-ecg-scroll {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-200px);
+  }
+}
+
 /* Linha de tabela clicável */
 .pv-row-hover {
   transition:
@@ -1733,9 +2077,24 @@ body::after {
   .pv-tabs-content,
   .pv-anim-check-pop,
   .pv-bot-face,
-  .pv-bot-face * {
+  .pv-bot-face *,
+  .pv-bot-heart,
+  .pv-bot-heart *,
+  .pv-ecg-track,
+  .pv-ecg::after {
     animation: none !important;
     animation-delay: 0ms !important;
+  }
+  /* Sem batimento, o estado continua legível pelo dot, badge e aria-label. */
+  .pv-bot-heart__ring {
+    opacity: 0;
+  }
+  .pv-bot-heart__glow {
+    opacity: calc(0.18 * var(--pv-beat-glow));
+    transform: none;
+  }
+  .pv-bot-heart__face {
+    transform: none;
   }
   /* Cascatas com delay por filho: sem zerar, o item espera o delay mesmo com
    * a duração reduzida a 0.01ms (parece travado / fica invisível na espera). */

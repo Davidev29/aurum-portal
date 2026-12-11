@@ -14,45 +14,42 @@ import dynamic from 'next/dynamic'
 import { AppShell } from '@/components/app-shell'
 import { PageHeader } from '@/components/page-header'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import {
+  loadConferenceDropzone,
+  loadDepartmentsTab,
+  loadGroupsTab,
+  loadMatrixGrid,
+  loadObligationsMonthView,
+  loadObligationsTab,
+  loadRobotTemplatesTab,
+  warmRoute,
+} from '@/lib/route-prefetch'
 
 // Code-split por aba: o chunk de cada aba é carregado sob demanda, quando a aba
 // é ativada (Radix desmonta o conteúdo inativo). Evita baixar ~7 componentes
 // pesados na navegação para /obrigacoes e reduz o tempo até o primeiro frame.
-const MatrixGrid = dynamic(
-  () => import('@/components/obligations/matrix-grid').then((m) => m.MatrixGrid),
-  {
-    loading: () => (
-      <div className="py-10 text-center text-xs text-[var(--pv-muted)]">Carregando…</div>
-    ),
-  },
-)
-const ObligationsTab = dynamic(
-  () => import('@/components/obligations/obligations-tab').then((m) => m.ObligationsTab),
-  {
-    loading: () => (
-      <div className="py-10 text-center text-xs text-[var(--pv-muted)]">Carregando…</div>
-    ),
-  },
-)
-const DepartmentsTab = dynamic(
-  () => import('@/components/obligations/departments-tab').then((m) => m.DepartmentsTab),
-  {
-    loading: () => (
-      <div className="py-10 text-center text-xs text-[var(--pv-muted)]">Carregando…</div>
-    ),
-  },
-)
-const GroupsTab = dynamic(
-  () => import('@/components/obligations/groups-tab').then((m) => m.GroupsTab),
-  {
-    loading: () => (
-      <div className="py-10 text-center text-xs text-[var(--pv-muted)]">Carregando…</div>
-    ),
-  },
-)
+const MatrixGrid = dynamic(() => loadMatrixGrid().then((m) => m.MatrixGrid), {
+  loading: () => (
+    <div className="py-10 text-center text-xs text-[var(--pv-muted)]">Carregando…</div>
+  ),
+})
+const ObligationsTab = dynamic(() => loadObligationsTab().then((m) => m.ObligationsTab), {
+  loading: () => (
+    <div className="py-10 text-center text-xs text-[var(--pv-muted)]">Carregando…</div>
+  ),
+})
+const DepartmentsTab = dynamic(() => loadDepartmentsTab().then((m) => m.DepartmentsTab), {
+  loading: () => (
+    <div className="py-10 text-center text-xs text-[var(--pv-muted)]">Carregando…</div>
+  ),
+})
+const GroupsTab = dynamic(() => loadGroupsTab().then((m) => m.GroupsTab), {
+  loading: () => (
+    <div className="py-10 text-center text-xs text-[var(--pv-muted)]">Carregando…</div>
+  ),
+})
 const ObligationsMonthView = dynamic(
-  () =>
-    import('@/components/obligations/obligations-month-view').then((m) => m.ObligationsMonthView),
+  () => loadObligationsMonthView().then((m) => m.ObligationsMonthView),
   {
     loading: () => (
       <div className="py-10 text-center text-xs text-[var(--pv-muted)]">Carregando…</div>
@@ -60,21 +57,18 @@ const ObligationsMonthView = dynamic(
   },
 )
 const ConferenceDropzone = dynamic(
-  () => import('@/components/obligations/conference-dropzone').then((m) => m.ConferenceDropzone),
+  () => loadConferenceDropzone().then((m) => m.ConferenceDropzone),
   {
     loading: () => (
       <div className="py-10 text-center text-xs text-[var(--pv-muted)]">Carregando…</div>
     ),
   },
 )
-const RobotTemplatesTab = dynamic(
-  () => import('@/components/obligations/robot-templates-tab').then((m) => m.RobotTemplatesTab),
-  {
-    loading: () => (
-      <div className="py-10 text-center text-xs text-[var(--pv-muted)]">Carregando…</div>
-    ),
-  },
-)
+const RobotTemplatesTab = dynamic(() => loadRobotTemplatesTab().then((m) => m.RobotTemplatesTab), {
+  loading: () => (
+    <div className="py-10 text-center text-xs text-[var(--pv-muted)]">Carregando…</div>
+  ),
+})
 
 export default function ObrigacoesPage() {
   return (
@@ -87,7 +81,12 @@ export default function ObrigacoesPage() {
       />
 
       <Tabs defaultValue="conferencia">
-        <TabsList aria-label="Seções de obrigações" className="mx-auto w-fit flex-wrap">
+        <TabsList
+          aria-label="Seções de obrigações"
+          className="mx-auto w-fit flex-wrap"
+          onMouseEnter={() => warmRoute('/obrigacoes')}
+          onFocus={() => warmRoute('/obrigacoes')}
+        >
           <TabsTrigger value="conferencia">
             <ScanSearch className="h-4 w-4" aria-hidden="true" />
             Área de conferência

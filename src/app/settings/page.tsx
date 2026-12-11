@@ -51,10 +51,14 @@ import { FilesStorageCard } from '@/components/settings/files-storage-card'
 import { executePurge, friendlyFileError, purgePreview, type PurgePlanView } from '@/lib/files-api'
 // pdf-lib (via report-document) só carrega no clique de gerar relatório:
 // fora do caminho crítico da abertura da página (code-split sob demanda).
+// O loader vem de route-prefetch: uma única expressão import() por módulo,
+// compartilhada com o aquecimento por hover (evita conflito de chunk do
+// Turbopack no Server HMR — vercel/next.js#102210).
 type GenerateReportPdfFn = (typeof import('@/lib/pdf/report-document'))['generateReportPdf']
 const generateReportPdf: GenerateReportPdfFn = async (...args) =>
-  (await import('@/lib/pdf/report-document')).generateReportPdf(...args)
+  (await loadReportDocument()).generateReportPdf(...args)
 import { saveReportPdf } from '@/lib/pdf/save-report'
+import { loadReportDocument } from '@/lib/route-prefetch'
 
 export default function SettingsPage() {
   const invalidate = useInvalidate()
@@ -62,6 +66,8 @@ export default function SettingsPage() {
   const { data: info } = useAppInfo()
   const [draft, setDraft] = React.useState<AppSettings | null>(null)
   const [saving, setSaving] = React.useState(false)
+  // Adoção/semeadura do diretório raiz em andamento no FilesStorageCard.
+  const [filesBusy, setFilesBusy] = React.useState(false)
   const [resetOpen, setResetOpen] = React.useState(false)
   const [update, setUpdate] = React.useState<UpdateCheckResult | null>(null)
   const [checking, setChecking] = React.useState(false)
@@ -99,6 +105,17 @@ export default function SettingsPage() {
       return merged
     })
     lastServerRef.current = server
+  }, [settings])
+
+  // A raiz é alterada fora deste rascunho (FilesStorageCard → files:setRoot).
+  // Mantém o draft alinhado ao valor real para nunca exibir/reenviar uma raiz antiga.
+  React.useEffect(() => {
+    if (!settings) return
+    setDraft((current) => {
+      if (!current) return current
+      if (JSON.stringify(current.filesRoot) === JSON.stringify(settings.filesRoot)) return current
+      return { ...current, filesRoot: settings.filesRoot }
+    })
   }, [settings])
 
   const patch = <K extends keyof AppSettings>(key: K, value: AppSettings[K]) => {
@@ -269,7 +286,7 @@ export default function SettingsPage() {
   }, [isDirty])
 
   const save = async () => {
-    if (!draft) return
+    if (!draft || filesBusy) return
     const officeCnpjDigits = onlyDigits(draft.office.cnpj)
     if (officeCnpjDigits && !isValidCNPJ(officeCnpjDigits)) {
       toast.error('CNPJ do escritório inválido. Confira o número antes de salvar.')
@@ -314,7 +331,11 @@ export default function SettingsPage() {
     }
     setSaving(true)
     try {
-      await aurumBitPortal().settings.set(draft)
+      // A raiz só muda por files:setRoot (FilesStorageCard). Enviar o valor do
+      // rascunho em settings:set reverteria uma adoção em andamento.
+      const { filesRoot, ...patch } = draft
+      void filesRoot
+      await aurumBitPortal().settings.set(patch)
       toast.success('Configurações salvas.')
       await Promise.all([invalidate.settings(), invalidate.audit()])
     } catch (error) {
@@ -325,6 +346,8 @@ export default function SettingsPage() {
   }
 
   const reset = async () => {
+    // Nunca restaurar padrões no meio da adoção/semeadura da raiz.
+    if (filesBusy) return
     try {
       await aurumBitPortal().settings.reset()
       toast.success('Configurações restauradas para o padrão.')
@@ -978,7 +1001,7 @@ export default function SettingsPage() {
             title="Diretório e pastas dos clientes"
             subtitle="Valide o diretório raiz, sincronize a arquitetura de pastas e gerencie os modelos de documento. A página Arquivos fica só com o explorador."
           >
-            <FilesStorageCard />
+            <FilesStorageCard onBusyChange={setFilesBusy} />
           </Section>
 
           {/* Sobre */}
@@ -1072,6 +1095,12 @@ export default function SettingsPage() {
               size="sm"
               className="shrink-0 text-[var(--pv-danger)] hover:border-[var(--pv-danger-border)] hover:bg-[var(--pv-danger-soft)]"
               onClick={() => setResetOpen(true)}
+              disabled={filesBusy}
+              title={
+                filesBusy
+                  ? 'Aguarde a adoção/semeadura do diretório terminar.'
+                  : 'Restaura apenas preferências'
+              }
             >
               Restaurar configurações padrão
             </Button>
@@ -1093,7 +1122,12 @@ export default function SettingsPage() {
                   {isDirty ? 'Alterações não salvas' : 'Nenhuma alteração pendente'}
                 </span>
               </p>
-              <Button onClick={() => void save()} disabled={!isDirty || saving} size="sm">
+              <Button
+                onClick={() => void save()}
+                disabled={!isDirty || saving || filesBusy}
+                size="sm"
+                title={filesBusy ? 'Aguarde a adoção/semeadura do diretório terminar.' : undefined}
+              >
                 <Save className="h-4 w-4" aria-hidden="true" />
                 {saving ? 'Salvando…' : 'Salvar alterações'}
               </Button>
