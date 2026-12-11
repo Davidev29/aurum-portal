@@ -20,3 +20,23 @@ interativo, trilha sonora e narração atrativas em pt-BR. Não sobrescrever
 entregáveis anteriores sem confirmação.
 
 <!-- END:media-preference -->
+
+<!-- BEGIN:knowledge-graph -->
+
+## Grafo de conhecimento (MCP basic-memory) — obrigatório em toda requisição
+
+O conhecimento durável deste repositório vive em `knowledge/` (projeto Basic Memory `aurumbit-portal`, servido pelo MCP `basic-memory`).
+
+**Ao receber qualquer pedido:**
+
+1. Consulte o grafo antes de varrer arquivos: `bm_search` (busca) ou `bm_context` (segue relações a partir de uma nota). Só leia arquivos inteiros quando o grafo não bastar.
+2. Resolva o pedido mantendo consistência com o que está registrado.
+
+**Ao concluir o pedido:**
+
+3. Grave o que foi aprendido/decidido com `bm_write`/`bm_edit` (observações `- [categoria] fato`, relações `[[Nota]]`) — sem duplicar `docs/`, resuma e aponte.
+4. Regenere o grafo: `npm run knowledge:index` (equivale a `uvx --python 3.12 basic-memory project index aurumbit-portal`).
+
+As notas são markdown versionado: revise como qualquer outro arquivo do repo. O plugin `.opencode/plugins/knowledge-graph.ts` reaplica este lembrete em toda requisição.
+
+<!-- END:knowledge-graph -->
