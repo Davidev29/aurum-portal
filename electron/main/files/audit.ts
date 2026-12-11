@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
-import { asc, desc, inArray, sql } from 'drizzle-orm'
+import { asc, desc, gt, inArray, sql } from 'drizzle-orm'
 import {
   AUDIT_TYPES,
   FILE_ERROR_CODES,
@@ -427,16 +427,22 @@ export async function verifyChainChunked(
     .get()
   const totalEvents = Number(totalEventsRow?.n ?? 0)
 
-  for (let offset = 0; ; offset += chunkSize) {
+  // Paginação por chave (keyset `seq > últimoSeq`) em vez de `OFFSET`: o
+  // custo por lote fica constante conforme a trilha cresce (o OFFSET varria
+  // e descartava as linhas anteriores a cada lote). Mesmo chunkSize, mesmos
+  // contadores/checks — apenas a forma de avançar muda.
+  let lastSeq = -1
+  for (;;) {
     if (isStopped()) break
     const chains = db
       .select()
       .from(auditChain)
+      .where(gt(auditChain.seq, lastSeq))
       .orderBy(asc(auditChain.seq))
       .limit(chunkSize)
-      .offset(offset)
       .all()
     if (chains.length === 0) break
+    lastSeq = chains[chains.length - 1]?.seq ?? lastSeq
 
     const ids = chains
       .map((row) => row.eventId)

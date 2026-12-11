@@ -3,10 +3,11 @@
 import * as React from 'react'
 import { toast } from 'sonner'
 import { FolderCog, FolderOpen, Plus } from 'lucide-react'
-import { FILES_UI_STRINGS, filesApi, friendlyFileError } from '@/lib/files-api'
+import { FILES_UI_STRINGS, filesApi } from '@/lib/files-api'
 import { aurumBitPortal, errorMessage } from '@/lib/api'
 import { useInvalidate, useSettings } from '@/lib/queries'
 import { useEnsureClientFolders, useInvalidateFiles, useTemplatesList } from '@/lib/files-queries'
+import { createSeedingProgressGate } from '@/lib/files/progress-gate'
 import { RootPreviewDialog } from '@/components/files/root-preview-dialog'
 import { FoldersSeedingPanel, type SeedingStep } from '@/components/files/folders-seeding-panel'
 import { TemplateDialog } from '@/components/files/template-dialog'
@@ -23,7 +24,12 @@ const SETTLED_HOLD_MS = 1200
  * diretório raiz, arquitetura de pastas, sincronização e modelos).
  * A página Arquivos fica só com o explorador.
  */
-export function FilesStorageCard() {
+export function FilesStorageCard({
+  onBusyChange,
+}: {
+  /** Avisa a página quando adoção/semeadura está em andamento (bloqueia Salvar/Restaurar). */
+  onBusyChange?: (busy: boolean) => void
+}) {
   const { data: settings } = useSettings()
   const enabled = settings?.filesModuleEnabled === true
   const invalidate = useInvalidateFiles()
@@ -34,6 +40,8 @@ export function FilesStorageCard() {
   const [seedReport, setSeedReport] = React.useState<ClientFoldersSeedReport | null>(null)
   const [preview, setPreview] = React.useState<RootPreviewResult | null>(null)
   const [previewOpen, setPreviewOpen] = React.useState(false)
+  const [applying, setApplying] = React.useState(false)
+  const [applyError, setApplyError] = React.useState<string | null>(null)
   const syncFolders = useEnsureClientFolders()
   const { data: templates } = useTemplatesList(undefined, enabled)
 
@@ -42,6 +50,11 @@ export function FilesStorageCard() {
   const [seedProgress, setSeedProgress] = React.useState<ClientFoldersProgressEvent | null>(null)
   const [seedSteps, setSeedSteps] = React.useState<SeedingStep[]>([])
   const settleTimer = React.useRef<number | undefined>(undefined)
+  // Uma operação de semeadura por vez, mesmo com cliques/retentativas rápidas.
+  const operationRef = React.useRef(false)
+  const applyingRef = React.useRef(false)
+  // Só aceita progresso depois de um `start` da operação corrente.
+  const progressGate = React.useRef(createSeedingProgressGate())
   const invalidateRef = React.useRef(invalidate)
   invalidateRef.current = invalidate
   const invalidateAppRef = React.useRef(invalidateApp)
@@ -51,10 +64,19 @@ export function FilesStorageCard() {
     setRoot(settings?.filesRoot ?? null)
   }, [settings?.filesRoot])
 
+  // A página de Configurações bloqueia Salvar/Restaurar enquanto isso durar.
+  React.useEffect(() => {
+    onBusyChange?.(seeding || applying)
+  }, [onBusyChange, seeding, applying])
+
   React.useEffect(() => {
     const api = aurumBitPortal().events
     if (!api.onFilesFoldersProgress) return
-    return api.onFilesFoldersProgress((event) => {
+    const gate = progressGate.current
+    const unsubscribe = api.onFilesFoldersProgress((event) => {
+      // Sem correlação com a operação corrente, um `client`/`done` de outra
+      // semeadura (ex.: salvar cliente) não pode esconder este painel.
+      if (!gate.accept(event)) return
       setSeedProgress(event)
       if (event.phase === 'start') {
         setSeedSteps([])
@@ -77,23 +99,27 @@ export function FilesStorageCard() {
         void invalidateRef.current.foldersTree()
         if (settleTimer.current) window.clearTimeout(settleTimer.current)
         settleTimer.current = window.setTimeout(() => {
+          // Ainda há operação em voo: o finally dela reprograma o fechamento.
+          if (operationRef.current) return
+          progressGate.current.reset()
           setSeeding(false)
           setSettled(false)
         }, SETTLED_HOLD_MS)
       }
     })
-  }, [])
-
-  React.useEffect(
-    () => () => {
+    return () => {
+      unsubscribe()
+      gate.reset()
       if (settleTimer.current) window.clearTimeout(settleTimer.current)
-    },
-    [],
-  )
+    }
+  }, [])
 
   /** Executa uma operação que semeia pastas e anima o progresso. */
   const withSeeding = async (action: () => Promise<void>): Promise<void> => {
+    if (operationRef.current) return
+    operationRef.current = true
     if (settleTimer.current) window.clearTimeout(settleTimer.current)
+    progressGate.current.begin()
     setSeeding(true)
     setSettled(false)
     setSeedProgress(null)
@@ -101,9 +127,14 @@ export function FilesStorageCard() {
     try {
       await action()
     } finally {
+      operationRef.current = false
+      // Se o Main nunca emitiu `start`, encerra a espera; se emitiu, ainda
+      // aceita o `done`/`error` que pode chegar depois da promessa resolver.
+      progressGate.current.finish()
       // Garante o fechamento mesmo se o Main não emitir `done` (erro antes do start).
       if (settleTimer.current) window.clearTimeout(settleTimer.current)
       settleTimer.current = window.setTimeout(() => {
+        progressGate.current.reset()
         setSeeding(false)
         setSettled(false)
       }, SETTLED_HOLD_MS)
@@ -121,7 +152,7 @@ export function FilesStorageCard() {
             : undefined,
         })
       } catch (error) {
-        toast.error(friendlyFileError(error) || errorMessage(error))
+        toast.error(errorMessage(error))
       }
     })
   }
@@ -134,31 +165,48 @@ export function FilesStorageCard() {
         toast.info('Nenhum diretório foi escolhido.')
         return
       }
+      setApplyError(null)
       setPreview(result)
       setPreviewOpen(true)
     } catch (error) {
-      toast.error(friendlyFileError(error) || errorMessage(error))
+      toast.error(errorMessage(error))
     } finally {
       setValidating(false)
     }
   }
 
   const applyPreview = async () => {
-    if (!preview?.valid) return
-    setPreviewOpen(false)
-    await withSeeding(async () => {
-      try {
-        const saved = await filesApi().setRoot({ path: preview.path, adopt: true })
-        setRoot(saved)
-        await invalidateApp.settings()
-        await invalidate.all()
-        await invalidate.foldersTree()
-        setSeedReport(null)
-        toast.success('Diretório adotado e sincronizado sem sobrescrever nada.')
-      } catch (error) {
-        toast.error(friendlyFileError(error) || errorMessage(error))
-      }
-    })
+    if (!preview?.valid || applyingRef.current) return
+    applyingRef.current = true
+    setApplying(true)
+    setApplyError(null)
+    // Uma falha ao atualizar a tela não pode esconder o resultado do setRoot:
+    // allSettled garante que as três invalidações são tentadas.
+    const refreshRootViews = () =>
+      Promise.allSettled([invalidateApp.settings(), invalidate.all(), invalidate.foldersTree()])
+    try {
+      await withSeeding(async () => {
+        try {
+          const saved = await filesApi().setRoot({ path: preview.path, adopt: true })
+          setRoot(saved)
+          await refreshRootViews()
+          setSeedReport(null)
+          toast.success('Diretório adotado e sincronizado sem sobrescrever nada.')
+          // Só fecha quando a operação realmente concluiu.
+          setPreviewOpen(false)
+        } catch (error) {
+          const message = errorMessage(error)
+          setApplyError(message)
+          toast.error(message)
+          // A raiz pode ter sido salva antes de a semeadura falhar: reflete o
+          // estado real do Main mesmo em erro e mantém a prévia para retentar.
+          await refreshRootViews()
+        }
+      })
+    } finally {
+      applyingRef.current = false
+      setApplying(false)
+    }
   }
 
   return (
@@ -235,9 +283,14 @@ export function FilesStorageCard() {
 
       <RootPreviewDialog
         open={previewOpen}
-        onOpenChange={setPreviewOpen}
+        onOpenChange={(open) => {
+          if (applying) return
+          setPreviewOpen(open)
+          if (!open) setApplyError(null)
+        }}
         preview={preview}
-        busy={false}
+        busy={applying}
+        error={applyError}
         onConfirm={() => void applyPreview()}
       />
       <TemplateDialog open={templateOpen} onOpenChange={setTemplateOpen} />

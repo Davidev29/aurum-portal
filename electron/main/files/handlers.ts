@@ -1,4 +1,5 @@
 ﻿import { promises as fs } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { and, eq } from 'drizzle-orm'
@@ -120,6 +121,9 @@ import { AppError, asAppError, fileAppError } from '../errors'
 import {
   assertSafeRelativePath,
   buildCanonicalRelativePath,
+  classifyRootRelation,
+  assertSafeFilesRootLocation,
+  filesRootLocationIssue,
   moveWithinRoot,
   resolveVerified,
   sanitizeFileName,
@@ -134,7 +138,7 @@ import {
   resolveTemplateSource,
 } from './template-source'
 import type { FilesContainer } from './container'
-import type { ClientFoldersService } from './client-folders'
+import { EMPTY_ROOT_ADOPTION_PLAN, type ClientFoldersService } from './client-folders'
 import type { FileAuditEventInput } from './audit'
 import { buildPurgePlan, executePurgePlan } from './purge'
 import {
@@ -172,6 +176,10 @@ export interface FilesHandlerDeps {
   clientFolders?: ClientFoldersService
   /** Explorador de disco (opcional em testes legados). */
   explorer?: ReturnType<typeof createExplorerService>
+  /** Raízes que não podem ser adotadas (home/Documents vindos do Electron). */
+  protectedRoots?: () => string[]
+  /** Para/reinicia o watcher de documentos após mudança de raiz. */
+  reconcileWatcher?: () => void
 }
 
 function requireExplorer(deps: FilesHandlerDeps): ReturnType<typeof createExplorerService> {
@@ -203,6 +211,11 @@ async function seedClientFolders(deps: FilesHandlerDeps, rootId: string): Promis
       correlationId: rootId,
       actorType: 'system',
     })
+    throw new AppError(
+      'UNAVAILABLE',
+      'A raiz foi salva, mas a semeadura das pastas dos clientes falhou',
+      'A raiz foi salva, mas não foi possível criar as pastas dos clientes. Use "Sincronizar pastas" para tentar novamente.',
+    )
   }
 }
 
@@ -423,12 +436,27 @@ function scheduleCanonicalSweep(deps: FilesHandlerDeps, delayMs = 5000): void {
 }
 
 /** Worker de arquivamento canÃ´nico: boot + intervalo + canais manuais. */
+/**
+ * Intervalo da varredura canônica periódica: `AURUMBIT_CANONICAL_SWEEP_MS`
+ * quando válido (mínimo 5 s); em dev 120 s (disputava I/O com Next/tsup);
+ * em produção 30 s como antes. O agendamento por evento (debounce após
+ * mudança documental) não muda.
+ */
+function canonicalSweepIntervalMs(): number {
+  const raw = process.env.AURUMBIT_CANONICAL_SWEEP_MS
+  if (raw) {
+    const parsed = Number(raw)
+    if (Number.isFinite(parsed) && parsed >= 5000) return Math.round(parsed)
+  }
+  return process.env.AURUMBIT_DEV_URL ? 120_000 : 30_000
+}
+
 export function startCanonicalWorker(deps: FilesHandlerDeps): void {
   if (canonicalSweepStarted) return
   canonicalSweepStarted = true
   // Boot: reconcilia tudo que protocolou mas nÃ£o canonicalizou (ex: move falhou).
   scheduleCanonicalSweep(deps, 5000)
-  const interval = setInterval(() => scheduleCanonicalSweep(deps, 0), 30000)
+  const interval = setInterval(() => scheduleCanonicalSweep(deps, 0), canonicalSweepIntervalMs())
   if (typeof interval === 'object' && 'unref' in interval) {
     ;(interval as unknown as { unref: () => void }).unref?.()
   }
@@ -518,10 +546,69 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
 
   handle(IPC.files.setRoot, filesSetRootSchema, async ({ path: value, adopt }) => {
     assertEnabled(deps)
+    const protectedRoots = (deps.protectedRoots ?? (() => [os.homedir()]))()
+    let rootSaved = false
     try {
       const config = await validateFilesRoot(value)
-      if (adopt) await requireClientFolders(deps).adoptFromRoot(config.path)
-      saveSettings(db, { filesRoot: config })
+      const current = deps.getSettings().filesRoot ?? null
+      const relation = classifyRootRelation(
+        current?.canonicalPath ?? current?.path ?? null,
+        config.canonicalPath,
+      )
+      if (relation === 'same' && current) {
+        // P2-10: mesma raiz mantém rootId/validatedAt. A semeadura roda de
+        // novo (idempotente) para que um retry após falha funcione — antes o
+        // early-return reportava sucesso sem re-semear.
+        rootSaved = true
+        const issue = filesRootLocationIssue(current.canonicalPath ?? current.path, protectedRoots)
+        if (issue) {
+          // Raiz legada em home/Documents: nunca bloqueia o que já vigora,
+          // apenas registra o aviso na trilha.
+          auditFile(deps, {
+            type: 'files.root_reviewed',
+            entity: 'settings',
+            entityId: current.rootId,
+            resource: container.resource(current.rootId),
+            outcome: 'failure',
+            errorCode: 'CONFIG_INVALID',
+            correlationId: current.rootId,
+            actorType: 'system',
+          })
+        }
+        await seedClientFolders(deps, current.rootId)
+        return filesRootConfigSchema.parse(current)
+      }
+      if (relation === 'inside') {
+        throw fileAppError(
+          'CONFIG_INVALID',
+          'O novo diretório está dentro da raiz atual; escolha um diretório independente',
+        )
+      }
+      if (relation === 'contains') {
+        throw fileAppError(
+          'CONFIG_INVALID',
+          'O novo diretório contém a raiz atual; escolha um diretório independente',
+        )
+      }
+      assertSafeFilesRootLocation(config.canonicalPath, protectedRoots)
+
+      const folders = requireClientFolders(deps)
+      // Uma seção crítica por raiz: plano, verificação e gravação não se
+      // intercalam com outra mutação de pastas (ensureClient/ensureAll).
+      await folders.withRootMutation(config.path, async () => {
+        // Planeja a adoção ANTES de gravar e confere que todo caminho indexado
+        // resolve na nova raiz (sha256 dos documentos). Órfão/divergência aborta.
+        const plan = adopt ? await folders.planAdoption(config.path) : EMPTY_ROOT_ADOPTION_PLAN
+        await folders.verifyRootMigration(config.path, plan)
+
+        // Mapeamento + raiz mudam no MESMO commit (rollback completo em erro).
+        db.transaction((tx) => {
+          const executor = tx as unknown as AppDatabase
+          folders.applyAdoption(executor, plan)
+          saveSettings(executor, { filesRoot: config })
+        })
+      })
+      rootSaved = true
       auditFile(deps, {
         type: 'files.root_validated',
         entity: 'settings',
@@ -531,21 +618,26 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
         correlationId: config.rootId,
         actorType: 'operator',
       })
+      // A raiz mudou na sessão: o watcher precisa parar/reiniciar na nova.
+      deps.reconcileWatcher?.()
       await seedClientFolders(deps, config.rootId)
       return filesRootConfigSchema.parse(config)
     } catch (error) {
       const appError = asAppError(error)
-      const settings = deps.getSettings()
-      auditFile(deps, {
-        type: 'files.root_invalid',
-        entity: 'settings',
-        entityId: settings.filesRoot?.rootId ?? 'unconfigured',
-        resource: container.resource('root'),
-        outcome: 'denied',
-        errorCode: 'CONFIG_INVALID',
-        correlationId: randomUUID(),
-        actorType: 'operator',
-      })
+      // Falha de semeadura pós-commit não invalida a raiz já salva.
+      if (!rootSaved) {
+        const settings = deps.getSettings()
+        auditFile(deps, {
+          type: 'files.root_invalid',
+          entity: 'settings',
+          entityId: settings.filesRoot?.rootId ?? 'unconfigured',
+          resource: container.resource('root'),
+          outcome: 'denied',
+          errorCode: 'CONFIG_INVALID',
+          correlationId: randomUUID(),
+          actorType: 'operator',
+        })
+      }
       throw appError
     }
   })

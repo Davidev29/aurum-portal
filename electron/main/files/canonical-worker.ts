@@ -1,6 +1,6 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { and, eq, or } from 'drizzle-orm'
+import { and, asc, eq, or } from 'drizzle-orm'
 import { CLIENT_FOLDER_NAMES } from '../../../shared/client-folders'
 import { getDepartmentRow, getObligationRow } from '../db/repositories/obligations'
 import { getClient } from '../db/repositories/clients'
@@ -51,64 +51,76 @@ export function isCanonicalRelativePath(relativePath: string | null | undefined)
  * da árvore DEPARTAMENTOS. Nunca inclui quarentena/deletados/staging.
  */
 export function findPendingCanonicalFiles(db: AppDatabase, limit = 50): FileEntry[] {
-  const rows = db
-    .select()
-    .from(documentFiles)
-    .where(
-      or(
-        and(
-          eq(documentFiles.status, 'archived'),
-          or(
-            eq(documentFiles.protocolStatus, 'registered'),
-            eq(documentFiles.protocolStatus, 'complemented'),
-            eq(documentFiles.reviewStatus, 'confirmed'),
-            eq(documentFiles.reviewStatus, 'direct'),
-          ),
-        ),
-        and(
-          eq(documentFiles.status, 'quarantined'),
-          or(
-            eq(documentFiles.protocolStatus, 'registered'),
-            eq(documentFiles.protocolStatus, 'complemented'),
-          ),
-        ),
-      ),
-    )
-    .all()
+  // Varredura em lotes ordenados (criação, id) em vez de `.all()` na tabela:
+  // a memória fica limitada a um lote por vez e o resultado é o mesmo — os
+  // primeiros `limit` pendentes na mesma ordem determinística, com os mesmos
+  // filtros em JS (obrigação/competência/caminho canônico) aplicados por lote.
   const pending: FileEntry[] = []
-  for (const row of rows) {
-    if (!row.obligationId || !row.competence) continue
-    if (isCanonicalRelativePath(row.relativePath)) continue
-    pending.push({
-      id: row.id,
-      clientId: row.clientId,
-      obligationId: row.obligationId,
-      templateId: row.templateId,
-      jobId: row.jobId,
-      relativePath: row.relativePath,
-      storedName: row.storedName,
-      competence: row.competence,
-      documentType: row.documentType,
-      protocolo: row.protocolo,
-      manualData: row.manualData as FileEntry['manualData'],
-      protocolStatus: row.protocolStatus as FileEntry['protocolStatus'],
-      protocolDecision: row.protocolDecision as FileEntry['protocolDecision'],
-      parentFileId: row.parentFileId,
-      deliveryId: row.deliveryId,
-      attentionReason: row.attentionReason as FileEntry['attentionReason'],
-      autoProtocolEligible: Boolean(row.autoProtocolEligible),
-      reviewStatus: row.reviewStatus as FileEntry['reviewStatus'],
-      reviewedBy: row.reviewedBy,
-      reviewedAt: row.reviewedAt,
-      confidence: row.confidence,
-      sha256: row.sha256,
-      sizeBytes: row.sizeBytes,
-      status: row.status as FileEntry['status'],
-      archivedAt: row.archivedAt,
-      createdAt: row.createdAt,
-      updatedAt: row.updatedAt,
-    })
-    if (pending.length >= limit) break
+  const BATCH_SIZE = 500
+  for (let offset = 0; pending.length < limit; offset += BATCH_SIZE) {
+    const rows = db
+      .select()
+      .from(documentFiles)
+      .where(
+        or(
+          and(
+            eq(documentFiles.status, 'archived'),
+            or(
+              eq(documentFiles.protocolStatus, 'registered'),
+              eq(documentFiles.protocolStatus, 'complemented'),
+              eq(documentFiles.reviewStatus, 'confirmed'),
+              eq(documentFiles.reviewStatus, 'direct'),
+            ),
+          ),
+          and(
+            eq(documentFiles.status, 'quarantined'),
+            or(
+              eq(documentFiles.protocolStatus, 'registered'),
+              eq(documentFiles.protocolStatus, 'complemented'),
+            ),
+          ),
+        ),
+      )
+      .orderBy(asc(documentFiles.createdAt), asc(documentFiles.id))
+      .limit(BATCH_SIZE)
+      .offset(offset)
+      .all()
+    if (rows.length === 0) break
+    for (const row of rows) {
+      if (!row.obligationId || !row.competence) continue
+      if (isCanonicalRelativePath(row.relativePath)) continue
+      pending.push({
+        id: row.id,
+        clientId: row.clientId,
+        obligationId: row.obligationId,
+        templateId: row.templateId,
+        jobId: row.jobId,
+        relativePath: row.relativePath,
+        storedName: row.storedName,
+        competence: row.competence,
+        documentType: row.documentType,
+        protocolo: row.protocolo,
+        manualData: row.manualData as FileEntry['manualData'],
+        protocolStatus: row.protocolStatus as FileEntry['protocolStatus'],
+        protocolDecision: row.protocolDecision as FileEntry['protocolDecision'],
+        parentFileId: row.parentFileId,
+        deliveryId: row.deliveryId,
+        attentionReason: row.attentionReason as FileEntry['attentionReason'],
+        autoProtocolEligible: Boolean(row.autoProtocolEligible),
+        reviewStatus: row.reviewStatus as FileEntry['reviewStatus'],
+        reviewedBy: row.reviewedBy,
+        reviewedAt: row.reviewedAt,
+        confidence: row.confidence,
+        sha256: row.sha256,
+        sizeBytes: row.sizeBytes,
+        status: row.status as FileEntry['status'],
+        archivedAt: row.archivedAt,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+      })
+      if (pending.length >= limit) break
+    }
+    if (rows.length < BATCH_SIZE) break
   }
   return pending
 }

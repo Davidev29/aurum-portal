@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { promises as fs } from 'node:fs'
+import { createReadStream, promises as fs } from 'node:fs'
 import path from 'node:path'
 import { FILES_MAX_BYTES } from '../../../shared/constants'
 import { CLIENT_FOLDER_NAMES } from '../../../shared/client-folders'
@@ -211,6 +211,87 @@ export async function validateFilesRoot(root: string): Promise<FilesRootConfig> 
     rootId: randomUUID(),
     validatedAt: new Date().toISOString(),
   }
+}
+
+function canonicalKey(value: string): string {
+  const resolved = path.win32.resolve(value)
+  const trimmed = resolved.length > 3 ? resolved.replace(/\\+$/, '') : resolved
+  return trimmed.toUpperCase()
+}
+
+export type RootRelation = 'same' | 'inside' | 'contains' | 'independent'
+
+/**
+ * Relação entre a raiz atual e a candidata (Windows: case-insensitive e por
+ * segmento). `inside` = candidata DENTRO da atual; `contains` = candidata é
+ * ancestral da atual. Trocar para qualquer um dos dois deixaria arquivos
+ * indexados fora da nova raiz (ou a nova raiz dentro da árvore vigiada).
+ */
+export function classifyRootRelation(
+  currentCanonicalPath: string | null | undefined,
+  candidateCanonicalPath: string,
+): RootRelation {
+  if (!currentCanonicalPath) return 'independent'
+  const current = canonicalKey(currentCanonicalPath)
+  const candidate = canonicalKey(candidateCanonicalPath)
+  if (current === candidate) return 'same'
+  const fromCurrent = path.win32.relative(current, candidate)
+  if (fromCurrent && !fromCurrent.startsWith('..') && !path.win32.isAbsolute(fromCurrent)) {
+    return 'inside'
+  }
+  const fromCandidate = path.win32.relative(candidate, current)
+  if (fromCandidate && !fromCandidate.startsWith('..') && !path.win32.isAbsolute(fromCandidate)) {
+    return 'contains'
+  }
+  return 'independent'
+}
+
+/**
+ * Problema de localização da raiz (unidade de disco ou diretório pessoal), ou
+ * null quando é uma pasta de trabalho aceitável. Usado para REJEITAR na troca
+ * de raiz e apenas AUDITAR quando uma raiz legada já vigente cai nesses casos.
+ */
+export function filesRootLocationIssue(
+  canonicalPath: string,
+  protectedRoots: string[] = [],
+): string | null {
+  const candidate = canonicalKey(canonicalPath)
+  const drive = canonicalKey(path.win32.parse(path.win32.resolve(canonicalPath)).root)
+  if (candidate === drive) return 'A raiz não pode ser a raiz de uma unidade de disco'
+  for (const protectedRoot of protectedRoots) {
+    if (!protectedRoot) continue
+    if (candidate === canonicalKey(protectedRoot)) {
+      return 'Escolha uma pasta de trabalho, não um diretório pessoal (home/Documents)'
+    }
+  }
+  return null
+}
+
+/**
+ * Raízes perigosas por serem amplas demais: raiz de unidade e diretórios
+ * pessoais do usuário (home/Documents). Não bloqueia subpastas (ex.: a pasta
+ * de trabalho dentro de Documents continua válida).
+ */
+export function assertSafeFilesRootLocation(
+  canonicalPath: string,
+  protectedRoots: string[] = [],
+): void {
+  const issue = filesRootLocationIssue(canonicalPath, protectedRoots)
+  if (issue) throw fileAppError('CONFIG_INVALID', issue)
+}
+
+/** SHA-256 em streaming (memória constante) para conferir identidade na troca de raiz. */
+export async function sha256File(absolutePath: string): Promise<string> {
+  const hash = createHash('sha256')
+  await new Promise<void>((resolve, reject) => {
+    const stream = createReadStream(absolutePath)
+    stream.on('data', (chunk: Buffer | string) => {
+      hash.update(chunk)
+    })
+    stream.on('error', reject)
+    stream.on('end', resolve)
+  })
+  return hash.digest('hex')
 }
 
 /** `nome (2).pdf`, `nome (3).pdf`… — nunca sobrescreve (ADR 0008). */

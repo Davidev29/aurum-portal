@@ -303,7 +303,11 @@ export function saveSettings(
 }
 
 export function resetSettings(db: AppDatabase): AppSettings {
-  return saveSettings(db, DEFAULT_SETTINGS)
+  // "Restaurar padrões" NÃO toca na raiz dos arquivos: assim como em
+  // settings:set, a raiz só muda por files:setRoot (que valida o disco,
+  // protege contra aninhamento, confere órfãos e reinicia o watcher).
+  const current = getSettings(db)
+  return saveSettings(db, { ...DEFAULT_SETTINGS, filesRoot: current.filesRoot })
 }
 
 export function countRows(db: AppDatabase): { clients: number; services: number } {

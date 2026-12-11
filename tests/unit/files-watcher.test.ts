@@ -103,7 +103,7 @@ describe('watcher (adaptador chokidar)', () => {
       const stop = startDocumentWatcher({ ...context.deps, watch: fake.factory })
       expect(fake.instance.options).toMatchObject({
         ignoreInitial: true,
-        awaitWriteFinish: { stabilityThreshold: 2000, pollInterval: 200 },
+        awaitWriteFinish: { stabilityThreshold: 2000, pollInterval: 500 },
       })
       const ignored = fake.instance.options.ignored
       expect(typeof ignored).toBe('function')

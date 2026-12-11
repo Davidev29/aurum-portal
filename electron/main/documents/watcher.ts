@@ -1,4 +1,5 @@
-import { promises as fs } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { createReadStream, promises as fs } from 'node:fs'
 import path from 'node:path'
 import { watch, type ChokidarOptions } from 'chokidar'
 import type { AppSettings, FilesWatcherDetectedEvent } from '../../../shared/types'
@@ -39,13 +40,71 @@ export type DocumentWatchFactory = (
   options: ChokidarOptions,
 ) => DocumentWatcherLike
 
+export type DocumentWatcherReconcileResult = 'started' | 'restarted' | 'stopped' | 'unchanged'
+
+/**
+ * Dono do ciclo de vida do watcher. A raiz e a flag do módulo podem mudar
+ * durante a sessão (`files:setRoot`, `settings:set`): `reconcile` compara a
+ * configuração atual com a que está vigiando e para/reinicia somente quando
+ * algo muda. Antes o watcher era iniciado uma única vez no boot e continuava
+ * vigiando a raiz antiga após uma troca.
+ */
+export interface DocumentWatcherSupervisor {
+  reconcile(): DocumentWatcherReconcileResult
+  stop(): void
+  /** rootId da raiz vigiada agora (null quando parado). */
+  activeRootId(): string | null
+}
+
+export function createDocumentWatcherSupervisor(
+  deps: DocumentWatcherDeps,
+  start: (deps: DocumentWatcherDeps) => () => void = startDocumentWatcher,
+): DocumentWatcherSupervisor {
+  let stopFn: (() => void) | null = null
+  let activeKey: string | null = null
+  let activeRootId: string | null = null
+
+  const desired = (): { key: string; rootId: string } | null => {
+    const settings = deps.getSettings()
+    if (!settings.filesModuleEnabled || !settings.filesRoot) return null
+    return {
+      key: `${settings.filesRoot.rootId}|${path.win32.resolve(settings.filesRoot.path).toUpperCase()}`,
+      rootId: settings.filesRoot.rootId,
+    }
+  }
+
+  return {
+    reconcile() {
+      const next = desired()
+      const nextKey = next?.key ?? null
+      if (nextKey === activeKey) return 'unchanged'
+      const hadWatcher = stopFn !== null
+      if (stopFn) {
+        stopFn()
+        stopFn = null
+      }
+      activeKey = nextKey
+      activeRootId = next?.rootId ?? null
+      if (!next) return hadWatcher ? 'stopped' : 'unchanged'
+      stopFn = start(deps)
+      return hadWatcher ? 'restarted' : 'started'
+    },
+    stop() {
+      stopFn?.()
+      stopFn = null
+      activeKey = null
+      activeRootId = null
+    },
+    activeRootId() {
+      return activeRootId
+    },
+  }
+}
+
 const DEFAULT_DEDUPE_WINDOW_MS = 2000
 
-function toRelative(rootPath: string, absolutePath: string): string | null {
-  const relative = path.win32.relative(
-    path.win32.resolve(rootPath),
-    path.win32.resolve(absolutePath),
-  )
+function toRelative(resolvedRoot: string, absolutePath: string): string | null {
+  const relative = path.win32.relative(resolvedRoot, path.win32.resolve(absolutePath))
   if (!relative || relative.startsWith('..') || path.win32.isAbsolute(relative)) return null
   const normalized = relative.split('/').join('\\')
   if (isInternalStoragePath(normalized)) return null
@@ -56,11 +115,8 @@ function toRelative(rootPath: string, absolutePath: string): string | null {
   }
 }
 
-function isInternalStorageAbsolute(rootPath: string, absolutePath: string): boolean {
-  const relative = path.win32.relative(
-    path.win32.resolve(rootPath),
-    path.win32.resolve(absolutePath),
-  )
+function isInternalStorageAbsolute(resolvedRoot: string, absolutePath: string): boolean {
+  const relative = path.win32.relative(resolvedRoot, path.win32.resolve(absolutePath))
   if (!relative || relative.startsWith('..') || path.win32.isAbsolute(relative)) return false
   return isInternalStoragePath(relative)
 }
@@ -78,6 +134,9 @@ export function startDocumentWatcher(deps: DocumentWatcherDeps): () => void {
   if (!settings.filesModuleEnabled || !settings.filesRoot) return () => undefined
 
   const rootPath = settings.filesRoot.path
+  // Raiz resolvida uma única vez: por evento, só o caminho do candidato é
+  // resolvido (antes eram dois `resolve` + um `relative` por evento).
+  const resolvedRoot = path.win32.resolve(rootPath)
   const rootId = settings.filesRoot.rootId
   const windowMs = deps.dedupeWindowMs ?? DEFAULT_DEDUPE_WINDOW_MS
   const seen = new Map<
@@ -97,12 +156,11 @@ export function startDocumentWatcher(deps: DocumentWatcherDeps): () => void {
 
   const watcher = factory(rootPath, {
     ignoreInitial: true,
-    awaitWriteFinish: { stabilityThreshold: 2000, pollInterval: 200 },
+    // pollInterval 500 (antes 200): metade das consultas por segundo por
+    // arquivo em estabilização; o `stabilityThreshold` e a dedupe não mudam.
+    awaitWriteFinish: { stabilityThreshold: 2000, pollInterval: 500 },
     ignored: (candidatePath: string) => {
-      const relative = path.win32.relative(
-        path.win32.resolve(rootPath),
-        path.win32.resolve(candidatePath),
-      )
+      const relative = path.win32.relative(resolvedRoot, path.win32.resolve(candidatePath))
       if (!relative || relative.startsWith('..') || path.win32.isAbsolute(relative)) return false
       return isInternalStoragePath(relative)
     },
@@ -113,15 +171,32 @@ export function startDocumentWatcher(deps: DocumentWatcherDeps): () => void {
   const hashOf: (absolutePath: string, maxBytes: number) => Promise<string> =
     deps.hash ??
     (async (absolutePath, maxBytes) => {
-      const bytes = await fs.readFile(absolutePath)
-      try {
-        if (bytes.length > maxBytes) {
-          throw fileAppError('FILE_TOO_LARGE', 'Arquivo excede o limite permitido')
-        }
-        return sha256Hex(bytes)
-      } finally {
-        bytes.fill(0)
+      // `stat` antes de ler + stream incremental: o SHA-256 é idêntico ao de
+      // `sha256Hex(bytes)`, mas a memória fica constante (antes, um arquivo
+      // de até 50 MB era alocado inteiro na RAM do processo principal) e
+      // arquivos grandes são rejeitados antes de qualquer leitura.
+      const info = await fs.stat(absolutePath)
+      if (info.size > maxBytes) {
+        throw fileAppError('FILE_TOO_LARGE', 'Arquivo excede o limite permitido')
       }
+      const hash = createHash('sha256')
+      let total = 0
+      await new Promise<void>((resolve, reject) => {
+        const stream = createReadStream(absolutePath)
+        stream.on('data', (chunk: Buffer | string) => {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+          total += buf.length
+          if (total > maxBytes) {
+            stream.destroy()
+            reject(fileAppError('FILE_TOO_LARGE', 'Arquivo excede o limite permitido'))
+            return
+          }
+          hash.update(buf)
+        })
+        stream.on('error', reject)
+        stream.on('end', resolve)
+      })
+      return hash.digest('hex')
     })
 
   const audit = (
@@ -151,8 +226,8 @@ export function startDocumentWatcher(deps: DocumentWatcherDeps): () => void {
 
   const handleDetected = async (absolutePath: string, stats?: WatchStatsLike) => {
     if (closed || !currentSettings().filesModuleEnabled || !currentSettings().filesRoot) return
-    if (isInternalStorageAbsolute(rootPath, absolutePath)) return
-    const relativePath = toRelative(rootPath, absolutePath)
+    if (isInternalStorageAbsolute(resolvedRoot, absolutePath)) return
+    const relativePath = toRelative(resolvedRoot, absolutePath)
     if (!relativePath) {
       audit('file.detected', 'outside-root', 'outside-root', 'denied', 'OUTSIDE_ROOT')
       return
@@ -230,7 +305,7 @@ export function startDocumentWatcher(deps: DocumentWatcherDeps): () => void {
 
   const handleRemoved = (absolutePath: string) => {
     if (closed || !currentSettings().filesModuleEnabled || !currentSettings().filesRoot) return
-    const relativePath = toRelative(rootPath, absolutePath)
+    const relativePath = toRelative(resolvedRoot, absolutePath)
     if (!relativePath) return
     const lowerPath = relativePath.toLowerCase()
     const key = keysByPath.get(lowerPath)

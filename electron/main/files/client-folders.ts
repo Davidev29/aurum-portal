@@ -1,5 +1,6 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { eq } from 'drizzle-orm'
 import { IPC } from '../../../shared/contracts'
 import {
@@ -18,8 +19,15 @@ import type { AppSettings, FileEntry } from '../../../shared/types'
 import { AppError, asAppError, fileAppError } from '../errors'
 import { getClient, listClients } from '../db/repositories/clients'
 import { listPartnerClientIds, listPartners } from '../db/repositories/client-partners'
-import { createDocumentFile, updateDocumentFile } from '../db/repositories/document-files'
-import { clientFolders, documentFiles } from '../db/schema'
+import { createDocumentFile } from '../db/repositories/document-files'
+import {
+  clientFolders,
+  documentFiles,
+  documentJobs,
+  documentTemplates,
+  generatedArtifacts,
+  protocolRecords,
+} from '../db/schema'
 import type { AppDatabase } from '../db/database'
 import { assertNotEncrypted } from '../documents/extract-worker-client'
 import type { FileAuditEventInput } from './audit'
@@ -30,6 +38,7 @@ import {
   resolveContainedPath,
   resolveVerified,
   sanitizeFileName,
+  sha256File,
   sha256Hex,
   writeUniqueFile,
 } from './storage'
@@ -64,6 +73,14 @@ export interface ClientFoldersService {
   preview(candidatePath: string): Promise<RootPreview>
   /** Reaproveita pastas já presentes na nova raiz antes de semear o que falta. */
   adoptFromRoot(rootPath: string): Promise<number>
+  /** Planeja a adoção sem gravar nada (usado antes da verificação da troca de raiz). */
+  planAdoption(rootPath: string): Promise<RootAdoptionPlan>
+  /** Aplica o plano no executor recebido (transação do chamador). */
+  applyAdoption(target: AppDatabase, plan: RootAdoptionPlan): number
+  /** Confere que os caminhos persistidos resolvem na nova raiz; aborta com AppError. */
+  verifyRootMigration(rootPath: string, plan: RootAdoptionPlan): Promise<void>
+  /** Serializa mutações da raiz entre TODAS as instâncias do serviço. */
+  withRootMutation<T>(rootPath: string, task: () => Promise<T>): Promise<T>
   attach(input: AttachDocumentInput): Promise<FileEntry>
 }
 
@@ -75,9 +92,57 @@ function joinSegments(segments: string[]): string {
   return segments.filter(Boolean).join('\\')
 }
 
-/** Windows é case-insensitive: toda comparação de nome usa uppercase. */
-function sameName(a: string, b: string): boolean {
-  return a.toUpperCase() === b.toUpperCase()
+/**
+ * Normalização ÚNICA de nome de pasta de cliente (sanitize + uppercase),
+ * compartilhada por prévia, adoção e alocação. Antes a prévia comparava o
+ * nome sanitizado, a adoção comparava o nome bruto e a alocação podia criar
+ * "(2)" para o mesmo cliente.
+ */
+export function normalizeClientFolderName(name: string): string {
+  return sanitizeFileName(name).toUpperCase()
+}
+
+/**
+ * Mensagem de erro enviada ao renderer no evento de progresso: sem caminho
+ * absoluto (mesmo princípio da verificação de troca de raiz) e limitada.
+ */
+export function sanitizeProgressMessage(message: string): string {
+  // Caminho do Windows pode conter espaço ("C:\Program Files\..."). O match
+  // segue consumindo tokens após o espaço SOMENTE enquanto o próximo trecho
+  // ainda parecer caminho (tiver separador) — assim a prosa seguinte
+  // ("... não existe") não é engolida junto com o caminho.
+  const tail = String.raw`[^\s<>:"|?*\r\n'"]*`
+  const continuation = String.raw`(?:\s+(?=${tail}[\\/])${tail})*`
+  return message
+    .replace(new RegExp(String.raw`\\\\${tail}${continuation}`, 'g'), '<caminho>')
+    .replace(new RegExp(String.raw`[A-Za-z]:[\\/]${tail}${continuation}`, 'g'), '<caminho>')
+    .slice(0, 300)
+}
+
+/** Chave de comparação de caminho relativo (Windows é case-insensitive). */
+export function relativePathKey(value: string): string {
+  const normalized = value.replace(/\//g, '\\')
+  return (normalized.length > 1 ? normalized.replace(/\\+$/, '') : normalized).toUpperCase()
+}
+
+/** `relative` é `prefix` ou está dentro dele, respeitando a fronteira de segmento. */
+export function isWithinRelativePath(relative: string, prefix: string): boolean {
+  const rel = relativePathKey(relative)
+  const pre = relativePathKey(prefix)
+  if (!pre) return false
+  return rel === pre || rel.startsWith(`${pre}\\`)
+}
+
+/** Troca o prefixo preservando o restante do caminho; null quando não pertence a ele. */
+export function replaceRelativePathPrefix(
+  relative: string,
+  from: string,
+  to: string,
+): string | null {
+  if (!isWithinRelativePath(relative, from)) return null
+  const normalized = relative.replace(/\//g, '\\')
+  const fromNormalized = from.replace(/\//g, '\\').replace(/\\+$/, '')
+  return `${to}${normalized.slice(fromNormalized.length)}`
 }
 
 function isReservedRootDir(name: string): boolean {
@@ -115,6 +180,15 @@ async function exists(target: string): Promise<boolean> {
   }
 }
 
+/** `exists` de um caminho relativo contido na raiz; caminho inválido = ausente. */
+async function containedExists(rootPath: string, relative: string): Promise<boolean> {
+  try {
+    return await exists(resolveContainedPath(rootPath, relative))
+  } catch {
+    return false
+  }
+}
+
 function assertReady(deps: ClientFoldersDeps): {
   settings: AppSettings
   root: NonNullable<AppSettings['filesRoot']>
@@ -139,6 +213,7 @@ async function allocateClientFolderName(
   rootPath: string,
   clientName: string,
   excludeClientId?: string,
+  extraUsed?: ReadonlySet<string>,
 ): Promise<string> {
   const taken = new Set(
     deps.db
@@ -146,8 +221,9 @@ async function allocateClientFolderName(
       .from(clientFolders)
       .all()
       .filter((row) => row.clientId !== excludeClientId)
-      .map((row) => row.relativePath.toUpperCase()),
+      .map((row) => relativePathKey(row.relativePath)),
   )
+  for (const key of extraUsed ?? []) taken.add(key)
   const base = sanitizeFileName(clientName)
   for (let occurrence = 1; occurrence <= 1000; occurrence += 1) {
     const suffix = occurrence === 1 ? '' : ` (${occurrence})`
@@ -155,7 +231,7 @@ async function allocateClientFolderName(
       base.length + suffix.length > 200
         ? `${base.slice(0, 200 - suffix.length)}${suffix}`
         : `${base}${suffix}`
-    if (taken.has(candidate.toUpperCase())) continue
+    if (taken.has(relativePathKey(candidate))) continue
     if (await exists(path.win32.join(rootPath, candidate))) continue
     return candidate
   }
@@ -229,19 +305,170 @@ async function renameDirectory(rootPath: string, from: string, to: string): Prom
   }
 }
 
-/** Mantém os `relativePath` indexados apontando para a pasta renomeada. */
+/**
+ * Renomeia no disco e só então efetiva o banco. Se o commit falhar, o disco é
+ * compensado (rename de volta); se a compensação também falhar, o erro é
+ * durável e explícito (pasta nova no disco, mapeamento antigo no banco).
+ */
+export async function renameWithCompensation(input: {
+  rename: () => Promise<void>
+  renameBack: () => Promise<void>
+  commit: () => void
+}): Promise<void> {
+  await input.rename()
+  try {
+    input.commit()
+  } catch (error) {
+    try {
+      await input.renameBack()
+    } catch {
+      throw new AppError(
+        'CONFLICT',
+        'A pasta foi renomeada no disco, mas o mapeamento não foi atualizado e o renomeio não pôde ser desfeito',
+        'Falha ao atualizar a pasta do cliente. Use "Sincronizar pastas" para reconciliar.',
+      )
+    }
+    throw error
+  }
+}
+
+export interface TrackedPathChange {
+  clientId: string
+  from: string
+  to: string
+}
+
+/** Mudança de mapeamento de pasta de UM cliente (prévia → adoção). */
+export interface ClientFolderMappingChange {
+  clientId: string
+  clientName: string
+  /** Mapeamento anterior; null quando o cliente ainda não tinha pasta registrada. */
+  from: string | null
+  /** Nome persistido da pasta após a adoção. */
+  to: string
+  sourceName: string
+}
+
+export interface RootAdoptionPlan {
+  mappings: ClientFolderMappingChange[]
+}
+
+export const EMPTY_ROOT_ADOPTION_PLAN: RootAdoptionPlan = { mappings: [] }
+
+/**
+ * Projeta um caminho persistido sobre as mudanças de pasta: escolhe a mudança
+ * mais específica (maior prefixo) que casa por segmento, case-insensitive.
+ */
+export function projectTrackedPath(
+  relative: string,
+  changes: readonly TrackedPathChange[],
+  clientId?: string | null,
+): string {
+  let best: TrackedPathChange | null = null
+  for (const change of changes) {
+    if (clientId !== undefined && clientId !== null && change.clientId !== clientId) continue
+    if (!isWithinRelativePath(relative, change.from)) continue
+    if (!best || change.from.length > best.from.length) best = change
+  }
+  if (!best) return relative
+  return replaceRelativePathPrefix(relative, best.from, best.to) ?? relative
+}
+
+/**
+ * Mantém os caminhos persistidos apontando para as pastas renomeadas.
+ *
+ * Cobre as tabelas cujo caminho é relativo à raiz E fica sob a pasta do
+ * cliente: `document_files`, `protocol_records` e `document_jobs`.
+ * `document_templates.visual_source_path` (.robot-templates) e
+ * `generated_artifacts.relative_path` (_gerados) não vivem sob a pasta do
+ * cliente, então não são reescritos por renomeio de cliente.
+ *
+ * Rode DENTRO de uma transação (`db.transaction`): o chamador é quem garante
+ * atomicidade entre reescrita e atualização de `client_folders`.
+ */
+export function rewriteTrackedPathsForChanges(
+  db: AppDatabase,
+  changes: readonly TrackedPathChange[],
+): number {
+  if (changes.length === 0) return 0
+  const now = nowIso()
+  let rewrites = 0
+  for (const row of db.select().from(documentFiles).all()) {
+    const next = projectTrackedPath(row.relativePath, changes, row.clientId)
+    if (next === row.relativePath) continue
+    db.update(documentFiles)
+      .set({ relativePath: next, updatedAt: now })
+      .where(eq(documentFiles.id, row.id))
+      .run()
+    rewrites += 1
+  }
+  for (const row of db.select().from(protocolRecords).all()) {
+    const next = projectTrackedPath(row.relativePath, changes, row.clientId)
+    if (next === row.relativePath) continue
+    db.update(protocolRecords)
+      .set({ relativePath: next, updatedAt: now })
+      .where(eq(protocolRecords.id, row.id))
+      .run()
+    rewrites += 1
+  }
+  for (const row of db.select().from(documentJobs).all()) {
+    const next = projectTrackedPath(row.sourcePath, changes, row.clientId)
+    if (next === row.sourcePath) continue
+    db.update(documentJobs).set({ sourcePath: next }).where(eq(documentJobs.id, row.id)).run()
+    rewrites += 1
+  }
+  return rewrites
+}
+
+/** Compat: renomeio de um único cliente. */
 export function rewriteTrackedPaths(
   db: AppDatabase,
   clientId: string,
   oldFolder: string,
   newFolder: string,
-): void {
-  const rows = db.select().from(documentFiles).where(eq(documentFiles.clientId, clientId)).all()
-  for (const row of rows) {
-    if (row.relativePath !== oldFolder && !row.relativePath.startsWith(`${oldFolder}\\`)) continue
-    updateDocumentFile(db, row.id, {
-      relativePath: `${newFolder}${row.relativePath.slice(oldFolder.length)}`,
-    })
+): number {
+  return rewriteTrackedPathsForChanges(db, [{ clientId, from: oldFolder, to: newFolder }])
+}
+
+/**
+ * Fila de mutações POR RAIZ.
+ *
+ * O serviço é instanciado em vários lugares (handlers IPC, semeadura silenciosa
+ * do cadastro de cliente, testes) e todos compartilham o mesmo processo/banco.
+ * Um mutex por instância não impediria a corrida entre instâncias diferentes,
+ * então a fila vive no módulo, chaveada pelo caminho resolvido da raiz. A
+ * reentrância via AsyncLocalStorage evita deadlock em chamadas aninhadas
+ * (ensureAll → ensureClient, setRoot → planAdoption/verifyRootMigration).
+ */
+const rootMutationQueues = new Map<string, Promise<void>>()
+const heldRootLocks = new AsyncLocalStorage<ReadonlySet<string>>()
+
+function rootLockKey(rootPath: string): string {
+  return path.win32.resolve(rootPath).toUpperCase()
+}
+
+export async function withRootMutationLock<T>(
+  rootPath: string,
+  task: () => Promise<T>,
+): Promise<T> {
+  const key = rootLockKey(rootPath)
+  const held = heldRootLocks.getStore()
+  if (held?.has(key)) return task()
+  const previous = rootMutationQueues.get(key) ?? Promise.resolve()
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const tail = previous.then(() => gate)
+  rootMutationQueues.set(key, tail)
+  await previous
+  const nextHeld = new Set(held ?? [])
+  nextHeld.add(key)
+  try {
+    return await heldRootLocks.run(nextHeld, task)
+  } finally {
+    release()
+    if (rootMutationQueues.get(key) === tail) rootMutationQueues.delete(key)
   }
 }
 
@@ -313,7 +540,7 @@ export function createClientFoldersService(deps: ClientFoldersDeps): ClientFolde
     return result
   }
 
-  const ensureClient = async (clientId: string): Promise<ClientFoldersSeedReport> => {
+  const ensureClientUnlocked = async (clientId: string): Promise<ClientFoldersSeedReport> => {
     const { root } = assertReady(deps)
     const client = getClient(db, clientId)
     if (!client) return { ...EMPTY_FOLDER_SEED_REPORT, skipped: 1 }
@@ -327,16 +554,46 @@ export function createClientFoldersService(deps: ClientFoldersDeps): ClientFolde
     if (row) {
       if (row.sourceName !== client.name) {
         const next = await allocateClientFolderName(deps, root.path, client.name, clientId)
-        if (next.toUpperCase() !== row.relativePath.toUpperCase()) {
-          await renameDirectory(root.path, row.relativePath, next)
-          rewriteTrackedPaths(deps.db, clientId, row.relativePath, next)
-          renamed = 1
-          row = { ...row, relativePath: next }
+        const previousPath = row.relativePath
+        if (relativePathKey(next) === relativePathKey(previousPath)) {
+          // Mesma pasta: só o nome de origem muda; nenhum documento se move.
+          db.update(clientFolders)
+            .set({ sourceName: client.name, updatedAt: nowIso() })
+            .where(eq(clientFolders.clientId, clientId))
+            .run()
+          row = { ...row, sourceName: client.name }
+        } else {
+          const sourceExists = await exists(resolveContainedPath(root.path, previousPath))
+          const targetExists = await exists(resolveContainedPath(root.path, next))
+          /** Reescrita + mapeamento no MESMO commit. */
+          const commit = (): void => {
+            db.transaction((tx) => {
+              rewriteTrackedPathsForChanges(tx as unknown as AppDatabase, [
+                { clientId, from: previousPath, to: next },
+              ])
+              tx.update(clientFolders)
+                .set({ relativePath: next, sourceName: client.name, updatedAt: nowIso() })
+                .where(eq(clientFolders.clientId, clientId))
+                .run()
+            })
+          }
+          if (sourceExists) {
+            await renameWithCompensation({
+              rename: () => renameDirectory(root.path, previousPath, next),
+              renameBack: () => renameDirectory(root.path, next, previousPath),
+              commit,
+            })
+            renamed = 1
+            row = { ...row, relativePath: next, sourceName: client.name }
+          } else if (targetExists) {
+            // Renomeio já feito fora do app: conclui mapeamento e migração.
+            commit()
+            renamed = 1
+            row = { ...row, relativePath: next, sourceName: client.name }
+          }
+          // Origem e destino ausentes: não aborta a semeadura; mantém o
+          // mapeamento atual (sourceName antigo) e tenta de novo depois.
         }
-        db.update(clientFolders)
-          .set({ relativePath: row.relativePath, sourceName: client.name, updatedAt: nowIso() })
-          .where(eq(clientFolders.clientId, clientId))
-          .run()
       }
     } else {
       const folder = await allocateClientFolderName(deps, root.path, client.name)
@@ -371,7 +628,7 @@ export function createClientFoldersService(deps: ClientFoldersDeps): ClientFolde
     }
   }
 
-  const ensureAll = async (
+  const ensureAllUnlocked = async (
     onProgress?: ClientFoldersProgress,
   ): Promise<ClientFoldersSeedReport> => {
     const { root } = assertReady(deps)
@@ -426,7 +683,7 @@ export function createClientFoldersService(deps: ClientFoldersDeps): ClientFolde
         total,
         foldersCreated: 0,
         created: report.created,
-        message: error instanceof Error ? error.message.slice(0, 300) : undefined,
+        message: error instanceof Error ? sanitizeProgressMessage(error.message) : undefined,
       })
       throw error
     }
@@ -552,14 +809,20 @@ export function createClientFoldersService(deps: ClientFoldersDeps): ClientFolde
         .where(eq(clientFolders.clientId, client.id))
         .get()
       const names = new Set<string>()
-      if (mapping) names.add(mapping.relativePath)
-      names.add(sanitizeFileName(client.name))
-      const found = dirs.find((name) => [...names].some((wanted) => sameName(name, wanted))) ?? null
+      if (mapping) {
+        names.add(normalizeClientFolderName(mapping.relativePath))
+        if (mapping.sourceName.trim()) names.add(normalizeClientFolderName(mapping.sourceName))
+      }
+      names.add(normalizeClientFolderName(client.name))
+      const found = dirs.find((name) => names.has(normalizeClientFolderName(name))) ?? null
       let status: RootPreviewClient['status'] = 'missing'
-      if (found && used.has(found.toUpperCase())) status = 'collision'
+      if (found && used.has(relativePathKey(found))) status = 'collision'
       else if (found) {
-        status = mapping && sameName(mapping.relativePath, found) ? 'match' : 'adopt'
-        used.add(found.toUpperCase())
+        status =
+          mapping && relativePathKey(mapping.relativePath) === relativePathKey(found)
+            ? 'match'
+            : 'adopt'
+        used.add(relativePathKey(found))
       }
       const counts = found
         ? await countEntries(path.win32.join(local, found))
@@ -582,7 +845,7 @@ export function createClientFoldersService(deps: ClientFoldersDeps): ClientFolde
         name: client.foundFolder ?? client.mappedFolder,
         clientIds: [client.clientId],
       }))
-    const untracked = dirs.filter((name) => !used.has(name.toUpperCase()))
+    const untracked = dirs.filter((name) => !used.has(relativePathKey(name)))
 
     return {
       path: local,
@@ -596,55 +859,247 @@ export function createClientFoldersService(deps: ClientFoldersDeps): ClientFolde
   }
 
   /**
-   * Adota pastas já existentes: atualiza o mapeamento para o nome real encontrado
-   * no disco. Nunca cria, renomeia ou apaga nada — `ensureAll` completa depois.
+   * Planeja a adoção de pastas já existentes na nova raiz (somente leitura).
+   *
+   * Invariante de aplicação: nenhuma pasta é atribuída a dois clientes. Não há
+   * índice UNIQUE case-insensitive em `client_folders.relative_path` porque
+   * bancos já instalados podem conter duplicatas e a migração falharia no boot
+   * do aplicativo; a invariante é garantida aqui, em `ensureClient` e em
+   * `allocateClientFolderName` (todos comparam com `relativePathKey`).
    */
-  const adoptFromRoot = async (rootPath: string): Promise<number> => {
+  const planAdoptionUnlocked = async (rootPath: string): Promise<RootAdoptionPlan> => {
     const dirs = (await fs.readdir(rootPath, { withFileTypes: true }))
       .filter((entry) => entry.isDirectory() && !entry.isSymbolicLink())
       .map((entry) => entry.name)
       .filter((name) => !isReservedRootDir(name))
     const used = new Set<string>()
-    let adopted = 0
+    const mappings: ClientFolderMappingChange[] = []
     const partnerIds = new Set(listPartnerClientIds(db))
-    for (const client of listClients(db, { status: 'all' })) {
-      if (partnerIds.has(client.id)) continue
-      const mapping = db
+    const rows = new Map(
+      db
         .select()
         .from(clientFolders)
-        .where(eq(clientFolders.clientId, client.id))
-        .get()
-      if (mapping && (await exists(path.win32.join(rootPath, mapping.relativePath)))) {
-        used.add(mapping.relativePath.toUpperCase())
-        continue
+        .all()
+        .map((row) => [row.clientId, row]),
+    )
+    const allClients = listClients(db, { status: 'all' })
+    const clients = allClients.filter((client) => !partnerIds.has(client.id))
+    const kept = new Set<string>()
+
+    // 1ª passada: mapeamentos cuja pasta existe na nova raiz têm prioridade
+    // (nunca são "roubados" pelo nome de outro cliente). Vale também para
+    // sócios, que têm cadastro próprio mesmo sem pasta-semente na raiz.
+    // Duplicatas antigas do mesmo caminho: a primeira mantém, as demais são
+    // realocadas depois.
+    for (const client of allClients) {
+      const mapping = rows.get(client.id)
+      if (!mapping) continue
+      if (!(await containedExists(rootPath, mapping.relativePath))) continue
+      const key = relativePathKey(mapping.relativePath)
+      if (used.has(key)) continue
+      used.add(key)
+      kept.add(client.id)
+    }
+
+    // 2ª passada: casa por nome normalizado (cliente/sourceName/mapeamento
+    // antigo), mantém o mapeamento antigo quando livre ou realoca.
+    for (const client of clients) {
+      if (kept.has(client.id)) continue
+      const mapping = rows.get(client.id)
+      const wanted = new Set<string>([normalizeClientFolderName(client.name)])
+      if (mapping) {
+        wanted.add(normalizeClientFolderName(mapping.relativePath))
+        if (mapping.sourceName.trim()) wanted.add(normalizeClientFolderName(mapping.sourceName))
       }
       const candidate = dirs.find(
-        (name) =>
-          !used.has(name.toUpperCase()) &&
-          (sameName(name, client.name) || (mapping && sameName(name, mapping.sourceName))),
+        (name) => !used.has(relativePathKey(name)) && wanted.has(normalizeClientFolderName(name)),
       )
-      if (!candidate) continue
-      used.add(candidate.toUpperCase())
-      const timestamp = nowIso()
-      if (mapping) {
-        db.update(clientFolders)
-          .set({ relativePath: candidate, sourceName: client.name, updatedAt: timestamp })
-          .where(eq(clientFolders.clientId, client.id))
-          .run()
+      let next: string
+      if (candidate) next = candidate
+      else if (mapping && !used.has(relativePathKey(mapping.relativePath))) {
+        next = mapping.relativePath
       } else {
-        db.insert(clientFolders)
+        next = await allocateClientFolderName(deps, rootPath, client.name, client.id, used)
+      }
+      used.add(relativePathKey(next))
+      if (
+        mapping &&
+        relativePathKey(mapping.relativePath) === relativePathKey(next) &&
+        mapping.sourceName === client.name
+      ) {
+        continue
+      }
+      mappings.push({
+        clientId: client.id,
+        clientName: client.name,
+        from: mapping?.relativePath ?? null,
+        to: next,
+        sourceName: client.name,
+      })
+    }
+    return { mappings }
+  }
+
+  /**
+   * Aplica o plano no executor recebido. Deve rodar na MESMA transação da
+   * gravação da nova raiz: mapeamento e caminhos indexados mudam juntos.
+   */
+  const applyAdoption = (target: AppDatabase, plan: RootAdoptionPlan): number => {
+    if (plan.mappings.length === 0) return 0
+    const timestamp = nowIso()
+    const rewrites: TrackedPathChange[] = []
+    for (const change of plan.mappings) {
+      if (change.from === null) {
+        target
+          .insert(clientFolders)
           .values({
-            clientId: client.id,
-            relativePath: candidate,
-            sourceName: client.name,
+            clientId: change.clientId,
+            relativePath: change.to,
+            sourceName: change.sourceName,
             updatedAt: timestamp,
           })
           .run()
+        continue
       }
-      adopted += 1
+      target
+        .update(clientFolders)
+        .set({ relativePath: change.to, sourceName: change.sourceName, updatedAt: timestamp })
+        .where(eq(clientFolders.clientId, change.clientId))
+        .run()
+      // sourceName NUNCA muda sozinho: quando o prefixo muda, a reescrita
+      // dos documentos acontece no mesmo commit.
+      if (relativePathKey(change.from) !== relativePathKey(change.to)) {
+        rewrites.push({ clientId: change.clientId, from: change.from, to: change.to })
+      }
     }
-    return adopted
+    rewriteTrackedPathsForChanges(target, rewrites)
+    return plan.mappings.length
   }
+
+  /**
+   * Verificação fail-closed ANTES de efetivar a troca: cada caminho persistido
+   * (já projetado sobre a adoção planejada) precisa existir na nova raiz e,
+   * para `document_files`, o sha256 precisa bater. Caminhos absolutos nunca
+   * aparecem na mensagem.
+   */
+  const verifyRootMigrationUnlocked = async (
+    rootPath: string,
+    plan: RootAdoptionPlan,
+  ): Promise<void> => {
+    const changes: TrackedPathChange[] = plan.mappings
+      .filter(
+        (change) =>
+          change.from !== null && relativePathKey(change.from) !== relativePathKey(change.to),
+      )
+      .map((change) => ({
+        clientId: change.clientId,
+        from: change.from as string,
+        to: change.to,
+      }))
+    const changesFor = (clientId: string | null): TrackedPathChange[] =>
+      clientId ? changes.filter((change) => change.clientId === clientId) : changes
+    let missing = 0
+    let divergent = 0
+    const verifyOne = async (
+      relative: string,
+      applicable: readonly TrackedPathChange[],
+      expectedSha?: string | null,
+    ): Promise<void> => {
+      const projected = applicable.length ? projectTrackedPath(relative, applicable) : relative
+      let absolute: string
+      try {
+        absolute = resolveContainedPath(rootPath, projected)
+      } catch {
+        missing += 1
+        return
+      }
+      try {
+        const stat = await fs.stat(absolute)
+        if (!stat.isFile()) {
+          missing += 1
+          return
+        }
+        if (expectedSha) {
+          const actual = await sha256File(absolute)
+          if (actual.toLowerCase() !== expectedSha.toLowerCase()) divergent += 1
+        }
+      } catch {
+        missing += 1
+      }
+    }
+
+    for (const row of db.select().from(documentFiles).all()) {
+      if (row.status === 'deleted') continue
+      await verifyOne(row.relativePath, changesFor(row.clientId), row.sha256)
+    }
+    const statusByFileId = new Map(
+      db
+        .select({ id: documentFiles.id, status: documentFiles.status })
+        .from(documentFiles)
+        .all()
+        .map((row) => [row.id, row.status]),
+    )
+    for (const row of db.select().from(protocolRecords).all()) {
+      if (statusByFileId.get(row.fileId) === 'deleted') continue
+      await verifyOne(row.relativePath, changesFor(row.clientId), null)
+    }
+    for (const row of db.select().from(documentJobs).all()) {
+      // Jobs terminais são histórico: o arquivo de origem pode ter sido
+      // consumido/movido legitimamente. Só o que ainda pode ser operado conta.
+      if (row.status === 'done' || row.status === 'dead') continue
+      await verifyOne(row.sourcePath, changesFor(row.clientId), null)
+    }
+    // Templates (.robot-templates) e artefatos (_gerados) vivem fora da pasta
+    // do cliente: nenhuma mudança de mapeamento se aplica a eles.
+    for (const row of db.select().from(documentTemplates).all()) {
+      if (!row.visualSourcePath) continue
+      await verifyOne(row.visualSourcePath, [], null)
+    }
+    for (const row of db.select().from(generatedArtifacts).all()) {
+      if (row.storage !== 'files') continue
+      await verifyOne(row.relativePath, [], null)
+    }
+
+    if (missing > 0 || divergent > 0) {
+      const parts: string[] = []
+      if (missing > 0)
+        parts.push(`${missing} arquivo(s) indexado(s) não encontrado(s) na nova raiz`)
+      if (divergent > 0) parts.push(`${divergent} arquivo(s) com conteúdo diferente do indexado`)
+      throw fileAppError(
+        'CONFIG_INVALID',
+        `Troca de raiz bloqueada: ${parts.join(' e ')}. Mantenha a raiz atual ou migre os arquivos para o novo diretório antes de alterá-la.`,
+      )
+    }
+  }
+
+  /**
+   * Adota pastas já existentes: atualiza o mapeamento para o nome real encontrado
+   * no disco. Nunca cria, renomeia ou apaga nada — `ensureAll` completa depois.
+   */
+  const adoptFromRoot = async (rootPath: string): Promise<number> =>
+    withRootMutationLock(rootPath, async () => {
+      const plan = await planAdoptionUnlocked(rootPath)
+      if (plan.mappings.length === 0) return 0
+      return db.transaction((tx) => applyAdoption(tx as unknown as AppDatabase, plan))
+    })
+
+  /**
+   * Portas públicas: toda mutação da raiz entra na fila do módulo. Dentro da
+   * seção crítica os dados são relidos (recheck), então uma chamada que esperou
+   * na fila nunca decide com base em estado obsoleto.
+   */
+  const ensureClient = (clientId: string): Promise<ClientFoldersSeedReport> => {
+    const { root } = assertReady(deps)
+    return withRootMutationLock(root.path, () => ensureClientUnlocked(clientId))
+  }
+  const ensureAll = (onProgress?: ClientFoldersProgress): Promise<ClientFoldersSeedReport> => {
+    const { root } = assertReady(deps)
+    return withRootMutationLock(root.path, () => ensureAllUnlocked(onProgress))
+  }
+  const planAdoption = (rootPath: string): Promise<RootAdoptionPlan> =>
+    withRootMutationLock(rootPath, () => planAdoptionUnlocked(rootPath))
+  const verifyRootMigration = (rootPath: string, plan: RootAdoptionPlan): Promise<void> =>
+    withRootMutationLock(rootPath, () => verifyRootMigrationUnlocked(rootPath, plan))
 
   const service: ClientFoldersService = {
     ensureAll,
@@ -653,6 +1108,10 @@ export function createClientFoldersService(deps: ClientFoldersDeps): ClientFolde
     tree,
     preview,
     adoptFromRoot,
+    planAdoption,
+    applyAdoption,
+    verifyRootMigration,
+    withRootMutation: withRootMutationLock,
     attach,
   }
   return service

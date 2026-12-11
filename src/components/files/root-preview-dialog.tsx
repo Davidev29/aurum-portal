@@ -31,12 +31,15 @@ export function RootPreviewDialog({
   onOpenChange,
   preview,
   busy,
+  error,
   onConfirm,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   preview: RootPreviewResult | null
   busy: boolean
+  /** Falha ao aplicar: a prévia continua aberta para tentar de novo. */
+  error?: string | null
   onConfirm: (adopt: boolean) => void
 }) {
   const found = preview?.clients.filter((item) => item.foundFolder).length ?? 0
@@ -120,11 +123,21 @@ export function RootPreviewDialog({
           </div>
         )}
 
+        {error ? (
+          <Alert variant="danger" title="Não foi possível aplicar o diretório">
+            {error}
+          </Alert>
+        ) : null}
+
         <DialogFooter>
           <Button variant="secondary" onClick={() => onOpenChange(false)} disabled={busy}>
             Cancelar
           </Button>
-          <Button onClick={() => onConfirm(true)} disabled={busy || !preview?.valid}>
+          <Button
+            onClick={() => onConfirm(true)}
+            disabled={busy || !preview?.valid}
+            aria-busy={busy}
+          >
             {busy ? 'Aplicando…' : 'Adotar pastas e sincronizar'}
           </Button>
         </DialogFooter>

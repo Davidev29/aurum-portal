@@ -70,6 +70,42 @@ export function buildPurgePlan(deps: PurgeDeps): PurgePlan {
   )
 }
 
+/**
+ * Variante cooperativa para o agendador: mesma varredura paginada, mas cede
+ * o event loop entre páginas (a síncrona pode carregar até 100 mil linhas de
+ * uma vez no processo principal). Usada só pelo `startPurgeScheduler`.
+ */
+export async function buildPurgePlanCooperative(deps: PurgeDeps): Promise<PurgePlan> {
+  const settings = deps.getSettings()
+  const rows: PurgeCandidate[] = []
+  let cursor: string | undefined
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const batch = listDocumentFiles(deps.db, { limit: PAGE_SIZE, cursor })
+    rows.push(
+      ...batch.items.map((item) => ({
+        id: item.id,
+        clientId: item.clientId,
+        obligationId: item.obligationId,
+        status: item.status,
+        protocolStatus: item.protocolStatus,
+        archivedAt: item.archivedAt,
+        createdAt: item.createdAt,
+      })),
+    )
+    if (!batch.nextCursor || batch.nextCursor === cursor) break
+    cursor = batch.nextCursor
+    await new Promise<void>((resolve) => setImmediate(resolve))
+  }
+  return planPurge(
+    rows,
+    {
+      filesRetentionDays: settings.filesRetentionDays,
+      filesMetadataRetentionDays: settings.filesMetadataRetentionDays,
+    },
+    deps.now ? new Date(deps.now()) : new Date(),
+  )
+}
+
 function auditPurged(deps: PurgeDeps, fileId: string, relativePath: string): void {
   const file = getDocumentFile(deps.db, fileId)
   deps.audit({
@@ -103,7 +139,10 @@ export async function executePurgePlan(deps: PurgeDeps, plan: PurgePlan): Promis
   let metadataPurged = 0
   let skipped = 0
 
+  let docIndex = 0
   for (const entry of plan.documents) {
+    // Cede o loop a cada 25 documentos: planos grandes não prendem o IPC.
+    if ((docIndex += 1) % 25 === 0) await new Promise<void>((resolve) => setImmediate(resolve))
     const file = getDocumentFile(deps.db, entry.fileId)
     if (!file || !root || file.status === 'deleted') {
       skipped += 1
@@ -121,7 +160,9 @@ export async function executePurgePlan(deps: PurgeDeps, plan: PurgePlan): Promis
     }
   }
 
+  let metaIndex = 0
   for (const entry of plan.metadata) {
+    if ((metaIndex += 1) % 25 === 0) await new Promise<void>((resolve) => setImmediate(resolve))
     const file = getDocumentFile(deps.db, entry.fileId)
     if (!file) {
       skipped += 1
@@ -166,7 +207,7 @@ export function startPurgeScheduler(
   const run = async (): Promise<void> => {
     if (stopped || deps.getSettings().filesModuleEnabled !== true) return
     try {
-      const plan = buildPurgePlan(deps)
+      const plan = await buildPurgePlanCooperative(deps)
       if (plan.documents.length === 0 && plan.metadata.length === 0) return
       await executePurgePlan(deps, plan)
     } catch (error) {

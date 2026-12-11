@@ -267,3 +267,17 @@ export function coerceSettings(raw: unknown): AppSettings {
   const parsed = appSettingsSchema.safeParse(merged)
   return parsed.success ? parsed.data : DEFAULT_SETTINGS
 }
+
+/**
+ * Remove `filesRoot` de um patch de settings. A raiz só muda pelo canal
+ * dedicado `files:setRoot` (validação de disco, guarda de aninhamento,
+ * verificação de órfãos e reinício do watcher); qualquer outro caminho a
+ * ignoraria essas etapas.
+ */
+export function withoutFilesRoot<T extends { filesRoot?: unknown }>(
+  patch: T,
+): Omit<T, 'filesRoot'> {
+  const rest: Record<string, unknown> = { ...patch }
+  delete rest.filesRoot
+  return rest as Omit<T, 'filesRoot'>
+}

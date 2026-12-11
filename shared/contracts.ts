@@ -950,6 +950,10 @@ export const settingsUpdateSchema = z
       .optional(),
     signStampReason: z.string().trim().min(3).max(120).optional(),
     // Módulo de arquivos (habilitado por padrão por decisão do dono).
+    // @deprecated Aceito apenas por compatibilidade com clientes antigos: o
+    // handler de settings:set IGNORA este campo. A raiz só muda por
+    // files:setRoot (validação de disco, guarda de aninhamento, verificação de
+    // órfãos e reinício do watcher).
     filesRoot: filesRootSchema.optional(),
     filesModuleEnabled: z.boolean().optional(),
     nfseModuleEnabled: z.boolean().optional(),

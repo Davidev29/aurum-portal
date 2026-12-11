@@ -8,6 +8,7 @@ import type { ClientFolderInfo, ClientFoldersView } from '@shared/client-folders
 import { errorMessage } from '@/lib/api'
 import { friendlyFileError } from '@/lib/files-api'
 import { useClientFolders, useFileAttach } from '@/lib/files-queries'
+import { useClientPartners } from '@/lib/queries'
 import {
   Dialog,
   DialogContent,
@@ -16,6 +17,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { ScreenSkeleton } from '@/components/ui/primitives'
@@ -84,9 +86,20 @@ export function ClientDocumentsDialog({
   enabled: boolean
 }) {
   const clientId = open && enabled ? (client?.id ?? null) : null
+  // Sócio não recebe pasta própria na raiz: os documentos dele vivem dentro da
+  // pasta da empresa (DOCUMENTAÇÃO SOCIAL › sócios). Detecta antes de consultar
+  // a árvore do cliente para explicar em vez de mostrar erro.
+  const partnerQuery = useClientPartners(undefined, { enabled: open && enabled })
+  const partnerLink = clientId
+    ? partnerQuery.data?.find((link) => link.partnerId === clientId)
+    : undefined
+  // Enquanto os vínculos não resolvem não dá para saber se o cliente é sócio;
+  // consultar a árvore nesse intervalo faria o Main lançar CONFLICT e piscar erro.
+  const partnerLookupPending =
+    Boolean(clientId) && partnerQuery.data === undefined && !partnerQuery.isError
   const { data, isLoading, isError, refetch } = useClientFolders(
     clientId ? { clientId } : null,
-    enabled,
+    enabled && !partnerLookupPending && !partnerLink,
   )
   const attach = useFileAttach()
   const [selectedPath, setSelectedPath] = React.useState('')
@@ -153,6 +166,15 @@ export function ClientDocumentsDialog({
           <p className="rounded-xl border border-dashed border-[var(--pv-border)] p-6 text-center text-sm text-[var(--pv-muted)]">
             O módulo Arquivos está desativado em Configurações → Arquivos e retenção.
           </p>
+        ) : partnerLookupPending ? (
+          <ScreenSkeleton variant="detail" />
+        ) : partnerLink ? (
+          <Alert variant="info" title="Sócio não tem pasta própria">
+            {client?.name ?? 'Este cliente'} é sócio de {partnerLink.companyName}. Os documentos
+            dele ficam em DOCUMENTAÇÃO SOCIAL › sócios, dentro da pasta da empresa. Abra os
+            documentos pela empresa ou sincronize a estrutura em Configurações → Diretório e pastas
+            dos clientes.
+          </Alert>
         ) : isLoading ? (
           <ScreenSkeleton variant="detail" />
         ) : isError ? (
