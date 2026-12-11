@@ -16,6 +16,7 @@ import {
   type ProtocolDeps,
 } from '../../electron/main/documents/protocol'
 import type { FileAuditEventInput } from '../../electron/main/files/audit'
+import { deliveryCompetenceOf } from '../../shared/obligation-delivery'
 
 const CPF = '52998224725'
 
@@ -43,6 +44,7 @@ function setup() {
     registerDelivery: (input) => {
       const id = `delivery-${deliveries.length + 1}`
       const completedAt = '2026-11-28T00:00:00.000Z'
+      const dueDate = `${deliveryCompetenceOf(input.competence)}-01`
       // FK real: o id devolvido precisa existir em obligation_deliveries.
       context.db
         .insert(obligationDeliveries)
@@ -50,14 +52,14 @@ function setup() {
           id,
           clientId: input.clientId,
           obligationId: input.obligationId,
-          dueDate: `${input.competence}-01`,
+          dueDate,
           completedAt,
           createdAt: completedAt,
           updatedAt: completedAt,
         })
         .run()
       deliveries.push(id)
-      return { id, completedAt }
+      return { id, completedAt, dueDate }
     },
   }
   return { ...context, obligation, client, audits, deliveries, deps }

@@ -57,6 +57,7 @@ describe('auditoria aditiva — builder por allowlist', () => {
       'clientId',
       'competence',
       'correlationId',
+      'dueDate',
       'durationMs',
       'entity',
       'entityId',
@@ -72,9 +73,10 @@ describe('auditoria aditiva — builder por allowlist', () => {
     ])
   })
 
-  it('valida tipo, competência e código de erro', () => {
+  it('valida tipo, competência, vencimento e código de erro', () => {
     expect(() => buildFileAuditEvent({ ...baseEvent(), type: 'tipo.inventado' as never })).toThrow()
     expect(() => buildFileAuditEvent(baseEvent({ competence: '13.2026' }))).toThrow()
+    expect(() => buildFileAuditEvent(baseEvent({ dueDate: '2026-13-01' }))).toThrow()
     expect(() =>
       buildFileAuditEvent(baseEvent({ errorCode: 'mensagem livre com stack' as never })),
     ).toThrow()

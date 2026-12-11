@@ -261,6 +261,9 @@ export const IPC = {
     documents: 'obligations:documents',
     protocol: 'obligations:protocol',
     protocolBatch: 'obligations:protocolBatch',
+    /** Reconciliação automática: confere baixa ↔ arquivo ↔ protocolo e autorremedia. */
+    reconcile: 'obligations:reconcile',
+    reconcileStatus: 'obligations:reconcileStatus',
   },
   /** Módulo Arquivos e Automação Documental (ADR 0009). */
   files: {
@@ -1645,9 +1648,62 @@ export const obligationsDocumentsResultSchema = z.object({
     .object({
       id: idSchema,
       completedAt: z.string().datetime(),
+      /** Ocorrência baixada (mês de entrega = competência + 1). */
+      dueDate: z
+        .string()
+        .regex(/^\d{4}-(0[1-9]|1[0-2])-\d{2}$/)
+        .optional(),
     })
     .optional(),
 })
+
+/* --- Reconciliação automática da baixa (auto-remediação) ------------------ */
+
+export const deliveryReconcileReasonSchema = z.enum([
+  'missing-delivery',
+  'delivery-link-mismatch',
+  'missing-protocol-record',
+  'protocol-record-incomplete',
+  'legacy-delivery-month',
+  'obligation-missing',
+  'link-missing',
+  'due-before-link',
+  'competence-unresolved',
+])
+
+export const deliveryReconcileIssueSchema = z.object({
+  fileId: idSchema,
+  clientId: idSchema,
+  obligationId: idSchema.nullable(),
+  competence: competenceSchema.nullable(),
+  dueDate: z
+    .string()
+    .regex(/^\d{4}-(0[1-9]|1[0-2])-\d{2}$/)
+    .nullable(),
+  reason: deliveryReconcileReasonSchema,
+  fixed: z.boolean(),
+  detail: z.string().max(500),
+})
+
+export const deliveryReconcileReportSchema = z.object({
+  startedAt: z.string(),
+  finishedAt: z.string(),
+  checked: z.number().int().min(0),
+  fixed: z.number().int().min(0),
+  needsAttention: z.number().int().min(0),
+  dryRun: z.boolean(),
+  issues: z.array(deliveryReconcileIssueSchema),
+})
+
+export const deliveryReconcileSchema = z
+  .object({
+    /** Apenas diagnostica, sem gravar correções. */
+    dryRun: z.boolean().optional(),
+    clientId: idSchema.optional(),
+    obligationId: idSchema.optional(),
+    limit: z.number().int().min(1).max(5000).optional(),
+  })
+  .optional()
 
 /* --- mandato e auto-protocol por par cliente/obligação --------------------- */
 
@@ -2134,7 +2190,7 @@ export interface AurumBitPortalApi {
       ready: DocumentPanelItem[]
       attention: DocumentPanelItem[]
       duplicateExists?: boolean
-      delivery?: { id: string; completedAt: string }
+      delivery?: { id: string; completedAt: string; dueDate?: string }
     }>
     protocol?(input: z.input<typeof obligationsProtocolSchema>): Promise<{
       file: FileEntry
@@ -2144,6 +2200,12 @@ export interface AurumBitPortalApi {
       done: number
       failed: { fileId: string; errorCode: string }[]
     }>
+    /** Reconciliação automática da baixa: confere e autorremedia inconsistências. */
+    reconcile?(
+      input?: z.input<typeof deliveryReconcileSchema>,
+    ): Promise<z.infer<typeof deliveryReconcileReportSchema>>
+    /** Último relatório da reconciliação automática (sem executar). */
+    reconcileStatus?(): Promise<z.infer<typeof deliveryReconcileReportSchema> | null>
   }
   /** Todas as chamadas exigem cofre desbloqueado e `filesModuleEnabled`.
    * Opcionais até o preload ser estendido (A3). */

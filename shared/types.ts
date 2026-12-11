@@ -1353,6 +1353,41 @@ export interface ObligationsDocumentsChangedEvent {
   competence: string
 }
 
+/* --- Reconciliação automática da baixa (auto-remediação) ------------------ */
+
+export type DeliveryReconcileReason =
+  | 'missing-delivery'
+  | 'delivery-link-mismatch'
+  | 'missing-protocol-record'
+  | 'protocol-record-incomplete'
+  | 'legacy-delivery-month'
+  | 'obligation-missing'
+  | 'link-missing'
+  | 'due-before-link'
+  | 'competence-unresolved'
+
+export interface DeliveryReconcileIssue {
+  fileId: string
+  clientId: string
+  obligationId: string | null
+  competence: string | null
+  dueDate: string | null
+  reason: DeliveryReconcileReason
+  /** Corrigido automaticamente nesta execução. */
+  fixed: boolean
+  detail: string
+}
+
+export interface DeliveryReconcileReport {
+  startedAt: string
+  finishedAt: string
+  checked: number
+  fixed: number
+  needsAttention: number
+  dryRun: boolean
+  issues: DeliveryReconcileIssue[]
+}
+
 /** Evento de auditoria por allowlist — ver `buildFileAuditEvent`. */
 export interface FileAuditEvent {
   type: AuditType
@@ -1363,6 +1398,8 @@ export interface FileAuditEvent {
   templateId: string | null
   /** YYYY-MM — nunca valores extraídos das âncoras. */
   competence: string | null
+  /** YYYY-MM-DD da ocorrência baixada (competência + 1 mês) — nunca valor extraído. */
+  dueDate: string | null
   /** `files:<rootId>:<hmac_path16>` — nunca basename/path/CPF. */
   resource: string
   sha256: string | null

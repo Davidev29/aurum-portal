@@ -10,6 +10,8 @@ export type DocumentsApi = {
   documents: NonNullable<AurumBitPortalApi['obligations']['documents']>
   protocol: NonNullable<AurumBitPortalApi['obligations']['protocol']>
   protocolBatch: NonNullable<AurumBitPortalApi['obligations']['protocolBatch']>
+  reconcile: NonNullable<AurumBitPortalApi['obligations']['reconcile']>
+  reconcileStatus: NonNullable<AurumBitPortalApi['obligations']['reconcileStatus']>
 }
 export type MandatesApi = NonNullable<AurumBitPortalApi['mandates']>
 
@@ -69,6 +71,8 @@ export function documentsApi(): DocumentsApi {
     documents: requireApi(obligations?.documents, 'obligations.documents'),
     protocol: requireApi(obligations?.protocol, 'obligations.protocol'),
     protocolBatch: requireApi(obligations?.protocolBatch, 'obligations.protocolBatch'),
+    reconcile: requireApi(obligations?.reconcile, 'obligations.reconcile'),
+    reconcileStatus: requireApi(obligations?.reconcileStatus, 'obligations.reconcileStatus'),
   }
 }
 export function mandatesApi(): MandatesApi {

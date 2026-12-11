@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { AlertTriangle, CheckCircle2, FileText, Loader2, Pencil } from 'lucide-react'
 import { aurumBitPortal, errorMessage } from '@/lib/api'
 import { formatCompetenceBr, friendlyFileError, jobsApi, parseCompetenceBr } from '@/lib/files-api'
+import { deliveryCompetenceOf } from '@shared/obligation-delivery'
 import { useProtocol } from '@/lib/obligation-documents-queries'
 import { AnchorEditor } from '@/components/files/anchor-editor'
 import { Badge } from '@/components/ui/badge'
@@ -391,7 +392,12 @@ export function DocumentReviewDialog({
                   </label>
                 ),
               )}
-              {canonical ? null : (
+              {canonical ? (
+                <p className="text-[11px] text-[var(--pv-faint)]">
+                  Entrega/baixa no calendário: {formatCompetenceBr(deliveryCompetenceOf(canonical))}{' '}
+                  (competência + 1 mês).
+                </p>
+              ) : (
                 <p role="alert" className="text-xs font-semibold text-[var(--pv-danger)]">
                   Competência inválida — use MM.AAAA.
                 </p>

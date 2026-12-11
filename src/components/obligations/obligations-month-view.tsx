@@ -19,6 +19,7 @@ import {
 } from 'lucide-react'
 import type { ObligationMonthItem } from '@shared/types'
 import { MONTH_LABELS } from '@shared/obligation-rules'
+import { referenceCompetenceOf } from '@shared/obligation-delivery'
 import {
   formatDateBr,
   getNationalHolidays,
@@ -94,6 +95,15 @@ interface ClientGroup {
 
 function monthKeyOf(cursor: MonthCursor): string {
   return `${cursor.year}-${String(cursor.monthIndex0 + 1).padStart(2, '0')}`
+}
+
+/** O calendário é indexado pelo vencimento; o documento é da competência anterior. */
+function documentCompetenceOf(item: ObligationMonthItem): string {
+  return item.dueDate ? referenceCompetenceOf(item.dueDate.slice(0, 7)) : ''
+}
+
+function competenceLabel(competence: string): string {
+  return `${competence.slice(5)}.${competence.slice(0, 4)}`
 }
 
 function pad2(value: number): string {
@@ -257,7 +267,9 @@ export function ObligationsMonthView() {
     const unique = new Map<string, { clientId: string; obligationId: string; competence: string }>()
     for (const item of items ?? []) {
       if (!item.dueDate) continue
-      const competence = item.dueDate.slice(0, 7)
+      // A baixa/ocorrência é do mês do vencimento; o documento protocolado é da
+      // competência de referência (mês anterior) — ADR 0021.
+      const competence = documentCompetenceOf(item)
       const key = `${item.clientId}|${item.obligationId}|${competence}`
       if (!unique.has(key))
         unique.set(key, { clientId: item.clientId, obligationId: item.obligationId, competence })
@@ -284,7 +296,7 @@ export function ObligationsMonthView() {
     setDocumentsTarget({
       clientId: item.clientId,
       obligationId: item.obligationId,
-      competence: item.dueDate.slice(0, 7),
+      competence: documentCompetenceOf(item),
       clientName: item.clientName,
       obligationLabel: `${item.sigla} · ${item.obligationName}`,
       dueStatusLabel: status,
@@ -688,7 +700,7 @@ export function ObligationsMonthView() {
                 ? dayItems.reduce(
                     (sum, item) => {
                       const counts = documentCounts.get(
-                        `${item.clientId}|${item.obligationId}|${item.dueDate?.slice(0, 7) ?? ''}`,
+                        `${item.clientId}|${item.obligationId}|${documentCompetenceOf(item)}`,
                       )
                       return {
                         ready: sum.ready + (counts?.ready ?? 0),
@@ -822,9 +834,10 @@ export function ObligationsMonthView() {
       </div>
 
       <p className="text-xs text-[var(--pv-faint)]">
-        Vínculos valem a partir da competência em que foram criados: se o vencimento do mês já
-        passou pela data de início, a obrigação só conta a partir do mês seguinte. Obrigações
-        eventuais não têm vencimento (sem baixa).
+        O calendário é organizado pelo mês do vencimento. A competência do documento é sempre o mês
+        anterior à entrega (ex.: competência 11/2026 vence em 12/2026). Vínculos valem a partir da
+        data de início: se o vencimento do mês já passou, a obrigação só conta a partir do mês
+        seguinte. Obrigações eventuais não têm vencimento (sem baixa).
       </p>
 
       {/* ================= Modal do dia — baixa e feriados ================= */}
@@ -930,6 +943,8 @@ function DayDeliveryDialog({
     : ''
 
   const HolidayIcon = holiday ? holidayIconOf(holiday.icon) : null
+  const referenceLabel =
+    day && total > 0 ? competenceLabel(referenceCompetenceOf(day.slice(0, 7))) : ''
 
   return (
     <Dialog
@@ -948,7 +963,7 @@ function DayDeliveryDialog({
                 : 'Nenhuma empresa com vencimento neste dia.'
               : `${deliveredCount} de ${total} obrigaç${total === 1 ? 'ão' : 'ões'} baixada${
                   total === 1 ? '' : 's'
-                }. Marque o check para dar baixa na entrega.`}
+                } na competência de referência ${referenceLabel}. Marque o check para dar baixa na entrega.`}
           </DialogDescription>
         </DialogHeader>
 
@@ -1154,7 +1169,11 @@ function DayDeliveryDialog({
                           clientId={item.clientId}
                           clientName={item.clientName}
                           obligationId={item.obligationId}
-                          competence={item.dueDate?.slice(0, 7)}
+                          competence={
+                            item.dueDate
+                              ? referenceCompetenceOf(item.dueDate.slice(0, 7))
+                              : undefined
+                          }
                         />
                       </div>
                     ) : null}
@@ -1167,8 +1186,8 @@ function DayDeliveryDialog({
 
         <DialogFooter>
           <span className="mr-auto self-center text-[11px] text-[var(--pv-faint)]">
-            {total > 0
-              ? 'A baixa vale apenas para a competência deste vencimento.'
+            {total > 0 && day
+              ? `A baixa vale para a competência de referência ${referenceLabel} (entrega em ${competenceLabel(day.slice(0, 7))}).`
               : 'Feriados ganham ícone e cor no calendário.'}
           </span>
           <Button variant="secondary" size="sm" onClick={onClose}>

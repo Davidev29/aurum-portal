@@ -5,6 +5,7 @@ import {
   documentsApi,
   mandatesApi,
   type AutoProtocolSetInput,
+  type DocumentsApi,
   type DocumentsInput,
   type MandatePairInput,
   type MandateUpsertInput,
@@ -25,6 +26,10 @@ export const mandateKeys = {
     ['mandates', 'pair', input.clientId, input.obligationId] as const,
   auto: (input: MandatePairInput) =>
     ['mandates', 'auto', input.clientId, input.obligationId] as const,
+}
+
+export const reconcileKeys = {
+  status: ['obligationReconcile', 'status'] as const,
 }
 
 const SHORT_STALE = 5_000
@@ -140,6 +145,30 @@ export function useProtocolBatch() {
     onSuccess: () => {
       void invalidate.all()
       void invalidate.month()
+    },
+  })
+}
+
+/** Último relatório da reconciliação automática (sem executar). */
+export function useDeliveryReconcileStatus(enabled = true) {
+  return useQuery({
+    queryKey: reconcileKeys.status,
+    queryFn: () => documentsApi().reconcileStatus(),
+    enabled,
+    staleTime: SHORT_STALE,
+  })
+}
+
+/** Executa a reconciliação (diagnóstico + auto-remediação) e atualiza o painel. */
+export function useReconcileDeliveries() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (input?: Parameters<DocumentsApi['reconcile']>[0]) =>
+      documentsApi().reconcile(input),
+    onSuccess: (report) => {
+      queryClient.setQueryData(reconcileKeys.status, report)
+      void queryClient.invalidateQueries({ queryKey: documentsKeys.all })
+      void queryClient.invalidateQueries({ queryKey: ['obligations'] })
     },
   })
 }

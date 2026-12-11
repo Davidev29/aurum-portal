@@ -331,6 +331,7 @@ export async function runCanonicalSweep(
       }
       // Reconciliação de órfãos: confirmado na conferência mas saiu sem register
       // (build antigo). Registra e dá baixa no calendário antes de mover.
+      let deliveryDueDate: string | null = null
       if (
         deps.protocol &&
         file.protocolStatus !== 'registered' &&
@@ -348,6 +349,7 @@ export async function runCanonicalSweep(
           })
           file.protocolStatus = registered.file.protocolStatus
           file.deliveryId = registered.deliveryId ?? file.deliveryId
+          deliveryDueDate = registered.deliveryDueDate
         } catch {
           // Sem vínculo ou duplicidade: move mesmo assim para não sumir da pasta;
           // a baixa poderá ser feita quando o vínculo for criado.
@@ -360,6 +362,7 @@ export async function runCanonicalSweep(
           clientId: file.clientId,
           obligationId: file.obligationId,
           competence: file.competence,
+          dueDate: deliveryDueDate,
           deliveryId: file.deliveryId,
           relativePath: file.relativePath,
           storedName: file.storedName,

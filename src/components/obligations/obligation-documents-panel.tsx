@@ -2,7 +2,7 @@
 
 import * as React from 'react'
 import { toast } from 'sonner'
-import { CheckCircle2, FileText, Pencil, ShieldAlert } from 'lucide-react'
+import { CheckCircle2, FileText, Pencil, RefreshCw, ShieldAlert } from 'lucide-react'
 import { errorMessage } from '@/lib/api'
 import {
   ATTENTION_ACTIONS,
@@ -23,14 +23,17 @@ import {
 import {
   useAutoProtocol,
   useDeactivateMandate,
+  useDeliveryReconcileStatus,
   useMandate,
   useObligationDocuments,
   useProtocol,
   useProtocolBatch,
+  useReconcileDeliveries,
   useSaveMandate,
   useSetAutoProtocol,
 } from '@/lib/obligation-documents-queries'
 import { useSettings } from '@/lib/queries'
+import { deliveryCompetenceOf } from '@shared/obligation-delivery'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -47,7 +50,7 @@ import {
 import { DocumentReviewDialog } from './document-review-dialog'
 import { ProtocolConflictDialog } from './protocol-conflict-dialog'
 import { TemplateDialog } from '@/components/files/template-dialog'
-import type { DocumentPanelItem, ProtocolDecision } from '@shared/types'
+import type { DeliveryReconcileReason, DocumentPanelItem, ProtocolDecision } from '@shared/types'
 
 export interface ObligationDocumentsPanelProps {
   open: boolean
@@ -58,6 +61,19 @@ export interface ObligationDocumentsPanelProps {
   clientName: string
   obligationLabel: string
   dueStatusLabel?: string
+}
+
+/** Motivos da reconciliação em linguagem do operador. */
+const RECONCILE_REASON_LABELS: Record<DeliveryReconcileReason, string> = {
+  'missing-delivery': 'Baixa ausente no calendário',
+  'delivery-link-mismatch': 'Vínculo da baixa divergente',
+  'missing-protocol-record': 'Registro de protocolo ausente',
+  'protocol-record-incomplete': 'Registro de protocolo incompleto',
+  'legacy-delivery-month': 'Baixa antiga em mês divergente',
+  'obligation-missing': 'Obrigação inexistente',
+  'link-missing': 'Vínculo inativo ou ausente',
+  'due-before-link': 'Vencimento anterior ao início do vínculo',
+  'competence-unresolved': 'Competência sem ocorrência no mês de entrega',
 }
 
 /** Painel D20 — "Prontos para protocolar" × "Atenção necessária". */
@@ -78,6 +94,9 @@ export function ObligationDocumentsPanel({
   const { data, isLoading, isFetching } = useObligationDocuments(input, open)
   const protocol = useProtocol()
   const batch = useProtocolBatch()
+  const reconcileStatus = useDeliveryReconcileStatus(open)
+  const reconcile = useReconcileDeliveries()
+  const reconcileReport = reconcile.data ?? reconcileStatus.data ?? null
   const { data: settings } = useSettings()
   const pair = React.useMemo(() => ({ clientId, obligationId }), [clientId, obligationId])
   const mandateQuery = useMandate(pair, open)
@@ -299,6 +318,21 @@ export function ObligationDocumentsPanel({
     }
   }
 
+  const runReconcile = async () => {
+    try {
+      const report = await reconcile.mutateAsync({ clientId, obligationId, limit: 200 })
+      if (report.fixed > 0) {
+        toast.success(`${report.fixed} inconsistência(s) de baixa corrigida(s) automaticamente.`)
+      } else if (report.needsAttention > 0) {
+        toast.warning(`${report.needsAttention} item(ns) precisam da sua atenção na conferência.`)
+      } else {
+        toast.success('Nenhuma inconsistência encontrada na baixa.')
+      }
+    } catch (error) {
+      toast.error(friendlyFileError(error) || errorMessage(error))
+    }
+  }
+
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
@@ -309,9 +343,22 @@ export function ObligationDocumentsPanel({
           <DialogHeader className="border-b border-[var(--pv-border)] p-5">
             <DialogTitle>Documentos da obrigação</DialogTitle>
             <DialogDescription>
-              {clientName} · {obligationLabel} · {formatCompetenceBr(competence)}
+              {clientName} · {obligationLabel} · competência {formatCompetenceBr(competence)} ·
+              entrega {formatCompetenceBr(deliveryCompetenceOf(competence))}
               {dueStatusLabel ? ` · ${dueStatusLabel}` : ''}
             </DialogDescription>
+            {data?.delivery ? (
+              <p className="text-xs font-semibold text-[var(--pv-success)]">
+                Baixa registrada em {new Date(data.delivery.completedAt).toLocaleString('pt-BR')}
+                {data.delivery.dueDate
+                  ? ` · vencimento ${data.delivery.dueDate.split('-').reverse().join('/')}`
+                  : ''}
+              </p>
+            ) : (
+              <p className="text-xs text-[var(--pv-faint)]">
+                Sem baixa registrada para esta competência.
+              </p>
+            )}
             <p className="text-xs font-semibold text-[var(--pv-accent)]">
               {FILES_UI_STRINGS.onBehalf(clientName)}
             </p>
@@ -342,6 +389,78 @@ export function ObligationDocumentsPanel({
                 </ul>
               </div>
             ) : null}
+
+            <section
+              aria-label="Consistência da baixa"
+              className="space-y-3 rounded-xl border border-[var(--pv-border)] bg-[var(--pv-panel-2)]/40 p-4"
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <RefreshCw
+                  className={`h-4 w-4 text-[var(--pv-accent)] ${reconcile.isPending ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+                <h3 className="text-sm font-bold">Consistência da baixa</h3>
+                {reconcileReport ? (
+                  <Badge variant={reconcileReport.needsAttention > 0 ? 'warning' : 'success'}>
+                    {reconcileReport.needsAttention > 0
+                      ? `${reconcileReport.needsAttention} pendente(s)`
+                      : 'Tudo consistente'}
+                  </Badge>
+                ) : null}
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="ml-auto"
+                  onClick={() => void runReconcile()}
+                  disabled={reconcile.isPending}
+                >
+                  {reconcile.isPending ? 'Verificando…' : 'Verificar e corrigir'}
+                </Button>
+              </div>
+              <p className="text-xs text-[var(--pv-muted)]">
+                Confere arquivo protocolado → baixa no calendário → vínculo → registro de protocolo.
+                Corrige sozinho o que é seguro e mantém o resto para conferência.
+              </p>
+              {reconcileReport ? (
+                <p className="text-xs text-[var(--pv-faint)]">
+                  Última verificação: {reconcileReport.checked} documento(s) ·{' '}
+                  {reconcileReport.fixed} corrigido(s) · {reconcileReport.needsAttention}{' '}
+                  pendente(s) · {new Date(reconcileReport.finishedAt).toLocaleString('pt-BR')}
+                </p>
+              ) : (
+                <p className="text-xs text-[var(--pv-faint)]">
+                  Nenhuma verificação executada nesta sessão.
+                </p>
+              )}
+              {reconcileReport && reconcileReport.issues.length > 0 ? (
+                <ul className="space-y-1 text-xs">
+                  {reconcileReport.issues.slice(0, 5).map((issue, index) => (
+                    <li
+                      key={`${issue.fileId}-${issue.reason}-${index}`}
+                      className={`rounded-lg border px-2.5 py-1.5 ${
+                        issue.fixed
+                          ? 'border-[var(--pv-success-border)] bg-[var(--pv-success-soft)]/40 text-[var(--pv-success)]'
+                          : 'border-[var(--pv-warning-border)] bg-[var(--pv-warning-soft)]/40 text-[var(--pv-warning)]'
+                      }`}
+                    >
+                      <span className="font-bold">
+                        {issue.fixed ? 'Corrigido' : 'Atenção'} ·{' '}
+                        {RECONCILE_REASON_LABELS[issue.reason]}
+                      </span>
+                      {issue.dueDate
+                        ? ` · venc. ${issue.dueDate.split('-').reverse().join('/')}`
+                        : ''}
+                      <span className="block text-[var(--pv-muted)]">{issue.detail}</span>
+                    </li>
+                  ))}
+                  {reconcileReport.issues.length > 5 ? (
+                    <li className="text-[var(--pv-faint)]">
+                      + {reconcileReport.issues.length - 5} item(ns) no relatório completo.
+                    </li>
+                  ) : null}
+                </ul>
+              ) : null}
+            </section>
 
             <section
               aria-label={MANDATE_UI_STRINGS.title}

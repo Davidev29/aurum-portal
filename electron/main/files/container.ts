@@ -1,14 +1,9 @@
 import { and, eq } from 'drizzle-orm'
 import { getMandate, isAutoProtocolEnabled } from '../db/repositories/document-mandates'
-import { computeDueDate } from '../../../shared/obligation-rules'
+import { resolveDeliveryDueDate } from '../../../shared/obligation-delivery'
 import type { AppSettings } from '../../../shared/types'
 import type { AppDatabase } from '../db/database'
-import {
-  getObligationRow,
-  listHolidays,
-  listMonthOverview,
-  setDelivery,
-} from '../db/repositories/obligations'
+import { getObligationRow, listHolidays, setDelivery } from '../db/repositories/obligations'
 import { obligationDeliveries } from '../db/schema'
 import {
   PdfjsExtractionAdapter,
@@ -81,42 +76,52 @@ class LazyPdfjsAdapter implements ExtractionAdapter {
 
 /**
  * Liga `registerProtocol` à baixa real em `obligation_deliveries` usando o
- * repositório existente (sem escrever tabela diretamente). `setDelivery`
- * valida vínculo, regra de vencimento e idempotência.
+ * repositório existente (sem escrever tabela diretamente).
+ *
+ * A competência do documento é o mês de REFERÊNCIA: a ocorrência baixada é a
+ * do MÊS SEGUINTE (ADR 0021). A resolução é estrita — se o mês de entrega não
+ * for mês de ocorrência da obrigação, o erro é acionável em vez de deslizar
+ * em silêncio para outra ocorrência (a baixa é identificada pelo dueDate).
  */
 export function createRegisterDelivery(db: AppDatabase): RegisterDeliveryFn {
   return (input: ProtocolDeliveryInput): ProtocolDelivery => {
-    const [year, month] = input.competence.split('-').map(Number)
-    if (!year || !month || month < 1 || month > 12) {
-      throw new AppError('VALIDATION', 'Competência inválida para a baixa')
-    }
-    const monthItem = listMonthOverview(db, input.competence).find(
-      (item) => item.clientId === input.clientId && item.obligationId === input.obligationId,
+    const obligation = getObligationRow(db, input.obligationId)
+    if (!obligation) throw new AppError('NOT_FOUND', 'Obrigação não encontrada')
+    const resolution = resolveDeliveryDueDate(
+      {
+        recurrence: obligation.recurrence,
+        dueRule: obligation.dueRule,
+        diaFixo: obligation.diaFixo,
+        diaUtil: obligation.diaUtil,
+        mesReferencia: obligation.mesReferencia,
+        antecedenciaNotificacaoDias: obligation.antecedenciaNotificacaoDias,
+      },
+      input.competence,
+      listHolidays(db).map((holiday) => holiday.date),
     )
-    let dueDate = monthItem?.dueDate ?? null
-    if (!dueDate) {
-      const obligation = getObligationRow(db, input.obligationId)
-      if (!obligation) throw new AppError('NOT_FOUND', 'Obrigação não encontrada')
-      dueDate = computeDueDate(
-        {
-          recurrence: obligation.recurrence,
-          dueRule: obligation.dueRule,
-          diaFixo: obligation.diaFixo,
-          diaUtil: obligation.diaUtil,
-          mesReferencia: obligation.mesReferencia,
-          antecedenciaNotificacaoDias: obligation.antecedenciaNotificacaoDias,
-        },
-        year,
-        month - 1,
-        listHolidays(db).map((holiday) => holiday.date),
-      )
+    if (!resolution.ok) {
+      const next = resolution.nextOccurrence
+        ? ` Próxima ocorrência: ${resolution.nextOccurrence.split('-').reverse().join('/')}.`
+        : ''
+      const messages: Record<typeof resolution.reason, string> = {
+        'invalid-competence': 'Competência inválida para a baixa (use AAAA-MM).',
+        eventual: 'Obrigação eventual não possui vencimento para baixa automática.',
+        'invalid-rule': 'A regra de vencimento desta obrigação está incompleta.',
+        'not-occurrence-month': resolution.deliveryMonth
+          ? `A competência ${input.competence} (entrega em ${resolution.deliveryMonth}) não corresponde a um mês de ocorrência desta obrigação.${next}`
+          : 'Competência inválida para a baixa.',
+      }
+      throw new AppError('VALIDATION', messages[resolution.reason], undefined, {
+        code: 'DELIVERY_MONTH_MISMATCH',
+        competence: input.competence,
+        deliveryMonth: resolution.deliveryMonth,
+      })
     }
-    if (!dueDate) throw new AppError('VALIDATION', 'Obrigação sem vencimento nesta competência')
 
     const result = setDelivery(db, {
       clientId: input.clientId,
       obligationId: input.obligationId,
-      dueDate,
+      dueDate: resolution.dueDate,
       delivered: true,
     })
     if (!result.delivered || !result.completedAt) {
@@ -129,12 +134,12 @@ export function createRegisterDelivery(db: AppDatabase): RegisterDeliveryFn {
         and(
           eq(obligationDeliveries.clientId, input.clientId),
           eq(obligationDeliveries.obligationId, input.obligationId),
-          eq(obligationDeliveries.dueDate, dueDate),
+          eq(obligationDeliveries.dueDate, resolution.dueDate),
         ),
       )
       .get()
     if (!row) throw new AppError('NOT_FOUND', 'Baixa registrada sem identificador')
-    return { id: row.id, completedAt: result.completedAt }
+    return { id: row.id, completedAt: result.completedAt, dueDate: resolution.dueDate }
   }
 }
 

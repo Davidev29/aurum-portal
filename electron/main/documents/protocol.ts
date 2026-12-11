@@ -78,6 +78,8 @@ export interface ProtocolDeliveryInput {
 export interface ProtocolDelivery {
   id: string
   completedAt: string
+  /** Ocorrência baixada (mês de entrega = competência + 1). */
+  dueDate: string
 }
 
 /** Deps injetados — A3 fornece a auditoria e, se quiser, a baixa real. */
@@ -110,6 +112,8 @@ export interface RegisterProtocolInput {
 export interface RegisterProtocolResult {
   file: FileEntry
   deliveryId: string | null
+  /** Vencimento baixado, quando houve baixa (para protocol_records/auditoria). */
+  deliveryDueDate: string | null
 }
 
 function decisionOutcome(decision: ProtocolDecisionInput): FileProtocolStatus {
@@ -138,6 +142,9 @@ export function registerProtocol(
   const competence = input.competence ?? file.competence
   const correlationId = input.correlationId ?? file.jobId ?? file.id
   const relativePath = file.relativePath
+  // Preenchido quando a baixa é resolvida; o evento de sucesso o carrega para a
+  // trilha encadeada (o vencimento não é reproduzível depois: feriados mudam).
+  let deliveryDueDate: string | null = null
   const audit = (
     type: 'delivery.protocol_recorded',
     entityId: string,
@@ -152,6 +159,7 @@ export function registerProtocol(
       obligationId: file.obligationId,
       templateId: file.templateId,
       competence,
+      dueDate: deliveryDueDate,
       resource: deps.resource(relativePath),
       sha256: file.sha256,
       outcome,
@@ -265,6 +273,7 @@ export function registerProtocol(
         actorId: input.actorId,
       })
       patch.deliveryId = delivery.id
+      deliveryDueDate = delivery.dueDate
     }
   }
 
@@ -275,5 +284,5 @@ export function registerProtocol(
 
   const updated = updateDocumentFile(deps.db, file.id, patch)
   audit('delivery.protocol_recorded', file.id, null, 'success')
-  return { file: updated, deliveryId: delivery?.id ?? null }
+  return { file: updated, deliveryId: delivery?.id ?? null, deliveryDueDate }
 }

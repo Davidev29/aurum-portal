@@ -36,6 +36,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { FILES_MAX_BYTES } from '@shared/constants'
+import { deliveryCompetenceOf } from '@shared/obligation-delivery'
 import type { AnchorHit, DocumentTemplate } from '@shared/types'
 import {
   extractUniqueCnpj,
@@ -213,7 +214,7 @@ function buildClassificationChecklist(
     {
       label: 'Competência',
       value: item.competence
-        ? `${item.competence.slice(5)}.${item.competence.slice(0, 4)}`
+        ? `${item.competence.slice(5)}.${item.competence.slice(0, 4)} (entrega ${deliveryCompetenceOf(item.competence).slice(5)}.${deliveryCompetenceOf(item.competence).slice(0, 4)})`
         : 'Não reconhecida',
       state: manual ? 'manual' : item.competence ? 'ok' : 'attention',
     },
@@ -1192,7 +1193,7 @@ export function ConferenceDropzone() {
           ? detail
           : 'Sem vínculo — informe o início para vincular e protocolar.',
     })
-    setLinkStart(item.competence ? `${item.competence}-01` : '')
+    setLinkStart(item.competence ? `${deliveryCompetenceOf(item.competence)}-01` : '')
     setLinkTargetId(item.id)
     if (!fromBatch) toast.info('Cliente sem vínculo com esta obrigação — informe o início abaixo.')
   }
@@ -1228,9 +1229,10 @@ export function ConferenceDropzone() {
       toast.error('O início do vínculo não pode ser uma data futura.')
       return
     }
-    if (target.competence && linkStart.slice(0, 7) > target.competence) {
+    const deliveryMonth = target.competence ? deliveryCompetenceOf(target.competence) : null
+    if (deliveryMonth && linkStart.slice(0, 7) > deliveryMonth) {
       toast.error(
-        `Início ${linkStart} posterior à competência ${target.competence} — use ${target.competence}-01 ou anterior.`,
+        `Início ${linkStart} posterior ao mês de entrega ${deliveryMonth} — use ${deliveryMonth}-01 ou anterior.`,
       )
       return
     }
@@ -1253,7 +1255,7 @@ export function ConferenceDropzone() {
       // Verificação pós-vínculo antes do retry: garante que o mês enxerga o par.
       // Evita retry cego que voltaria a "ready" sem sair da fila.
       try {
-        const monthLinks = await api.listMonth({ month: target.competence })
+        const monthLinks = await api.listMonth({ month: deliveryMonth ?? target.competence })
         const match = monthLinks.find(
           (entry) =>
             (entry as unknown as { clientId?: string; obligationId?: string })?.clientId ===
@@ -1263,22 +1265,22 @@ export function ConferenceDropzone() {
         )
         if (!match) {
           invalidateObligations.all()
-          const dueHint = `Use uma data de início anterior ao vencimento (sugestão: ${target.competence}-01).`
+          const dueHint = `Use uma data de início anterior ao vencimento de ${deliveryMonth ?? target.competence} (sugestão: ${deliveryMonth ?? target.competence}-01).`
           try {
             const links = await api.listLinksByClient(target.clientId)
             const link = links.find((l) => l.obligationId === target.obligationId)
             if (link) {
               toast.error(
-                `Vínculo salvo com início ${link.dataInicio}${link.dataFim ? ` e fim ${link.dataFim}` : ''}, mas a competência ${target.competence} ainda não está coberta. ${dueHint}`,
+                `Vínculo salvo com início ${link.dataInicio}${link.dataFim ? ` e fim ${link.dataFim}` : ''}, mas a entrega ${deliveryMonth ?? target.competence} ainda não está coberta. ${dueHint}`,
               )
             } else {
               toast.error(
-                `Vínculo salvo com início ${linkStart}, mas a competência ${target.competence} ainda não está coberta. ${dueHint}`,
+                `Vínculo salvo com início ${linkStart}, mas a entrega ${deliveryMonth ?? target.competence} ainda não está coberta. ${dueHint}`,
               )
             }
           } catch {
             toast.error(
-              `Vínculo salvo com início ${linkStart}, mas a competência ${target.competence} ainda não está coberta. ${dueHint}`,
+              `Vínculo salvo com início ${linkStart}, mas a entrega ${deliveryMonth ?? target.competence} ainda não está coberta. ${dueHint}`,
             )
           }
           return

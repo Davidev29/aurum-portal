@@ -59,6 +59,8 @@ import {
   obligationsProtocolBatchSchema,
   obligationsProtocolResultSchema,
   obligationsProtocolSchema,
+  deliveryReconcileReportSchema,
+  deliveryReconcileSchema,
   purgePlanSchema,
   purgeResultSchema,
   templatesCreateSchema,
@@ -74,7 +76,12 @@ import {
   templatesSourcePreviewSchema,
   templatesUpdateSchema,
 } from '../../../shared/contracts'
-import type { AppSettings, FileEntry, FilesProgressEvent } from '../../../shared/types'
+import type {
+  AppSettings,
+  DeliveryReconcileReport,
+  FileEntry,
+  FilesProgressEvent,
+} from '../../../shared/types'
 import type { ClientFoldersProgressEvent } from '../../../shared/client-folders'
 import type { createExplorerService } from './explorer'
 import type { AppDatabase } from '../db/database'
@@ -106,14 +113,12 @@ import {
   replicateTemplate,
   updateTemplateVersion,
 } from '../db/repositories/document-templates'
-import {
-  getDepartmentRow,
-  getObligationRow,
-  listMonthOverview,
-} from '../db/repositories/obligations'
+import { getDepartmentRow, getObligationRow, listHolidays } from '../db/repositories/obligations'
+import { resolveDeliveryDueDate } from '../../../shared/obligation-delivery'
 import { clientFolders, obligationDeliveries } from '../db/schema'
 import { saveSettings } from '../db/seed'
 import { commitArchive, prepareArchive } from '../documents/automation'
+import { reconcileDeliveries } from '../documents/delivery-reconciliation'
 import { assertNotEncrypted, detectMagic } from '../documents/extract-worker-client'
 import { cachePdfFilePath } from '../pdf/pick'
 import { registerProtocol, isOfficialProtocol } from '../documents/protocol'
@@ -240,6 +245,8 @@ function documentsChanged(
   })
   // RobÃ´ reativo: qualquer mudanÃ§a documental re-checa pendentes de arquivamento.
   scheduleCanonicalSweep(deps, 3000)
+  // E confere se a baixa/registro da entrega ficou consistente.
+  scheduleDeliveryReconcile(deps, 3000)
 }
 
 async function unlinkContainedIfPresent(rootPath: string, relativePath: string): Promise<void> {
@@ -457,6 +464,63 @@ export function startCanonicalWorker(deps: FilesHandlerDeps): void {
   // Boot: reconcilia tudo que protocolou mas nÃ£o canonicalizou (ex: move falhou).
   scheduleCanonicalSweep(deps, 5000)
   const interval = setInterval(() => scheduleCanonicalSweep(deps, 0), canonicalSweepIntervalMs())
+  if (typeof interval === 'object' && 'unref' in interval) {
+    ;(interval as unknown as { unref: () => void }).unref?.()
+  }
+}
+
+/* -------------------------------------------------------------------------
+ * Reconciliação automática da baixa (ADR 0022)
+ * Confere arquivo → baixa → vínculo → registro e autorremedia o que é seguro.
+ * ----------------------------------------------------------------------- */
+
+let deliveryReconcileTimer: ReturnType<typeof setTimeout> | undefined
+let deliveryReconcileRunning = false
+let deliveryReconcileStarted = false
+let lastDeliveryReconcile: DeliveryReconcileReport | null = null
+
+function runDeliveryReconcile(
+  deps: FilesHandlerDeps,
+  options: { dryRun?: boolean; clientId?: string; obligationId?: string; limit?: number } = {},
+): DeliveryReconcileReport {
+  const report = reconcileDeliveries(
+    {
+      db: deps.db,
+      resource: (relativePath) => deps.container.resource(relativePath),
+      audit: (event) => auditFile(deps, event),
+    },
+    options,
+  )
+  lastDeliveryReconcile = report
+  return report
+}
+
+/** Debounce + single-flight; nunca roda com o cofre fechado (sem chave p/ HMAC). */
+function scheduleDeliveryReconcile(deps: FilesHandlerDeps, delayMs = 3000): void {
+  if (deliveryReconcileTimer) clearTimeout(deliveryReconcileTimer)
+  deliveryReconcileTimer = setTimeout(() => {
+    deliveryReconcileTimer = undefined
+    if (deliveryReconcileRunning || !deps.isVaultUnlocked()) return
+    deliveryReconcileRunning = true
+    try {
+      runDeliveryReconcile(deps)
+    } catch {
+      // Melhor-esforço: uma falha isolada não derruba o app nem o protocolo.
+    } finally {
+      deliveryReconcileRunning = false
+    }
+  }, delayMs)
+  if (typeof deliveryReconcileTimer === 'object' && 'unref' in deliveryReconcileTimer) {
+    ;(deliveryReconcileTimer as unknown as { unref: () => void }).unref?.()
+  }
+}
+
+/** Boot + intervalo + gatilho pós-protocolo. Idempotente. */
+function startDeliveryReconciler(deps: FilesHandlerDeps): void {
+  if (deliveryReconcileStarted) return
+  deliveryReconcileStarted = true
+  scheduleDeliveryReconcile(deps, 10_000)
+  const interval = setInterval(() => scheduleDeliveryReconcile(deps, 0), 5 * 60_000)
   if (typeof interval === 'object' && 'unref' in interval) {
     ;(interval as unknown as { unref: () => void }).unref?.()
   }
@@ -1246,6 +1310,7 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
             clientId: result.file.clientId,
             obligationId: result.file.obligationId,
             competence: result.file.competence,
+            dueDate: result.deliveryDueDate,
             deliveryId: result.deliveryId ?? null,
             relativePath: finalDirect.relativePath,
             storedName: finalDirect.storedName,
@@ -1508,11 +1573,24 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
     const attention = activeItems.filter(
       (item) => !ready.includes(item) && !resolved.has(item.protocolStatus),
     )
-    const monthItem = listMonthOverview(db, input.competence).find(
-      (item) => item.clientId === input.clientId && item.obligationId === input.obligationId,
-    )
-    let delivery: { id: string; completedAt: string } | undefined
-    if (monthItem?.dueDate) {
+    const obligation = getObligationRow(db, input.obligationId)
+    const resolution = obligation
+      ? resolveDeliveryDueDate(
+          {
+            recurrence: obligation.recurrence,
+            dueRule: obligation.dueRule,
+            diaFixo: obligation.diaFixo,
+            diaUtil: obligation.diaUtil,
+            mesReferencia: obligation.mesReferencia,
+            antecedenciaNotificacaoDias: obligation.antecedenciaNotificacaoDias,
+          },
+          input.competence,
+          listHolidays(db).map((holiday) => holiday.date),
+        )
+      : null
+    const deliveryDueDate = resolution?.ok ? resolution.dueDate : null
+    let delivery: { id: string; completedAt: string; dueDate?: string } | undefined
+    if (deliveryDueDate) {
       const row = db
         .select({ id: obligationDeliveries.id, completedAt: obligationDeliveries.completedAt })
         .from(obligationDeliveries)
@@ -1520,12 +1598,15 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
           and(
             eq(obligationDeliveries.clientId, input.clientId),
             eq(obligationDeliveries.obligationId, input.obligationId),
-            eq(obligationDeliveries.dueDate, monthItem.dueDate),
+            eq(obligationDeliveries.dueDate, deliveryDueDate),
           ),
         )
         .get()
-      if (row?.completedAt) delivery = { id: row.id, completedAt: row.completedAt }
+      if (row?.completedAt)
+        delivery = { id: row.id, completedAt: row.completedAt, dueDate: deliveryDueDate }
     }
+    // Abrir o painel é um bom momento para conferir a baixa em segundo plano.
+    scheduleDeliveryReconcile(deps, 1500)
     return obligationsDocumentsResultSchema.parse({
       ready,
       attention,
@@ -1620,6 +1701,7 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
           clientId: result.file.clientId,
           obligationId: result.file.obligationId,
           competence: result.file.competence,
+          dueDate: result.deliveryDueDate,
           deliveryId: result.deliveryId ?? null,
           relativePath: finalFile.relativePath,
           storedName: finalFile.storedName,
@@ -1688,6 +1770,7 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
             clientId: result.file.clientId,
             obligationId: result.file.obligationId,
             competence: result.file.competence,
+            dueDate: result.deliveryDueDate,
             deliveryId: result.deliveryId ?? null,
             relativePath: finalBatch.relativePath,
             storedName: finalBatch.storedName,
@@ -1711,6 +1794,16 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
     }
     deps.broadcast(IPC.events.filesChanged, undefined)
     return obligationsProtocolBatchResultSchema.parse({ done, failed })
+  })
+
+  // Reconciliação da baixa: diagnóstico e auto-remediação sob demanda.
+  handle(IPC.obligations.reconcile, deliveryReconcileSchema, (input) => {
+    assertEnabled(deps)
+    return deliveryReconcileReportSchema.parse(runDeliveryReconcile(deps, input ?? {}))
+  })
+  handle(IPC.obligations.reconcileStatus, null, () => {
+    assertEnabled(deps)
+    return lastDeliveryReconcile
   })
 
   // -------------------------------------------------------------------------
@@ -1816,4 +1909,6 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
 
   // Worker de arquivamento canÃ´nico: reconcilia protocolados fora de DEPARTAMENTOS.
   startCanonicalWorker(deps)
+  // Reconciliação da baixa: confere e autorremedia inconsistências de entrega.
+  startDeliveryReconciler(deps)
 }

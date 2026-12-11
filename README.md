@@ -99,7 +99,7 @@ O app é organizado em três grupos na barra lateral — **Operação**, **Traba
 
 **Clientes.** O cadastro central. PF e PJ com CPF/CNPJ validados localmente, consentimento do titular, tags, sócios vinculados (o CPF do sócio mora dentro da empresa, não duplicado na lista), arquivamento sem apagar histórico, exportação CSV e campo de honorários. Também gera **relatórios em PDF com papel timbrado**: lista de clientes e ficha por cliente (sem expor senhas).
 
-**Obrigações.** O mês do escritório em uma tela. Você monta um catálogo (SPED, DCTF, FGTS, eSocial…), diz quais clientes têm quais obrigações e o app mostra a **agenda mensal com baixa por competência**, alertas de vencimento na central de avisos e feriados com ícone e cor próprios. Dá para copiar obrigações entre clientes e reaproveitar grupos.
+**Obrigações.** O mês do escritório em uma tela. Você monta um catálogo (SPED, DCTF, FGTS, eSocial…), diz quais clientes têm quais obrigações e o app mostra a **agenda mensal com baixa por vencimento** — a competência do documento é sempre o mês anterior à entrega (ex.: competência `11/2026` vence em `12/2026`) —, alertas de vencimento na central de avisos e feriados com ícone e cor próprios. A baixa é reconciliada automaticamente com o documento protocolado. Dá para copiar obrigações entre clientes e reaproveitar grupos.
 
 **Certificados.** Onde os A1 moram. Importação de `.pfx/.p12` (até 20 arquivos por vez) ou leitura do `Cert:\CurrentUser\My`, com validação de senha, titular, validade e impressão digital. Um certificado pode atender vários clientes — cada vínculo pede autorização. Tem teste de apresentação mTLS, instalação/remoção no Windows e backup `.pvbackup` protegido por frase-senha.
 

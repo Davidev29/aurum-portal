@@ -154,6 +154,7 @@ export const AUDIT_TYPES = [
   'template.replicate_failed',
   'template.mismatch',
   'delivery.protocol_recorded',
+  'delivery.reconciled',
   'files.root_validated',
   'files.root_invalid',
   'files.root_reviewed',

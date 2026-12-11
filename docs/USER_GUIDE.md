@@ -364,14 +364,14 @@ O módulo **Obrigações** controla rotinas recorrentes por cliente (SPED, DCTF,
 
 ### Visão do mês (calendário e baixas)
 
-A aba padrão do módulo, **Obrigações**, mostra a competência do mês:
+A aba padrão do módulo, **Obrigações**, mostra o **mês do vencimento** (o calendário é organizado pela data de entrega):
 
 - **À esquerda**, a lista de empresas em ordem alfabética (com busca). Ao expandir uma empresa (dropdown), aparecem as obrigações vinculadas dela no mês, com as datas de vencimento e a situação (**Pendente**, **Vence hoje**, **Atrasada**, **Entregue**).
 - **À direita**, o calendário do mês. Cada dia com obrigações mostra um número (quantidade de obrigações a vencer). O dia fica **verde** quando todas foram baixadas, **amarelo** quando há pendências e **vermelho** quando há atrasadas; bolinhas e cores seguem a legenda do rodapé do calendário.
 - **Clique em qualquer dia** para abrir o modal. Sem vencimentos, ele mostra "Tudo tranquilo neste dia" — e, se for feriado, o nome dele com ícone e cor próprios. Com vencimentos, mostra as empresas que devem entregar e permite marcar o **check** de cada baixa (ou desmarcar). Feriados cadastrados aparecem no dia com o ícone e a cor escolhidos, e o modal oferece **Adicionar feriado** direto a partir do calendário.
 - Use as setas para navegar entre os meses e **Hoje** para voltar ao mês atual.
 
-**Competência do vínculo:** um vínculo novo vale a partir da competência em que foi criado. Se o vencimento do dia/mês já passou pela data de início do vínculo, a obrigação só conta a partir da competência seguinte (nunca “nasce atrasada”). Obrigações **eventuais** não têm vencimento e, por isso, não recebem baixa.
+**Competência × vencimento:** a competência do documento é o **mês de referência** (ex.: `11/2026`) e a entrega/baixa acontece **sempre no mês seguinte** (ex.: `12/2026`). O calendário mostra o mês do vencimento; ao abrir os documentos de um dia, o painel consulta a competência de referência (mês anterior). **Competência do vínculo:** um vínculo novo vale a partir da data de início. Se o vencimento do dia/mês já passou pela data de início do vínculo, a obrigação só conta a partir do mês seguinte (nunca “nasce atrasada”). Obrigações **eventuais** não têm vencimento e, por isso, não recebem baixa.
 
 ### Catálogo (departamentos e obrigações)
 
@@ -414,9 +414,11 @@ O item **Arquivos** aparece no menu **Trabalho** somente quando a feature flag e
 2. Em **Novo modelo**, importe um PDF/PNG de exemplo e arraste sobre a página para marcar âncoras. A região vai de um caractere à página inteira; você pode sobrepor âncoras, redimensionar pelas alças e desligar o snap. A prévia ao vivo mostra o que será lido antes de salvar.
 3. Ao anexar um documento a uma obrigação, o sistema faz **dry-run**: mostra origem, destino, competência, confiança e avisos. Nada é movido até você confirmar. Limite por arquivo: **50 MB**.
 4. A confirmação grava em `<raiz>/<Cliente>/<Obrigação>/` com o nome `<Obrigação> - MM.AAAA.ext` no disco; rótulo lógico `<Obrigação> -> MM.AAAA.ext` no banco/UI. Colisões recebem ` (2)`, ` (3)`… — nunca sobrescreve. **Desfazer** funciona por 5 minutos.
-5. Na visão mensal de Obrigações, o painel **Documentos** separa **Prontos para protocolar** de **Atenção necessária**. Itens prontos podem ser protocolados em um clique; itens âmbar exigem decisão humana (informar competência, parametrizar, conferir). Se já existe protocolo, escolha **Substituir**, **Complementar** ou **Manter atual**.
+5. Na visão mensal de Obrigações, o painel **Documentos** separa **Prontos para protocolar** de **Atenção necessária**. O painel é aberto pela competência de referência do dia (mês anterior ao vencimento); ao protocolar, a baixa é gravada no vencimento do mês seguinte. Itens prontos podem ser protocolados em um clique; itens âmbar exigem decisão humana (informar competência, parametrizar, conferir). Se já existe protocolo, escolha **Substituir**, **Complementar** ou **Manter atual**.
 
 Competência nunca é adivinhada: o sistema usa o período declarado e exige escolha quando há duas candidatas. Arquivos suspeitos (criptografado, corrompido, grande demais) vão para quarentena e **nunca** são apagados pelo fluxo normal. A auditoria registra cada ação em nome do operador; nenhum CPF/CNPJ, caminho absoluto ou valor extraído aparece nos eventos.
+
+**Consistência da baixa:** o app confere sozinho, em segundo plano e ao abrir o painel, se cada documento protocolado tem baixa no calendário, vínculo e registro de protocolo coerentes. Inconsistências seguras (baixa ausente, vínculo nulo, registro incompleto) são corrigidas automaticamente e auditadas. O que exige decisão humana (vínculo inativo, vencimento fora do período, competência sem ocorrência) aparece na seção **Consistência da baixa** com o motivo. O botão **Verificar e corrigir** roda a conferência na hora.
 
 ### Mandato e "Protocolar direto"
 

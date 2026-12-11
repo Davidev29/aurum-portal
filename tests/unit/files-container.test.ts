@@ -207,7 +207,7 @@ describe('container de serviços de arquivos', () => {
     )
   })
 
-  it('registerDelivery grava a baixa real em obligation_deliveries', async () => {
+  it('registerDelivery grava a baixa no MÊS DE ENTREGA (competência + 1)', async () => {
     const s = await setup()
     const delivery = s.container.registerDelivery({
       clientId: s.client.id,
@@ -217,11 +217,17 @@ describe('container de serviços de arquivos', () => {
     })
     expect(delivery.id).toBeTruthy()
     expect(delivery.completedAt).toBeTruthy()
-    const month = listMonthOverview(s.db, COMPETENCE).find(
+    expect(delivery.dueDate).toBe('2026-12-15')
+    const referenceMonth = listMonthOverview(s.db, COMPETENCE).find(
       (item) => item.clientId === s.client.id && item.obligationId === s.obligation.id,
     )
-    expect(month?.delivered).toBe(true)
-    expect(month?.deliveredAt).toBe(delivery.completedAt)
+    // A competência 11/2026 não é baixada: a entrega dela é em 12/2026.
+    expect(referenceMonth?.delivered).toBe(false)
+    const deliveryMonth = listMonthOverview(s.db, '2026-12').find(
+      (item) => item.clientId === s.client.id && item.obligationId === s.obligation.id,
+    )
+    expect(deliveryMonth?.delivered).toBe(true)
+    expect(deliveryMonth?.deliveredAt).toBe(delivery.completedAt)
   })
 
   it('registerProtocol usa registerDelivery e devolve deliveryId', async () => {

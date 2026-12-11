@@ -987,10 +987,12 @@ function deliveryKey(clientId: string, obligationId: string, dueDate: string): s
 }
 
 /**
- * Ocorrências do mês (AAAA-MM) para todos os vínculos ativos (cliente ativo,
- * obrigação ativa). O vínculo só gera ocorrência a partir da competência em
- * que foi criado — se o vencimento do mês já passou pela `dataInicio`, a
- * obrigação só passa a contar na próxima competência (nunca nasce atrasada).
+ * Ocorrências do mês (AAAA-MM) do VENCIMENTO para todos os vínculos ativos
+ * (cliente ativo, obrigação ativa). A competência de referência do documento é
+ * o mês anterior ao vencimento (ADR 0021). O vínculo só gera ocorrência a
+ * partir da competência em que foi criado — se o vencimento do mês já passou
+ * pela `dataInicio`, a obrigação só passa a contar na próxima competência
+ * (nunca nasce atrasada).
  */
 export function listMonthOverview(db: AppDatabase, month: string): ObligationMonthItem[] {
   const parsed = monthOverviewSchema.parse({ month })
@@ -1117,7 +1119,7 @@ export function setDelivery(db: AppDatabase, input: unknown): SetDeliveryResult 
   if (expected !== parsed.dueDate) {
     throw new AppError(
       'VALIDATION',
-      'A data informada não corresponde ao vencimento da obrigação nesta competência.',
+      'A data informada não corresponde ao vencimento da obrigação no mês da data informada.',
     )
   }
   if (parsed.dueDate < link.dataInicio || (link.dataFim && parsed.dueDate > link.dataFim)) {

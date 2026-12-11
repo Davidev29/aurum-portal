@@ -215,6 +215,8 @@ const api: Omit<AurumBitPortalApi, 'dfe'> & { dfe: DfeWithObservability } = {
     documents: (input) => call('obligations:documents', input),
     protocol: (input) => call('obligations:protocol', input),
     protocolBatch: (input) => call('obligations:protocolBatch', input),
+    reconcile: (input) => call('obligations:reconcile', input),
+    reconcileStatus: () => call('obligations:reconcileStatus'),
   },
   files: {
     pickRoot: () => call('files:pickRoot'),

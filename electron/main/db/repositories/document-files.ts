@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, asc, desc, eq, isNull, lt, or } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, or } from 'drizzle-orm'
 import type {
   AttentionReason,
   DocumentPanelItem,
@@ -225,6 +225,36 @@ export function updateDocumentFile(
   const values = { ...allowed, updatedAt: nowIso() } as Partial<DocumentFileRow>
   db.update(documentFiles).set(values).where(eq(documentFiles.id, id)).run()
   return mapDocumentFile({ ...current, ...values } as DocumentFileRow)
+}
+
+export interface ProtocoledFilesFilter {
+  clientId?: string
+  obligationId?: string
+  limit?: number
+}
+
+/**
+ * Arquivos com protocolo efetivado (registered/complemented) que precisam ter
+ * baixa no calendário e registro de protocolo consistentes. Base da
+ * reconciliação automática (ADR 0022).
+ */
+export function listProtocoledFiles(
+  db: AppDatabase,
+  filter: ProtocoledFilesFilter = {},
+): DocumentFileRow[] {
+  const conditions = [
+    inArray(documentFiles.protocolStatus, ['registered', 'complemented']),
+    isNotNull(documentFiles.obligationId),
+    isNotNull(documentFiles.competence),
+  ]
+  if (filter.clientId) conditions.push(eq(documentFiles.clientId, filter.clientId))
+  if (filter.obligationId) conditions.push(eq(documentFiles.obligationId, filter.obligationId))
+  return db
+    .select()
+    .from(documentFiles)
+    .where(and(...conditions))
+    .limit(Math.min(Math.max(filter.limit ?? 2000, 1), 5000))
+    .all()
 }
 
 export interface ListDocumentFilesFilter {

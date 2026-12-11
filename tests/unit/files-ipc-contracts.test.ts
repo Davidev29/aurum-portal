@@ -203,6 +203,8 @@ const ALL_CHANNELS = [
   IPC.obligations.documents,
   IPC.obligations.protocol,
   IPC.obligations.protocolBatch,
+  IPC.obligations.reconcile,
+  IPC.obligations.reconcileStatus,
 ]
 
 describe('contrato IPC do módulo de arquivos (A3)', () => {
@@ -214,7 +216,8 @@ describe('contrato IPC do módulo de arquivos (A3)', () => {
         channel !== IPC.files.pickRoot &&
         channel !== IPC.files.purgePreview &&
         channel !== IPC.files.purge &&
-        channel !== IPC.files.foldersTree
+        channel !== IPC.files.foldersTree &&
+        channel !== IPC.obligations.reconcileStatus
       ) {
         expect(h.handlers.get(channel)?.schema, channel).toBeTruthy()
       }
@@ -409,7 +412,13 @@ describe('contrato IPC do módulo de arquivos (A3)', () => {
       setAutoProtocol: expect.any(Function),
     })
     const obligations = api.obligations as Record<string, unknown>
-    for (const member of ['documents', 'protocol', 'protocolBatch']) {
+    for (const member of [
+      'documents',
+      'protocol',
+      'protocolBatch',
+      'reconcile',
+      'reconcileStatus',
+    ]) {
       expect(obligations[member], member).toEqual(expect.any(Function))
     }
     const events = api.events as Record<string, unknown>

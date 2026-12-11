@@ -45,6 +45,8 @@ export interface FileAuditEventInput {
   obligationId?: string | null
   templateId?: string | null
   competence?: string | null
+  /** Ocorrência baixada (YYYY-MM-DD) — congela o dueDate no momento da baixa. */
+  dueDate?: string | null
   resource: string
   sha256?: string | null
   outcome?: (typeof OUTCOMES)[number]
@@ -138,6 +140,9 @@ export function buildFileAuditEvent(input: FileAuditEventInput): FileAuditEvent 
   if (input.competence && !/^\d{4}-(0[1-9]|1[0-2])$/.test(input.competence)) {
     throw fileAppError('VALIDATION', 'Competência inválida na auditoria')
   }
+  if (input.dueDate && !/^\d{4}-(0[1-9]|1[0-2])-\d{2}$/.test(input.dueDate)) {
+    throw fileAppError('VALIDATION', 'Vencimento inválido na auditoria')
+  }
   assertAllowed(input.entity, FILE_AUDIT_ENTITIES, 'entity')
   assertAllowed(input.actorType, ACTOR_TYPES, 'actorType')
   assertAllowed(input.outcome, OUTCOMES, 'outcome')
@@ -151,6 +156,7 @@ export function buildFileAuditEvent(input: FileAuditEventInput): FileAuditEvent 
     obligationId: input.obligationId ?? null,
     templateId: input.templateId ?? null,
     competence: input.competence ?? null,
+    dueDate: input.dueDate ?? null,
     resource: input.resource,
     sha256: input.sha256 ?? null,
     outcome: input.outcome ?? 'success',
@@ -171,6 +177,7 @@ function eventMetadata(event: FileAuditEvent): Record<string, unknown> {
     obligationId: event.obligationId,
     templateId: event.templateId,
     competence: event.competence,
+    dueDate: event.dueDate,
     resource: event.resource,
     sha256: event.sha256,
     outcome: event.outcome,
