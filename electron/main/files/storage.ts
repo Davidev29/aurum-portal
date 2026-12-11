@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { createReadStream, promises as fs } from 'node:fs'
+import { createReadStream, promises as fs, realpathSync } from 'node:fs'
 import path from 'node:path'
 import { FILES_MAX_BYTES } from '../../../shared/constants'
 import { CLIENT_FOLDER_NAMES } from '../../../shared/client-folders'
@@ -215,8 +215,16 @@ export async function validateFilesRoot(root: string): Promise<FilesRootConfig> 
 
 function canonicalKey(value: string): string {
   const resolved = path.win32.resolve(value)
-  const trimmed = resolved.length > 3 ? resolved.replace(/\\+$/, '') : resolved
-  return trimmed.toUpperCase()
+  let canonical = resolved.length > 3 ? resolved.replace(/\\+$/, '') : resolved
+  try {
+    // Expande nomes curtos 8.3 (ex.: RUNNER~1 → runneradmin) e resolve links:
+    // a mesma pasta pode chegar em formas diferentes dependendo da origem.
+    canonical = realpathSync.native(canonical)
+    if (canonical.length > 3) canonical = canonical.replace(/\\+$/, '')
+  } catch {
+    // Caminho pode ainda não existir (candidato): mantém a forma resolvida.
+  }
+  return canonical.toUpperCase()
 }
 
 export type RootRelation = 'same' | 'inside' | 'contains' | 'independent'
