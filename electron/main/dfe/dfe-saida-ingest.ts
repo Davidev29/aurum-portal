@@ -10,6 +10,7 @@ import { DFE_INBOX_PARSER_VERSION } from './repositories/dfe-inbox'
 import * as docRepo from './repositories/dfe-documents'
 import * as eventRepo from './repositories/dfe-events'
 import { enqueuePdfJob, processPdfJobs } from './dfe-pdf-queue'
+import type { DfeVerifyExecutor } from './dfe-worker-client'
 
 /**
  * Ingestão de NF-e EMITIDAS pela própria empresa (SAÍDA).
@@ -236,6 +237,8 @@ export function expandSaidaFiles(files: DfeSaidaInputFile[]): {
 export interface IngestEmittedOptions {
   consultaCnpj?: string | null
   pdfJobsPerBatch?: number
+  /** Executor do pool DF-e para renderizar PDFs em worker (ausente = inline). */
+  verifyExecutor?: DfeVerifyExecutor
 }
 
 function emptyResult(companyId: string, arquivos: number): DfeSaidaIngestResult {
@@ -275,7 +278,11 @@ export async function ingestEmittedBatch(
   const folder = resolveClientFolder(db, companyId)
   const seenInBatch = new Set<string>()
 
+  let xmlIndex = 0
   for (const item of xmls) {
+    // Cede o loop a cada 20 XMLs: parsing/escrita por documento é síncrono e
+    // lotes grandes (centenas de XMLs) não podem prender o IPC do main.
+    if ((xmlIndex += 1) % 20 === 0) await new Promise<void>((resolve) => setImmediate(resolve))
     const xmlText = item.bytes.toString('utf8')
     try {
       await ingestOneXml(
@@ -299,6 +306,7 @@ export async function ingestEmittedBatch(
       await processPdfJobs(db, rootPath, {
         companyId,
         limit: options.pdfJobsPerBatch ?? 100,
+        verifyExecutor: options.verifyExecutor,
       })
     } catch {
       /* fila drena no Worker Bot */

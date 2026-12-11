@@ -63,9 +63,13 @@ export function BuscaNotasDock() {
   const ordem = useBuscaNotasStore((s) => s.ordem)
   const limpar = useBuscaNotasStore((s) => s.limpar)
 
-  const passoRodando = passos.find((p) => p.status === 'rodando')
-  const concluidos = passos.filter((p) => p.status === 'ok' || p.status === 'erro').length
-  const progresso = passos.length > 0 ? Math.round((concluidos / passos.length) * 100) : 0
+  const derivados = React.useMemo(() => {
+    const passoRodando = passos.find((p) => p.status === 'rodando')
+    const concluidos = passos.filter((p) => p.status === 'ok' || p.status === 'erro').length
+    const progresso = passos.length > 0 ? Math.round((concluidos / passos.length) * 100) : 0
+    return { passoRodando, progresso }
+  }, [passos])
+  const { passoRodando, progresso } = derivados
 
   // Mantém o painel recolhido fora do ar enquanto nada foi iniciado.
   if (!visivel) return null

@@ -2,6 +2,7 @@ import { parseEvento, parseProcNFe, modeloFromChave, type DfeResumo } from './df
 import { isCompleteDfeXml, saveRawXml, saveInboxRawXml } from './dfe-storage'
 import * as inboxRepo from './repositories/dfe-inbox'
 import { enqueuePdfJob, processPdfJobs } from './dfe-pdf-queue'
+import type { DfeVerifyExecutor } from './dfe-worker-client'
 import {
   buildDfeFileName,
   buildDfeSubDir,
@@ -65,6 +66,8 @@ export interface SyncServicoOptions {
   onQuarantined?: (item: inboxRepo.DfeInboxItem, reasonCode: string) => void
   maxBatches?: number
   pdfJobsPerSync?: number
+  /** Executor do pool DF-e para renderizar PDFs em worker (ausente = inline). */
+  verifyExecutor?: DfeVerifyExecutor
 }
 
 const RUNNING_LOCKS = new Set<string>()
@@ -624,6 +627,7 @@ export async function syncServiceCompany(
         await processPdfJobs(db, rootPath, {
           companyId,
           limit: options?.pdfJobsPerSync ?? 100,
+          verifyExecutor: options?.verifyExecutor,
         })
       } catch {
         /* jobs pendentes são drenados pelo Worker Bot */

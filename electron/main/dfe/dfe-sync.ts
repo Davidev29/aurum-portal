@@ -6,6 +6,7 @@ import { saveRawXml, saveInboxRawXml, isCompleteDfeXml } from './dfe-storage'
 import * as inboxRepo from './repositories/dfe-inbox'
 import * as jobsRepo from './repositories/dfe-jobs'
 import { enqueuePdfJob, processPdfJobs } from './dfe-pdf-queue'
+import type { DfeVerifyExecutor } from './dfe-worker-client'
 import {
   certificateCnpjOf,
   listDfeCertificateCandidates,
@@ -75,6 +76,12 @@ export interface SyncOptions {
   /** Jobs de PDF processados ao fim do sync (default 100). */
   pdfJobsPerSync?: number
   /**
+   * Executor do pool DF-e para renderizar os PDFs do fim do sync em worker
+   * (ausente = inline atual, fallback permanente). Quem orquestra (Worker
+   * Bot) passa o pool; ações manuais seguem inline e a fila é drenada depois.
+   */
+  verifyExecutor?: DfeVerifyExecutor
+  /**
    * Origem da coleta p/ trilha em `dfe_sync_logs` (ex.: 'manual', 'manual-all',
    * 'worker', 'boot'). Retrocompatível/opcional: quem chama decide; o núcleo
    * só usa 'desconhecida' quando ninguém passa.
@@ -138,6 +145,8 @@ export interface SyncAllOptions {
   /** Fatia por empresa nesta ronda (lotes `distNSU`); o restante continua nas rondas seguintes. */
   maxBatchesPerCompany?: number
   pdfJobsPerSync?: number
+  /** Executor do pool DF-e propagado a cada `syncCompany` (ausente = inline). */
+  verifyExecutor?: DfeVerifyExecutor
   /** Origem propagada a cada `syncCompany` e aos logs de desfecho (ex.: 'manual-all'). Default 'desconhecida'. */
   origem?: string
 }
@@ -1217,6 +1226,7 @@ export async function syncCompany(
           await processPdfJobs(db, rootPath, {
             companyId,
             limit: options?.pdfJobsPerSync ?? 100,
+            verifyExecutor: options?.verifyExecutor,
           })
         } catch {
           /* jobs pendentes são drenados pelo Worker Bot */
@@ -1726,6 +1736,7 @@ export async function syncAllCompanies(
             intervalMs,
             maxBatches: options?.maxBatchesPerCompany ?? 0,
             pdfJobsPerSync: options?.pdfJobsPerSync ?? 100,
+            verifyExecutor: options?.verifyExecutor,
             origem: origemSyncAll,
             onBatchLocated: (batchCount, cStat) => {
               locatedCount += batchCount
@@ -1850,6 +1861,7 @@ export async function syncAllCompanies(
                   sleep,
                   now,
                   intervalMs,
+                  verifyExecutor: options?.verifyExecutor,
                   origem: origemSyncAll,
                 },
               )

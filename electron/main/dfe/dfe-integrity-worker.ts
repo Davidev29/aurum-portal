@@ -1097,11 +1097,178 @@ export async function runDfeIntegritySweep(
         for (const company of activePjCompanies) {
           if (isStopped()) break
           const rawCompanyDigits = onlyDigits(company.document)
+          const certCandidatesPre = listDfeCertificateCandidates(db, company.id, nowFn())
           const companyCnpj =
             rawCompanyDigits.length === 14
               ? rawCompanyDigits
-              : certificateCnpjOf(listDfeCertificateCandidates(db, company.id, nowFn())[0] ?? {}) ||
-                rawCompanyDigits
+              : certificateCnpjOf(certCandidatesPre[0] ?? {}) || rawCompanyDigits
+
+          // Pré-checagem barata (somente banco, sem PowerShell): se TODOS os
+          // pares CNPJ×serviço desta empresa estão inelegíveis (lock em
+          // andamento, backoff, cooldown de 1 h, recuo pós-656 ou limite de
+          // sessão), registra exatamente os mesmos skips do laço interno e
+          // NÃO resolve transportes — resolver exporta o PFX de cada
+          // certificado via `powershell.exe`, custo pago hoje inclusive por
+          // empresas que seriam ignoradas logo em seguida. Quando qualquer
+          // par está elegível (ou há candidato de CNPJ desconhecido), o fluxo
+          // segue idêntico ao anterior, com as checagens autoritativas no laço.
+          if (!deps.resolveTransport && certCandidatesPre.length > 0) {
+            const servicosPreCheck: Array<'nfe' | 'cte' | 'mdfe'> = [
+              'nfe',
+              ...(settings.dfeCteEnabled === true ? (['cte'] as const) : []),
+              ...(settings.dfeMdfeEnabled === true ? (['mdfe'] as const) : []),
+            ]
+            const candidateCnpjs = [
+              ...new Set(
+                certCandidatesPre.map((c) => certificateCnpjOf(c)).filter((v) => v.length === 14),
+              ),
+            ]
+            const hasUnknownCandidate = certCandidatesPre.some(
+              (c) => certificateCnpjOf(c).length !== 14,
+            )
+            if (!hasUnknownCandidate && candidateCnpjs.length > 0) {
+              type PreSkip = {
+                cnpj: string
+                servico: 'nfe' | 'cte' | 'mdfe'
+                kind: 'running' | 'skip'
+                classificacao?: ReturnType<typeof classifySefazOutcome>
+                reason: string
+                nextRetryAt: string | null
+              }
+              const preSkips: PreSkip[] = []
+              let anyEligible = false
+              const pollNowPreMs = nowFn()
+              outerPreCheck: for (const cnpjPre of candidateCnpjs) {
+                for (const servicoPre of servicosPreCheck) {
+                  const ctrlPre =
+                    servicoPre === 'nfe'
+                      ? nsuRepo.get(db, company.id, cnpjPre, ambiente)
+                      : serviceNsuRepo.get(db, company.id, cnpjPre, servicoPre, ambiente)
+                  if (ctrlPre) {
+                    if (ctrlPre.status === 'running') {
+                      preSkips.push({
+                        cnpj: cnpjPre,
+                        servico: servicoPre,
+                        kind: 'running',
+                        reason: 'lock-running',
+                        nextRetryAt: null,
+                      })
+                      continue
+                    }
+                    const backoffPreMs = ctrlPre.backoffUntil ? Date.parse(ctrlPre.backoffUntil) : 0
+                    if (
+                      ctrlPre.backoffUntil &&
+                      Number.isFinite(backoffPreMs) &&
+                      backoffPreMs > pollNowPreMs
+                    ) {
+                      preSkips.push({
+                        cnpj: cnpjPre,
+                        servico: servicoPre,
+                        kind: 'skip',
+                        classificacao: classifySefazOutcome({ erro: 'throttled: backoff' }),
+                        reason: 'backoff-656',
+                        nextRetryAt: ctrlPre.backoffUntil,
+                      })
+                      continue
+                    }
+                    const hasPendingPre =
+                      Boolean(ctrlPre.maxNsu) &&
+                      ctrlPre.maxNsu !== '000000000000000' &&
+                      ctrlPre.ultNsu < ctrlPre.maxNsu
+                    const lastSyncPreMs = ctrlPre.lastSyncAt ? Date.parse(ctrlPre.lastSyncAt) : 0
+                    if (
+                      !hasPendingPre &&
+                      ctrlPre.lastSyncAt &&
+                      Number.isFinite(lastSyncPreMs) &&
+                      pollNowPreMs - lastSyncPreMs < sefazCooldownMs
+                    ) {
+                      preSkips.push({
+                        cnpj: cnpjPre,
+                        servico: servicoPre,
+                        kind: 'skip',
+                        classificacao: classifySefazOutcome({ erro: 'throttled: cooldown-1h' }),
+                        reason: 'intervalo-1h',
+                        nextRetryAt: new Date(lastSyncPreMs + sefazCooldownMs).toISOString(),
+                      })
+                      continue
+                    }
+                    if (!hasPendingPre && ctrlPre.lastError && ctrlPre.lastError.includes('656')) {
+                      const errUpdatedPreMs = Date.parse(ctrlPre.updatedAt)
+                      if (
+                        Number.isFinite(errUpdatedPreMs) &&
+                        pollNowPreMs - errUpdatedPreMs < sefazCooldownMs
+                      ) {
+                        preSkips.push({
+                          cnpj: cnpjPre,
+                          servico: servicoPre,
+                          kind: 'skip',
+                          classificacao: classifySefazOutcome({ erro: 'throttled: backoff' }),
+                          reason: 'recuo-apos-656',
+                          nextRetryAt: new Date(errUpdatedPreMs + sefazCooldownMs).toISOString(),
+                        })
+                        continue
+                      }
+                    }
+                  }
+                  if ((consultasPorServico.get(servicoPre) ?? 0) >= 19) {
+                    preSkips.push({
+                      cnpj: cnpjPre,
+                      servico: servicoPre,
+                      kind: 'skip',
+                      classificacao: classifySefazOutcome({ erro: 'session-limit' }),
+                      reason: 'orcamento-sessao',
+                      nextRetryAt: null,
+                    })
+                    continue
+                  }
+                  anyEligible = true
+                  break outerPreCheck
+                }
+              }
+              if (!anyEligible) {
+                for (const pre of preSkips) {
+                  const basePre = {
+                    companyId: company.id,
+                    companyName: company.name,
+                    cnpj: pre.cnpj,
+                    service: pre.servico,
+                    ambiente,
+                    consultouSefaz: false,
+                    documentos: 0,
+                    eventos: 0,
+                  }
+                  if (pre.kind === 'running') {
+                    recordCnpj({
+                      ...basePre,
+                      outcome: 'concorrencia',
+                      severity: 'atencao',
+                      message: 'Já existe uma consulta em andamento para este CNPJ.',
+                      action: 'Aguardar a consulta atual; o resultado será reaproveitado.',
+                      retry: 'proxima-janela',
+                      cStat: null,
+                      nextRetryAt: null,
+                      reason: 'lock-running',
+                    })
+                  } else if (pre.classificacao) {
+                    companiesSkippedCooldown += 1
+                    recordCnpj({
+                      ...basePre,
+                      outcome: pre.classificacao.code,
+                      severity: pre.classificacao.severity,
+                      message: pre.classificacao.message,
+                      action: pre.classificacao.action,
+                      retry: pre.classificacao.retry,
+                      cStat: pre.classificacao.cStat ?? null,
+                      nextRetryAt: pre.nextRetryAt,
+                      reason: pre.reason,
+                    })
+                  }
+                }
+                continue
+              }
+            }
+          }
+
           // Resolve TODOS os e-CNPJ (certificados) desta empresa.
           let transports: Array<{ fetchImpl: typeof fetch; certificateId: string; cnpj: string }>
           try {
@@ -1297,6 +1464,7 @@ export async function runDfeIntegritySweep(
                           now: () => nowFn(),
                           maxBatches: WORKER_MAX_BATCHES_PER_COMPANY,
                           pdfJobsPerSync: 100,
+                          verifyExecutor: deps.verifyExecutor,
                           origem: origemColeta,
                         },
                       )
@@ -1312,6 +1480,7 @@ export async function runDfeIntegritySweep(
                           now: () => nowFn(),
                           maxBatches: WORKER_MAX_BATCHES_PER_COMPANY,
                           pdfJobsPerSync: 100,
+                          verifyExecutor: deps.verifyExecutor,
                           cUF: (company as { uf?: string }).uf,
                         },
                       )

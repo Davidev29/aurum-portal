@@ -1,7 +1,19 @@
 'use client'
 
 import * as React from 'react'
-import { Check, Copy, Download, Eye, FileCode2, FileText, Printer, ShieldCheck } from 'lucide-react'
+import {
+  Check,
+  Copy,
+  Download,
+  Eye,
+  FileCode2,
+  FileText,
+  Maximize2,
+  Minus,
+  Plus,
+  Printer,
+  ShieldCheck,
+} from 'lucide-react'
 import { toast } from 'sonner'
 import {
   Dialog,
@@ -15,6 +27,11 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { useDfeDocumentPdf, useDfeDocumentXml } from '@/lib/dfe-queries'
 import type { DfeDocumentItem } from '@/lib/dfe-api'
+import { formatCnpjFull } from '@/lib/dfe-format'
+
+// Reexportado por compatibilidade: os consumidores antigos continuam
+// importando de `@/components/dfe/dfe-pdf-preview-dialog` sem quebrar.
+export { formatCnpjFull }
 
 export interface DfeResolvedRow extends DfeDocumentItem {
   resolvedEmpresaCnpj: string
@@ -62,18 +79,6 @@ interface DfePdfPreviewDialogProps {
   document: DfeResolvedRow | null
 }
 
-export function formatCnpjFull(value: string | null | undefined): string {
-  if (!value) return '—'
-  const digits = value.replace(/\D+/g, '')
-  if (digits.length === 14) {
-    return `${digits.slice(0, 2)}.${digits.slice(2, 5)}.${digits.slice(5, 8)}/${digits.slice(8, 12)}-${digits.slice(12, 14)}`
-  }
-  if (digits.length === 11) {
-    return `${digits.slice(0, 3)}.${digits.slice(3, 6)}.${digits.slice(6, 9)}-${digits.slice(9, 11)}`
-  }
-  return value
-}
-
 export function formatChave44(chave: string | null | undefined): string {
   if (!chave) return '—'
   const digits = chave.replace(/\D+/g, '')
@@ -115,6 +120,49 @@ export function modeloLabel(modelo: string | null | undefined): string {
     default:
       return modelo ? `Mod. ${modelo}` : 'DF-e'
   }
+}
+
+/** Status fiscal do documento em linguagem de negócio (nunca só a cor). */
+export function dfeStatusDisplay(status: string | null | undefined): {
+  label: string
+  variant: 'success' | 'warning' | 'danger' | 'secondary' | 'outline'
+} {
+  switch ((status ?? '').trim().toUpperCase()) {
+    case 'COMPLETO':
+    case 'AUTORIZADO':
+    case 'AUTORIZADA':
+      return { label: 'Autorizada', variant: 'success' }
+    case 'CANCELADO':
+    case 'CANCELADA':
+      return { label: 'Cancelada', variant: 'danger' }
+    case 'DENEGADO':
+    case 'DENEGADA':
+      return { label: 'Denegada', variant: 'warning' }
+    case 'INUTILIZADO':
+    case 'INUTILIZADA':
+      return { label: 'Inutilizada', variant: 'secondary' }
+    case 'AGUARDANDO_CIENCIA':
+      return { label: 'Aguardando ciência', variant: 'warning' }
+    case 'RESUMO':
+      return { label: 'Resumo', variant: 'secondary' }
+    default:
+      return { label: status?.trim() || 'Desconhecido', variant: 'outline' }
+  }
+}
+
+/** Emissão no fuso fiscal (SEFAZ) para não deslocar a data exibida. */
+export function formatDfeEmission(value: string | null | undefined): string {
+  if (!value) return '—'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  return date.toLocaleString('pt-BR', {
+    timeZone: 'America/Sao_Paulo',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
 }
 
 function buildDanfeHtmlDocument(doc: DfeResolvedRow, xmlContent?: string | null): string {
@@ -352,7 +400,11 @@ export function DfePdfPreviewDialog({
 }: DfePdfPreviewDialogProps) {
   const [activeMode, setActiveMode] = React.useState<'pdf' | 'xml'>('pdf')
   const [copiedKey, setCopiedKey] = React.useState(false)
+  const [zoom, setZoom] = React.useState(100)
+  const [fitWidth, setFitWidth] = React.useState(false)
+  const [canvasWidth, setCanvasWidth] = React.useState(0)
   const iframeRef = React.useRef<HTMLIFrameElement | null>(null)
+  const canvasRef = React.useRef<HTMLDivElement | null>(null)
 
   const docId = doc?.id ?? null
   const { data: pdfData, isLoading: pdfLoading } = useDfeDocumentPdf(docId, open && Boolean(docId))
@@ -362,7 +414,21 @@ export function DfePdfPreviewDialog({
     if (open) {
       setActiveMode('pdf')
       setCopiedKey(false)
+      setZoom(100)
+      setFitWidth(false)
     }
+  }, [open, docId])
+
+  // Largura real do canvas para o "ajustar à largura" (sem estimativas).
+  React.useEffect(() => {
+    if (!open || typeof ResizeObserver === 'undefined') return
+    const element = canvasRef.current
+    if (!element) return
+    const observer = new ResizeObserver((entries) => {
+      setCanvasWidth(entries[0]?.contentRect.width ?? 0)
+    })
+    observer.observe(element)
+    return () => observer.disconnect()
   }, [open, docId])
 
   const pdfBlobUrl = React.useMemo(() => {
@@ -389,6 +455,14 @@ export function DfePdfPreviewDialog({
     }
   }, [pdfBlobUrl])
 
+  React.useEffect(() => {
+    if (!fitWidth || activeMode === 'xml' || canvasWidth <= 0) return
+    // A4 do PDF a 96 dpi ≈ 794 px; o DANFE HTML gerado limita em 860 px.
+    const baseWidth = activeMode === 'pdf' && pdfBlobUrl ? 794 : 860
+    const next = Math.round((canvasWidth / baseWidth) * 100)
+    setZoom(Math.min(200, Math.max(50, next)))
+  }, [fitWidth, canvasWidth, activeMode, pdfBlobUrl])
+
   const danfeSrcDoc = React.useMemo(() => {
     if (!doc) return ''
     return buildDanfeHtmlDocument(doc, xmlData?.xml ?? pdfData?.xml)
@@ -409,6 +483,22 @@ export function DfePdfPreviewDialog({
     } catch {
       toast.error('Não foi possível copiar a chave', {
         id: 'dfe-copy-chave',
+        description: 'Verifique a permissão de acesso à área de transferência.',
+      })
+    }
+  }
+
+  const handleCopyHash = async () => {
+    if (!doc.xmlHash) return
+    try {
+      await navigator.clipboard.writeText(doc.xmlHash)
+      toast.success('SHA-256 copiado', {
+        id: `dfe-hash-${doc.id}`,
+        description: 'Hash de integridade copiado para a área de transferência.',
+      })
+    } catch {
+      toast.error('Não foi possível copiar o SHA-256', {
+        id: `dfe-hash-${doc.id}`,
         description: 'Verifique a permissão de acesso à área de transferência.',
       })
     }
@@ -464,141 +554,312 @@ export function DfePdfPreviewDialog({
     }
   }
 
+  const statusInfo = dfeStatusDisplay(doc.status)
+  const emissionLabel = formatDfeEmission(doc.dataEmissao)
+  const numeroNota = doc.numeroNota || doc.numero || '—'
+  const serieNota = doc.serie || '1'
+  const isXmlMode = activeMode === 'xml'
+  const showingPdfFallback = activeMode === 'pdf' && !pdfLoading && !pdfBlobUrl
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[92vh] max-w-5xl flex-col gap-4 overflow-hidden">
-        <DialogHeader>
+      <DialogContent className="flex h-[min(92vh,860px)] w-[calc(100vw-2rem)] max-w-6xl flex-col gap-0 overflow-hidden p-0">
+        <DialogHeader className="shrink-0 gap-1 border-b border-[var(--pv-border)] px-5 py-3 pr-14">
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant="default">{modeloLabel(doc.modelo)}</Badge>
             <Badge variant={dfeDirectionBadgeVariant(doc.resolvedDirection)}>
               {dfeDirectionLabel(doc.resolvedDirection)}
             </Badge>
-            <Badge variant={doc.status === 'CANCELADO' ? 'danger' : 'success'}>{doc.status}</Badge>
-            {doc.resolvedCfop !== '—' && <Badge variant="secondary">CFOP {doc.resolvedCfop}</Badge>}
+            <Badge variant={statusInfo.variant}>{statusInfo.label}</Badge>
+            <span className="text-[11px] font-medium text-[var(--pv-muted)]">
+              Nº {numeroNota} · Série {serieNota}
+            </span>
           </div>
-          <DialogTitle className="mt-1 flex items-center gap-2 text-lg">
-            <FileText className="h-5 w-5 text-[var(--pv-accent)]" />
-            Visualização do Documento Fiscal (DANFE / XML)
+          <DialogTitle className="mt-0.5 flex items-center gap-2 text-base">
+            <FileText className="h-4 w-4 text-[var(--pv-accent)]" />
+            Visualização do Documento Fiscal
           </DialogTitle>
-          <DialogDescription>
-            Conferência imediata do documento fiscal localizado e auditado no repositório local.
+          <DialogDescription className="text-xs">
+            Conferência do documento fiscal localizado e auditado no repositório local.
           </DialogDescription>
         </DialogHeader>
 
-        {/* Faixa de metadados principais */}
-        <div className="grid grid-cols-1 gap-2.5 rounded-xl border border-[var(--pv-border)] bg-[var(--pv-panel-2)] p-3.5 text-xs sm:grid-cols-3">
-          <div>
-            <span className="font-semibold uppercase tracking-wider text-[var(--pv-faint)]">
-              CNPJ Tomador · Razão Social
-            </span>
-            <p className="mt-0.5 font-semibold text-[var(--pv-text)]">
-              {formatCnpjFull(doc.resolvedTomadorCnpj)}
-            </p>
-            <p className="truncate text-[var(--pv-muted)]">{doc.resolvedTomadorNome}</p>
-          </div>
-          <div>
-            <span className="font-semibold uppercase tracking-wider text-[var(--pv-faint)]">
-              CNPJ Destinatário · Razão Social
-            </span>
-            <p className="mt-0.5 font-semibold text-[var(--pv-text)]">
-              {formatCnpjFull(doc.resolvedDestinatarioCnpj)}
-            </p>
-            <p className="truncate text-[var(--pv-muted)]">{doc.resolvedDestinatarioNome}</p>
-          </div>
-          <div>
-            <span className="font-semibold uppercase tracking-wider text-[var(--pv-faint)]">
-              CNPJ Emissor · Valor & CFOP
-            </span>
-            <p className="mt-0.5 font-semibold text-[var(--pv-text)]">
-              {formatCnpjFull(doc.resolvedEmitenteCnpj)} ·{' '}
-              <span className="text-[var(--pv-accent)]">{formatCurrencyBrl(doc.valorTotal)}</span>
-            </p>
-            <p className="truncate text-[var(--pv-muted)]">
-              {doc.resolvedEmitenteNome} (CFOP: {doc.resolvedCfop})
-            </p>
-          </div>
-        </div>
-
-        {/* Barra de chave de acesso + seletor PDF / XML */}
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--pv-border)] bg-[var(--pv-panel)] px-3 py-2">
-          <div className="flex items-center gap-2 overflow-hidden">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--pv-faint)]">
-              Chave:
-            </span>
-            <code className="truncate font-mono text-xs font-semibold text-[var(--pv-text)]">
-              {formatChave44(doc.chaveAcesso)}
-            </code>
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              onClick={handleCopyKey}
-              title="Copiar chave de 44 dígitos"
-            >
-              {copiedKey ? (
-                <Check className="h-3.5 w-3.5 text-[var(--pv-success)]" />
-              ) : (
-                <Copy className="h-3.5 w-3.5" />
-              )}
-            </Button>
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            <Button
-              size="sm"
-              variant={activeMode === 'pdf' ? 'default' : 'secondary'}
-              onClick={() => setActiveMode('pdf')}
-            >
-              <Eye className="h-3.5 w-3.5" />
-              Preview PDF (DANFE)
-            </Button>
-            <Button
-              size="sm"
-              variant={activeMode === 'xml' ? 'default' : 'secondary'}
-              onClick={() => setActiveMode('xml')}
-            >
-              <FileCode2 className="h-3.5 w-3.5" />
-              Estrutura XML
-            </Button>
-          </div>
-        </div>
-
-        {/* Área do Visualizador */}
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-[var(--pv-border-strong)] bg-[var(--pv-panel-2)]">
-          {activeMode === 'pdf' ? (
-            pdfLoading ? (
-              <div className="flex min-h-[240px] flex-1 items-center justify-center text-sm text-[var(--pv-muted)]">
-                Carregando visualização DANFE...
+        <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_minmax(0,35%)] lg:grid-cols-[minmax(0,1fr)_320px] lg:grid-rows-1 xl:grid-cols-[minmax(0,1fr)_340px]">
+          {/* Visualizador à esquerda */}
+          <section
+            aria-label="Visualizador do documento fiscal"
+            className="flex min-h-0 min-w-0 flex-col lg:border-r lg:border-[var(--pv-border)]"
+          >
+            <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-[var(--pv-border)] bg-[var(--pv-panel)] px-2">
+              <div className="flex min-w-0 items-center gap-1">
+                <Button
+                  size="sm"
+                  variant={activeMode === 'pdf' ? 'default' : 'secondary'}
+                  className="h-7 px-2 text-[11px]"
+                  onClick={() => setActiveMode('pdf')}
+                >
+                  <Eye className="h-3.5 w-3.5" />
+                  PDF
+                </Button>
+                <Button
+                  size="sm"
+                  variant={activeMode === 'xml' ? 'default' : 'secondary'}
+                  className="h-7 px-2 text-[11px]"
+                  onClick={() => setActiveMode('xml')}
+                >
+                  <FileCode2 className="h-3.5 w-3.5" />
+                  XML
+                </Button>
+                {showingPdfFallback ? (
+                  <span className="hidden truncate text-[10px] text-[var(--pv-muted)] sm:inline">
+                    PDF indisponível — resumo DANFE
+                  </span>
+                ) : null}
               </div>
-            ) : pdfBlobUrl ? (
-              <iframe
-                ref={iframeRef}
-                src={pdfBlobUrl}
-                title={`DANFE ${doc.chaveAcesso}`}
-                className="min-h-[240px] w-full flex-1 border-0 bg-white"
-              />
-            ) : (
-              <iframe
-                ref={iframeRef}
-                srcDoc={danfeSrcDoc}
-                title={`DANFE ${doc.chaveAcesso}`}
-                className="min-h-[240px] w-full flex-1 border-0 bg-white"
-              />
-            )
-          ) : xmlLoading ? (
-            <div className="flex min-h-[240px] flex-1 items-center justify-center text-sm text-[var(--pv-muted)]">
-              Carregando estrutura XML do disco...
+
+              <div
+                className="flex items-center gap-0.5"
+                role="group"
+                aria-label="Controles de zoom"
+              >
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
+                  disabled={zoom <= 50 || isXmlMode}
+                  onClick={() => {
+                    setFitWidth(false)
+                    setZoom((value) => Math.max(50, value - 25))
+                  }}
+                  aria-label="Diminuir zoom"
+                  title="Diminuir zoom"
+                >
+                  <Minus className="h-3.5 w-3.5" />
+                </Button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFitWidth(false)
+                    setZoom(100)
+                  }}
+                  className="min-w-12 rounded-md px-1.5 py-1 text-[11px] font-semibold tabular-nums text-[var(--pv-text)] hover:bg-[var(--pv-panel-2)] focus-visible:ring-2 focus-visible:ring-brand-500"
+                  aria-label={`Zoom ${zoom}%. Restaurar 100%`}
+                  title="Restaurar 100%"
+                >
+                  {zoom}%
+                </button>
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
+                  disabled={zoom >= 200 || isXmlMode}
+                  onClick={() => {
+                    setFitWidth(false)
+                    setZoom((value) => Math.min(200, value + 25))
+                  }}
+                  aria-label="Aumentar zoom"
+                  title="Aumentar zoom"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </Button>
+                <Button
+                  size="icon-xs"
+                  variant={fitWidth ? 'secondary' : 'ghost'}
+                  disabled={isXmlMode}
+                  aria-pressed={fitWidth}
+                  onClick={() => setFitWidth((value) => !value)}
+                  aria-label="Ajustar à largura"
+                  title={isXmlMode ? 'Indisponível no XML' : 'Ajustar à largura'}
+                >
+                  <Maximize2 className="h-3.5 w-3.5" />
+                </Button>
+              </div>
             </div>
-          ) : (
-            <pre className="pv-scroll min-h-[240px] flex-1 overflow-auto p-4 font-mono text-xs leading-relaxed text-[var(--pv-text)]">
-              {xmlData?.xml || 'XML não localizado para este registro.'}
-            </pre>
-          )}
+
+            <div
+              ref={canvasRef}
+              className="pv-scroll min-h-0 flex-1 overflow-auto overscroll-contain bg-[var(--pv-inset)] p-3"
+            >
+              {activeMode === 'pdf' ? (
+                pdfLoading ? (
+                  <div
+                    className="flex h-full min-h-[240px] items-center justify-center text-sm text-[var(--pv-muted)]"
+                    role="status"
+                    aria-busy="true"
+                  >
+                    Carregando visualização DANFE…
+                  </div>
+                ) : pdfBlobUrl ? (
+                  <iframe
+                    ref={iframeRef}
+                    src={pdfBlobUrl}
+                    title={`DANFE ${doc.chaveAcesso}`}
+                    style={{ zoom: zoom / 100 }}
+                    className="h-full min-h-[320px] w-full border-0 bg-white"
+                  />
+                ) : (
+                  <iframe
+                    ref={iframeRef}
+                    srcDoc={danfeSrcDoc}
+                    title={`DANFE ${doc.chaveAcesso}`}
+                    style={{ zoom: zoom / 100 }}
+                    className="h-full min-h-[320px] w-full border-0 bg-white"
+                  />
+                )
+              ) : xmlLoading ? (
+                <div
+                  className="flex h-full min-h-[240px] items-center justify-center text-sm text-[var(--pv-muted)]"
+                  role="status"
+                  aria-busy="true"
+                >
+                  Carregando estrutura XML do disco…
+                </div>
+              ) : (
+                <pre
+                  className="min-h-[240px] overflow-auto rounded-lg bg-[var(--pv-panel)] p-4 font-mono leading-relaxed text-[var(--pv-text)]"
+                  style={{ fontSize: `${(12 * zoom) / 100}px` }}
+                >
+                  {xmlData?.xml || 'XML não localizado para este registro.'}
+                </pre>
+              )}
+            </div>
+          </section>
+
+          {/* Detalhes à direita do visualizador */}
+          <aside
+            aria-label="Detalhes da nota fiscal"
+            className="pv-scroll min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain border-t border-[var(--pv-border)] bg-[var(--pv-panel)] p-4 lg:border-t-0"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--pv-faint)]">
+                Status da nota
+              </span>
+              <Badge variant={statusInfo.variant}>{statusInfo.label}</Badge>
+            </div>
+
+            <div className="mt-2.5 flex items-baseline justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--pv-faint)]">
+                  Valor total
+                </p>
+                <p className="pv-num truncate text-xl font-bold text-[var(--pv-text)]">
+                  {formatCurrencyBrl(doc.valorTotal)}
+                </p>
+              </div>
+              <Badge
+                variant={doc.resolvedCfop === '—' ? 'outline' : 'secondary'}
+                className="shrink-0 font-mono"
+              >
+                CFOP {doc.resolvedCfop}
+              </Badge>
+            </div>
+
+            <dl className="mt-3 space-y-2.5 border-t border-[var(--pv-border-subtle)] pt-3">
+              <Detail label="Data de emissão" value={emissionLabel} />
+              <div className="min-w-0">
+                <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--pv-faint)]">
+                  Chave de acesso
+                </dt>
+                <dd className="mt-0.5 flex items-start gap-1.5">
+                  <code className="min-w-0 flex-1 break-all font-mono text-[11px] leading-relaxed text-[var(--pv-text)]">
+                    {formatChave44(doc.chaveAcesso)}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyKey()}
+                    className="shrink-0 rounded p-1 text-[var(--pv-muted)] hover:text-[var(--pv-text)] focus-visible:ring-2 focus-visible:ring-brand-500"
+                    aria-label="Copiar chave de acesso"
+                    title="Copiar chave de acesso"
+                  >
+                    {copiedKey ? (
+                      <Check className="h-3.5 w-3.5 text-[var(--pv-success)]" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                </dd>
+              </div>
+            </dl>
+
+            <div className="mt-3 border-t border-[var(--pv-border-subtle)] pt-3">
+              <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--pv-faint)]">
+                Identificação fiscal
+              </p>
+              <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-2">
+                <Detail label="Modelo" value={modeloLabel(doc.modelo)} />
+                <Detail label="Direção" value={dfeDirectionLabel(doc.resolvedDirection)} />
+                <Detail label="Número / Série" value={`${numeroNota} / ${serieNota}`} />
+                <Detail label="NSU" value={doc.nsu || '—'} mono />
+                <Detail label="CFOP" value={doc.resolvedCfop} mono />
+                <Detail label="Status SEFAZ" value={doc.status} mono />
+              </dl>
+              {doc.naturezaOperacao ? (
+                <div className="mt-2">
+                  <Detail label="Natureza da operação" value={doc.naturezaOperacao} />
+                </div>
+              ) : null}
+            </div>
+
+            <div className="mt-3 border-t border-[var(--pv-border-subtle)] pt-3">
+              <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--pv-faint)]">
+                Partes
+              </p>
+              <dl className="mt-2 space-y-2.5">
+                <Party
+                  label="Emitente"
+                  name={doc.resolvedEmitenteNome}
+                  cnpj={doc.resolvedEmitenteCnpj}
+                />
+                <Party
+                  label="Destinatário"
+                  name={doc.resolvedDestinatarioNome}
+                  cnpj={doc.resolvedDestinatarioCnpj}
+                />
+                <Party
+                  label={`Tomador (${doc.resolvedTomadorRole})`}
+                  name={doc.resolvedTomadorNome}
+                  cnpj={doc.resolvedTomadorCnpj}
+                />
+              </dl>
+            </div>
+
+            <div className="mt-3 border-t border-[var(--pv-border-subtle)] pt-3">
+              <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--pv-faint)]">
+                Integridade
+              </p>
+              <div className="mt-1.5 flex items-start gap-1.5">
+                <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--pv-success)]" />
+                <div className="min-w-0 flex-1">
+                  <p className="text-[11px] font-medium text-[var(--pv-success)]">
+                    Verificado no repositório local
+                  </p>
+                  <p
+                    className="mt-0.5 break-all font-mono text-[10px] text-[var(--pv-muted)]"
+                    title={doc.xmlHash || undefined}
+                  >
+                    {doc.xmlHash
+                      ? `SHA-256 ${doc.xmlHash.slice(0, 16)}…${doc.xmlHash.slice(-8)}`
+                      : 'SHA-256 não registrado'}
+                  </p>
+                </div>
+                {doc.xmlHash ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyHash()}
+                    className="shrink-0 rounded p-1 text-[var(--pv-muted)] hover:text-[var(--pv-text)] focus-visible:ring-2 focus-visible:ring-brand-500"
+                    aria-label="Copiar SHA-256"
+                    title="Copiar SHA-256"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          </aside>
         </div>
 
-        <DialogFooter className="sm:justify-between">
-          <div className="flex items-center gap-1.5 text-xs text-[var(--pv-muted)]">
-            <ShieldCheck className="h-4 w-4 text-[var(--pv-success)]" />
-            <span>
+        <DialogFooter className="mx-0 mb-0 shrink-0 gap-2 border-t border-[var(--pv-border)] bg-[var(--pv-panel-2)] px-5 py-3 sm:justify-between">
+          <div className="flex min-w-0 items-center gap-1.5 text-xs text-[var(--pv-muted)]">
+            <ShieldCheck className="h-4 w-4 shrink-0 text-[var(--pv-success)]" />
+            <span className="truncate">
               Arquivo auditado no repositório local
               {doc.xmlHash ? ` · SHA-256: ${doc.xmlHash.slice(0, 12)}…` : ''}
             </span>
@@ -628,5 +889,34 @@ export function DfePdfPreviewDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  )
+}
+
+function Detail({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--pv-faint)]">
+        {label}
+      </dt>
+      <dd
+        className={`mt-0.5 break-words text-xs text-[var(--pv-text)] ${mono ? 'font-mono text-[11px]' : ''}`}
+      >
+        {value}
+      </dd>
+    </div>
+  )
+}
+
+function Party({ label, name, cnpj }: { label: string; name: string; cnpj: string }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--pv-faint)]">
+        {label}
+      </dt>
+      <dd className="mt-0.5 text-xs font-medium text-[var(--pv-text)] [overflow-wrap:anywhere]">
+        {name || '—'}
+      </dd>
+      <dd className="font-mono text-[10px] text-[var(--pv-muted)]">{formatCnpjFull(cnpj)}</dd>
+    </div>
   )
 }

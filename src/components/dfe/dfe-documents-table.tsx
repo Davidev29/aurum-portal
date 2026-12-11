@@ -47,11 +47,11 @@ import { DfeFilterSelect } from './dfe-filter-select'
 import { DfeRowContextMenu, type DfeRowContextMenuState } from './dfe-row-context-menu'
 import {
   DfePdfPreviewDialog,
-  formatCnpjFull,
   formatCurrencyBrl,
   modeloLabel,
   type DfeResolvedRow,
 } from './dfe-pdf-preview-dialog'
+import { formatCnpjFull } from '@/lib/dfe-format'
 
 export type DfeDocRow = DfeDocumentItem
 

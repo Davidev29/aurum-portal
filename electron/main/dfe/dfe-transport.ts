@@ -292,6 +292,28 @@ export function resolveDfeTransport(
   return resolveDfeTransports(db, vault, companyId, nowMs)[0]
 }
 
+// Cache de `fetch` mTLS por certificado: montar um Agent por ronda repetia o
+// trabalho de CA/PFX para o mesmo certificado. A entrada expira por TTL e é
+// apenas descartada (sem `fill(0)`): um Agent ainda referenciado por uma
+// consulta em voo continua válido. O buffer dado ao Agent é uma CÓPIA própria
+// do material exportado — assim o cache/expiração da loja do Windows nunca
+// zera material em uso, e vice-versa.
+interface CachedDfeFetch {
+  fetchImpl: typeof fetch
+  expiresAt: number
+}
+
+const DFE_FETCH_CACHE_TTL_MS = 10 * 60 * 1000
+const dfeFetchCache = new Map<string, CachedDfeFetch>()
+
+function cachedMtlsFetch(key: string, pfx: Buffer, passphrase: string): typeof fetch {
+  const hit = dfeFetchCache.get(key)
+  if (hit && hit.expiresAt > Date.now()) return hit.fetchImpl
+  const fetchImpl = createMtlsFetch({ pfx: Buffer.from(pfx), passphrase })
+  dfeFetchCache.set(key, { fetchImpl, expiresAt: Date.now() + DFE_FETCH_CACHE_TTL_MS })
+  return fetchImpl
+}
+
 export interface ResolveDfeTransportsAsyncOptions {
   /** Injetável em testes; default exporta da loja do Windows via PowerShell. */
   exportWindowsPfx?: (thumbprintSha1: string) => Promise<{ pfx: Buffer; password: string }>
@@ -313,7 +335,6 @@ export async function resolveDfeTransportsAsync(
 ): Promise<DfeTransport[]> {
   // Exportação simples (rápida e suficiente para a Distribuição DF-e);
   // BuildChain tornava cada exportação lenta (construção de cadeia com rede).
-  const exporter = options?.exportWindowsPfx ?? exportPfxFromWindowsStore
   const v = asVaultService(vault)
   const transports: DfeTransport[] = []
   const seenCertificateIds = new Set<string>()
@@ -358,16 +379,29 @@ export async function resolveDfeTransportsAsync(
     const thumbprint = (row.thumbprintSha1 ?? '').trim()
     if (thumbprint) {
       try {
-        const exported = await exporter(thumbprint)
+        // Exportação cacheada por certificado+validade na loja do Windows:
+        // rondas sucessivas reutilizam o material por alguns minutos em vez
+        // de redisparar `powershell.exe` por certificado a cada ronda.
+        const exported = options?.exportWindowsPfx
+          ? await options.exportWindowsPfx(thumbprint)
+          : await exportPfxFromWindowsStore(thumbprint, {
+              cacheKey: `${row.id}|${certCnpj}|${row.validTo ?? ''}`,
+            })
         if (!exported?.pfx?.length || !exported.password) continue
-        const fetchImpl = createMtlsFetch({ pfx: exported.pfx, passphrase: exported.password })
+        const fetchImpl = cachedMtlsFetch(
+          `${thumbprint}|${certCnpj}|${row.validTo ?? ''}`,
+          exported.pfx,
+          exported.password,
+        )
         seenCnpjs.add(certCnpj)
         seenCertificateIds.add(c.id)
         transports.push({
           fetchImpl,
           certificateId: row.id,
           cnpj: certCnpj,
-          pfx: exported.pfx,
+          // Cópia própria: o buffer do cache pode ser zerado na expiração sem
+          // afetar o material retido para assinatura XMLDSig desta ronda.
+          pfx: Buffer.from(exported.pfx),
           passphrase: exported.password,
         })
       } catch {

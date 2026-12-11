@@ -4,7 +4,7 @@ import { empresasDaBusca, useBuscaNotasStore } from '../../src/lib/busca-notas-s
 describe('store do toast fixo "Buscar novas notas"', () => {
   beforeEach(() => useBuscaNotasStore.getState().limpar())
 
-  it('inicia, agrega por empresa/modelo sem duplicar e finaliza', () => {
+  it('inicia, agrega por empresa/modelo sem duplicar e finaliza', async () => {
     useBuscaNotasStore.getState().iniciar([
       { id: 'nfe', label: 'NF-e (55)' },
       { id: 'nfse', label: 'NFS-e' },
@@ -25,6 +25,10 @@ describe('store do toast fixo "Buscar novas notas"', () => {
     registrar({ companyId: 'c1', modelo: 'nfe', notas: 3 })
     registrar({ companyId: 'c1', modelo: 'nfse', notas: 1 })
     registrar({ companyId: 'c2', nome: 'Empresa 2', modelo: 'cte', notas: 4 })
+
+    // `registrar` coalesce por empresa numa microtask: aguarda o flush.
+    await Promise.resolve()
+    await Promise.resolve()
 
     const state = useBuscaNotasStore.getState()
     expect(state.ordem).toEqual(['c2', 'c1'])

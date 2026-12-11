@@ -37,6 +37,42 @@ export interface MtlsTransportOptions {
 
 const DEFAULT_TIMEOUT_MS = 15_000
 
+// CAs do sistema são estáveis durante a vida do processo: ler a coleção
+// bundled/system (e o arquivo de NODE_EXTRA_CA_CERTS) uma única vez evita
+// repetir esse trabalho em cada transporte criado pela ronda do worker.
+let cachedSystemCa: string[] | undefined
+let systemCaLoaded = false
+
+function resolveSystemCaCertificates(): string[] | undefined {
+  if (systemCaLoaded) return cachedSystemCa
+  systemCaLoaded = true
+  try {
+    const getCACertificates = (
+      tlsModule as unknown as {
+        getCACertificates?: (t: 'bundled' | 'system') => string[]
+      }
+    ).getCACertificates
+    if (!getCACertificates) throw new Error('getCACertificates indisponível')
+    const getCerts = getCACertificates.bind(undefined)
+    const bundled = getCerts('bundled')
+    const system = getCerts('system')
+    const extraCerts: string[] = []
+    const extraCaPath = process.env.NODE_EXTRA_CA_CERTS
+    if (extraCaPath) {
+      try {
+        const extraPem = readFileSync(extraCaPath, 'utf8').trim()
+        if (extraPem) extraCerts.push(extraPem)
+      } catch {
+        // arquivo extra ilegível não deve derrubar o transporte
+      }
+    }
+    cachedSystemCa = [...new Set([...bundled, ...system, ...extraCerts])]
+  } catch {
+    cachedSystemCa = undefined
+  }
+  return cachedSystemCa
+}
+
 function toRecordHeaders(
   headers: HeadersInit | undefined,
   fromRequest: Request | null,
@@ -90,31 +126,8 @@ export function createMtlsFetch(opts: MtlsTransportOptions): typeof fetch {
   // o que sem isto falha com "unable to get local issuer certificate".
   // ATENÇÃO: informar `ca` explícito no Agent faz o Node IGNORAR as CA extras
   // de NODE_EXTRA_CA_CERTS — por isso o arquivo extra é lido e incluído aqui.
-  let systemCa: string[] | undefined
-  try {
-    const getCACertificates = (
-      tlsModule as unknown as {
-        getCACertificates?: (t: 'bundled' | 'system') => string[]
-      }
-    ).getCACertificates
-    if (!getCACertificates) throw new Error('getCACertificates indisponível')
-    const getCerts = getCACertificates.bind(undefined)
-    const bundled = getCerts('bundled')
-    const system = getCerts('system')
-    const extraCerts: string[] = []
-    const extraCaPath = process.env.NODE_EXTRA_CA_CERTS
-    if (extraCaPath) {
-      try {
-        const extraPem = readFileSync(extraCaPath, 'utf8').trim()
-        if (extraPem) extraCerts.push(extraPem)
-      } catch {
-        // arquivo extra ilegível não deve derrubar o transporte
-      }
-    }
-    systemCa = [...new Set([...bundled, ...system, ...extraCerts])]
-  } catch {
-    systemCa = undefined
-  }
+  // Memoizado uma vez por módulo; falha continua fail-closed (sem `ca`).
+  const systemCa = resolveSystemCaCertificates()
 
   const agent = new Agent({
     pfx: opts.pfx,

@@ -25,10 +25,18 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { ScreenSkeleton } from '@/components/ui/primitives'
 import { ErrorBoundary } from '@/components/error-boundary'
 import { DfeCollectionHealthPanel } from '@/components/dfe/dfe-collection-health-panel'
-import { DfeRecoveryDialog } from '@/components/dfe/dfe-recovery-dialog'
 import { DfeDocumentsTable } from '@/components/dfe/dfe-documents-table'
+import {
+  loadAbaCte,
+  loadAbaCteOs,
+  loadAbaMdfe,
+  loadAbaNfce,
+  loadAbaNfe,
+  loadNfseColetasReadPanel,
+  warmRoute,
+} from '@/lib/route-prefetch'
 import { DfeCombobox } from '@/components/dfe/dfe-combobox'
-import { formatCnpjFull } from '@/components/dfe/dfe-pdf-preview-dialog'
+import { formatCnpjFull } from '@/lib/dfe-format'
 import { aurumBitPortal } from '@/lib/api'
 import { dfeSaidasBaixarPortal, dfeSaidasImportar, dfeSaidasSolicitarPortal } from '@/lib/dfe-api'
 import { useDfeCounts, useDfeSync } from '@/lib/dfe-queries'
@@ -40,30 +48,30 @@ import { setSearchParams, useSearchParam } from '@/lib/hooks'
 import { useClients, useSettings } from '@/lib/queries'
 import { formatDocumentMasked } from '@/lib/utils'
 
-const AbaNFe = dynamic(() => import('@/components/dfe/aba-nfe').then((m) => m.AbaNFe), {
+const AbaNFe = dynamic(() => loadAbaNfe().then((m) => m.AbaNFe), {
   ssr: false,
   loading: () => <ScreenSkeleton variant="table" />,
 })
-const AbaNFCe = dynamic(() => import('@/components/dfe/aba-nfce').then((m) => m.AbaNFCe), {
+const AbaNFCe = dynamic(() => loadAbaNfce().then((m) => m.AbaNFCe), {
   ssr: false,
   loading: () => <ScreenSkeleton variant="table" />,
 })
-const AbaCTe = dynamic(() => import('@/components/dfe/aba-cte').then((m) => m.AbaCTe), {
+const AbaCTe = dynamic(() => loadAbaCte().then((m) => m.AbaCTe), {
   ssr: false,
   loading: () => <ScreenSkeleton variant="table" />,
 })
-const AbaMDFe = dynamic(() => import('@/components/dfe/aba-mdfe').then((m) => m.AbaMDFe), {
+const AbaMDFe = dynamic(() => loadAbaMdfe().then((m) => m.AbaMDFe), {
   ssr: false,
   loading: () => <ScreenSkeleton variant="table" />,
 })
-const AbaCTeOS = dynamic(() => import('@/components/dfe/aba-cte-os').then((m) => m.AbaCTeOS), {
+const AbaCTeOS = dynamic(() => loadAbaCteOs().then((m) => m.AbaCTeOS), {
   ssr: false,
   loading: () => <ScreenSkeleton variant="table" />,
 })
-const AbaNfse = dynamic(
-  () => import('@/components/central/nfse-coletas-read-panel').then((m) => m.NfseColetasReadPanel),
-  { ssr: false, loading: () => <ScreenSkeleton variant="table" /> },
-)
+const AbaNfse = dynamic(() => loadNfseColetasReadPanel().then((m) => m.NfseColetasReadPanel), {
+  ssr: false,
+  loading: () => <ScreenSkeleton variant="table" />,
+})
 
 const TIPOS = [
   { value: 'todos', label: 'Todos os documentos', modelo: undefined, Component: null },
@@ -81,21 +89,33 @@ function parseTipo(value: string | null): Tipo {
   return TIPOS.some((item) => item.value === value) ? (value as Tipo) : 'todos'
 }
 
+const DfeRecoveryDialog = dynamic(
+  () => import('@/components/dfe/dfe-recovery-dialog').then((m) => m.DfeRecoveryDialog),
+  { ssr: false },
+)
+
 /**
- * Verifica no cliente se o preload expõe um namespace (DF-e ou NFS-e). A
- * checagem é feita em efeito (e não durante o render) para não lançar no SSR
- * nem quebrar a hidratação quando o preload ainda não está disponível.
+ * Verifica se o preload expõe um namespace (DF-e ou NFS-e). Síncrono via
+ * `useSyncExternalStore` (snapshot do servidor = `null`, sem flash de
+ * hidratação): antes eram dois renders extras esperando o `useEffect` só
+ * para descobrir o que já se sabia na primeira pintura.
  */
+function preloadNamespaceAvailable(namespace: 'dfe' | 'nfse'): boolean {
+  try {
+    return Boolean(aurumBitPortal()[namespace])
+  } catch {
+    return false
+  }
+}
+
+const noopSubscribe = (): (() => void) => () => undefined
+
 function usePreloadNamespaceAvailable(namespace: 'dfe' | 'nfse'): boolean | null {
-  const [available, setAvailable] = React.useState<boolean | null>(null)
-  React.useEffect(() => {
-    try {
-      setAvailable(Boolean(aurumBitPortal()[namespace]))
-    } catch {
-      setAvailable(false)
-    }
-  }, [namespace])
-  return available
+  return React.useSyncExternalStore<boolean | null>(
+    noopSubscribe,
+    () => preloadNamespaceAvailable(namespace),
+    () => null,
+  )
 }
 
 export default function CentralNotasFiscaisPage() {
@@ -549,6 +569,8 @@ export default function CentralNotasFiscaisPage() {
               onClick={() =>
                 setSearchParams({ tipo: item.value === 'todos' ? null : item.value }, 'replace')
               }
+              onMouseEnter={() => warmRoute('/central-notas-fiscais')}
+              onFocus={() => warmRoute('/central-notas-fiscais')}
               className={
                 tipo === item.value
                   ? 'pv-pressable rounded-full bg-[var(--pv-accent-solid)] px-4 py-2 text-xs font-semibold text-[var(--pv-on-accent)]'

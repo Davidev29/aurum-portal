@@ -20,7 +20,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { formatCnpjFull } from '@/components/dfe/dfe-pdf-preview-dialog'
+import { formatCnpjFull } from '@/lib/dfe-format'
 import {
   useDfeCollectionHealth,
   useDfeQuarantine,
@@ -215,9 +215,11 @@ function TablePager({
 }
 
 export function DfeCollectionHealthPanel({ companyId }: DfeCollectionHealthPanelProps) {
-  const health = useDfeCollectionHealth(companyId)
-  const quarantine = useDfeQuarantine(companyId, true, 200)
   const [open, setOpen] = React.useState(false)
+  // As duas observações só são feitas enquanto o diálogo está aberto: o trigger
+  // permanece idêntico, mas entrar na Central não dispara duas IPC a mais.
+  const health = useDfeCollectionHealth(companyId, open)
+  const quarantine = useDfeQuarantine(companyId, open, 200)
   const [tab, setTab] = React.useState<HealthTab>('coleta')
 
   const [healthSearch, setHealthSearch] = React.useState('')

@@ -1,7 +1,6 @@
 'use client'
 
 import * as React from 'react'
-import Link from 'next/link'
 import {
   Activity,
   CheckCircle2,
@@ -15,7 +14,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
-import { Button, buttonVariants } from '@/components/ui/button'
+import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { useDfeRealtimeBridge, useDfeWorkerStatus } from '@/lib/dfe-queries'
 import { useDfeSyncStore } from '@/lib/dfe-sync-store'
@@ -28,6 +27,29 @@ import {
   useDfeSweepAction,
   useSecondTick,
 } from './dfe-worker-shared'
+
+/** Traçado de ECG contínuo (começa e termina na linha de base para repetir sem emenda). */
+const ECG_PATH = 'M0 12 H36 Q40 8 44 12 H68 L71 15 L75 2 L79 22 L82 12 H104 Q110 6 116 12 H200'
+
+/** Variação contínua do batimento/ECG: o padrão nunca se repete idêntico. */
+interface BeatJitter {
+  speed: number
+  amp: number
+  ringRatio: number
+  breath: number
+  ecg: number
+}
+
+function randomBeatJitter(): BeatJitter {
+  const between = (min: number, max: number) => min + Math.random() * (max - min)
+  return {
+    speed: between(0.82, 1.22),
+    amp: between(0.72, 1.35),
+    ringRatio: between(1.45, 1.85),
+    breath: between(0.8, 1.32),
+    ecg: between(0.8, 1.25),
+  }
+}
 
 /** Respeita prefers-reduced-motion: sem troca de humor nem animações extras. */
 function usePrefersReducedMotion(): boolean {
@@ -80,6 +102,7 @@ export function DfeBotCenter() {
   const { data: status, isError } = useDfeWorkerStatus(true)
   const { sweepMutation, handleRunSweep } = useDfeSweepAction(status?.totalDocuments ?? 0)
   const [open, setOpen] = React.useState(false)
+  const [beatJitter, setBeatJitter] = React.useState<BeatJitter | null>(null)
   const nowTick = useSecondTick(open)
   const reducedMotion = usePrefersReducedMotion()
 
@@ -165,20 +188,73 @@ export function DfeBotCenter() {
     </Badge>
   )
 
-  const dotClass = isError
-    ? 'bg-[var(--pv-danger)]'
-    : isRunning
-      ? 'animate-pulse bg-[var(--pv-accent-solid)]'
-      : isThrottled
-        ? 'bg-[var(--pv-warning)]'
-        : 'bg-[var(--pv-success)]'
-
   const saida = status?.saidaCoverage
   // "Solicitadas" também é trabalho em andamento: antes a linha sumia
   // justamente quando tudo estava aguardando a SEFAZ.
   const hasSaidaIssues = Boolean(
     saida && (saida.pendentes > 0 || saida.solicitados > 0 || saida.erros > 0),
   )
+
+  // Saúde do worker no próprio botão: uma cor/intensidade de batimento por
+  // estado, com precedência error > running > throttled > pending > healthy.
+  const beatStatus: 'error' | 'running' | 'throttled' | 'pending' | 'healthy' = isError
+    ? 'error'
+    : isRunning
+      ? 'running'
+      : isThrottled
+        ? 'throttled'
+        : pendingCiencia > 0 || hasSaidaIssues
+          ? 'pending'
+          : 'healthy'
+  const beatLabel =
+    beatStatus === 'error'
+      ? 'status indisponível'
+      : beatStatus === 'running'
+        ? 'sincronizando e salvando'
+        : beatStatus === 'throttled'
+          ? 'em cooldown anti-656'
+          : beatStatus === 'pending'
+            ? pendingCiencia > 0
+              ? `${pendingCiencia} nota(s) pendente(s)${hasSaidaIssues ? ' e saídas em andamento' : ''}`
+              : 'saídas em andamento'
+            : 'ativo em segundo plano'
+  // O dot acompanha a mesma cor do batimento (nunca só uma delas).
+  const dotClass =
+    beatStatus === 'error'
+      ? 'bg-[var(--pv-danger)]'
+      : beatStatus === 'running'
+        ? 'bg-[var(--pv-accent-solid)]'
+        : beatStatus === 'throttled'
+          ? 'bg-[var(--pv-warning)]'
+          : beatStatus === 'pending'
+            ? 'bg-[color-mix(in_srgb,var(--pv-warning)_58%,var(--pv-danger))]'
+            : 'bg-[var(--pv-success)]'
+  // Re-sorteia o perfil a cada poucos segundos (e ao mudar o estado): durações,
+  // amplitude, proporção dos anéis, respiração e velocidade do ECG variam.
+  React.useEffect(() => {
+    if (reducedMotion) {
+      setBeatJitter(null)
+      return
+    }
+    let timer = 0
+    const schedule = () => {
+      setBeatJitter(randomBeatJitter())
+      timer = window.setTimeout(schedule, 2800 + Math.random() * 3600)
+    }
+    schedule()
+    return () => window.clearTimeout(timer)
+  }, [beatStatus, reducedMotion])
+
+  const beatStyle = beatJitter
+    ? ({
+        '--pv-beat-speed': beatJitter.speed,
+        '--pv-beat-amp-factor': beatJitter.amp,
+        '--pv-beat-ring-ratio': beatJitter.ringRatio,
+        '--pv-breath-factor': beatJitter.breath,
+        '--pv-ecg-jitter': beatJitter.ecg,
+      } as React.CSSProperties)
+    : undefined
+
   const nfseRound = status?.lastSweepResult?.nfseCollection
   const sweepDetails = (status?.lastSweepPerCnpj ?? []).filter(
     (item) => item.severity !== 'info' || item.outcome === 'sem-saidas-no-periodo',
@@ -189,14 +265,23 @@ export function DfeBotCenter() {
       <PopoverTrigger asChild>
         <button
           type="button"
-          aria-label="Bot DF-e: status da busca em segundo plano"
-          title="Bot DF-e — busca em segundo plano"
-          className="pv-icon-btn group relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--pv-border)] bg-[var(--pv-panel-2)] text-[var(--pv-accent)] transition-colors hover:border-[var(--pv-accent-soft-border)] hover:bg-[var(--pv-accent-soft)] data-[state=open]:border-[var(--pv-accent-soft-border)] data-[state=open]:bg-[var(--pv-accent-soft)] focus-visible:ring-2 focus-visible:ring-brand-600/30"
+          data-beat={beatStatus}
+          style={beatStyle}
+          aria-label={`Bot DF-e: ${beatLabel}`}
+          title={`Bot DF-e — ${beatLabel}`}
+          className="pv-bot-button pv-icon-btn group relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--pv-border)] bg-[var(--pv-panel-2)] text-[var(--pv-accent)] transition-colors hover:border-[var(--pv-accent-soft-border)] hover:bg-[var(--pv-accent-soft)] data-[state=open]:border-[var(--pv-accent-soft-border)] data-[state=open]:bg-[var(--pv-accent-soft)] focus-visible:ring-2 focus-visible:ring-brand-600/30"
         >
-          <DfeBotFace mood={triggerMood} className="h-[22px] w-[22px]" />
+          <span className="pv-bot-heart" aria-hidden="true">
+            <span className="pv-bot-heart__ring" />
+            <span className="pv-bot-heart__ring pv-bot-heart__ring--b" />
+            <span className="pv-bot-heart__glow" />
+          </span>
+          <span className="pv-bot-heart__face relative z-[1] flex items-center justify-center">
+            <DfeBotFace mood={triggerMood} className="h-[22px] w-[22px]" />
+          </span>
           <span
             className={cn(
-              'absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-[var(--pv-panel)]',
+              'absolute -bottom-0.5 -right-0.5 z-[2] h-2.5 w-2.5 rounded-full ring-2 ring-[var(--pv-panel)]',
               dotClass,
             )}
             aria-hidden
@@ -353,21 +438,33 @@ export function DfeBotCenter() {
               variant="secondary"
               disabled={sweepMutation.isPending}
               onClick={() => void handleRunSweep()}
-              className="min-w-0 flex-1"
+              data-beat={beatStatus}
+              style={beatStyle}
+              className="pv-ecg-button relative w-full min-w-0 overflow-hidden"
             >
-              <Activity
-                className={cn('h-3.5 w-3.5', sweepMutation.isPending && 'animate-spin')}
-                aria-hidden
-              />
-              {sweepMutation.isPending ? 'Verificando…' : 'Verificar integridade'}
+              {/* Monitor cardíaco de fundo: mesma cor/ritmo do batimento do Bot. */}
+              <span className="pv-ecg" aria-hidden="true">
+                <span className="pv-ecg-track">
+                  {[0, 1, 2].map((copy) => (
+                    <svg
+                      key={copy}
+                      viewBox="0 0 200 24"
+                      preserveAspectRatio="none"
+                      className="pv-ecg-wave"
+                    >
+                      <path d={ECG_PATH} />
+                    </svg>
+                  ))}
+                </span>
+              </span>
+              <span className="pv-ecg-label relative z-[1] inline-flex items-center gap-2">
+                <Activity
+                  className={cn('h-3.5 w-3.5', sweepMutation.isPending && 'animate-spin')}
+                  aria-hidden
+                />
+                {sweepMutation.isPending ? 'Verificando…' : 'Verificar integridade'}
+              </span>
             </Button>
-            <Link
-              href="/central-notas-fiscais"
-              onClick={() => setOpen(false)}
-              className={cn(buttonVariants({ variant: 'ghost', size: 'sm' }), 'shrink-0')}
-            >
-              Abrir Central
-            </Link>
           </div>
         </div>
       </PopoverContent>

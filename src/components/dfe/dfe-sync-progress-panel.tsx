@@ -16,7 +16,7 @@ import {
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import type { DfeCnpjSyncTrackerItem } from '@/lib/dfe-sync-store'
-import { formatCnpjFull } from './dfe-pdf-preview-dialog'
+import { formatCnpjFull } from '@/lib/dfe-format'
 
 export type { DfeCnpjSyncState, DfeCnpjSyncTrackerItem } from '@/lib/dfe-sync-store'
 

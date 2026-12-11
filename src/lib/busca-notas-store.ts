@@ -66,6 +66,76 @@ export interface BuscaNotasState {
 
 const ZERO_MODELOS: Record<BuscaModelo, number> = { nfe: 0, cte: 0, nfse: 0, saida: 0 }
 
+/**
+ * `registrar` é chamado a cada evento de progresso (muitos por segundo em
+ * lotes grandes): aplicar cada um de imediato re-renderizava o dock fixo sem
+ * parar. Os progressos são coalescidos por empresa numa microtask e
+ * aplicados num único `set` — mesmo estado final (notas = máximo por modelo,
+ * erro contado uma vez por empresa, ordem de primeira aparição).
+ */
+interface PendingProgresso {
+  nome?: string
+  cnpj?: string
+  erro?: string
+  notasPorModelo: Partial<Record<BuscaModelo, number>>
+}
+
+const pendingPorEmpresa = new Map<string, PendingProgresso>()
+let flushAgendado = false
+
+function aplicarPendentes(): void {
+  flushAgendado = false
+  if (pendingPorEmpresa.size === 0) return
+  const pendentes = [...pendingPorEmpresa.entries()]
+  pendingPorEmpresa.clear()
+  useBuscaNotasStore.setState((state) => {
+    let empresas = state.empresas
+    let ordem = state.ordem
+    let totalNotas = state.totalNotas
+    let erros = state.erros
+    for (const [companyId, pendente] of pendentes) {
+      const atual = empresas[companyId]
+      const notas = { ...(atual?.notas ?? ZERO_MODELOS) }
+      for (const [modelo, valor] of Object.entries(pendente.notasPorModelo)) {
+        if (typeof valor === 'number') {
+          const m = modelo as BuscaModelo
+          notas[m] = Math.max(notas[m], valor)
+        }
+      }
+      const empresa: BuscaEmpresa = {
+        companyId,
+        nome: pendente.nome ?? atual?.nome ?? companyId,
+        cnpj: pendente.cnpj ?? atual?.cnpj ?? '',
+        notas,
+        erro: pendente.erro ?? atual?.erro,
+        atualizadoEm: Date.now(),
+      }
+      const somaEmpresa = Object.values(notas).reduce((acc, n) => acc + n, 0)
+      const anterior = atual ? Object.values(atual.notas).reduce((acc, n) => acc + n, 0) : 0
+      empresas = { ...empresas, [companyId]: empresa }
+      if (!atual) ordem = [companyId, ...ordem]
+      totalNotas += Math.max(0, somaEmpresa - anterior)
+      if (pendente.erro && !atual?.erro) erros += 1
+    }
+    return { empresas, ordem, totalNotas, erros }
+  })
+}
+
+function agendarFlush(): void {
+  if (flushAgendado) return
+  flushAgendado = true
+  if (typeof queueMicrotask === 'function') {
+    queueMicrotask(aplicarPendentes)
+  } else {
+    void Promise.resolve().then(aplicarPendentes)
+  }
+}
+
+function descartarPendentes(): void {
+  pendingPorEmpresa.clear()
+  flushAgendado = false
+}
+
 export const useBuscaNotasStore = create<BuscaNotasState>((set) => ({
   visivel: false,
   executando: false,
@@ -77,7 +147,8 @@ export const useBuscaNotasStore = create<BuscaNotasState>((set) => ({
   totalNotas: 0,
   erros: 0,
 
-  iniciar: (passos) =>
+  iniciar: (passos) => {
+    descartarPendentes()
     set({
       visivel: true,
       executando: true,
@@ -88,7 +159,8 @@ export const useBuscaNotasStore = create<BuscaNotasState>((set) => ({
       empresas: {},
       totalNotas: 0,
       erros: 0,
-    }),
+    })
+  },
 
   iniciarPasso: (id) =>
     set((state) => ({
@@ -112,41 +184,35 @@ export const useBuscaNotasStore = create<BuscaNotasState>((set) => ({
       erros: state.erros + (input.ok === false ? 1 : 0),
     })),
 
-  registrar: (progresso) =>
-    set((state) => {
-      const companyId = progresso.companyId
-      if (!companyId) return state
-      const atual = state.empresas[companyId]
-      const notas = { ...(atual?.notas ?? ZERO_MODELOS) }
-      if (progresso.modelo && typeof progresso.notas === 'number') {
-        notas[progresso.modelo] = Math.max(notas[progresso.modelo], progresso.notas)
-      }
-      const empresa: BuscaEmpresa = {
-        companyId,
-        nome: progresso.nome ?? atual?.nome ?? companyId,
-        cnpj: progresso.cnpj ?? atual?.cnpj ?? '',
-        notas,
-        erro: progresso.erro ?? atual?.erro,
-        atualizadoEm: Date.now(),
-      }
-      const somaEmpresa = Object.values(notas).reduce((acc, n) => acc + n, 0)
-      const anterior = atual ? Object.values(atual.notas).reduce((acc, n) => acc + n, 0) : 0
-      return {
-        empresas: { ...state.empresas, [companyId]: empresa },
-        ordem: state.empresas[companyId] ? state.ordem : [companyId, ...state.ordem],
-        totalNotas: state.totalNotas + Math.max(0, somaEmpresa - anterior),
-        erros: state.erros + (progresso.erro && !atual?.erro ? 1 : 0),
-      }
-    }),
+  registrar: (progresso) => {
+    const companyId = progresso.companyId
+    if (!companyId) return
+    const pendente = pendingPorEmpresa.get(companyId) ?? { notasPorModelo: {} }
+    if (progresso.modelo && typeof progresso.notas === 'number') {
+      pendente.notasPorModelo[progresso.modelo] = Math.max(
+        pendente.notasPorModelo[progresso.modelo] ?? 0,
+        progresso.notas,
+      )
+    }
+    if (progresso.nome !== undefined) pendente.nome = progresso.nome
+    if (progresso.cnpj !== undefined) pendente.cnpj = progresso.cnpj
+    if (progresso.erro !== undefined) pendente.erro = progresso.erro
+    pendingPorEmpresa.set(companyId, pendente)
+    agendarFlush()
+  },
 
-  finalizar: () =>
+  finalizar: () => {
+    // Últimos progressos ainda coalescidos entram antes do fechamento.
+    aplicarPendentes()
     set((state) => ({
       executando: false,
       finalizadoEm: Date.now(),
       passos: state.passos.map((p) => (p.status === 'rodando' ? { ...p, status: 'ok' } : p)),
-    })),
+    }))
+  },
 
-  limpar: () =>
+  limpar: () => {
+    descartarPendentes()
     set({
       visivel: false,
       empresas: {},
@@ -154,7 +220,8 @@ export const useBuscaNotasStore = create<BuscaNotasState>((set) => ({
       passos: [],
       totalNotas: 0,
       erros: 0,
-    }),
+    })
+  },
 }))
 
 /** Empresas na ordem em que apareceram no dock (mais recentes primeiro). */
