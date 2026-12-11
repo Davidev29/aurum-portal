@@ -157,15 +157,19 @@ describe('stress: replicação e volume do módulo de arquivos', () => {
       now: () => '2026-11-28T00:00:00.000Z',
     })
     try {
-      const relative = 'staging\\duplicado.pdf'
+      // Caminho de documento comum: desde bd8fd6d o watcher ignora raízes de
+      // storage interno (`staging`, `dfe`, ...) de propósito — o cenário é a
+      // convergência de eventos de um documento recebido, não o da staging.
+      const relative = 'cliente-stress\\duplicado.pdf'
       const absolute = path.win32.join(path.win32.resolve(root), relative)
       const stats: WatchStatsLike = { size: 100, mtimeMs: 1000 }
       for (let index = 0; index < 100; index += 1) {
         handlers.get('add')?.(absolute, stats)
         handlers.get('change')?.(absolute, stats)
       }
-      await new Promise<void>((resolve) => setImmediate(resolve))
-      await new Promise<void>((resolve) => setImmediate(resolve))
+      for (let i = 0; i < 50 && listJobs(context.db).length < 1; i++) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 10))
+      }
 
       expect(listJobs(context.db)).toHaveLength(1)
       expect(audits.filter((event) => event.type === 'file.detected')).toHaveLength(1)
