@@ -11,6 +11,10 @@ export default defineConfig({
   test: {
     environment: 'node',
     globals: true,
+    // O runner do CI é muito mais lento em I/O (SQLite real, migrações, PDF):
+    // o timeout padrão de 5 s gerava falhas intermitentes só no GitHub.
+    testTimeout: 120_000,
+    hookTimeout: 60_000,
     globalSetup: ['tests/setup/global-fixture.ts'],
     include: ['tests/unit/**/*.test.ts', 'tests/unit/**/*.test.tsx'],
     exclude: ['tests/e2e/**', 'node_modules/**'],
