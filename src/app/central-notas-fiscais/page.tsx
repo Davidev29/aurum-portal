@@ -15,6 +15,7 @@ import {
   Send,
   ShieldCheck,
   Upload,
+  X,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { AppShell } from '@/components/app-shell'
@@ -24,7 +25,6 @@ import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
 import { ScreenSkeleton } from '@/components/ui/primitives'
 import { ErrorBoundary } from '@/components/error-boundary'
-import { DfeCollectionHealthPanel } from '@/components/dfe/dfe-collection-health-panel'
 import { DfeDocumentsTable } from '@/components/dfe/dfe-documents-table'
 import {
   loadAbaCte,
@@ -428,22 +428,25 @@ export default function CentralNotasFiscaisPage() {
       }
       icon={<Inbox className="h-5 w-5" />}
       actions={
-        <div className="flex max-w-full flex-wrap items-center gap-2">
+        // Uma única barra: sem quebra de linha em telas normais; em telas
+        // estreitas a barra rola na horizontal em vez de virar duas fileiras.
+        <div className="flex w-full min-w-0 items-center gap-2 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {tipo !== 'nfse' ? (
             <>
               <Button
+                size="sm"
                 variant="default"
                 disabled={isAnySyncRunning || dfeAvailable !== true}
                 onClick={handleBuscarNovasNotas}
                 title="Busca novas notas de todos os modelos (NF-e, CT-e, NFS-e) e dispara as emitidas disponíveis"
-                className="max-w-full"
+                className="shrink-0"
               >
                 {buscaRunning ? (
                   <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
                 ) : (
                   <RefreshCw className="h-4 w-4 shrink-0" />
                 )}
-                <span className="truncate">Buscar novas notas</span>
+                <span>Buscar novas notas</span>
                 {pjClientsCount > 0 && (
                   <Badge
                     variant="secondary"
@@ -454,86 +457,102 @@ export default function CentralNotasFiscaisPage() {
                 )}
               </Button>
 
+              <span aria-hidden className="h-5 w-px shrink-0 bg-[var(--pv-border)]" />
+
               <div
-                className="flex max-w-full flex-wrap items-center gap-1.5"
+                className="flex shrink-0 items-center gap-1.5"
                 title="Notas emitidas (SAÍDA): a SEFAZ não entrega a NF-e ao emitente pela distribuição — a coleta é pelo portal SEFAZ/DT-e ou por importação dos XMLs."
               >
+                <span className="hidden shrink-0 text-xs font-semibold text-[var(--pv-muted)] lg:inline">
+                  Emitidas:
+                </span>
                 <input
                   type="month"
                   value={saidaCompetencia}
                   onChange={(ev) => setSaidaCompetencia(ev.target.value)}
                   aria-label="Competência das notas emitidas"
-                  className="h-9 rounded-md border border-[var(--pv-border-subtle)] bg-[var(--pv-surface)] px-2 text-sm text-[var(--pv-text)]"
+                  className="h-9 w-[122px] shrink-0 rounded-md border border-[var(--pv-border-subtle)] bg-[var(--pv-surface)] px-2 text-xs text-[var(--pv-text)]"
                 />
                 <Button
+                  size="sm"
                   variant="secondary"
                   disabled={saidasBusy !== null || dfeAvailable !== true}
                   onClick={handleSolicitarSaidasPortal}
                   title="Abre o DT-e/SIGET com o e-CNPJ da empresa e solicita os XMLs das NF-e emitidas na competência"
+                  aria-label="Solicitar emitidas no portal"
                 >
                   {saidasBusy === 'solicitar' ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
                   ) : (
                     <Send className="h-4 w-4" />
                   )}
-                  <span className="truncate">Solicitar emitidas no portal</span>
+                  <span>Solicitar</span>
                 </Button>
                 <Button
+                  size="sm"
                   variant="secondary"
                   disabled={saidasBusy !== null || dfeAvailable !== true}
                   onClick={handleBaixarSaidasPortal}
                   title="Baixa os XMLs já processados pela SEFAZ e incorpora como SAÍDA automaticamente"
+                  aria-label="Baixar emitidas solicitadas"
                 >
                   {saidasBusy === 'baixar' ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
                   ) : (
                     <Download className="h-4 w-4" />
                   )}
-                  <span className="truncate">Baixar emitidas solicitadas</span>
+                  <span>Baixar</span>
                 </Button>
                 <Button
+                  size="sm"
                   variant="secondary"
                   disabled={saidasBusy !== null || dfeAvailable !== true}
                   onClick={handleImportSaidas}
                   title="Importa XML/ZIP de NF-e emitidas (baixados do portal ou exportados do emissor) para a empresa selecionada"
+                  aria-label="Importar notas emitidas"
                 >
                   {saidasBusy === 'importar' ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
                   ) : (
                     <Upload className="h-4 w-4" />
                   )}
-                  <span className="truncate">Importar notas emitidas</span>
-                </Button>
-                <Button
-                  variant="secondary"
-                  disabled={dfeAvailable !== true}
-                  onClick={() => setRecoveryOpen(true)}
-                  title="Baixar notas por chave de acesso ou recuperar períodos antigos (fila controlada por item)"
-                >
-                  <KeyRound className="h-4 w-4" />
-                  <span className="truncate">Recuperar notas</span>
+                  <span>Importar</span>
                 </Button>
               </div>
+
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={dfeAvailable !== true}
+                onClick={() => setRecoveryOpen(true)}
+                title="Baixar notas por chave de acesso ou recuperar períodos antigos (fila controlada por item)"
+                className="shrink-0"
+              >
+                <KeyRound className="h-4 w-4" />
+                <span>Recuperar</span>
+              </Button>
             </>
           ) : null}
 
           {selectedClient ? (
             <Button
-              variant="secondary"
+              size="sm"
+              variant="ghost"
               onClick={() => setSearchParams({ clientId: null }, 'replace')}
+              title="Ver todas as empresas"
+              className="shrink-0"
             >
-              Ver todas as empresas
+              <X className="h-4 w-4" />
+              <span>Todas</span>
             </Button>
           ) : null}
 
-          <Link href="/clients?returnTo=/central-notas-fiscais">
-            <Button variant="secondary">
+          <Link href="/clients?returnTo=/central-notas-fiscais" className="shrink-0">
+            <Button size="sm" variant="secondary">
               <Building2 className="h-4 w-4" />
               {selectedClient ? 'Trocar empresa' : 'Filtrar empresa'}
             </Button>
           </Link>
-
-          {tipo !== 'nfse' ? <DfeCollectionHealthPanel companyId={clientId || null} /> : null}
         </div>
       }
     />
