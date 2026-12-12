@@ -16,6 +16,7 @@ permalink: aurumbit-portal/testes-qualidade
 - [evidencias] docs/qa/QA-STRESS-REPORT.md (APPROVED), docs/qa/QA-STRESS-AGENTIC-FLOW.md (metodologia), docs/QA_CONFERENCIA_NFSE.md, docs/qa/EVAL-*.md (avaliações por eixo), docs/qa/PRODUCTION-AUDIT-2026-11-15.md.
 - [portoes] `npm run verify` = typecheck + lint + format:check + unitários; hook de pre-push repete os mesmos gates rápidos; CI roda Validate (gates + stress + build) e Package (electron-builder --dir + verify-release).
 - [e2e] `npm run test:e2e` compila e abre o Electron de verdade via Playwright.
+- [armadilha] O runner do GitHub é muito mais lento em I/O que a máquina local (testes com SQLite real/migrações/PDF passam de 5 s e chegaram a ~90 s): vitest.config.ts usa testTimeout 120 s e hookTimeout 60 s; a suíte de stress já usa 180 s/120 s com pool forks e 1 worker.
 
 - relates_to [[Desenvolvimento e Comandos]]
 - relates_to [[Módulo DF-e]]
