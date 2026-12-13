@@ -47,6 +47,9 @@ const events: AurumBitPortalEvents = {
   onNfseChanged: (callback) => subscribe('nfse:changed', callback),
   onDfeProgress: (callback) => subscribe('dfe:progress', callback),
   onDfeChanged: (callback) => subscribe('dfe:changed', callback),
+  onEmailChanged: (callback) => subscribe('email:changed', callback),
+  onEmailSyncProgress: (callback) => subscribe('email:syncProgress', callback),
+  onEmailOutboxChanged: (callback) => subscribe('email:outboxChanged', callback),
 }
 
 // Observabilidade da coleta DF-e (Frente C1): métodos aditivos do namespace
@@ -237,6 +240,7 @@ const api: Omit<AurumBitPortalApi, 'dfe'> & { dfe: DfeWithObservability } = {
     canonicalSweep: () => call('files:canonicalSweep'),
     canonicalPending: () => call('files:canonicalPending'),
     protocolRecords: (input) => call('files:protocolRecords', input),
+    previewDocument: (input) => call('files:previewDocument', input),
     explorer: {
       list: (input) => call('files:explorer:list', input),
       createFolder: (input) => call('files:explorer:createFolder', input),
@@ -332,6 +336,50 @@ const api: Omit<AurumBitPortalApi, 'dfe'> & { dfe: DfeWithObservability } = {
       runNow: (input) => call('dfe:chaves:runNow', input),
       retry: (id) => call('dfe:chaves:retry', { id }),
       cancel: (id) => call('dfe:chaves:cancel', { id }),
+    },
+  },
+  email: {
+    presets: () => call('email:presets'),
+    accounts: {
+      list: () => call('email:accounts:list'),
+      create: (input) => call('email:accounts:create', input),
+      update: (input) => call('email:accounts:update', input),
+      remove: (id) => call('email:accounts:remove', { id }),
+      test: (id) => call('email:accounts:test', { id }),
+      setDefault: (id) => call('email:accounts:setDefault', { id }),
+    },
+    messages: {
+      list: (input) => call('email:messages:list', input),
+      get: (id) => call('email:messages:get', { id }),
+      send: (input) => call('email:messages:send', input),
+    },
+    outbox: {
+      list: (input) => call('email:outbox:list', input),
+      retry: (id) => call('email:outbox:retry', { id }),
+      cancel: (id) => call('email:outbox:cancel', { id }),
+    },
+    broadcasts: {
+      previewAudience: (input) => call('email:broadcasts:previewAudience', input),
+      create: (input) => call('email:broadcasts:create', input),
+      approve: (id) => call('email:broadcasts:approve', { id }),
+      start: (id) => call('email:broadcasts:start', { id }),
+      pause: (id) => call('email:broadcasts:pause', { id }),
+      cancel: (id) => call('email:broadcasts:cancel', { id }),
+      list: () => call('email:broadcasts:list'),
+      progress: (id) => call('email:broadcasts:progress', { id }),
+      runBatch: (id) => call('email:broadcasts:runBatch', { id }),
+    },
+    schedules: {
+      list: () => call('email:schedules:list'),
+      create: (input) => call('email:schedules:create', input),
+      update: (input) => call('email:schedules:update', input),
+      toggle: (input) => call('email:schedules:toggle', input),
+      remove: (id) => call('email:schedules:remove', { id }),
+      runNow: (id) => call('email:schedules:runNow', { id }),
+    },
+    sync: {
+      run: () => call('email:sync:run'),
+      status: () => call('email:sync:status'),
     },
   },
   app: {

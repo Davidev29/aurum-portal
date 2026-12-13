@@ -402,6 +402,8 @@ export const clientObligations = sqliteTable(
     dataInicio: text('data_inicio').notNull(),
     dataFim: text('data_fim'),
     active: integer('active', { mode: 'boolean' }).notNull().default(true),
+    /** Envia aviso por e-mail ao cliente quando a guia é protocolada. */
+    sendToClient: integer('send_to_client', { mode: 'boolean' }).notNull().default(false),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },
@@ -783,6 +785,371 @@ export const documentAutoProtocol = sqliteTable(
   (table) => [primaryKey({ columns: [table.clientId, table.obligationId] })],
 )
 
+// ---------------------------------------------------------------------------
+// Módulo de E-mail (peer da comunicação) - Migration 45.
+// ---------------------------------------------------------------------------
+
+export const emailAccounts = sqliteTable(
+  'email_accounts',
+  {
+    id: text('id').primaryKey(),
+    label: text('label').notNull(),
+    provider: text('provider', {
+      enum: ['zoho', 'google', 'microsoft', 'outlook', 'generic'],
+    }).notNull(),
+    emailAddress: text('email_address').notNull(),
+    displayName: text('display_name'),
+    authKind: text('auth_kind', { enum: ['password', 'app_password', 'oauth2'] }).notNull(),
+    transport: text('transport', { enum: ['smtp_imap', 'microsoft_graph'] })
+      .notNull()
+      .default('smtp_imap'),
+    smtpHost: text('smtp_host'),
+    smtpPort: integer('smtp_port'),
+    smtpSecure: integer('smtp_secure', { mode: 'boolean' }),
+    imapHost: text('imap_host'),
+    imapPort: integer('imap_port'),
+    imapSecure: integer('imap_secure', { mode: 'boolean' }),
+    oauthTenant: text('oauth_tenant'),
+    oauthIssuer: text('oauth_issuer'),
+    region: text('region'),
+    oauthGrantedScopes: text('oauth_granted_scopes'),
+    presetVersion: integer('preset_version').notNull().default(1),
+    status: text('status', {
+      enum: ['disconnected', 'connected', 'auth_error', 'offline', 'disabled'],
+    })
+      .notNull()
+      .default('disconnected'),
+    isDefault: integer('is_default', { mode: 'boolean' }).notNull().default(false),
+    lastSyncAt: text('last_sync_at'),
+    lastError: text('last_error'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('email_accounts_address_unique').on(table.emailAddress),
+    // Espelho do índice parcial da Migration 45 (1 conta padrão).
+    uniqueIndex('email_accounts_one_default').on(table.isDefault),
+  ],
+)
+
+export const emailCredentials = sqliteTable(
+  'email_credentials',
+  {
+    accountId: text('account_id')
+      .notNull()
+      .references(() => emailAccounts.id, { onDelete: 'cascade' }),
+    kind: text('kind', { enum: ['password', 'access_token', 'refresh_token'] }).notNull(),
+    secretEnc: text('secret_enc').notNull(),
+    vaultRef: text('vault_ref').notNull(),
+    expiresAt: text('expires_at'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.accountId, table.kind] })],
+)
+
+export const emailFolders = sqliteTable(
+  'email_folders',
+  {
+    accountId: text('account_id')
+      .notNull()
+      .references(() => emailAccounts.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    delimiter: text('delimiter'),
+    specialUse: text('special_use'),
+    uidValidity: integer('uid_validity'),
+    isSelectable: integer('is_selectable', { mode: 'boolean' }).notNull().default(true),
+  },
+  (table) => [primaryKey({ columns: [table.accountId, table.name] })],
+)
+
+export const emailSyncState = sqliteTable(
+  'email_sync_state',
+  {
+    accountId: text('account_id')
+      .notNull()
+      .references(() => emailAccounts.id, { onDelete: 'cascade' }),
+    folder: text('folder').notNull().default('INBOX'),
+    uidValidity: integer('uid_validity'),
+    uidNext: integer('uid_next'),
+    modseq: integer('modseq'),
+    deltaLink: text('delta_link'),
+    deltaExpiresAt: text('delta_expires_at'),
+    graphFolderId: text('graph_folder_id'),
+    lastSyncAt: text('last_sync_at'),
+    lastError: text('last_error'),
+  },
+  (table) => [primaryKey({ columns: [table.accountId, table.folder] })],
+)
+
+export const emailMessages = sqliteTable(
+  'email_messages',
+  {
+    id: text('id').primaryKey(),
+    accountId: text('account_id')
+      .notNull()
+      .references(() => emailAccounts.id, { onDelete: 'cascade' }),
+    direction: text('direction', { enum: ['in', 'out'] }).notNull(),
+    messageId: text('message_id'),
+    providerRef: text('provider_ref'),
+    inReplyTo: text('in_reply_to'),
+    referencesJson: text('references_json'),
+    threadId: text('thread_id'),
+    fromJson: text('from_json').notNull(),
+    toJson: text('to_json').notNull(),
+    ccJson: text('cc_json'),
+    bccJson: text('bcc_json'),
+    subject: text('subject'),
+    sentAt: text('sent_at'),
+    snippet: text('snippet'),
+    sizeBytes: integer('size_bytes'),
+    bodyTextEnc: text('body_text_enc'),
+    bodyHtmlEnc: text('body_html_enc'),
+    hasAttachments: integer('has_attachments', { mode: 'boolean' }).notNull().default(false),
+    folder: text('folder').notNull().default('INBOX'),
+    uid: integer('uid'),
+    seen: integer('seen', { mode: 'boolean' }).notNull().default(false),
+    archived: integer('archived', { mode: 'boolean' }).notNull().default(false),
+    isDsn: integer('is_dsn', { mode: 'boolean' }).notNull().default(false),
+    authResultsJson: text('auth_results_json'),
+    clientId: text('client_id').references(() => clients.id, { onDelete: 'set null' }),
+    deliveryId: text('delivery_id').references(() => obligationDeliveries.id, {
+      onDelete: 'set null',
+    }),
+    parsedIntent: text('parsed_intent', { enum: ['yes', 'no', 'opt_out', 'ambiguous'] }),
+    reviewedIntent: text('reviewed_intent', { enum: ['yes', 'no', 'opt_out', 'ambiguous'] }),
+    reviewedBy: text('reviewed_by'),
+    reviewedAt: text('reviewed_at'),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('email_messages_message_id').on(table.accountId, table.messageId),
+    uniqueIndex('email_messages_folder_uid').on(table.accountId, table.folder, table.uid),
+    index('email_messages_inbox_idx').on(table.accountId, table.folder, table.sentAt),
+    index('email_messages_thread_idx').on(table.accountId, table.threadId, table.sentAt),
+    index('email_messages_client_idx').on(table.clientId, table.sentAt),
+  ],
+)
+
+export const emailAttachments = sqliteTable(
+  'email_attachments',
+  {
+    id: text('id').primaryKey(),
+    emailId: text('email_id')
+      .notNull()
+      .references(() => emailMessages.id, { onDelete: 'cascade' }),
+    filename: text('filename').notNull(),
+    mime: text('mime').notNull(),
+    sizeBytes: integer('size_bytes').notNull(),
+    sha256: text('sha256').notNull(),
+    contentId: text('content_id'),
+    storagePath: text('storage_path'),
+    scanStatus: text('scan_status', { enum: ['pending', 'clean', 'blocked'] })
+      .notNull()
+      .default('pending'),
+    blockedReason: text('blocked_reason'),
+  },
+  (table) => [index('email_attachments_email_idx').on(table.emailId)],
+)
+
+export const emailDrafts = sqliteTable(
+  'email_drafts',
+  {
+    id: text('id').primaryKey(),
+    accountId: text('account_id')
+      .notNull()
+      .references(() => emailAccounts.id, { onDelete: 'cascade' }),
+    revision: integer('revision').notNull().default(1),
+    toJson: text('to_json').notNull(),
+    ccJson: text('cc_json'),
+    bccJson: text('bcc_json'),
+    subject: text('subject'),
+    bodyTextEnc: text('body_text_enc'),
+    bodyHtmlEnc: text('body_html_enc'),
+    inReplyTo: text('in_reply_to'),
+    referencesJson: text('references_json'),
+    attachmentsJson: text('attachments_json'),
+    sentMessageId: text('sent_message_id'),
+    sentAt: text('sent_at'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [index('email_drafts_account_idx').on(table.accountId, table.updatedAt)],
+)
+
+export const emailOutbox = sqliteTable(
+  'email_outbox',
+  {
+    id: text('id').primaryKey(),
+    accountId: text('account_id').references(() => emailAccounts.id, { onDelete: 'set null' }),
+    draftId: text('draft_id').references(() => emailDrafts.id, { onDelete: 'set null' }),
+    clientId: text('client_id').references(() => clients.id, { onDelete: 'set null' }),
+    deliveryId: text('delivery_id').references(() => obligationDeliveries.id, {
+      onDelete: 'set null',
+    }),
+    documentFileId: text('document_file_id').references(() => documentFiles.id, {
+      onDelete: 'set null',
+    }),
+    kind: text('kind', { enum: ['document_notice', 'broadcast', 'reply', 'test'] })
+      .notNull()
+      .default('document_notice'),
+    toJson: text('to_json').notNull(),
+    ccJson: text('cc_json'),
+    bccJson: text('bcc_json'),
+    subject: text('subject'),
+    bodyEnc: text('body_enc').notNull(),
+    attachmentName: text('attachment_name'),
+    status: text('status', {
+      enum: ['queued', 'sending', 'sent', 'failed', 'attention', 'cancelled'],
+    })
+      .notNull()
+      .default('queued'),
+    attempts: integer('attempts').notNull().default(0),
+    nextAttemptAt: text('next_attempt_at'),
+    undoUntil: text('undo_until'),
+    lastErrorCode: text('last_error_code'),
+    idempotencyKey: text('idempotency_key').notNull(),
+    providerMessageId: text('provider_message_id'),
+    sentAt: text('sent_at'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('email_outbox_idempotency_unique').on(table.idempotencyKey),
+    index('email_outbox_status_idx').on(table.status, table.nextAttemptAt),
+    index('email_outbox_client_idx').on(table.clientId, table.createdAt),
+  ],
+)
+
+export const emailSignatures = sqliteTable('email_signatures', {
+  id: text('id').primaryKey(),
+  accountId: text('account_id').references(() => emailAccounts.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  body: text('body').notNull(),
+  isDefault: integer('is_default', { mode: 'boolean' }).notNull().default(false),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+})
+
+export const emailSyncRuns = sqliteTable(
+  'email_sync_runs',
+  {
+    id: text('id').primaryKey(),
+    accountId: text('account_id')
+      .notNull()
+      .references(() => emailAccounts.id, { onDelete: 'cascade' }),
+    folder: text('folder'),
+    startedAt: text('started_at').notNull(),
+    finishedAt: text('finished_at'),
+    fetched: integer('fetched').notNull().default(0),
+    stored: integer('stored').notNull().default(0),
+    errors: integer('errors').notNull().default(0),
+    errorCode: text('error_code'),
+    errorMessage: text('error_message'),
+    latencyMs: integer('latency_ms'),
+  },
+  (table) => [index('email_sync_runs_account_idx').on(table.accountId, table.startedAt)],
+)
+
+export const broadcasts = sqliteTable(
+  'broadcasts',
+  {
+    id: text('id').primaryKey(),
+    title: text('title').notNull(),
+    channel: text('channel', { enum: ['whatsapp', 'email', 'both'] }).notNull(),
+    templateKey: text('template_key'),
+    subject: text('subject'),
+    body: text('body').notNull(),
+    mediaId: text('media_id'),
+    status: text('status', {
+      enum: [
+        'draft',
+        'pending_approval',
+        'scheduled',
+        'running',
+        'paused',
+        'completed',
+        'cancelled',
+      ],
+    })
+      .notNull()
+      .default('draft'),
+    scheduledAt: text('scheduled_at'),
+    approvedAt: text('approved_at'),
+    approvedBy: text('approved_by'),
+    startedAt: text('started_at'),
+    finishedAt: text('finished_at'),
+    createdAt: text('created_at').notNull(),
+    createdBy: text('created_by'),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [index('broadcasts_status_idx').on(table.status, table.scheduledAt)],
+)
+
+export const broadcastRecipients = sqliteTable(
+  'broadcast_recipients',
+  {
+    id: text('id').primaryKey(),
+    broadcastId: text('broadcast_id')
+      .notNull()
+      .references(() => broadcasts.id, { onDelete: 'cascade' }),
+    clientId: text('client_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    channelId: text('channel_id'),
+    provider: text('provider', { enum: ['whatsapp', 'email'] }).notNull(),
+    status: text('status', {
+      enum: [
+        'pending',
+        'sending',
+        'sent',
+        'failed',
+        'skipped_opted_out',
+        'skipped_no_channel',
+        'skipped_unverified',
+      ],
+    })
+      .notNull()
+      .default('pending'),
+    messageId: text('message_id'),
+    errorCode: text('error_code'),
+    sentAt: text('sent_at'),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    index('broadcast_recipients_broadcast_idx').on(table.broadcastId, table.status),
+    uniqueIndex('broadcast_recipients_unique').on(
+      table.broadcastId,
+      table.clientId,
+      table.provider,
+    ),
+  ],
+)
+
+export const communicationSchedules = sqliteTable(
+  'communication_schedules',
+  {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    kind: text('kind', {
+      enum: ['broadcast', 'delivery_notice', 'delivery_documents'],
+    }).notNull(),
+    payloadJson: text('payload_json').notNull(),
+    recurrence: text('recurrence', { enum: ['once', 'daily', 'weekly', 'monthly'] }).notNull(),
+    runAt: text('run_at').notNull(),
+    timezone: text('timezone').notNull().default('America/Fortaleza'),
+    weekdaysJson: text('weekdays_json'),
+    dayOfMonth: integer('day_of_month'),
+    nextRunAt: text('next_run_at'),
+    lastRunAt: text('last_run_at'),
+    enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+    createdAt: text('created_at').notNull(),
+    createdBy: text('created_by'),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [index('communication_schedules_next_idx').on(table.enabled, table.nextRunAt)],
+)
+
 export const settings = sqliteTable('settings', {
   key: text('key').primaryKey(),
   value: text('value_json', { mode: 'json' }).$type<unknown>().notNull(),
@@ -819,6 +1186,19 @@ export const schema = {
   documentMandates,
   documentAutoProtocol,
   protocolRecords,
+  emailAccounts,
+  emailCredentials,
+  emailFolders,
+  emailSyncState,
+  emailMessages,
+  emailAttachments,
+  emailDrafts,
+  emailOutbox,
+  emailSignatures,
+  emailSyncRuns,
+  broadcasts,
+  broadcastRecipients,
+  communicationSchedules,
   settings,
 }
 

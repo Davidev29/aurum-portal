@@ -12,6 +12,7 @@ import {
   FilePenLine,
   FolderOpen,
   Inbox,
+  Mail,
   ScrollText,
   SlidersHorizontal,
   Vault,
@@ -59,6 +60,7 @@ const navigation = [
     section: 'Trabalho',
     items: [
       { href: '/assinaturas', label: 'Assinatura digital', icon: FilePenLine },
+      { href: '/email', label: 'E-mail', icon: Mail },
       { href: '/sessions', label: 'Sessões', icon: AppWindow },
     ],
   },
@@ -170,16 +172,17 @@ export function AppShellChrome({
   const { data: settings } = useSettings()
   const filesEnabled = settings?.filesModuleEnabled === true
   const dfeEnabled = settings?.dfeModuleEnabled !== false
+  const emailEnabled = settings?.emailModuleEnabled !== false
   const sections = React.useMemo(
     () =>
       navigation.map((group) => {
         if (group.section !== 'Trabalho') return group
-        const items = [...group.items]
+        const items = group.items.filter((item) => item.href !== '/email' || emailEnabled)
         if (dfeEnabled) items.unshift(centralNavItem)
         if (filesEnabled) items.push(filesNavItem)
         return { ...group, items }
       }),
-    [dfeEnabled, filesEnabled],
+    [dfeEnabled, emailEnabled, filesEnabled],
   )
   const allItems = React.useMemo(() => sections.flatMap((group) => group.items), [sections])
   const openSessions = sessions?.length ?? 0

@@ -35,6 +35,7 @@ import {
   filesEnsureFoldersResultSchema,
   filesEnsureFoldersSchema,
   filesListResultSchema,
+  filesPreviewDocumentSchema,
   rootPreviewSchema,
   filesListSchema,
   filesMoveSchema,
@@ -81,6 +82,7 @@ import type {
   DeliveryReconcileReport,
   FileEntry,
   FilesProgressEvent,
+  StagedDocumentPreview,
 } from '../../../shared/types'
 import type { ClientFoldersProgressEvent } from '../../../shared/client-folders'
 import type { createExplorerService } from './explorer'
@@ -413,6 +415,58 @@ async function moveToCanonical(deps: FilesHandlerDeps, file: FileEntry): Promise
     })
     return null
   }
+}
+
+/**
+ * Prévia interna de um documento em disco: PDF vira token (nunca bytes no IPC),
+ * imagem/texto vão por conteúdo. Caminho absoluto nunca retorna ao renderer.
+ */
+async function buildDocumentPreview(
+  absolutePath: string,
+  fileName: string,
+  maxBytes: number,
+): Promise<StagedDocumentPreview> {
+  const info = await fs.stat(absolutePath)
+  if (!info.isFile() || info.size === 0 || info.size > maxBytes) {
+    throw fileAppError('FILE_TOO_LARGE', 'Documento invÃ¡lido ou acima do limite configurado')
+  }
+  const extension = path.win32.extname(fileName).toLowerCase()
+  if (extension === '.pdf') {
+    const bytes = await fs.readFile(absolutePath)
+    try {
+      if (detectMagic(bytes) !== 'pdf') {
+        throw fileAppError('INVALID_PDF', 'O conteÃºdo do arquivo nÃ£o corresponde a um PDF')
+      }
+    } finally {
+      bytes.fill(0)
+    }
+    return { kind: 'pdf' as const, picked: await cachePdfFilePath(absolutePath, fileName) }
+  }
+  if (extension === '.txt') {
+    const bytes = await fs.readFile(absolutePath)
+    try {
+      return { kind: 'text' as const, fileName, text: bytes.toString('utf8') }
+    } finally {
+      bytes.fill(0)
+    }
+  }
+  if (extension === '.png' || extension === '.jpg' || extension === '.jpeg') {
+    const bytes = await fs.readFile(absolutePath)
+    try {
+      const magic = detectMagic(bytes)
+      const mimeType = magic === 'png' ? 'image/png' : magic === 'jpeg' ? 'image/jpeg' : null
+      if (!mimeType || (extension === '.png') !== (magic === 'png')) {
+        throw fileAppError('VALIDATION', 'O conteÃºdo da imagem nÃ£o corresponde Ã  extensÃ£o')
+      }
+      const copy = Buffer.from(bytes)
+      const data = copy.buffer.slice(copy.byteOffset, copy.byteOffset + copy.byteLength)
+      copy.fill(0)
+      return { kind: 'image' as const, fileName, mimeType, data }
+    } finally {
+      bytes.fill(0)
+    }
+  }
+  throw fileAppError('VALIDATION', 'Formato sem prÃ©via disponÃ­vel')
 }
 
 /** Agenda varredura do worker sem travar o protocolo (debounce + single-flight). */
@@ -1371,48 +1425,20 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
       )
     }
     const absolutePath = await resolveVerified(root.path, safePath)
-    const info = await fs.stat(absolutePath)
-    if (!info.isFile() || info.size === 0 || info.size > settings.filesMaxBytes) {
-      throw fileAppError('FILE_TOO_LARGE', 'Documento invÃ¡lido ou acima do limite configurado')
+    return buildDocumentPreview(absolutePath, path.win32.basename(safePath), settings.filesMaxBytes)
+  })
+
+  // Prévia de documento JÁ ARQUIVADO (olhinho da conferência): o id resolve o
+  // caminho no Main; nenhum caminho vem do renderer.
+  handle(IPC.files.previewDocument, filesPreviewDocumentSchema, async ({ fileId }) => {
+    const settings = assertEnabled(deps)
+    const root = requireRoot(settings)
+    const file = getDocumentFile(db, fileId)
+    if (!file || file.status === 'deleted') {
+      throw new AppError('NOT_FOUND', 'Arquivo nÃ£o encontrado')
     }
-    const fileName = path.win32.basename(safePath)
-    const extension = path.win32.extname(fileName).toLowerCase()
-    if (extension === '.pdf') {
-      const bytes = await fs.readFile(absolutePath)
-      try {
-        if (detectMagic(bytes) !== 'pdf') {
-          throw fileAppError('INVALID_PDF', 'O conteÃºdo do arquivo nÃ£o corresponde a um PDF')
-        }
-      } finally {
-        bytes.fill(0)
-      }
-      return { kind: 'pdf' as const, picked: await cachePdfFilePath(absolutePath, fileName) }
-    }
-    if (extension === '.txt') {
-      const bytes = await fs.readFile(absolutePath)
-      try {
-        return { kind: 'text' as const, fileName, text: bytes.toString('utf8') }
-      } finally {
-        bytes.fill(0)
-      }
-    }
-    if (extension === '.png' || extension === '.jpg' || extension === '.jpeg') {
-      const bytes = await fs.readFile(absolutePath)
-      try {
-        const magic = detectMagic(bytes)
-        const mimeType = magic === 'png' ? 'image/png' : magic === 'jpeg' ? 'image/jpeg' : null
-        if (!mimeType || (extension === '.png') !== (magic === 'png')) {
-          throw fileAppError('VALIDATION', 'O conteÃºdo da imagem nÃ£o corresponde Ã  extensÃ£o')
-        }
-        const copy = Buffer.from(bytes)
-        const data = copy.buffer.slice(copy.byteOffset, copy.byteOffset + copy.byteLength)
-        copy.fill(0)
-        return { kind: 'image' as const, fileName, mimeType, data }
-      } finally {
-        bytes.fill(0)
-      }
-    }
-    throw fileAppError('VALIDATION', 'Formato sem prÃ©via disponÃ­vel')
+    const absolutePath = await resolveVerified(root.path, file.relativePath)
+    return buildDocumentPreview(absolutePath, file.storedName, settings.filesMaxBytes)
   })
 
   handle(IPC.jobs.discard, jobsDiscardSchema, async ({ stagingPath, jobId, fileId }) => {
@@ -1573,6 +1599,7 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
     const attention = activeItems.filter(
       (item) => !ready.includes(item) && !resolved.has(item.protocolStatus),
     )
+    const protocoled = activeItems.filter((item) => resolved.has(item.protocolStatus))
     const obligation = getObligationRow(db, input.obligationId)
     const resolution = obligation
       ? resolveDeliveryDueDate(
@@ -1610,6 +1637,7 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
     return obligationsDocumentsResultSchema.parse({
       ready,
       attention,
+      protocoled,
       duplicateExists: input.sha256
         ? Boolean(
             findPreviouslyProtocolledIdentical(db, {
@@ -1646,6 +1674,7 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
       fileId: input.fileId,
       decision: input.decision,
       competence: input.competence,
+      targetFileId: input.targetFileId,
       enforceGuardrails: input.decision === 'register' && eligible && autoProtocolEnabled,
       guardrails: {
         hasConflictingProtocol: false,
@@ -1659,35 +1688,26 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
       input.decision === 'register' ||
       input.decision === 'replace' ||
       input.decision === 'complement'
-    if (input.decision === 'replace' && result.file.obligationId && result.file.competence) {
-      // Substituir: retira o anterior (superseded) da pasta canÃ´nica para que o
-      // novo ocupe o nome principal sem virar (2), preservando o antigo em quarentena.
+    if (input.decision === 'replace' && result.replacedFileId) {
+      // Substituir: retira SÓ o documento escolhido (superseded) da pasta
+      // canônica para o novo ocupar o nome principal. Os demais protocolos da
+      // competência (inclusive complementares) permanecem intactos.
       const settings = deps.getSettings()
-      if (settings.filesRoot) {
-        const siblings = listByClientObligationCompetence(db, {
-          clientId: result.file.clientId,
-          obligationId: result.file.obligationId,
-          competence: result.file.competence,
-        })
-        for (const sibling of siblings) {
-          if (sibling.fileId === result.file.id || sibling.protocolStatus !== 'superseded') continue
-          const prev = getDocumentFile(db, sibling.fileId)
-          if (prev && isCanonicalRelativePath(prev.relativePath)) {
-            try {
-              const movedOld = await moveWithinRoot(
-                settings.filesRoot.path,
-                prev.relativePath,
-                `.quarantine\\${prev.relativePath}`,
-              )
-              updateDocumentFile(db, prev.id, {
-                relativePath: movedOld.relativePath,
-                storedName: movedOld.storedName,
-                status: 'quarantined',
-              })
-            } catch {
-              // Melhor-esforÃ§o: se nÃ£o conseguir mover o antigo, moveToCanonical usa sufixo (2).
-            }
-          }
+      const prev = getDocumentFile(db, result.replacedFileId)
+      if (settings.filesRoot && prev && isCanonicalRelativePath(prev.relativePath)) {
+        try {
+          const movedOld = await moveWithinRoot(
+            settings.filesRoot.path,
+            prev.relativePath,
+            `.quarantine\\${prev.relativePath}`,
+          )
+          updateDocumentFile(db, prev.id, {
+            relativePath: movedOld.relativePath,
+            storedName: movedOld.storedName,
+            status: 'quarantined',
+          })
+        } catch {
+          // Melhor-esforço: se não conseguir mover o antigo, moveToCanonical usa sufixo (2).
         }
       }
     }
@@ -1736,6 +1756,7 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
     return obligationsProtocolResultSchema.parse({
       file: finalFile,
       deliveryId: result.deliveryId ?? undefined,
+      replacedFileId: result.replacedFileId ?? undefined,
     })
   })
 

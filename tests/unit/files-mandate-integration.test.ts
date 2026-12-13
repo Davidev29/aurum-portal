@@ -11,6 +11,7 @@ import { createClient } from '../../electron/main/db/repositories/clients'
 import {
   createDocumentFile,
   getDocumentFile,
+  updateDocumentFile,
 } from '../../electron/main/db/repositories/document-files'
 import {
   createDepartment,
@@ -360,6 +361,75 @@ describe('mandato e auto-protocol integrados ao Main', () => {
     })) as { file: { reviewStatus: string } }
     expect(result.file.reviewStatus).toBe('confirmed')
     h.close()
+  })
+
+  it('files.previewDocument abre por id o documento arquivado (olhinho da substituição)', async () => {
+    const h = harness()
+    let token: string | null = null
+    try {
+      const file = eligibleFile(h)
+      const pdf = await PDFDocument.create()
+      pdf.addPage([612, 792])
+      writeFileSync(
+        path.join(h.root, ...file.relativePath.split('\\')),
+        Buffer.from(await pdf.save()),
+      )
+      const preview = (await h.invoke(IPC.files.previewDocument, { fileId: file.id })) as {
+        kind: string
+        picked: { token: string; fileName: string }
+      }
+      token = preview.picked.token
+      expect(preview.kind).toBe('pdf')
+      expect(preview.picked.fileName).toBe(file.storedName)
+    } finally {
+      if (token) releaseCachedPdf(token)
+      h.close()
+    }
+  })
+
+  it('substituir um documento específico preserva os demais protocolos da competência', async () => {
+    const h = harness()
+    const pair = { clientId: h.clientId, obligationId: h.obligationId }
+    upsertMandate(h.db, { ...pair, mandateId: 'MANDATO-1', consentAt: CONSENT_AT })
+    try {
+      const principal = eligibleFile(h, '1'.repeat(64))
+      const complemento = eligibleFile(h, '2'.repeat(64))
+      const novo = eligibleFile(h, '3'.repeat(64))
+      for (const file of [principal, complemento, novo]) {
+        updateDocumentFile(h.db, file.id, { competence: '2026-07' })
+      }
+      await h.invoke(IPC.obligations.protocol, { fileId: principal.id, decision: 'register' })
+      await h.invoke(IPC.obligations.protocol, { fileId: complemento.id, decision: 'complement' })
+
+      const before = (await h.invoke(IPC.obligations.documents, {
+        ...pair,
+        competence: '2026-07',
+      })) as { protocoled: Array<{ fileId: string }> }
+      expect(before.protocoled.map((entry) => entry.fileId).sort()).toEqual(
+        [principal.id, complemento.id].sort(),
+      )
+
+      const replaced = (await h.invoke(IPC.obligations.protocol, {
+        fileId: novo.id,
+        decision: 'replace',
+        targetFileId: complemento.id,
+      })) as { replacedFileId?: string; file: { protocolStatus: string } }
+      expect(replaced.replacedFileId).toBe(complemento.id)
+      expect(replaced.file.protocolStatus).toBe('registered')
+      expect(getDocumentFile(h.db, complemento.id)?.protocolStatus).toBe('superseded')
+      // O principal da competência continua ativo.
+      expect(getDocumentFile(h.db, principal.id)?.protocolStatus).toBe('registered')
+
+      const after = (await h.invoke(IPC.obligations.documents, {
+        ...pair,
+        competence: '2026-07',
+      })) as { protocoled: Array<{ fileId: string }> }
+      expect(after.protocoled.map((entry) => entry.fileId).sort()).toEqual(
+        [principal.id, novo.id].sort(),
+      )
+    } finally {
+      h.close()
+    }
   })
 
   it('canais mandates:* persistem, auditam e emitem mandatesChanged', async () => {

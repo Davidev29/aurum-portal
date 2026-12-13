@@ -265,11 +265,43 @@ function EventBridge() {
         }),
       )
     }
+    // Módulo de e-mail: a árvore inteira vive sob ['email'] (src/lib/email-queries.ts).
+    // O progresso de sync chega por pasta: coalesce em ~750ms como os arquivos.
+    let emailSyncTimer: number | undefined
+    const invalidateEmailSync = () => {
+      if (emailSyncTimer !== undefined) return
+      emailSyncTimer = window.setTimeout(() => {
+        emailSyncTimer = undefined
+        void queryClient.invalidateQueries({
+          queryKey: ['email', 'syncStatus'],
+          refetchType: 'active',
+        })
+      }, 750)
+    }
+    if (api.events.onEmailChanged) {
+      unsubscribers.push(
+        api.events.onEmailChanged(() => {
+          void queryClient.invalidateQueries({ queryKey: ['email'] })
+        }),
+      )
+    }
+    if (api.events.onEmailOutboxChanged) {
+      unsubscribers.push(
+        api.events.onEmailOutboxChanged(() => {
+          void queryClient.invalidateQueries({ queryKey: ['email', 'outbox'] })
+          invalidateEmailSync()
+        }),
+      )
+    }
+    if (api.events.onEmailSyncProgress) {
+      unsubscribers.push(api.events.onEmailSyncProgress(invalidateEmailSync))
+    }
 
     return () => {
       for (const unsubscribe of unsubscribers) unsubscribe()
       if (filesInvalidateTimer !== undefined) window.clearTimeout(filesInvalidateTimer)
       if (auditInvalidateTimer !== undefined) window.clearTimeout(auditInvalidateTimer)
+      if (emailSyncTimer !== undefined) window.clearTimeout(emailSyncTimer)
     }
   }, [queryClient])
 

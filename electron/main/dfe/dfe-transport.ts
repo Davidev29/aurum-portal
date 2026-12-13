@@ -102,11 +102,15 @@ function byNewest(certA: Certificate, certB: Certificate): number {
 }
 
 /**
- * Candidatos de certificado para uma empresa: vinculados em `certificate_clients`
- * + e-CNPJs do cofre com o **mesmo CNPJ de 14 dígitos** ainda não vinculados.
- * A correspondência por raiz de 8 dígitos foi removida: matriz e filial compartilham
- * os 8 primeiros dígitos e isso associava o certificado de outra empresa à consulta.
- * Deduplicados por id, sem descartar certificados diferentes da mesma empresa.
+ * Candidatos de certificado para uma empresa:
+ * - certificados VINCULADOS (`certificate_clients` / vínculo legado) do próprio
+ *   CNPJ ou de matriz/filial (mesma raiz-8) — o vínculo explícito é a
+ *   autorização para compartilhar matriz/filial;
+ * - e-CNPJs do cofre NÃO vinculados apenas com o **mesmo CNPJ de 14 dígitos**.
+ * Raiz-8 sem vínculo explícito não autoriza nada: matriz e filial compartilham
+ * os 8 primeiros dígitos e isso associava o certificado de outra empresa à
+ * consulta. Deduplicados por id, sem descartar certificados diferentes da
+ * mesma empresa.
  */
 export function listDfeCertificateCandidates(
   db: AppDatabase,
@@ -132,9 +136,9 @@ export function listDfeCertificateCandidates(
 
   // Certificado vinculado de OUTRA raiz de CNPJ não pode ser usado nesta empresa:
   // gerava consulta rejeitada (cStat 472) e notas arquivadas no cliente errado.
-  // Aceita: mesmo CNPJ (14d), mesma raiz de 8 dígitos (matriz/filial), ou e-CNPJ
-  // cujo titular no CN tem 14 dígitos válidos quando o cliente foi cadastrado
-  // com o CPF do empresário/MEI (11d).
+  // Aceita: mesmo CNPJ (14d), mesma raiz de 8 dígitos (matriz/filial com vínculo
+  // explícito), ou e-CNPJ cujo titular no CN tem 14 dígitos válidos quando o
+  // cliente foi cadastrado com o CPF do empresário/MEI (11d).
   certs = certs.filter((c) => {
     const certCnpj = certificateCnpjOf(c)
     if (certCnpj.length !== 14) return false
@@ -152,10 +156,8 @@ export function listDfeCertificateCandidates(
       for (const cert of allCerts) {
         if (seenIds.has(cert.id) || !isUsableCertificate(cert, nowMs)) continue
         const certCnpj = certificateCnpjOf(cert)
-        if (
-          certCnpj.length === 14 &&
-          (certCnpj === cnpjDigits || certCnpj.slice(0, 8) === cnpjDigits.slice(0, 8))
-        ) {
+        // Sem vínculo explícito, só o CNPJ exato: raiz-8 compartilhada não basta.
+        if (certCnpj.length === 14 && certCnpj === cnpjDigits) {
           certs.push(cert)
           seenIds.add(cert.id)
         }

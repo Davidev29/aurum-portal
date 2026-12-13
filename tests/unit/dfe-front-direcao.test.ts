@@ -6,6 +6,7 @@ import {
   matchesSelectedParty,
   partyOptionId,
   resolveDfeDirecao,
+  resolveDfeDirecaoPasta,
   sortDfeDocumentsDesc,
 } from '../../shared/dfe-direcao'
 interface TestDoc {
@@ -63,6 +64,40 @@ describe('DF-e front — direção/cronologia/dedupe (espelho do backend)', () =
     expect(matchesDfeDirecao('AMBAS', 'ENTRADA')).toBe(true)
     expect(matchesDfeDirecao('AMBAS', 'SAIDA')).toBe(true)
     expect(matchesDfeDirecao('INDETERMINADA', 'ENTRADA')).toBe(false)
+  })
+
+  it('resolveDfeDirecaoPasta separa ENTRADA/SAIDA pela perspectiva da empresa da pasta', () => {
+    // Recebida (empresa destinatária/tomadora) ⇒ ENTRADA.
+    expect(
+      resolveDfeDirecaoPasta(
+        { emitenteCnpj: EXTERNO, destinatarioCnpj: ALPHA, companyCnpj: ALPHA },
+        [ALPHA],
+      ),
+    ).toBe('ENTRADA')
+    // Emitida pela empresa ⇒ SAIDA.
+    expect(
+      resolveDfeDirecaoPasta(
+        { emitenteCnpj: ALPHA, destinatarioCnpj: EXTERNO, companyCnpj: ALPHA },
+        [ALPHA],
+      ),
+    ).toBe('SAIDA')
+    // AMBAS (contraparte também cliente): decide pelo polo da empresa da pasta.
+    expect(
+      resolveDfeDirecaoPasta(
+        { emitenteCnpj: ALPHA, destinatarioCnpj: EXTERNO, companyCnpj: ALPHA },
+        [ALPHA, EXTERNO],
+        [ALPHA],
+      ),
+    ).toBe('SAIDA')
+    expect(
+      resolveDfeDirecaoPasta(
+        { emitenteCnpj: EXTERNO, destinatarioCnpj: ALPHA, companyCnpj: ALPHA },
+        [ALPHA, EXTERNO],
+        [ALPHA],
+      ),
+    ).toBe('ENTRADA')
+    // INDETERMINADA cai em ENTRADA (mesma inferência da contagem de coleta).
+    expect(resolveDfeDirecaoPasta({ emitenteCnpj: EXTERNO })).toBe('ENTRADA')
   })
 
   it('extractDfeEmissionYmd mantém o dia fiscal brasileiro', () => {

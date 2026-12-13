@@ -111,23 +111,12 @@ export function resolveDfeDirecao(
   let entradaInferida = false
   let entradaViaAutXml = false
 
-  // Filial (mesma raiz-8 dos primeiros 8 dígitos de um CNPJ de 14 dígitos de
-  // companySet/companyMain) é tratada como vinculada à empresa para fins de
-  // direção DESTE registro: nunca pode ter o polo de entrada inferido nem ser
-  // classificada como ENTRADA desta empresa. A segregação entre empresas
-  // distintas (matriz vs. filial de outro cliente) continua no companyId do
-  // registro — aqui só se decide SAÍDA/ENTRADA do ponto de vista de quem coletou.
-  const raiz8 = (d: string): string => (d.length === 14 ? d.slice(0, 8) : '')
-  const companyRoots = new Set<string>()
-  for (const d of companySet) {
-    const r = raiz8(d)
-    if (r) companyRoots.add(r)
-  }
+  // CNPJs de matriz/filial só entram em companySet por vínculo explícito de
+  // certificado (ver dfe-ownership). Sem vínculo não há equiparação por raiz:
+  // empresa distinta com a mesma raiz nunca é tratada como a mesma empresa.
   const empresaLinked = (d: string): boolean => {
     if (!d) return false
-    if (companySet.has(d)) return true
-    const r = raiz8(d)
-    return Boolean(r) && companyRoots.has(r)
+    return companySet.has(d)
   }
 
   // (a)+(b) Emitente é a empresa/consultada ⇒ SAÍDA; a inferência de entrada
@@ -143,7 +132,7 @@ export function resolveDfeDirecao(
   const emitenteEhEmpresa = empresaLinked(emitenteCnpj) || emitenteEhConsulta
 
   // (c) Polo de entrada real: dest/tomador/autXML == consulta ou vinculado
-  // (exato ou mesma raiz-8) à empresa ⇒ ENTRADA.
+  // (exato) à empresa ⇒ ENTRADA.
   const entradaEhConsultaReal = Boolean(
     consultaCnpj && (entradaRealCnpj === consultaCnpj || autXmlCnpjs.includes(consultaCnpj)),
   )
@@ -232,6 +221,50 @@ export function matchesDfeDirecao(direcao: DfeDirecao, filtro: DfeDirecaoFiltro)
   if (filtro === 'ALL') return true
   if (direcao === 'AMBAS') return true
   return direcao === filtro
+}
+
+// ---------------------------------------------------------------------------
+// Pasta de arquivamento por direção (ENTRADA/SAIDA)
+// ---------------------------------------------------------------------------
+
+/** Segmento de direção no layout de pastas do cliente. */
+export type DfeDirecaoPasta = 'ENTRADA' | 'SAIDA'
+
+/**
+ * Direção usada na PASTA do cliente (não é o filtro da Central):
+ * - SAIDA quando a empresa do registro é o emitente;
+ * - ENTRADA quando a empresa é destinatária/tomadora (nota recebida);
+ * - AMBAS (contraparte também cliente) resolve pelo polo da empresa do
+ *   registro: emitente vinculado à empresa ⇒ SAIDA, senão ENTRADA;
+ * - INDETERMINADA cai em ENTRADA (mesma inferência da contagem de coleta).
+ *
+ * O tomador é o polo de entrada: em ENTRADA a pasta representa a nota
+ * recebida (empresa como tomadora/destinatária).
+ */
+export function resolveDfeDirecaoPasta(
+  input: DfeDirecaoInput,
+  registeredCnpjs?: Iterable<string | null | undefined>,
+  companyCnpjs?: Iterable<string | null | undefined>,
+): DfeDirecaoPasta {
+  const resolved = resolveDfeDirecao(input, registeredCnpjs, companyCnpjs)
+  if (resolved.direcao === 'SAIDA') return 'SAIDA'
+  if (resolved.direcao === 'ENTRADA') return 'ENTRADA'
+  const companySet = new Set<string>()
+  for (const v of companyCnpjs ?? []) {
+    const d = onlyDfeDigits(v)
+    if (d) companySet.add(d)
+  }
+  const company = onlyDfeDigits(input.companyCnpj)
+  if (company) companySet.add(company)
+  if (resolved.direcao === 'AMBAS') {
+    // Contraparte também cliente: decide pelo polo da empresa dona da pasta.
+    // Match exato do CNPJ da empresa vence; depois o emitente vinculado.
+    if (company && onlyDfeDigits(resolved.entradaCnpj) === company) return 'ENTRADA'
+    const emitente = onlyDfeDigits(resolved.emitenteCnpj)
+    if (company && emitente === company) return 'SAIDA'
+    return emitente && companySet.has(emitente) ? 'SAIDA' : 'ENTRADA'
+  }
+  return 'ENTRADA'
 }
 
 // ---------------------------------------------------------------------------

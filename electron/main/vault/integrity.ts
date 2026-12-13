@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm'
 import type { AppDatabase } from '../db/database'
-import { certificates, credentials, settings } from '../db/schema'
+import { certificates, credentials, emailCredentials, settings } from '../db/schema'
 import { VaultService } from './service'
 import { logger } from '../logger'
 
@@ -58,13 +58,24 @@ export function verifyVaultIntegrity(db: AppDatabase, vault: VaultService): void
     .from(credentials)
     .all()
     .find((row) => Boolean(row.passwordEnc))
+  const sealedEmail = db
+    .select({
+      accountId: emailCredentials.accountId,
+      kind: emailCredentials.kind,
+      secretEnc: emailCredentials.secretEnc,
+    })
+    .from(emailCredentials)
+    .all()
+    .find((row) => Boolean(row.secretEnc))
 
-  if (sealedCertificate || sealedCredential) {
+  if (sealedCertificate || sealedCredential || sealedEmail) {
     try {
       if (sealedCertificate) {
         vault.openPfxPassword(sealedCertificate.id, sealedCertificate.pfxPasswordEnc as string)
       } else if (sealedCredential) {
         vault.openCredentialPassword(sealedCredential.id, sealedCredential.passwordEnc)
+      } else if (sealedEmail) {
+        vault.openEmailSecret(sealedEmail.accountId, sealedEmail.kind, sealedEmail.secretEnc)
       }
     } catch (error) {
       logger.error('vault.integrity_failed', {

@@ -1560,4 +1560,264 @@ CREATE INDEX IF NOT EXISTS dfe_saida_runs_company_idx ON dfe_saida_runs(company_
 CREATE INDEX IF NOT EXISTS dfe_saida_runs_competencia_idx ON dfe_saida_runs(company_id, competencia);
 `,
   },
+  {
+    // Módulo de E-mail (peer da comunicação). A flag send_to_client vive no
+    // vínculo cliente↔obrigação porque o envio é uma preferência do cliente,
+    // não do catálogo global de obrigações. Segredos ficam no cofre; estas
+    // tabelas só guardam metadados e corpos cifrados.
+    version: 45,
+    name: 'email_module',
+    sql: `
+ALTER TABLE client_obligations ADD COLUMN send_to_client INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE IF NOT EXISTS email_accounts (
+  id TEXT PRIMARY KEY NOT NULL,
+  label TEXT NOT NULL,
+  provider TEXT NOT NULL CHECK (provider IN ('zoho','google','microsoft','outlook','generic')),
+  email_address TEXT NOT NULL,
+  display_name TEXT,
+  auth_kind TEXT NOT NULL CHECK (auth_kind IN ('password','app_password','oauth2')),
+  transport TEXT NOT NULL DEFAULT 'smtp_imap' CHECK (transport IN ('smtp_imap','microsoft_graph')),
+  smtp_host TEXT, smtp_port INTEGER, smtp_secure INTEGER,
+  imap_host TEXT, imap_port INTEGER, imap_secure INTEGER,
+  oauth_tenant TEXT, oauth_issuer TEXT, region TEXT,
+  oauth_granted_scopes TEXT,
+  preset_version INTEGER NOT NULL DEFAULT 1,
+  status TEXT NOT NULL DEFAULT 'disconnected'
+    CHECK (status IN ('disconnected','connected','auth_error','offline','disabled')),
+  is_default INTEGER NOT NULL DEFAULT 0,
+  last_sync_at TEXT,
+  last_error TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (email_address)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS email_accounts_one_default
+  ON email_accounts(is_default) WHERE is_default = 1;
+
+CREATE TABLE IF NOT EXISTS email_credentials (
+  account_id TEXT NOT NULL REFERENCES email_accounts(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('password','access_token','refresh_token')),
+  secret_enc TEXT NOT NULL,
+  vault_ref TEXT NOT NULL,
+  expires_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (account_id, kind)
+);
+
+CREATE TABLE IF NOT EXISTS email_folders (
+  account_id TEXT NOT NULL REFERENCES email_accounts(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  delimiter TEXT,
+  special_use TEXT,
+  uid_validity INTEGER,
+  is_selectable INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY (account_id, name)
+);
+
+CREATE TABLE IF NOT EXISTS email_sync_state (
+  account_id TEXT NOT NULL REFERENCES email_accounts(id) ON DELETE CASCADE,
+  folder TEXT NOT NULL DEFAULT 'INBOX',
+  uid_validity INTEGER,
+  uid_next INTEGER,
+  modseq INTEGER,
+  delta_link TEXT,
+  delta_expires_at TEXT,
+  graph_folder_id TEXT,
+  last_sync_at TEXT,
+  last_error TEXT,
+  PRIMARY KEY (account_id, folder)
+);
+
+CREATE TABLE IF NOT EXISTS email_messages (
+  id TEXT PRIMARY KEY NOT NULL,
+  account_id TEXT NOT NULL REFERENCES email_accounts(id) ON DELETE CASCADE,
+  direction TEXT NOT NULL CHECK (direction IN ('in','out')),
+  message_id TEXT,
+  provider_ref TEXT,
+  in_reply_to TEXT,
+  references_json TEXT,
+  thread_id TEXT,
+  from_json TEXT NOT NULL,
+  to_json TEXT NOT NULL,
+  cc_json TEXT,
+  bcc_json TEXT,
+  subject TEXT,
+  sent_at TEXT,
+  snippet TEXT,
+  size_bytes INTEGER,
+  body_text_enc TEXT,
+  body_html_enc TEXT,
+  has_attachments INTEGER NOT NULL DEFAULT 0,
+  folder TEXT NOT NULL DEFAULT 'INBOX',
+  uid INTEGER,
+  seen INTEGER NOT NULL DEFAULT 0,
+  archived INTEGER NOT NULL DEFAULT 0,
+  is_dsn INTEGER NOT NULL DEFAULT 0,
+  auth_results_json TEXT,
+  client_id TEXT REFERENCES clients(id) ON DELETE SET NULL,
+  delivery_id TEXT REFERENCES obligation_deliveries(id) ON DELETE SET NULL,
+  parsed_intent TEXT CHECK (parsed_intent IN ('yes','no','opt_out','ambiguous')),
+  reviewed_intent TEXT CHECK (reviewed_intent IN ('yes','no','opt_out','ambiguous')),
+  reviewed_by TEXT,
+  reviewed_at TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS email_messages_message_id
+  ON email_messages(account_id, message_id) WHERE message_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS email_messages_folder_uid
+  ON email_messages(account_id, folder, uid) WHERE uid IS NOT NULL;
+CREATE INDEX IF NOT EXISTS email_messages_inbox_idx
+  ON email_messages(account_id, folder, sent_at DESC);
+CREATE INDEX IF NOT EXISTS email_messages_thread_idx
+  ON email_messages(account_id, thread_id, sent_at);
+CREATE INDEX IF NOT EXISTS email_messages_client_idx
+  ON email_messages(client_id, sent_at);
+
+CREATE TABLE IF NOT EXISTS email_attachments (
+  id TEXT PRIMARY KEY NOT NULL,
+  email_id TEXT NOT NULL REFERENCES email_messages(id) ON DELETE CASCADE,
+  filename TEXT NOT NULL,
+  mime TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL,
+  sha256 TEXT NOT NULL,
+  content_id TEXT,
+  storage_path TEXT,
+  scan_status TEXT NOT NULL DEFAULT 'pending'
+    CHECK (scan_status IN ('pending','clean','blocked')),
+  blocked_reason TEXT
+);
+
+CREATE TABLE IF NOT EXISTS email_drafts (
+  id TEXT PRIMARY KEY NOT NULL,
+  account_id TEXT NOT NULL REFERENCES email_accounts(id) ON DELETE CASCADE,
+  revision INTEGER NOT NULL DEFAULT 1,
+  to_json TEXT NOT NULL, cc_json TEXT, bcc_json TEXT,
+  subject TEXT,
+  body_text_enc TEXT, body_html_enc TEXT,
+  in_reply_to TEXT, references_json TEXT,
+  attachments_json TEXT,
+  sent_message_id TEXT,
+  sent_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS email_outbox (
+  id TEXT PRIMARY KEY NOT NULL,
+  account_id TEXT REFERENCES email_accounts(id) ON DELETE SET NULL,
+  draft_id TEXT REFERENCES email_drafts(id) ON DELETE SET NULL,
+  client_id TEXT REFERENCES clients(id) ON DELETE SET NULL,
+  delivery_id TEXT REFERENCES obligation_deliveries(id) ON DELETE SET NULL,
+  document_file_id TEXT REFERENCES document_files(id) ON DELETE SET NULL,
+  kind TEXT NOT NULL DEFAULT 'document_notice'
+    CHECK (kind IN ('document_notice','broadcast','reply','test')),
+  to_json TEXT NOT NULL,
+  cc_json TEXT,
+  bcc_json TEXT,
+  subject TEXT,
+  body_enc TEXT NOT NULL,
+  attachment_name TEXT,
+  status TEXT NOT NULL DEFAULT 'queued'
+    CHECK (status IN ('queued','sending','sent','failed','attention','cancelled')),
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_attempt_at TEXT,
+  undo_until TEXT,
+  last_error_code TEXT,
+  idempotency_key TEXT NOT NULL UNIQUE,
+  provider_message_id TEXT,
+  sent_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS email_outbox_status_idx ON email_outbox(status, next_attempt_at);
+CREATE INDEX IF NOT EXISTS email_outbox_client_idx ON email_outbox(client_id, created_at);
+
+CREATE TABLE IF NOT EXISTS email_signatures (
+  id TEXT PRIMARY KEY NOT NULL,
+  account_id TEXT REFERENCES email_accounts(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  body TEXT NOT NULL,
+  is_default INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS email_sync_runs (
+  id TEXT PRIMARY KEY NOT NULL,
+  account_id TEXT NOT NULL REFERENCES email_accounts(id) ON DELETE CASCADE,
+  folder TEXT,
+  started_at TEXT NOT NULL,
+  finished_at TEXT,
+  fetched INTEGER NOT NULL DEFAULT 0,
+  stored INTEGER NOT NULL DEFAULT 0,
+  errors INTEGER NOT NULL DEFAULT 0,
+  error_code TEXT,
+  error_message TEXT,
+  latency_ms INTEGER
+);
+CREATE INDEX IF NOT EXISTS email_sync_runs_account_idx
+  ON email_sync_runs(account_id, started_at DESC);
+
+CREATE TABLE IF NOT EXISTS broadcasts (
+  id TEXT PRIMARY KEY NOT NULL,
+  title TEXT NOT NULL,
+  channel TEXT NOT NULL CHECK (channel IN ('whatsapp','email','both')),
+  template_key TEXT,
+  subject TEXT,
+  body TEXT NOT NULL,
+  media_id TEXT,
+  status TEXT NOT NULL DEFAULT 'draft'
+    CHECK (status IN ('draft','pending_approval','scheduled','running','paused','completed','cancelled')),
+  scheduled_at TEXT,
+  approved_at TEXT,
+  approved_by TEXT,
+  started_at TEXT,
+  finished_at TEXT,
+  created_at TEXT NOT NULL,
+  created_by TEXT,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS broadcasts_status_idx ON broadcasts(status, scheduled_at);
+
+CREATE TABLE IF NOT EXISTS broadcast_recipients (
+  id TEXT PRIMARY KEY NOT NULL,
+  broadcast_id TEXT NOT NULL REFERENCES broadcasts(id) ON DELETE CASCADE,
+  client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  channel_id TEXT,
+  provider TEXT NOT NULL CHECK (provider IN ('whatsapp','email')),
+  status TEXT NOT NULL DEFAULT 'pending'
+    CHECK (status IN ('pending','sending','sent','failed','skipped_opted_out','skipped_no_channel','skipped_unverified')),
+  message_id TEXT,
+  error_code TEXT,
+  sent_at TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS broadcast_recipients_broadcast_idx
+  ON broadcast_recipients(broadcast_id, status);
+CREATE UNIQUE INDEX IF NOT EXISTS broadcast_recipients_unique
+  ON broadcast_recipients(broadcast_id, client_id, provider);
+
+CREATE TABLE IF NOT EXISTS communication_schedules (
+  id TEXT PRIMARY KEY NOT NULL,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('broadcast','delivery_notice','delivery_documents')),
+  payload_json TEXT NOT NULL,
+  recurrence TEXT NOT NULL CHECK (recurrence IN ('once','daily','weekly','monthly')),
+  run_at TEXT NOT NULL,
+  timezone TEXT NOT NULL DEFAULT 'America/Fortaleza',
+  weekdays_json TEXT,
+  day_of_month INTEGER,
+  next_run_at TEXT,
+  last_run_at TEXT,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  created_by TEXT,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS communication_schedules_next_idx
+  ON communication_schedules(enabled, next_run_at);
+`,
+  },
 ]

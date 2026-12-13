@@ -1,11 +1,9 @@
 import { inflateRawSync } from 'node:zlib'
-import { eq } from 'drizzle-orm'
 import type { AppDatabase } from '../db/database'
-import { clients, dfeNsuControl } from '../db/schema'
 import { parseEvento, parseProcNFe } from './dfe-parser'
 import { isCompleteDfeXml, saveRawXml } from './dfe-storage'
 import { buildDfeFileName, buildDfeSubDir, resolveClientFolder } from './dfe-sync'
-import { certificateCnpjOf, listDfeCertificateCandidates } from './dfe-transport'
+import { loadDfeCompanyOwnership } from './dfe-ownership'
 import { DFE_INBOX_PARSER_VERSION } from './repositories/dfe-inbox'
 import * as docRepo from './repositories/dfe-documents'
 import * as eventRepo from './repositories/dfe-events'
@@ -66,49 +64,23 @@ function onlyDigits(v: string | null | undefined): string {
   return (v ?? '').replace(/\D/g, '')
 }
 
-function raiz8(d: string): string {
-  return d.length === 14 ? d.slice(0, 8) : ''
-}
-
 /**
- * CNPJs que identificam a empresa para fins de SAÍDA: cadastro (14d),
- * âncora informada (certificado consultado), certificados vinculados e
- * linhas de controle NSU. Cadastro PF (11d) sozinho não ancora — nesse caso
- * a âncora do certificado (`consultaCnpj`) é obrigatória.
+ * CNPJs que identificam a empresa para fins de SAÍDA: cadastro + certificados
+ * com vínculo explícito (matriz/filial autorizada). NSU control e âncora de
+ * consulta não entram: consultar um CNPJ (autXML) não o torna da empresa.
+ * Cadastro PF (11d) sozinho não ancora; o e-CNPJ vinculado é que ancora.
  */
 export function companySaidaCnpjSet(
   db: AppDatabase,
   companyId: string,
   consultaCnpj?: string | null,
 ): Set<string> {
-  const set = new Set<string>()
-  const add = (v: string | null | undefined) => {
-    const d = onlyDigits(v)
-    if (d.length === 14) set.add(d)
-  }
-  add(consultaCnpj)
-  try {
-    const client = db.select().from(clients).where(eq(clients.id, companyId)).get()
-    add(client?.document)
-  } catch {
-    /* ignore */
-  }
-  try {
-    for (const cert of listDfeCertificateCandidates(db, companyId)) add(certificateCnpjOf(cert))
-  } catch {
-    /* ignore */
-  }
-  try {
-    for (const row of db
-      .select()
-      .from(dfeNsuControl)
-      .where(eq(dfeNsuControl.companyId, companyId))
-      .all()) {
-      add(row.cnpj)
-    }
-  } catch {
-    /* ignore */
-  }
+  const ownership = loadDfeCompanyOwnership(db)
+  const owned = ownership.byCompany.get(companyId) ?? new Set<string>()
+  const set = new Set([...owned].filter((d) => d.length === 14))
+  // Âncora informada só reforça quando já é CNPJ da empresa (vínculo explícito).
+  const anchor = onlyDigits(consultaCnpj)
+  if (anchor.length === 14 && owned.has(anchor)) set.add(anchor)
   return set
 }
 
@@ -117,13 +89,7 @@ export function emitentePertenceAEmpresa(
   companySet: ReadonlySet<string>,
 ): boolean {
   if (!emitenteDigits) return false
-  if (companySet.has(emitenteDigits)) return true
-  const root = raiz8(emitenteDigits)
-  if (!root) return false
-  for (const d of companySet) {
-    if (raiz8(d) === root) return true
-  }
-  return false
+  return companySet.has(emitenteDigits)
 }
 
 // ---------------------------------------------------------------------------
@@ -372,7 +338,15 @@ async function ingestOneXml(
     return
   }
 
-  const xmlSubDir = buildDfeSubDir(folder, parsed.modelo, parsed.dataEmissao, parsed.numero, 'XML')
+  const xmlSubDir = buildDfeSubDir(
+    folder,
+    parsed.modelo,
+    parsed.dataEmissao,
+    parsed.numero,
+    'XML',
+    // Ingestão de emitidas pela própria empresa: sempre SAIDA.
+    'SAIDA',
+  )
   const xmlFileName = buildDfeFileName(parsed.numero, 'xml')
   const stored = await saveRawXml(rootPath, companyId, chave, trimmed, {
     overwriteIfComplete: true,

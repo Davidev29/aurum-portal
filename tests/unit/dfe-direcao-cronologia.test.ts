@@ -138,14 +138,21 @@ describe('DF-e direção — cliente destinatário=ENTRADA, cliente emitente=SAI
     expect(saidaSemDest.entradaInferida).toBe(false)
     expect(saidaSemDest.entradaCnpj).not.toBe(ALPHA)
 
-    // (e) Filial mesma raiz-8 sem <dest>: vinculada à empresa ⇒ SAIDA, sem entrada inferida
-    const filialRaiz = resolveDfeDirecao(
+    // (e) Filial mesma raiz-8 SEM vínculo explícito: NÃO é a empresa ⇒ não é SAIDA
+    const filialSemVinculo = resolveDfeDirecao(
       { emitenteCnpj: FILIAL_ALPHA, companyCnpj: ALPHA, consultaCnpj: ALPHA },
       registered,
     )
-    expect(filialRaiz.direcao).toBe('SAIDA')
-    expect(filialRaiz.entradaInferida).toBe(false)
-    expect(filialRaiz.direcaoFonte).toBe('emitente-empresa')
+    expect(filialSemVinculo.direcao).not.toBe('SAIDA')
+    // Com o CNPJ da filial no conjunto (vínculo explícito de certificado) ⇒ SAIDA
+    const filialVinculada = resolveDfeDirecao(
+      { emitenteCnpj: FILIAL_ALPHA, companyCnpj: ALPHA, consultaCnpj: ALPHA },
+      registered,
+      [ALPHA, FILIAL_ALPHA],
+    )
+    expect(filialVinculada.direcao).toBe('SAIDA')
+    expect(filialVinculada.entradaInferida).toBe(false)
+    expect(filialVinculada.direcaoFonte).toBe('emitente-empresa')
 
     // (b) Emitente == consultaCnpj ∈ companySet, sem <dest> ⇒ SAIDA
     const consultaEmitindo = resolveDfeDirecao(
@@ -184,10 +191,17 @@ describe('DF-e direção — cliente destinatário=ENTRADA, cliente emitente=SAI
     expect(autXml.entradaInferida).toBe(false)
     expect(autXml.direcaoFonte).toBe('autxml')
 
-    // Ambos os polos da empresa distintos (filial → matriz) ⇒ AMBAS
+    // Ambos os polos da empresa distintos (filial → matriz): só é AMBAS quando
+    // o CNPJ da filial tem vínculo explícito; mesma raiz sozinha não basta.
+    const ambasSemVinculo = resolveDfeDirecao(
+      { emitenteCnpj: FILIAL_ALPHA, destinatarioCnpj: ALPHA, companyCnpj: ALPHA },
+      registered,
+    )
+    expect(ambasSemVinculo.direcao).toBe('ENTRADA')
     const ambasFilial = resolveDfeDirecao(
       { emitenteCnpj: FILIAL_ALPHA, destinatarioCnpj: ALPHA, companyCnpj: ALPHA },
       registered,
+      [ALPHA, FILIAL_ALPHA],
     )
     expect(ambasFilial.direcao).toBe('AMBAS')
   })

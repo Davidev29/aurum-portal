@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
   canProtocolQueueItem,
+  conferenceQueueBadge,
   conferenceQueueDuplicateReason,
+  conferenceQueueGap,
   formatConferenceCnpj,
   groupConferenceQueue,
   isRecognizedQueueItem,
@@ -98,11 +100,111 @@ describe('fila temporária de conferência', () => {
       [{ id: 'client-1', name: 'Empresa Exemplo Ltda', document: '11222333000181' }],
     )
     expect(formatConferenceCnpj('11222333000181')).toBe('11.222.333/0001-81')
+    expect(formatConferenceCnpj('')).toBe('')
     expect(groups).toHaveLength(1)
     expect(groups[0]).toMatchObject({
       clientName: 'Empresa Exemplo Ltda',
       clientDocument: '11222333000181',
     })
     expect(groups[0]?.items).toHaveLength(2)
+  })
+
+  it('“Não parametrizado” só quando NENHUM layout reconheceu o documento', () => {
+    // Layout reconhecido + CNPJ lido, mas sem cliente cadastrado.
+    const semCliente = item({
+      status: 'attention',
+      clientId: '',
+      clientName: undefined,
+      clientDocument: undefined,
+      extractedCnpj: '11222333000181',
+      clientMatchCount: 0,
+      gap: 'client',
+    })
+    expect(conferenceQueueGap(semCliente)).toBe('client')
+    expect(conferenceQueueBadge(semCliente)).toEqual({
+      label: 'Cliente não identificado',
+      tone: 'warning',
+    })
+
+    // Nenhum layout reconheceu: aí sim é "não parametrizado".
+    const semLayout = item({ status: 'attention', templateId: '', clientId: '' })
+    expect(conferenceQueueBadge(semLayout)).toEqual({
+      label: 'Não parametrizado',
+      tone: 'danger',
+    })
+
+    // CNPJ ambíguo tem selo próprio.
+    expect(conferenceQueueBadge({ ...semCliente, clientMatchCount: 2 }).label).toBe(
+      'Cliente ambíguo',
+    )
+
+    // Obrigação ausente depois do cliente identificado.
+    const semObrigacao = item({ status: 'attention', obligationId: '', gap: 'obligation' })
+    expect(conferenceQueueBadge(semObrigacao).label).toBe('Obrigação não identificada')
+
+    // Competência ausente.
+    const semCompetencia = item({ status: 'attention', competence: '', gap: 'competence' })
+    expect(conferenceQueueBadge(semCompetencia).label).toBe('Competência não identificada')
+
+    // Manual continua manual; duplicidade vence tudo.
+    expect(
+      conferenceQueueBadge(
+        item({
+          status: 'manual-ready',
+          templateId: '',
+          manualClassification: true,
+          manualData: { value: null, barcode: null },
+        }),
+      ).label,
+    ).toBe('Manual')
+    expect(conferenceQueueBadge(item({ backendDuplicate: true })).label).toBe('Duplicidade')
+  })
+
+  it('persiste CNPJ lido e motivo do reconhecimento ao restaurar a fila', () => {
+    const restored = restoreConferenceQueue(
+      JSON.stringify({
+        version: 1,
+        items: [
+          item({
+            status: 'attention',
+            clientId: '',
+            extractedCnpj: '11222333000181',
+            clientMatchCount: 0,
+            gap: 'client',
+          }),
+        ],
+      }),
+    )
+    expect(restored[0]).toMatchObject({
+      extractedCnpj: '11222333000181',
+      clientMatchCount: 0,
+      gap: 'client',
+    })
+
+    // Payload antigo e gap inválido continuam compatíveis.
+    const legacy = restoreConferenceQueue(
+      JSON.stringify({ version: 1, items: [item({ gap: 'inventado' as never })] }),
+    )
+    expect(legacy[0]?.gap).toBeUndefined()
+    expect(legacy[0]?.extractedCnpj).toBeUndefined()
+  })
+
+  it('agrupa desconhecidos pelo CNPJ lido, não um grupo por arquivo', () => {
+    const groups = groupConferenceQueue(
+      [
+        item({ id: 'a', clientId: '', clientName: undefined, extractedCnpj: '11222333000181' }),
+        item({ id: 'b', clientId: '', clientName: undefined, extractedCnpj: '11222333000181' }),
+        item({ id: 'c', clientId: '', clientName: undefined }),
+      ],
+      [],
+    )
+    expect(groups).toHaveLength(2)
+    const comCnpj = groups.find((group) => group.key === 'unknown-cnpj:11222333000181')
+    expect(comCnpj).toMatchObject({
+      clientName: 'Cliente não identificado',
+      clientDocument: '11222333000181',
+    })
+    expect(comCnpj?.items).toHaveLength(2)
+    expect(groups.find((group) => group.key === 'unknown:c')?.clientDocument).toBe('')
   })
 })

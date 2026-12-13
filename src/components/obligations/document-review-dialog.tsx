@@ -98,8 +98,12 @@ export function DocumentReviewDialog({
   const [previewLoading, setPreviewLoading] = React.useState(false)
   const [previewError, setPreviewError] = React.useState<string | null>(null)
 
+  // Documento arquivado: o Main resolve o caminho pelo id e devolve a mesma
+  // prévia do staging (PDF por token; imagem/texto por conteúdo).
+  const archivedFileId = item?.fileId
   React.useEffect(() => {
-    if (!open || !stagingPath || preview) return
+    if (!open || preview) return
+    if (!stagingPath && !archivedFileId) return
     let cancelled = false
     let pdfToken: string | null = null
     let imageUrl: string | null = null
@@ -109,8 +113,13 @@ export function DocumentReviewDialog({
     setLoadedText(null)
     setPreviewError(null)
     setPreviewLoading(true)
-    void jobsApi()
-      .preview({ stagingPath })
+    const previewArchived = aurumBitPortal().files?.previewDocument
+    const load = stagingPath
+      ? jobsApi().preview({ stagingPath })
+      : previewArchived
+        ? previewArchived({ fileId: archivedFileId! })
+        : Promise.reject(new Error('Prévia de documento arquivado indisponível nesta versão.'))
+    void load
       .then(async (source: StagedDocumentPreview) => {
         if (cancelled) return
         if (source.kind === 'pdf') {
@@ -146,7 +155,7 @@ export function DocumentReviewDialog({
           .catch(() => undefined)
       if (imageUrl) URL.revokeObjectURL(imageUrl)
     }
-  }, [open, preview, stagingPath])
+  }, [open, preview, stagingPath, archivedFileId])
 
   React.useEffect(() => {
     if (!item) return

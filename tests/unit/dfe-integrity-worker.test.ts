@@ -201,6 +201,7 @@ describe('DF-e Worker Bot de Coleta e Integridade', () => {
         'NF 55',
         '2026',
         '2026-01',
+        'ENTRADA',
         'XML',
         `NF N°${numeroEsperado}.xml`,
       )
@@ -249,6 +250,221 @@ describe('DF-e Worker Bot de Coleta e Integridade', () => {
       const healedXml = readFileSync(expectedFilePath, 'utf8')
       const healedSha256 = createHash('sha256').update(healedXml).digest('hex')
       expect(healedSha256).toBe(expectedSha256)
+    } finally {
+      close()
+    }
+  })
+
+  it('realoca XML e PDF já salvos no layout legado (sem direção) para ENTRADA/XML e ENTRADA/PDF', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'dfe-worker-migra-'))
+    const { db, close } = createDatabase(path.join(dir, 'test.db'))
+    try {
+      const client = createClient(db, {
+        name: 'Comercio Destinatario LTDA',
+        document: '11222333000181',
+        type: 'PJ',
+      })
+      const folder = resolveClientFolder(db, client.id)
+      const dataEmissao = '2026-02-10T14:30:00-03:00'
+      // Layout antigo: competência/XML direto, sem segmento de direção.
+      const legacySubDir = path.join(
+        folder,
+        'DEPARTAMENTOS',
+        'FISCAL',
+        'NF 55',
+        '2026',
+        '2026-02',
+        'XML',
+      )
+      const legacyXmlPath = path.join(dir, legacySubDir, buildDfeFileName('456', 'xml', '55'))
+      const legacyPdfPath = path.join(
+        dir,
+        legacySubDir.replace(/[\\/]XML$/, `${path.sep}PDF`),
+        buildDfeFileName('456', 'pdf', '55'),
+      )
+      const stored = await saveRawXml(dir, client.id, CHAVE_NFE_2, PROC_NFE_WITH_CFOP_XML, {
+        subDir: legacySubDir,
+        fileName: buildDfeFileName('456', 'xml', '55'),
+      })
+      docRepo.upsert(db, {
+        companyId: client.id,
+        chaveAcesso: CHAVE_NFE_2,
+        modelo: '55',
+        tipo: 'NF-e',
+        status: 'COMPLETO',
+        emitenteCnpj: '98765432000188',
+        destinatarioCnpj: '11222333000181',
+        numero: '456',
+        dataEmissao,
+        xmlPath: stored.relativePath,
+        xmlHash: stored.hash,
+      })
+      const legacyPdf = await PDFDocument.create()
+      legacyPdf.addPage()
+      mkdirSync(path.dirname(legacyPdfPath), { recursive: true })
+      writeFileSync(legacyPdfPath, Buffer.from(await legacyPdf.save()))
+
+      const res = await runDfeIntegritySweep({
+        db,
+        getSettings: () => ({ dfeModuleEnabled: true }) as never,
+        isVaultUnlocked: () => true,
+        rootPath: dir,
+        enableAutoSync: false,
+        enableAutoCiencia: false,
+      })
+      expect(res.errors).toEqual([])
+      expect(res.clientFoldersArchived).toBeGreaterThanOrEqual(1)
+
+      const expectedXmlRel = path.join(
+        buildDfeSubDir(folder, '55', dataEmissao, '456', 'XML', 'ENTRADA'),
+        buildDfeFileName('456', 'xml', '55'),
+      )
+      const expectedPdfRel = path.join(
+        buildDfeSubDir(folder, '55', dataEmissao, '456', 'PDF', 'ENTRADA'),
+        buildDfeFileName('456', 'pdf', '55'),
+      )
+      expect(existsSync(path.join(dir, expectedXmlRel))).toBe(true)
+      expect(existsSync(legacyXmlPath)).toBe(false)
+      expect(existsSync(path.join(dir, expectedPdfRel))).toBe(true)
+      expect(existsSync(legacyPdfPath)).toBe(false)
+      const row = db
+        .select()
+        .from(dfeDocuments)
+        .where(eq(dfeDocuments.chaveAcesso, CHAVE_NFE_2))
+        .get()
+      expect(row?.xmlPath).toBe(expectedXmlRel)
+    } finally {
+      close()
+    }
+  })
+
+  it('realoca para SAIDA o XML de nota emitida pela empresa', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'dfe-worker-migra-saida-'))
+    const { db, close } = createDatabase(path.join(dir, 'test.db'))
+    try {
+      const client = createClient(db, {
+        name: 'Fornecedor Industrial LTDA',
+        document: '11222333000181',
+        type: 'PJ',
+      })
+      const folder = resolveClientFolder(db, client.id)
+      const xmlSaida = PROC_NFE_WITH_CFOP_XML.replace(
+        '<CNPJ>98765432000188</CNPJ>',
+        '<CNPJ>11222333000181</CNPJ>',
+      ).replace('</emit>', '</emit><dest><CNPJ>11444777000161</CNPJ></dest>')
+      const legacySubDir = path.join(
+        folder,
+        'DEPARTAMENTOS',
+        'FISCAL',
+        'NF 55',
+        '2026',
+        '2026-02',
+        'XML',
+      )
+      const stored = await saveRawXml(dir, client.id, CHAVE_NFE_2, xmlSaida, {
+        subDir: legacySubDir,
+        fileName: buildDfeFileName('456', 'xml', '55'),
+      })
+      docRepo.upsert(db, {
+        companyId: client.id,
+        chaveAcesso: CHAVE_NFE_2,
+        modelo: '55',
+        tipo: 'NF-e',
+        status: 'COMPLETO',
+        emitenteCnpj: '11222333000181',
+        destinatarioCnpj: '11444777000161',
+        numero: '456',
+        dataEmissao: '2026-02-10T14:30:00-03:00',
+        xmlPath: stored.relativePath,
+        xmlHash: stored.hash,
+      })
+
+      const res = await runDfeIntegritySweep({
+        db,
+        getSettings: () => ({ dfeModuleEnabled: true }) as never,
+        isVaultUnlocked: () => true,
+        rootPath: dir,
+        enableAutoSync: false,
+        enableAutoCiencia: false,
+      })
+      expect(res.errors).toEqual([])
+
+      const expectedXmlRel = path.join(
+        buildDfeSubDir(folder, '55', '2026-02-10T14:30:00-03:00', '456', 'XML', 'SAIDA'),
+        buildDfeFileName('456', 'xml', '55'),
+      )
+      expect(existsSync(path.join(dir, expectedXmlRel))).toBe(true)
+      const row = db
+        .select()
+        .from(dfeDocuments)
+        .where(eq(dfeDocuments.chaveAcesso, CHAVE_NFE_2))
+        .get()
+      expect(row?.xmlPath).toBe(expectedXmlRel)
+    } finally {
+      close()
+    }
+  })
+
+  it('encontra XML no layout legado mesmo com xmlPath nulo e o realoca para ENTRADA/XML', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'dfe-worker-migra-nulo-'))
+    const { db, close } = createDatabase(path.join(dir, 'test.db'))
+    try {
+      const client = createClient(db, {
+        name: 'Comercio Destinatario LTDA',
+        document: '11222333000181',
+        type: 'PJ',
+      })
+      const folder = resolveClientFolder(db, client.id)
+      const legacySubDir = path.join(
+        folder,
+        'DEPARTAMENTOS',
+        'FISCAL',
+        'NF 55',
+        '2026',
+        '2026-02',
+        'XML',
+      )
+      const legacyXmlPath = path.join(dir, legacySubDir, buildDfeFileName('456', 'xml', '55'))
+      await saveRawXml(dir, client.id, CHAVE_NFE_2, PROC_NFE_WITH_CFOP_XML, {
+        subDir: legacySubDir,
+        fileName: buildDfeFileName('456', 'xml', '55'),
+      })
+      docRepo.upsert(db, {
+        companyId: client.id,
+        chaveAcesso: CHAVE_NFE_2,
+        modelo: '55',
+        tipo: 'NF-e',
+        status: 'COMPLETO',
+        emitenteCnpj: '98765432000188',
+        destinatarioCnpj: '11222333000181',
+        numero: '456',
+        dataEmissao: '2026-02-10T14:30:00-03:00',
+        xmlPath: null,
+        xmlHash: null,
+      })
+
+      const res = await runDfeIntegritySweep({
+        db,
+        getSettings: () => ({ dfeModuleEnabled: true }) as never,
+        isVaultUnlocked: () => true,
+        rootPath: dir,
+        enableAutoSync: false,
+        enableAutoCiencia: false,
+      })
+      expect(res.errors).toEqual([])
+
+      const expectedXmlRel = path.join(
+        buildDfeSubDir(folder, '55', '2026-02-10T14:30:00-03:00', '456', 'XML', 'ENTRADA'),
+        buildDfeFileName('456', 'xml', '55'),
+      )
+      expect(existsSync(path.join(dir, expectedXmlRel))).toBe(true)
+      expect(existsSync(legacyXmlPath)).toBe(false)
+      const row = db
+        .select()
+        .from(dfeDocuments)
+        .where(eq(dfeDocuments.chaveAcesso, CHAVE_NFE_2))
+        .get()
+      expect(row?.xmlPath).toBe(expectedXmlRel)
     } finally {
       close()
     }
@@ -519,7 +735,7 @@ describe('DF-e Worker Bot de Coleta e Integridade', () => {
 
       const folder = resolveClientFolder(db, client.id)
       const stored = await saveRawXml(dir, client.id, CHAVE_NFE_2, PROC_NFE_WITH_CFOP_XML, {
-        subDir: buildDfeSubDir(folder, '55', doc.dataEmissao, '456', 'XML'),
+        subDir: buildDfeSubDir(folder, '55', doc.dataEmissao, '456', 'XML', 'ENTRADA'),
         fileName: buildDfeFileName('456', 'xml'),
       })
       docRepo.upsert(db, {
@@ -534,7 +750,7 @@ describe('DF-e Worker Bot de Coleta e Integridade', () => {
 
       const pdfPath = path.join(
         dir,
-        buildDfeSubDir(folder, '55', doc.dataEmissao, '456', 'PDF'),
+        buildDfeSubDir(folder, '55', doc.dataEmissao, '456', 'PDF', 'ENTRADA'),
         buildDfeFileName('456', 'pdf'),
       )
       mkdirSync(path.dirname(pdfPath), { recursive: true })

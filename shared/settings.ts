@@ -89,6 +89,14 @@ export const DEFAULT_SETTINGS: AppSettings = {
   // Purga: originais/OCR em 90 dias; metadados/trilha em 5 anos (1825 dias).
   filesRetentionDays: FILES_RETENTION_DAYS,
   filesMetadataRetentionDays: FILES_METADATA_RETENTION_DAYS,
+  // Módulo de E-mail: visível por padrão; sem conta ele mostra o onboarding.
+  emailModuleEnabled: true,
+  emailRetentionDays: 365,
+  // Trecho em claro no banco é conteúdo de e-mail; default desligado (LGPD).
+  emailStoreSnippets: false,
+  emailMarkSeenOnServer: false,
+  emailSyncPollMinutes: 2,
+  emailMaxAttachmentMb: 20,
   office: { ...DEFAULT_OFFICE_PROFILE },
   letterhead: { ...DEFAULT_LETTERHEAD },
 }
@@ -223,6 +231,12 @@ export const appSettingsSchema = z.object({
   autoProtocolEnabledDefault: z.boolean(),
   filesRetentionDays: z.number().int().min(1).max(FILES_RETENTION_MAX_DAYS),
   filesMetadataRetentionDays: z.number().int().min(1).max(FILES_RETENTION_MAX_DAYS),
+  emailModuleEnabled: z.boolean(),
+  emailRetentionDays: z.number().int().min(1).max(3650),
+  emailStoreSnippets: z.boolean(),
+  emailMarkSeenOnServer: z.boolean(),
+  emailSyncPollMinutes: z.number().int().min(1).max(60),
+  emailMaxAttachmentMb: z.number().int().min(1).max(48),
   office: officeProfileSchema,
   letterhead: letterheadSettingsSchema,
 })

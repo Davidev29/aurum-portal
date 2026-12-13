@@ -437,6 +437,21 @@ export function isDfePathContained(rootPath: string, absPath: string): boolean {
   return target === root || target.startsWith(`${root}${path.sep}`)
 }
 
+/**
+ * Caminho estruturado do layout ANTERIOR à separação por direção: remove o
+ * segmento ENTRADA/SAIDA (ex.: `...\2026-12\ENTRADA\XML\a.xml` →
+ * `...\2026-12\XML\a.xml`). Usado só como candidato de LEITURA da migração.
+ */
+export function legacyDfePathWithoutDirecao(absPath: string): string | null {
+  if (!absPath) return null
+  const sep = absPath.includes('\\') ? '\\' : '/'
+  const parts = absPath.split(/[\\/]+/)
+  const idx = parts.findIndex((p) => p === 'ENTRADA' || p === 'SAIDA')
+  if (idx < 0) return null
+  parts.splice(idx, 1)
+  return parts.join(sep)
+}
+
 async function assertSafeExistingComponents(rootPath: string, absPath: string): Promise<void> {
   const root = path.resolve(rootPath)
   const target = path.resolve(absPath)
@@ -615,9 +630,17 @@ export async function verifyDfeItemLocally(
   try {
     const xmlAbs = xmlPathOf(item)
     let diskXml: string | null = null
+    let readFromAbs: string | null = null
     // Candidatos na ordem histórica + destino estruturado (retry após crash
-    // pós-arquivamento encontra o XML já movido, sem cair no reparo).
-    const readCandidates = [xmlAbs, item.fallbackAbsoluto ?? null, desiredXmlOf(item)]
+    // pós-arquivamento encontra o XML já movido, sem cair no reparo) + layout
+    // anterior sem direção (migração de acervo já salvo, inclusive xmlPath nulo).
+    const desiredAbs = desiredXmlOf(item)
+    const readCandidates = [
+      xmlAbs,
+      item.fallbackAbsoluto ?? null,
+      desiredAbs,
+      desiredAbs ? legacyDfePathWithoutDirecao(desiredAbs) : null,
+    ]
     const seenCandidates = new Set<string>()
     for (let candidateIndex = 0; candidateIndex < readCandidates.length; candidateIndex += 1) {
       const candidate = readCandidates[candidateIndex]
@@ -625,14 +648,24 @@ export async function verifyDfeItemLocally(
       seenCandidates.add(candidate)
       const content = await readXmlCandidate(item.rootPath, candidate)
       if (content === null) continue
-      // O destino estruturado é derivado de número/modelo (não da chave):
-      // só vale como leitura deste documento se o XML for DELE (evita ler
+      // Destinos estruturados são derivados de número/modelo (não da chave):
+      // só valem como leitura deste documento se o XML for DELE (evita ler
       // o XML de outro emitente com o mesmo número arquivado ali).
-      if (candidateIndex === 2 && item.chaveAcesso && !content.includes(item.chaveAcesso)) {
+      if (candidateIndex >= 2 && item.chaveAcesso && !content.includes(item.chaveAcesso)) {
         continue
       }
       diskXml = content
+      readFromAbs = candidate
       break
+    }
+    // Caminho relativo do arquivo que realmente forneceu o XML (pode ser o
+    // layout legado sem direção): o banco passa a apontar para ele.
+    const readSourceRelPath = (): string | null => {
+      if (!readFromAbs) return null
+      const abs = path.resolve(readFromAbs)
+      const root = path.resolve(item.rootPath)
+      if (abs !== root && !abs.startsWith(`${root}${path.sep}`)) return null
+      return path.relative(root, abs)
     }
 
     diskHash = diskXml !== null && diskXml.trim().length > 0 ? sha256Hex(diskXml) : null
@@ -651,7 +684,7 @@ export async function verifyDfeItemLocally(
       if (diskXml !== null && parseable) {
         // Parseável com hash divergente: NÃO sobrescrever com resNFe sintético.
         verified = true
-        if (!currentXmlPath) currentXmlPath = item.canonicalRelPath
+        if (!currentXmlPath) currentXmlPath = readSourceRelPath() ?? item.canonicalRelPath
         currentXmlHash = diskHash ?? currentXmlHash
       } else if (SERVICO_MODELOS.has(item.modelo ?? '')) {
         missingServico = true
@@ -715,7 +748,7 @@ export async function verifyDfeItemLocally(
       }
     } else {
       verified = true
-      if (!currentXmlPath) currentXmlPath = item.canonicalRelPath
+      if (!currentXmlPath) currentXmlPath = readSourceRelPath() ?? item.canonicalRelPath
       if (!currentXmlHash && diskHash) currentXmlHash = diskHash
     }
 
@@ -749,8 +782,14 @@ export async function verifyDfeItemLocally(
             // UPDATE (archivedFromAbs), eliminando a janela FS≠BD do unlink.
             await writeDfeFileAtomicSafe(item.rootPath, desiredXmlAbs, finalXml)
             archived = true
-            if (item.ownershipChanged && currentAbs && currentAbs !== desiredXmlAbs) {
+            // Origem da cópia: o main remove depois do UPDATE persistido,
+            // conferindo que nenhuma outra linha ainda referencia o arquivo.
+            // Prefere o caminho do banco; sem ele (xmlPath nulo), usa o
+            // arquivo que foi realmente lido (ex.: layout legado sem direção).
+            if (currentAbs && currentAbs !== desiredXmlAbs) {
               archivedFromAbs = currentAbs
+            } else if (readFromAbs && readFromAbs !== desiredXmlAbs) {
+              archivedFromAbs = readFromAbs
             }
             currentXmlPath = item.desiredXmlRelPath ?? path.relative(item.rootPath, desiredXmlAbs)
             currentXmlHash = sha256Hex(finalXml)

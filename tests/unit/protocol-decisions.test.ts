@@ -116,14 +116,19 @@ describe('guardrails do protocolo direto (D16)', () => {
 })
 
 describe('decisões de protocolo (D20)', () => {
-  function newFile(context: ReturnType<typeof setup>, id: string, protocolo: string | null) {
+  function newFile(
+    context: ReturnType<typeof setup>,
+    id: string,
+    protocolo: string | null,
+    competence = '2026-11',
+  ) {
     return createDocumentFile(context.db, {
       id,
       clientId: context.client.id,
       obligationId: context.obligation.id,
       relativePath: `staging\\${id}.pdf`,
       storedName: `${id}.pdf`,
-      competence: '2026-11',
+      competence,
       protocolo,
       protocolStatus: 'none',
       confidence: 95,
@@ -190,6 +195,72 @@ describe('decisões de protocolo (D20)', () => {
       })
       expect(kept.file.protocolStatus).toBe('pending')
       expect(kept.file.protocolDecision).toBe('keep')
+    } finally {
+      context.close()
+    }
+  })
+
+  it('substituição com alvo explícito marca só o escolhido e preserva os demais', () => {
+    const context = setup()
+    try {
+      const principal = newFile(context, 'file-principal', 'PROTO-111111')
+      const complemento = newFile(context, 'file-complemento', 'PROTO-222222')
+      const incoming = newFile(context, 'file-incoming', 'PROTO-333333')
+      updateDocumentFile(context.db, principal.id, { protocolStatus: 'registered' })
+      updateDocumentFile(context.db, complemento.id, { protocolStatus: 'complemented' })
+
+      const result = registerProtocol(context.deps, {
+        fileId: incoming.id,
+        decision: 'replace',
+        targetFileId: complemento.id,
+        actorId: 'operator-1',
+      })
+      expect(result.replacedFileId).toBe(complemento.id)
+      expect(getDocumentFile(context.db, complemento.id)?.protocolStatus).toBe('superseded')
+      // O principal da competência NÃO é tocado.
+      expect(getDocumentFile(context.db, principal.id)?.protocolStatus).toBe('registered')
+      expect(getDocumentFile(context.db, incoming.id)?.protocolStatus).toBe('registered')
+    } finally {
+      context.close()
+    }
+  })
+
+  it('alvo de substituição fora da competência é recusado sem alterar nada', () => {
+    const context = setup()
+    try {
+      const incoming = newFile(context, 'file-incoming-2', 'PROTO-444444')
+      const otherCompetence = newFile(context, 'file-outra', 'PROTO-555555', '2026-10')
+      updateDocumentFile(context.db, otherCompetence.id, { protocolStatus: 'registered' })
+
+      expect(() =>
+        registerProtocol(context.deps, {
+          fileId: incoming.id,
+          decision: 'replace',
+          targetFileId: otherCompetence.id,
+        }),
+      ).toThrow(/destino inválido/i)
+      expect(getDocumentFile(context.db, otherCompetence.id)?.protocolStatus).toBe('registered')
+      expect(getDocumentFile(context.db, incoming.id)?.protocolStatus).toBe('none')
+    } finally {
+      context.close()
+    }
+  })
+
+  it('complemento com alvo explícito usa o documento escolhido como pai', () => {
+    const context = setup()
+    try {
+      const parent = newFile(context, 'file-pai', 'PROTO-666666')
+      updateDocumentFile(context.db, parent.id, { protocolStatus: 'registered' })
+      const incoming = newFile(context, 'file-complemento-2', 'PROTO-777777')
+
+      const result = registerProtocol(context.deps, {
+        fileId: incoming.id,
+        decision: 'complement',
+        targetFileId: parent.id,
+      })
+      expect(result.file.protocolStatus).toBe('complemented')
+      expect(result.file.parentFileId).toBe(parent.id)
+      expect(getDocumentFile(context.db, parent.id)?.protocolStatus).toBe('registered')
     } finally {
       context.close()
     }

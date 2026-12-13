@@ -111,7 +111,7 @@ describe('DF-e Worker — multi-serviço CT-e/MDF-e', () => {
     }
   }, 60_000)
 
-  it('ownership: MDF-e com consulta_cnpj da empresa NÃO é movido p/ o emitente', async () => {
+  it('ownership: MDF-e com consulta_cnpj da empresa é movido para o emitente cadastrado', async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'dfe-wk-own-'))
     const { db, close } = createDatabase(path.join(dir, 'test.db'))
     try {
@@ -145,8 +145,8 @@ describe('DF-e Worker — multi-serviço CT-e/MDF-e', () => {
         enableAutoCiencia: false,
         sefazPacingMs: 0,
       })
-      expect(docRepo.listAllOrFiltered(db, { companyId: a.id, modelo: '58' })).toHaveLength(1)
-      expect(docRepo.listAllOrFiltered(db, { companyId: b.id, modelo: '58' })).toHaveLength(0)
+      expect(docRepo.listAllOrFiltered(db, { companyId: a.id, modelo: '58' })).toHaveLength(0)
+      expect(docRepo.listAllOrFiltered(db, { companyId: b.id, modelo: '58' })).toHaveLength(1)
     } finally {
       close()
     }

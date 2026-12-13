@@ -83,6 +83,34 @@ export class VaultService {
     )
   }
 
+  /** Segredo de conta de e-mail: senha, access token ou refresh token. */
+  sealEmailSecret(accountId: string, kind: string, value: string): string {
+    return encryptEnvelope(value, this.masterKey, vaultAad('email_accounts', accountId, kind))
+  }
+
+  openEmailSecret(accountId: string, kind: string, payload: string): string {
+    return decryptString(payload, this.masterKey, vaultAad('email_accounts', accountId, kind))
+  }
+
+  /** Conteúdo de e-mail (corpo, rascunho ou payload da outbox). */
+  sealEmailContent(
+    table: 'email_messages' | 'email_drafts' | 'email_outbox',
+    id: string,
+    field: string,
+    value: string,
+  ): string {
+    return encryptEnvelope(value, this.masterKey, vaultAad(table, id, field))
+  }
+
+  openEmailContent(
+    table: 'email_messages' | 'email_drafts' | 'email_outbox',
+    id: string,
+    field: string,
+    payload: string,
+  ): string {
+    return decryptString(payload, this.masterKey, vaultAad(table, id, field))
+  }
+
   sealBackup(plaintext: Buffer): string {
     return encryptEnvelope(plaintext, this.masterKey, 'backup:artifact:v1')
   }

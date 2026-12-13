@@ -145,6 +145,19 @@ Sanitizado, com sufixo `(2)` em colisão, atômico via `rename`, idempotente
 (já-canônico = noop), melhor-esforço (nunca falha o protocolo). Auditoria
 `file.canonical_saved`.
 
+## Acervo fiscal DF-e (Central de Notas Fiscais)
+
+XMLs e PDFs de NF-e/NFC-e, CT-e/CT-e OS, MDF-e e GTV-e são arquivados em:
+
+`<Cliente>\DEPARTAMENTOS\FISCAL\<modelo>\<AAAA>\<AAAA-MM>\<ENTRADA|SAIDA>\<XML|PDF>\<arquivo>`
+
+- `<modelo>`: `NF 55`, `NF 65`, `CT-e 57`, `CT-e OS 67`, `MDF-e 58`, `GTV-e 64`.
+- `ENTRADA`: nota recebida (empresa tomadora/destinatária); `SAIDA`: nota
+  emitida pela empresa.
+- O worker de integridade realoca o acervo já salvo no layout antigo (sem
+  direção), mantém a leitura do legado (mesmo com `xmlPath` nulo) e só remove a
+  cópia antiga depois de persistir o novo caminho no banco.
+
 ## Robô de leitura (Obrigações › Robô)
 
 - Área dedicada: escolher cliente + obrigação + competência opcional, arrastar/

@@ -8,6 +8,7 @@ import {
   emissionTimestamp,
   extractEmissionYmd,
   resolveDfeDirecao,
+  resolveDfeDirecaoPasta,
 } from '../../../shared/dfe-direcao'
 import type { AppSettings } from '../../../shared/types'
 import type { AppDatabase } from '../db/database'
@@ -71,10 +72,11 @@ import * as eventRepo from './repositories/dfe-events'
 import * as inboxRepo from './repositories/dfe-inbox'
 import * as jobsRepo from './repositories/dfe-jobs'
 import * as saidaCoverageRepo from './repositories/dfe-saida-coverage'
-import { processPdfJobs, enqueuePdfJob } from './dfe-pdf-queue'
+import { processPdfJobs, enqueuePdfJob, derivePdfRelativePath } from './dfe-pdf-queue'
 import * as nsuRepo from './repositories/dfe-nsu-control'
 import * as serviceNsuRepo from './repositories/dfe-service-nsu-control'
 import { reconciliarColetaDfe, type DfeReconciliationKind } from './dfe-reconciliation'
+import { loadDfeCompanyOwnership } from './dfe-ownership'
 
 /** Intervalo padrão entre varreduras locais do Worker Bot (60s). */
 export const DEFAULT_DFE_WORKER_INTERVAL_MS = 60_000
@@ -381,6 +383,42 @@ function onlyDigits(value: string | null | undefined): string {
 
 function pickStr(value: unknown): string | null {
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null
+}
+
+/** Polos reais do resumo persistido (fallback quando a coluna está nula). */
+function polosFromRawResumo(raw: string | null | undefined): {
+  emitenteCnpj: string | null
+  destinatarioCnpj: string | null
+  tomadorCnpj: string | null
+  autXmlCnpjs: string[]
+} {
+  const empty = {
+    emitenteCnpj: null,
+    destinatarioCnpj: null,
+    tomadorCnpj: null,
+    autXmlCnpjs: [] as string[],
+  }
+  if (!raw) return empty
+  try {
+    const obj = JSON.parse(raw) as Record<string, unknown>
+    const autXmlCnpjs: string[] = []
+    for (const key of ['autXmlCnpjs', 'autorizadosCnpj']) {
+      const value = obj[key]
+      if (Array.isArray(value)) {
+        for (const item of value) {
+          if (typeof item === 'string' && item.trim()) autXmlCnpjs.push(item.trim())
+        }
+      }
+    }
+    return {
+      emitenteCnpj: pickStr(obj.cnpj),
+      destinatarioCnpj: pickStr(obj.destinatarioCnpj),
+      tomadorCnpj: pickStr(obj.tomadorCnpj),
+      autXmlCnpjs,
+    }
+  } catch {
+    return empty
+  }
 }
 
 /**
@@ -728,11 +766,7 @@ export async function runDfeIntegritySweep(
           .where(eq(clients.id, nsuRow.companyId))
           .get()
         const companyDocDigits = onlyDigits(companyRow?.document)
-        const isOwnedCnpj =
-          nsuRow.cnpj === companyDocDigits ||
-          (companyDocDigits.length === 14 &&
-            nsuRow.cnpj.slice(0, 8) === companyDocDigits.slice(0, 8)) ||
-          validCertCnpjs.has(nsuRow.cnpj)
+        const isOwnedCnpj = nsuRow.cnpj === companyDocDigits || validCertCnpjs.has(nsuRow.cnpj)
         if (!isOwnedCnpj && validCertCnpjs.size > 0) {
           db.delete(dfeNsuControl)
             .where(
@@ -850,11 +884,7 @@ export async function runDfeIntegritySweep(
             .where(eq(clients.id, svcRow.companyId))
             .get()
           const companyDocDigits = onlyDigits(companyRow?.document)
-          const isOwnedCnpj =
-            svcRow.cnpj === companyDocDigits ||
-            (companyDocDigits.length === 14 &&
-              svcRow.cnpj.slice(0, 8) === companyDocDigits.slice(0, 8)) ||
-            validCertCnpjs.has(svcRow.cnpj)
+          const isOwnedCnpj = svcRow.cnpj === companyDocDigits || validCertCnpjs.has(svcRow.cnpj)
           if (!isOwnedCnpj && validCertCnpjs.size > 0) {
             db.delete(dfeServiceNsuControl).where(svcWhere).run()
             continue
@@ -918,89 +948,25 @@ export async function runDfeIntegritySweep(
       }
 
       // -----------------------------------------------------------------------
-      // Conjunto de CNPJs de cada empresa (regra compartilhada de direção):
-      // documento do cliente + CNPJs vinculados (certificados e controle NSU
-      // NF-e/serviços). Mesma raiz-8 conta como mesma empresa (filial ×
-      // matriz) — ver `cnpjInCompanySet`. Cacheado por ronda/empresa.
+      // Propriedade por empresa (fonte única): cadastro + certificados com
+      // vínculo explícito (matriz/filial). autXML e raiz-8 sem vínculo NÃO
+      // tornam um CNPJ da empresa. Cacheado por ronda/empresa.
       // -----------------------------------------------------------------------
-      const companyCertCnpjCache = new Map<string, Set<string>>()
-      const certCnpjsForCompany = (companyId: string): Set<string> => {
-        const cached = companyCertCnpjCache.get(companyId)
-        if (cached) return cached
-        const set = new Set<string>()
-        try {
-          for (const cert of listDfeCertificateCandidates(db, companyId, nowFn())) {
-            const d = onlyDigits(certificateCnpjOf(cert))
-            if (d) set.add(d)
-          }
-        } catch {
-          // Sem candidatos de certificado: o conjunto segue com os demais vínculos.
-        }
-        companyCertCnpjCache.set(companyId, set)
-        return set
-      }
+      const ownership = loadDfeCompanyOwnership(db)
       const companyCnpjSetCache = new Map<string, Set<string>>()
       const companyCnpjSetFor = (companyId: string): Set<string> => {
         const cached = companyCnpjSetCache.get(companyId)
         if (cached) return cached
-        const set = new Set<string>()
-        const docDigits = onlyDigits(companyMap.get(companyId)?.document)
-        if (docDigits) set.add(docDigits)
-        for (const d of certCnpjsForCompany(companyId)) set.add(d)
-        try {
-          const rows = db
-            .select({ cnpj: dfeNsuControl.cnpj })
-            .from(dfeNsuControl)
-            .where(eq(dfeNsuControl.companyId, companyId))
-            .all()
-          for (const r of rows) {
-            const d = onlyDigits(r.cnpj)
-            if (d) set.add(d)
-          }
-        } catch {
-          // Sem controle NSU consultável nesta ronda: documento/certificados bastam.
-        }
-        try {
-          for (const r of serviceNsuRepo.listAll(db)) {
-            if (r.companyId !== companyId) continue
-            const d = onlyDigits(r.cnpj)
-            if (d) set.add(d)
-          }
-        } catch {
-          // Banco pré-v33 (sem a tabela de serviço): conjunto da NF-e já montado.
-        }
+        const set = new Set(ownership.byCompany.get(companyId) ?? [])
         companyCnpjSetCache.set(companyId, set)
         return set
       }
-      const cnpjInCompanySet = (digits: string, set: Set<string>): boolean => {
-        if (!digits) return false
-        if (set.has(digits)) return true
-        if (digits.length !== 14) return false
-        const root = digits.slice(0, 8)
-        for (const candidate of set) {
-          if (candidate.length === 14 && candidate.slice(0, 8) === root) return true
-        }
-        return false
-      }
-      const companyIdByDocumentCnpj = new Map<string, string>()
-      for (const c of companyMap.values()) {
-        const d = onlyDigits(c.document)
-        if (d.length === 14 && !companyIdByDocumentCnpj.has(d)) {
-          companyIdByDocumentCnpj.set(d, c.id)
-        }
-      }
+      const cnpjInCompanySet = (digits: string, set: Set<string>): boolean =>
+        Boolean(digits) && set.has(digits)
+      const companyIdByDocumentCnpj = new Map(ownership.byDocument)
       const findCompanyIdByCnpj = (digits: string): string | undefined => {
         if (!digits) return undefined
-        const byDocument = companyIdByDocumentCnpj.get(digits)
-        if (byDocument) return byDocument
-        for (const companyId of companyMap.keys()) {
-          if (companyCnpjSetFor(companyId).has(digits)) return companyId
-        }
-        // Raiz-8: filial sem documento/certificado próprio mapeado à empresa-mãe.
-        for (const companyId of companyMap.keys()) {
-          if (cnpjInCompanySet(digits, companyCnpjSetFor(companyId))) return companyId
-        }
-        return undefined
+        return ownership.byDocument.get(digits) ?? ownership.byCnpj.get(digits)
       }
 
       // Migrações de titularidade que autorizam reset de NSU: chaveadas pelo
@@ -1752,11 +1718,10 @@ export async function runDfeIntegritySweep(
               const currentCnpj = onlyDigits(companyMap.get(row.companyId)?.document)
               const originSet = companyCnpjSetFor(row.companyId)
               // Proveniência da distribuição: se o CNPJ que consultou o documento
-              // pertence à empresa arquivada (documento, certificados/controlos
-              // NSU vinculados ou mesma raiz-8), o documento é dela por definição
-              // — nunca mover/apagar/copiar nesta reconciliação (MDF-e autXML).
+              // pertence à empresa arquivada (cadastro ou certificado com vínculo
+              // explícito), o documento é dela por definição. autXML/raiz-8 sem
+              // vínculo não protegem nada nesta reconciliação.
               const consultaD = onlyDigits(row.consultaCnpj)
-              const consultaEhEmpresa = Boolean(consultaD && cnpjInCompanySet(consultaD, originSet))
               // Legado CT-e/MDF-e sem proveniência: fail-closed (não mover).
               const modeloRow = modeloFromChave(row.chaveAcesso) || row.modelo
               const legadoProtegido =
@@ -1765,7 +1730,10 @@ export async function runDfeIntegritySweep(
                   modeloRow === '58' ||
                   modeloRow === '64') &&
                 !consultaD
-              const protectedByProvenance = legadoProtegido || consultaEhEmpresa
+              // Consultar (mesmo com certificado da própria empresa) não prova
+              // posse: autXML não protege o documento da origem. Só a presença
+              // de um polo real no conjunto da empresa mantém a linha aqui.
+              const protectedByProvenance = legadoProtegido
               const originHasPole =
                 protectedByProvenance ||
                 [emitD, destD, tomD, remD, expedD, recebD].some(
@@ -2037,19 +2005,41 @@ export async function runDfeIntegritySweep(
             let prepError: string | undefined
             try {
               const migFolder = resolveClientFolder(db, effectiveCompanyId)
+              // Data estável do destino: nunca o relógio do dia (linha sem
+              // dataEmissão não pode "andar" de competência a cada ronda).
+              const migData = row.dataEmissao ?? row.emissionYmd ?? row.createdAt
+              // Direção da pasta (ENTRADA/SAIDA) pela perspectiva da empresa
+              // dona do arquivo: recebida (tomador/destinatária) × emitida.
+              const migCompany = companyMap.get(effectiveCompanyId) ?? companyMap.get(row.companyId)
+              const migRaw = polosFromRawResumo(row.rawResumoJson)
+              const migDirecao = resolveDfeDirecaoPasta(
+                {
+                  chaveAcesso: row.chaveAcesso,
+                  emitenteCnpj: row.emitenteCnpj ?? migRaw.emitenteCnpj,
+                  destinatarioCnpj: row.destinatarioCnpj ?? migRaw.destinatarioCnpj,
+                  tomadorCnpj: row.tomadorCnpj ?? migRaw.tomadorCnpj,
+                  companyCnpj: onlyDigits(migCompany?.document),
+                  consultaCnpj: row.consultaCnpj,
+                  autXmlCnpjs: migRaw.autXmlCnpjs,
+                },
+                companyIdByDocumentCnpj.keys(),
+                companyCnpjSetFor(effectiveCompanyId),
+              )
               const migXmlSubDir = buildDfeSubDir(
                 migFolder,
                 migModelo,
-                row.dataEmissao,
+                migData,
                 migNumero,
                 'XML',
+                migDirecao,
               )
               const migPdfSubDir = buildDfeSubDir(
                 migFolder,
                 migModelo,
-                row.dataEmissao,
+                migData,
                 migNumero,
                 'PDF',
+                migDirecao,
               )
               const desiredXmlRelPath = path.join(
                 migXmlSubDir,
@@ -2352,8 +2342,8 @@ export async function runDfeIntegritySweep(
 
               // Direção pela regra compartilhada (shared/dfe-direcao.ts):
               // NUNCA fabricar destinatarioCnpj a partir do cliente. Emitente
-              // ∈ {documento, vinculados/certificados/NSU, mesma raiz-8} da
-              // empresa OU emitente == consultaCnpj ⇒ SAÍDA (não preencher);
+              // ∈ {cadastro, certificado com vínculo explícito} da empresa OU
+              // emitente == consultaCnpj ⇒ SAÍDA (não preencher);
               // dest/tomador ∈ conjunto ⇒ ENTRADA já representada pelo campo
               // real; sem polo da empresa e sem dest ⇒ deixa null (a leitura
               // infere com consultaCnpj/companyCnpj). Só se completa o NOME
@@ -2463,14 +2453,64 @@ export async function runDfeIntegritySweep(
               }
               db.update(dfeDocuments).set(updatePatch).where(eq(dfeDocuments.id, row.id)).run()
 
-              // Cópia na pasta da empresa anterior: removida só DEPOIS do
-              // UPDATE persistir (nunca antes — janela FS≠BD do worker).
+              // Cópia na pasta antiga: removida só DEPOIS do UPDATE persistir
+              // (nunca antes — janela FS≠BD do worker) e apenas quando nenhuma
+              // outra linha do mesmo documento ainda referencia o arquivo.
               if (result.archivedFromAbs) {
                 try {
                   await assertSafeDfeWritePath(rootPath, result.archivedFromAbs)
-                  await fs.unlink(result.archivedFromAbs)
+                  const oldAbs = path.resolve(result.archivedFromAbs)
+                  // Windows: comparação de caminho é case-insensitive.
+                  const norm = (p: string): string => {
+                    const r = path.resolve(p)
+                    return process.platform === 'win32' ? r.toLowerCase() : r
+                  }
+                  const oldNorm = norm(oldAbs)
+                  const stillReferenced = db
+                    .select({ id: dfeDocuments.id, xmlPath: dfeDocuments.xmlPath })
+                    .from(dfeDocuments)
+                    .where(eq(dfeDocuments.chaveAcesso, row.chaveAcesso))
+                    .all()
+                    .some((r) => {
+                      if (r.id === row.id || !r.xmlPath) return false
+                      const abs = path.isAbsolute(r.xmlPath)
+                        ? r.xmlPath
+                        : path.join(rootPath, r.xmlPath)
+                      return norm(abs) === oldNorm
+                    })
+                  if (!stillReferenced) await fs.unlink(oldAbs)
                 } catch {
                   /* residual não bloqueia a ronda */
+                }
+              }
+
+              // PDF irmão do layout antigo: acompanha o XML realocado para o
+              // destino estruturado (nunca fica órfão na pasta antiga). Se o
+              // destino já tem PDF, a cópia antiga é removida. Cobre também o
+              // PDF canônico `dfe/<empresa>/<chave>.pdf` quando xmlPath é nulo.
+              if (row.xmlPath !== currentXmlPath && prep.item.desiredPdfAbsoluto) {
+                const oldPdfRels = new Set<string>()
+                if (row.xmlPath) oldPdfRels.add(derivePdfRelativePath(row.xmlPath))
+                oldPdfRels.add(path.join('dfe', row.companyId, `${row.chaveAcesso}.pdf`))
+                for (const oldPdfRel of oldPdfRels) {
+                  const oldPdfAbs = path.isAbsolute(oldPdfRel)
+                    ? oldPdfRel
+                    : path.join(rootPath, oldPdfRel)
+                  const newPdfAbs = prep.item.desiredPdfAbsoluto
+                  if (oldPdfAbs === newPdfAbs) continue
+                  try {
+                    await assertSafeDfeWritePath(rootPath, oldPdfAbs)
+                    await fs.access(oldPdfAbs)
+                    await fs.mkdir(path.dirname(newPdfAbs), { recursive: true })
+                    try {
+                      await fs.access(newPdfAbs)
+                      await fs.unlink(oldPdfAbs)
+                    } catch {
+                      await fs.rename(oldPdfAbs, newPdfAbs)
+                    }
+                  } catch {
+                    /* PDF antigo ausente/inacessível não bloqueia a ronda */
+                  }
                 }
               }
 
@@ -2882,21 +2922,9 @@ export async function runDfeIntegritySweep(
                   : [emitDCompleto, destDCompleto, tomDCompleto, consultaDCompleto]
             ).filter((v, idx, arr) => Boolean(v) && arr.indexOf(v) === idx)
             const effectiveTransportCnpj = (t: CienciaT): string => onlyDigits(t.cnpj) || cnpj
-            let chosenTransport = preferredPolesCompleto
+            const chosenTransport = preferredPolesCompleto
               .map((pole) => transportsC.find((t) => effectiveTransportCnpj(t) === pole))
               .find((t) => t !== undefined)
-            if (!chosenTransport) {
-              chosenTransport = transportsC.find((t) => {
-                const eff = effectiveTransportCnpj(t)
-                return preferredPolesCompleto.some(
-                  (pole) =>
-                    cnpjInCompanySet(pole, companySetCompleto) &&
-                    eff.length === 14 &&
-                    pole.length === 14 &&
-                    eff.slice(0, 8) === pole.slice(0, 8),
-                )
-              })
-            }
             if (!chosenTransport) {
               errors.push(`completude-por-chave-sem-transporte-polo:${doc.id}`)
               logger.warn('dfe.worker.completude_sem_transporte_polo', {

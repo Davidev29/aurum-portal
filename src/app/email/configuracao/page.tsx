@@ -1,0 +1,325 @@
+'use client'
+
+import * as React from 'react'
+import Link from 'next/link'
+import { useQueryClient } from '@tanstack/react-query'
+import { Activity, Mail, RefreshCw, Save } from 'lucide-react'
+import { toast } from 'sonner'
+import type { AppSettings } from '@shared/types'
+import { aurumBitPortal, errorMessage } from '@/lib/api'
+import { useEmailAccounts, useEmailSyncStatus } from '@/lib/email-queries'
+import { queryKeys, useSettings } from '@/lib/queries'
+import { formatDateTime } from '@/lib/utils'
+import { AppShell } from '@/components/app-shell'
+import { PageHeader } from '@/components/page-header'
+import { Alert } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
+import { Button, buttonVariants } from '@/components/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Field, Input, Label } from '@/components/ui/input'
+import { ScreenSkeleton } from '@/components/ui/primitives'
+import { Switch } from '@/components/ui/switch'
+
+interface EmailSettingsDraft {
+  emailModuleEnabled: boolean
+  emailStoreSnippets: boolean
+  emailMarkSeenOnServer: boolean
+  emailSyncPollMinutes: string
+  emailMaxAttachmentMb: string
+  emailRetentionDays: string
+}
+
+function toDraft(settings: AppSettings): EmailSettingsDraft {
+  return {
+    emailModuleEnabled: settings.emailModuleEnabled,
+    emailStoreSnippets: settings.emailStoreSnippets,
+    emailMarkSeenOnServer: settings.emailMarkSeenOnServer,
+    emailSyncPollMinutes: String(settings.emailSyncPollMinutes),
+    emailMaxAttachmentMb: String(settings.emailMaxAttachmentMb),
+    emailRetentionDays: String(settings.emailRetentionDays),
+  }
+}
+
+function parseRange(value: string, min: number, max: number): number | null {
+  const parsed = Number(value)
+  if (!Number.isInteger(parsed) || parsed < min || parsed > max) return null
+  return parsed
+}
+
+function ToggleRow({
+  id,
+  label,
+  description,
+  checked,
+  onChange,
+}: {
+  id: string
+  label: string
+  description: string
+  checked: boolean
+  onChange: (checked: boolean) => void
+}) {
+  return (
+    <div className="flex items-start justify-between gap-4 rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)]/40 px-3 py-2.5">
+      <div className="min-w-0">
+        <Label htmlFor={id}>{label}</Label>
+        <p className="mt-0.5 text-xs leading-snug text-[var(--pv-muted)]">{description}</p>
+      </div>
+      <Switch id={id} checked={checked} onCheckedChange={onChange} aria-label={label} />
+    </div>
+  )
+}
+
+export default function EmailSettingsPage() {
+  const queryClient = useQueryClient()
+  const { data: settings, isLoading, isError, error, refetch } = useSettings()
+  const [draft, setDraft] = React.useState<EmailSettingsDraft | null>(null)
+  const [saving, setSaving] = React.useState(false)
+  const [formError, setFormError] = React.useState<string | null>(null)
+
+  React.useEffect(() => {
+    if (!settings) return
+    setDraft((current) => current ?? toDraft(settings))
+  }, [settings])
+
+  const moduleEnabled = settings?.emailModuleEnabled !== false
+  const accountsQ = useEmailAccounts({ enabled: moduleEnabled })
+  const syncQ = useEmailSyncStatus({ enabled: moduleEnabled, refetchInterval: 30_000 })
+  const sync = syncQ.data
+
+  const update = <K extends keyof EmailSettingsDraft>(key: K, value: EmailSettingsDraft[K]) => {
+    setDraft((current) => (current ? { ...current, [key]: value } : current))
+  }
+
+  const save = async () => {
+    if (!draft) return
+    const poll = parseRange(draft.emailSyncPollMinutes, 1, 60)
+    const maxAttachment = parseRange(draft.emailMaxAttachmentMb, 1, 48)
+    const retention = parseRange(draft.emailRetentionDays, 1, 3650)
+    if (poll == null) {
+      setFormError('O intervalo de sincronização deve ser um número inteiro entre 1 e 60 minutos.')
+      return
+    }
+    if (maxAttachment == null) {
+      setFormError('O limite de anexo deve ser um número inteiro entre 1 e 48 MB.')
+      return
+    }
+    if (retention == null) {
+      setFormError('A retenção deve ser um número inteiro entre 1 e 3650 dias.')
+      return
+    }
+    setSaving(true)
+    setFormError(null)
+    try {
+      const updated = await aurumBitPortal().settings.set({
+        emailModuleEnabled: draft.emailModuleEnabled,
+        emailStoreSnippets: draft.emailStoreSnippets,
+        emailMarkSeenOnServer: draft.emailMarkSeenOnServer,
+        emailSyncPollMinutes: poll,
+        emailMaxAttachmentMb: maxAttachment,
+        emailRetentionDays: retention,
+      })
+      queryClient.setQueryData(queryKeys.settings, updated)
+      setDraft(toDraft(updated))
+      toast.success('Configurações de e-mail salvas.')
+    } catch (saveError) {
+      setFormError(errorMessage(saveError))
+      toast.error(errorMessage(saveError))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <AppShell>
+      <PageHeader
+        title="Configurações de e-mail"
+        description="Ajuste o comportamento do módulo, a retenção e o diagnóstico da sincronização."
+        icon={<Mail className="h-5 w-5" />}
+        actions={
+          <Link href="/email" className={buttonVariants({ variant: 'secondary', size: 'sm' })}>
+            Voltar à caixa
+          </Link>
+        }
+      />
+
+      {isLoading ? (
+        <ScreenSkeleton variant="settings" />
+      ) : isError ? (
+        <Alert
+          variant="danger"
+          title="Não foi possível carregar as configurações"
+          action={
+            <Button size="sm" variant="secondary" onClick={() => void refetch()}>
+              Tentar de novo
+            </Button>
+          }
+        >
+          {errorMessage(error)}
+        </Alert>
+      ) : draft ? (
+        <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
+          <Card>
+            <CardHeader>
+              <CardTitle>Preferências do módulo</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <ToggleRow
+                id="email-module-enabled"
+                label="Módulo de e-mail habilitado"
+                description="Mostra o menu E-mail e permite usar a caixa de entrada e a fila."
+                checked={draft.emailModuleEnabled}
+                onChange={(checked) => update('emailModuleEnabled', checked)}
+              />
+              <ToggleRow
+                id="email-store-snippets"
+                label="Guardar trechos das mensagens"
+                description="Salva um resumo curto do corpo para busca rápida; desligado, guarda só metadados."
+                checked={draft.emailStoreSnippets}
+                onChange={(checked) => update('emailStoreSnippets', checked)}
+              />
+              <ToggleRow
+                id="email-mark-seen"
+                label="Marcar como lido no servidor"
+                description="Depois de persistir a mensagem, marca \\Seen na caixa original (desligado por padrão)."
+                checked={draft.emailMarkSeenOnServer}
+                onChange={(checked) => update('emailMarkSeenOnServer', checked)}
+              />
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field
+                  label="Intervalo de sincronização (min)"
+                  hint="De quanto em quanto tempo o worker busca novas mensagens (1 a 60)."
+                >
+                  <Input
+                    type="number"
+                    min={1}
+                    max={60}
+                    value={draft.emailSyncPollMinutes}
+                    onChange={(event) => update('emailSyncPollMinutes', event.target.value)}
+                  />
+                </Field>
+                <Field
+                  label="Limite de anexo (MB)"
+                  hint="Tamanho máximo por anexo enviado (1 a 48)."
+                >
+                  <Input
+                    type="number"
+                    min={1}
+                    max={48}
+                    value={draft.emailMaxAttachmentMb}
+                    onChange={(event) => update('emailMaxAttachmentMb', event.target.value)}
+                  />
+                </Field>
+                <Field
+                  label="Retenção (dias)"
+                  hint="Dias até apagar corpo e anexos; envelope e auditoria permanecem (1 a 3650)."
+                  className="sm:col-span-2"
+                >
+                  <Input
+                    type="number"
+                    min={1}
+                    max={3650}
+                    value={draft.emailRetentionDays}
+                    onChange={(event) => update('emailRetentionDays', event.target.value)}
+                  />
+                </Field>
+              </div>
+
+              {formError ? (
+                <Alert variant="danger" title="Revise os valores">
+                  {formError}
+                </Alert>
+              ) : null}
+
+              <div className="flex justify-end">
+                <Button onClick={() => void save()} disabled={saving}>
+                  <Save className="h-4 w-4" aria-hidden="true" />
+                  {saving ? 'Salvando…' : 'Salvar configurações'}
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card className="h-fit">
+            <CardHeader className="flex-row items-center justify-between gap-2">
+              <CardTitle className="flex items-center gap-2">
+                <Activity className="h-4 w-4 text-[var(--pv-accent)]" aria-hidden="true" />
+                Diagnóstico
+              </CardTitle>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                onClick={() => {
+                  void syncQ.refetch()
+                  void accountsQ.refetch()
+                }}
+                aria-label="Atualizar diagnóstico"
+                title="Atualizar diagnóstico"
+              >
+                <RefreshCw className={syncQ.isFetching ? 'h-4 w-4 animate-spin' : 'h-4 w-4'} />
+              </Button>
+            </CardHeader>
+            <CardContent>
+              <dl className="space-y-2.5 text-sm">
+                <div className="flex items-center justify-between gap-3">
+                  <dt className="text-[var(--pv-muted)]">Módulo</dt>
+                  <dd>
+                    <Badge variant={moduleEnabled ? 'success' : 'outline'}>
+                      {moduleEnabled ? 'Ativo' : 'Desativado'}
+                    </Badge>
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <dt className="text-[var(--pv-muted)]">Contas configuradas</dt>
+                  <dd className="font-semibold tabular-nums">
+                    {accountsQ.isLoading
+                      ? '…'
+                      : accountsQ.isError
+                        ? '—'
+                        : (accountsQ.data?.length ?? 0)}
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <dt className="text-[var(--pv-muted)]">Sincronização</dt>
+                  <dd>
+                    {syncQ.isError ? (
+                      <Badge variant="secondary">Indisponível</Badge>
+                    ) : sync?.running ? (
+                      <Badge variant="info">Executando</Badge>
+                    ) : sync?.lastError ? (
+                      <Badge variant="warning">Com erro</Badge>
+                    ) : (
+                      <Badge variant="success">Ociosa</Badge>
+                    )}
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <dt className="text-[var(--pv-muted)]">Última execução</dt>
+                  <dd className="text-xs tabular-nums">{formatDateTime(sync?.lastRunAt)}</dd>
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <dt className="text-[var(--pv-muted)]">Envios pendentes</dt>
+                  <dd className="font-semibold tabular-nums">{sync?.pendingOutbox ?? '—'}</dd>
+                </div>
+              </dl>
+              {syncQ.isError ? (
+                <p className="mt-3 text-xs text-[var(--pv-danger)]" role="alert">
+                  {errorMessage(syncQ.error)}
+                </p>
+              ) : sync?.lastError ? (
+                <p className="mt-3 text-xs text-[var(--pv-warning)]" role="status">
+                  {sync.lastError}
+                </p>
+              ) : null}
+              <p className="mt-4 text-[11px] leading-snug text-[var(--pv-faint)]">
+                O diagnóstico reflete o worker em execução. Alterações acima só valem depois de
+                salvar.
+              </p>
+            </CardContent>
+          </Card>
+        </div>
+      ) : null}
+    </AppShell>
+  )
+}

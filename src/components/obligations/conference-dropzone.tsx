@@ -37,18 +37,18 @@ import {
 } from '@/components/ui/dialog'
 import { FILES_MAX_BYTES } from '@shared/constants'
 import { deliveryCompetenceOf } from '@shared/obligation-delivery'
-import type { AnchorHit, DocumentTemplate } from '@shared/types'
+import type { AnchorHit, DocumentPanelItem, DocumentTemplate } from '@shared/types'
+import { ConfirmDialog } from '@/components/confirm-dialog'
+import { roleOfAnchor } from '@/lib/robot-wizard'
 import {
-  extractUniqueCnpj,
-  clientLegalNameMatches,
-  onlyDigits,
-  parseCompetenceWizard,
-  roleOfAnchor,
-  scoreTemplateIdentity,
-} from '@/lib/robot-wizard'
+  describeRecognition,
+  recognizeDocument,
+  type RecognitionOutcome,
+} from '@/lib/document-recognition'
 import {
   canProtocolQueueItem,
   CONFERENCE_QUEUE_STORAGE_KEY,
+  conferenceQueueBadge,
   conferenceQueueDuplicateReason,
   formatConferenceCnpj,
   groupConferenceQueue,
@@ -64,7 +64,6 @@ import { DocumentReviewDialog } from './document-review-dialog'
  * base64 e cancelamento por token (remover/trocar invalida o trabalho).
  */
 const FILES_PER_BATCH = 10
-const AUTO_DETECT_TEMPLATES = 12
 
 const GENERIC_QUEUE_ERROR = 'Não foi possível concluir a operação.'
 
@@ -198,12 +197,20 @@ function buildClassificationChecklist(
   const entries: Array<{ label: string; value: string; state: 'ok' | 'attention' | 'manual' }> = [
     {
       label: 'Cliente',
-      value: item.clientName || 'Não identificado',
+      value:
+        item.clientName ||
+        (item.extractedCnpj
+          ? `CNPJ ${formatConferenceCnpj(item.extractedCnpj)}`
+          : 'Não identificado'),
       state: manual ? 'manual' : item.clientId ? 'ok' : 'attention',
     },
     {
       label: 'CNPJ',
-      value: item.clientDocument ? formatConferenceCnpj(item.clientDocument) : 'Não identificado',
+      value: item.clientDocument
+        ? formatConferenceCnpj(item.clientDocument)
+        : item.extractedCnpj
+          ? formatConferenceCnpj(item.extractedCnpj)
+          : 'Não lido',
       state: manual ? 'manual' : item.clientId ? 'ok' : 'attention',
     },
     {
@@ -237,6 +244,40 @@ function buildClassificationChecklist(
   return entries
 }
 
+/** Resumo somente leitura de um documento JÁ protocolado (olhinho da substituição). */
+function buildProtocoledChecklist(
+  item: DocumentPanelItem,
+  context?: { clientName?: string; obligationLabel?: string } | null,
+): Array<{ label: string; value: string; state: 'ok' | 'attention' | 'manual' }> {
+  return [
+    { label: 'Cliente', value: context?.clientName || item.clientId, state: 'ok' },
+    { label: 'Obrigação', value: context?.obligationLabel || item.obligationId, state: 'ok' },
+    {
+      label: 'Competência',
+      value: item.competence
+        ? `${item.competence.slice(5)}.${item.competence.slice(0, 4)}`
+        : 'Não informada',
+      state: item.competence ? 'ok' : 'attention',
+    },
+    {
+      label: 'Protocolo',
+      value: item.protocolo || 'Não informado',
+      state: item.protocolo ? 'ok' : 'attention',
+    },
+    {
+      label: 'Situação',
+      value:
+        item.protocolStatus === 'complemented' ? 'Documento complementar' : 'Documento principal',
+      state: 'ok',
+    },
+    {
+      label: 'Confiança da leitura',
+      value: `${item.confidence}%`,
+      state: item.confidence >= 80 ? 'ok' : 'attention',
+    },
+  ]
+}
+
 function looksLikePaymentGuide(value: string): boolean {
   const normalized = value
     .normalize('NFD')
@@ -267,23 +308,6 @@ function protocolAttentionMessage(reason?: string | null): string {
     default:
       return 'Reconhecido — direto indisponível (mandato ou auto-protocolo); clique em Protocolar para conferência final.'
   }
-}
-
-function documentMatchScore(template: DocumentTemplate, hits: AnchorHit[]): number | null {
-  if (
-    template.anchors.filter((anchor) => roleOfAnchor(anchor) === 'cnpj').length !== 1 ||
-    template.anchors.filter((anchor) => roleOfAnchor(anchor) === 'competence').length !== 1 ||
-    template.anchors.filter((anchor) => roleOfAnchor(anchor) === 'clientName').length > 1
-  ) {
-    return null
-  }
-  // Todo identificador configurado deve ser lido: são cumulativos, não alternativas.
-  const identityConfidence = scoreTemplateIdentity(template.anchors, hits)
-  if (identityConfidence === null) return null
-  return (
-    identityConfidence * 0.75 +
-    (hits.length ? hits.reduce((sum, hit) => sum + hit.confidence, 0) / hits.length : 0) * 0.25
-  )
 }
 
 /** Base64 sem congelar a thread: cede a cada ~1 MB. */
@@ -330,6 +354,14 @@ export function ConferenceDropzone() {
   const [linkSaving, setLinkSaving] = React.useState(false)
   const [duplicateTargetId, setDuplicateTargetId] = React.useState<string | null>(null)
   const [duplicateSaving, setDuplicateSaving] = React.useState(false)
+  /** Protocolos existentes na competência (alvos de substituição individual). */
+  const [protocoledExisting, setProtocoledExisting] = React.useState<{
+    loading: boolean
+    error?: string
+    items: DocumentPanelItem[]
+  }>({ loading: false, items: [] })
+  const [previewExisting, setPreviewExisting] = React.useState<DocumentPanelItem | null>(null)
+  const [replaceTarget, setReplaceTarget] = React.useState<DocumentPanelItem | null>(null)
   const linkFromBatchRef = React.useRef(false)
   /** Evita loop modal→retry→modal quando a causa raiz não é vínculo. */
   const linkRetryRef = React.useRef(new Map<string, number>())
@@ -508,6 +540,9 @@ export function ConferenceDropzone() {
       clientId: '',
       clientName: undefined,
       clientDocument: undefined,
+      extractedCnpj: undefined,
+      clientMatchCount: undefined,
+      gap: undefined,
       clientNameVerified: undefined,
       protocolEligible: undefined,
       protocolConfidence: undefined,
@@ -521,128 +556,81 @@ export function ConferenceDropzone() {
         ? { jobId: undefined }
         : {}),
     })
-    if (all.length === 0) {
-      patch(id, {
-        status: 'attention',
-        errorCode: 'Nenhum molde está parametrizado no Robô.',
+    // Orquestração: sonda todos os layouts de uma vez, pontua e decide.
+    // Vários moldes podem apontar para a MESMA obrigação (prefeituras com
+    // layouts diferentes) sem virar ambiguidade.
+    let outcome: RecognitionOutcome
+    try {
+      outcome = await recognizeDocument({
+        stagingPath,
+        templates: all,
+        clients: (clients ?? []).map((client) => ({
+          id: client.id,
+          name: client.name,
+          document: client.document,
+          status: client.status,
+        })),
+        obligations: (obligations ?? []).map((obligation) => ({
+          id: obligation.id,
+          sigla: obligation.sigla,
+          name: obligation.name,
+          active: obligation.active,
+        })),
+        extract: (input) => templatesApi().extractPreview(input),
+        onProgress: (progress) =>
+          patch(id, {
+            progress:
+              progress.phase === 'probe'
+                ? `lendo documento ${progress.current}/${progress.total}`
+                : 'avaliando moldes',
+          }),
+        isCancelled: () => !isCurrent(id, run),
       })
-      hitsByItemRef.current.delete(id)
-      return
-    }
-    const matches: Array<{
-      templateId: string
-      templateName: string
-      confidence: number
-      hits: AnchorHit[]
-      score: number
-      obligationId?: string | null
-    }> = []
-    // Cada molde é um layout possível da guia. Avalia o lote todo para não
-    // escolher o primeiro município quando há mais de um molde compatível.
-    const candidates = all.slice(0, AUTO_DETECT_TEMPLATES)
-    for (const [index, template] of candidates.entries()) {
+    } catch (error) {
       if (!isCurrent(id, run)) return
-      patch(id, { progress: `molde ${index + 1}/${candidates.length}` })
-      try {
-        const result = await templatesApi().extractPreview({
-          stagingPath,
-          anchors: template.anchors,
-        })
-        if (!isCurrent(id, run)) return
-        const identityScore = documentMatchScore(template, result.values)
-        const cnpjCandidate = hitForRole(template, result.values, 'cnpj')
-        const cnpjBonus = cnpjCandidate && extractUniqueCnpj(cnpjCandidate.value) ? 1000 : 0
-        const score = identityScore === null ? null : identityScore + cnpjBonus
-        if (score !== null) {
-          matches.push({
-            templateId: template.id,
-            templateName: template.name,
-            confidence: result.confidence,
-            hits: result.values,
-            score,
-            obligationId: template.obligationId,
-          })
-        }
-      } catch {
-        // Molde incompatível: tenta o próximo.
-      }
-    }
-    if (!isCurrent(id, run)) return
-    matches.sort((a, b) => b.score - a.score)
-    const best = matches[0] ?? null
-    if (!best) {
       patch(id, {
         status: 'attention',
         progress: undefined,
-        errorCode:
-          all.length > candidates.length
-            ? `Testei ${candidates.length} de ${all.length} moldes — nenhum confirmou todos os campos obrigatórios.`
-            : 'Nenhum molde confirmou todos os campos obrigatórios.',
+        errorCode: describeQueueError(error),
       })
       hitsByItemRef.current.delete(id)
       return
     }
-    const alternate = matches[1]
-    if (alternate && Math.abs(best.score - alternate.score) < 1) {
+    if (!isCurrent(id, run) || outcome.kind === 'cancelled') return
+    if (outcome.kind !== 'layout-matched') {
       patch(id, {
         status: 'attention',
         progress: undefined,
-        templateName: 'Mais de um molde compatível',
-        errorCode: `Os moldes “${best.templateName}” e “${alternate.templateName}” tiveram a mesma confiança. Acrescente um campo de identidade que diferencie os layouts.`,
+        errorCode: describeRecognition(outcome) ?? undefined,
       })
       hitsByItemRef.current.delete(id)
       return
     }
-    const matchedTemplate = all.find((template) => template.id === best!.templateId)
-    if (!matchedTemplate) return
-    const cnpjHit = hitForRole(matchedTemplate, best.hits, 'cnpj')
-    const cnpjDigits = cnpjHit ? extractUniqueCnpj(cnpjHit.value) : null
-    const cnpjValid = cnpjDigits !== null
-    const clientMatches = cnpjValid
-      ? (clients ?? []).filter(
-          (client) => client.status === 'active' && onlyDigits(client.document) === cnpjDigits,
-        )
-      : []
-    const client = clientMatches.length === 1 ? clientMatches[0] : undefined
-    const nameAnchor = matchedTemplate.anchors.some(
-      (anchor) => roleOfAnchor(anchor) === 'clientName',
-    )
-    const clientNameHit = hitForRole(matchedTemplate, best.hits, 'clientName')
-    const clientNameVerified = nameAnchor
-      ? Boolean(client && clientNameHit && clientLegalNameMatches(clientNameHit.value, client.name))
-      : undefined
-    const obligationId = best.obligationId ?? ''
+    const best = outcome.best
+    const attentionReason = describeRecognition(outcome) ?? undefined
+    const client = outcome.client.kind === 'found' ? outcome.client.client : undefined
+    const obligationId = outcome.obligationId ?? ''
     const obligation = (obligations ?? []).find((item) => item.id === obligationId)
-    const competenceHit = hitForRole(matchedTemplate, best.hits, 'competence')
-    const competence = competenceHit ? parseCompetenceWizard(competenceHit.value) : null
-    let attentionReason: string | undefined
-    if (!cnpjValid) {
-      attentionReason =
-        'O molde foi reconhecido, mas o CNPJ não foi lido ou não passou na validação.'
-    } else if (clientMatches.length === 0) {
-      attentionReason = 'CNPJ validado, mas não existe cliente ativo com esse documento.'
-    } else if (clientMatches.length > 1) {
-      attentionReason =
-        'Mais de um cliente ativo usa esse CNPJ. Corrija o cadastro antes de enviar.'
-    } else if (!obligationId || !obligation) {
-      attentionReason = 'O molde reconhecido não tem uma obrigação ativa vinculada.'
-    } else if (nameAnchor && !clientNameHit?.value.trim()) {
-      attentionReason = 'A razão social não foi lida; confira a região marcada no molde.'
-    } else if (nameAnchor && !clientNameVerified) {
-      attentionReason = 'A razão social lida não confere com o cadastro associado ao CNPJ.'
-    }
     const currentItem = itemsRef.current.find((item) => item.id === id)
     if (!currentItem) return
     const candidate: ConferenceQueueItem = {
       ...currentItem,
-      templateId: best.templateId,
-      templateName: best.templateName,
-      confidence: best.confidence,
-      competence: competence ?? '',
+      templateId: best.template.id,
+      templateName: best.template.name,
+      confidence: best.averageConfidence,
+      competence: outcome.competence ?? '',
       clientId: client?.id ?? '',
       clientName: client?.name,
       clientDocument: client?.document,
-      clientNameVerified,
+      extractedCnpj: best.extractedCnpj ?? undefined,
+      clientMatchCount:
+        outcome.client.kind === 'ambiguous'
+          ? outcome.client.clients.length
+          : outcome.client.kind === 'found'
+            ? 1
+            : 0,
+      gap: outcome.gap ?? undefined,
+      clientNameVerified: outcome.clientNameVerified,
       obligationId,
       obligationLabel: obligation ? `${obligation.sigla} · ${obligation.name}` : undefined,
     }
@@ -846,6 +834,8 @@ export function ConferenceDropzone() {
         clientId: client.id,
         clientName: client.name,
         clientDocument: client.document,
+        clientMatchCount: 1,
+        gap: undefined,
         clientNameVerified: undefined,
         obligationId: obligation.id,
         obligationLabel: `${obligation.sigla} · ${obligation.name}`,
@@ -1321,6 +1311,7 @@ export function ConferenceDropzone() {
 
   const resolveDuplicateInConference = async (
     decision: 'replace' | 'complement',
+    targetFileId?: string,
   ): Promise<void> => {
     const target = itemsRef.current.find((entry) => entry.id === duplicateTargetId)
     if (!target) {
@@ -1380,12 +1371,14 @@ export function ConferenceDropzone() {
           fileId,
           decision,
           competence: target.competence,
+          ...(targetFileId ? { targetFileId } : {}),
         }),
         60000,
         'Registro do protocolo',
       )
       if (!isCurrent(target.id, run)) return
       setDuplicateTargetId(null)
+      setReplaceTarget(null)
       invalidateFiles.all()
       invalidateObligations.all()
       removeItem(target.id)
@@ -1567,6 +1560,44 @@ export function ConferenceDropzone() {
   const manualTarget = items.find((item) => item.id === manualTargetId) ?? null
   const linkTarget = items.find((item) => item.id === linkTargetId) ?? null
   const duplicateTarget = items.find((item) => item.id === duplicateTargetId) ?? null
+
+  // Ao abrir a duplicidade, lista TODOS os protocolos existentes da competência
+  // para o operador escolher qual substituir (cada um tem seu protocolo).
+  React.useEffect(() => {
+    const target = duplicateTargetId
+      ? itemsRef.current.find((entry) => entry.id === duplicateTargetId)
+      : null
+    if (!target || !target.clientId || !target.obligationId || !target.competence) {
+      setProtocoledExisting({ loading: false, items: [] })
+      return
+    }
+    let cancelled = false
+    setProtocoledExisting({ loading: true, items: [] })
+    void documentsApi()
+      .documents({
+        clientId: target.clientId,
+        obligationId: target.obligationId,
+        competence: target.competence,
+        ...(target.fileHash ? { sha256: target.fileHash } : {}),
+      })
+      .then((result) => {
+        if (!cancelled) {
+          setProtocoledExisting({ loading: false, items: result.protocoled ?? [] })
+        }
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setProtocoledExisting({
+            loading: false,
+            error: describeQueueError(error),
+            items: [],
+          })
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [duplicateTargetId])
   const activeClients = (clients ?? []).filter((client) => client.status === 'active')
   const eligibleItems = items.filter(canProtocolQueueItem)
   const selectedCount = items.filter((item) => selectedIds.has(item.id)).length
@@ -1696,9 +1727,11 @@ export function ConferenceDropzone() {
                         className="px-3 py-2 text-left text-xs font-bold"
                       >
                         {group.clientName}
-                        <span className="ml-2 font-normal text-[var(--pv-muted)]">
-                          — {formatConferenceCnpj(group.clientDocument)}
-                        </span>
+                        {group.clientDocument ? (
+                          <span className="ml-2 font-normal text-[var(--pv-muted)]">
+                            — {formatConferenceCnpj(group.clientDocument)}
+                          </span>
+                        ) : null}
                         <Badge variant="secondary" className="ml-2">
                           {group.items.length} documento{group.items.length === 1 ? '' : 's'}
                         </Badge>
@@ -1717,8 +1750,7 @@ export function ConferenceDropzone() {
                         item.competence &&
                         item.clientNameVerified !== false,
                       )
-                      const recognized = !manuallyClassified && isRecognizedQueueItem(item)
-                      const classified = configured || manuallyClassified
+                      const badge = conferenceQueueBadge(item)
                       const busy = [
                         'queued',
                         'uploading',
@@ -1731,28 +1763,20 @@ export function ConferenceDropzone() {
                       // Verde = reconhecido (molde + cliente + obrigação + competência).
                       // Verde sempre protocola direto, sem abrir tela — mesmo em lote de 1000.
                       const dotTone =
-                        duplicate || (!configured && !manuallyClassified)
+                        duplicate || badge.tone === 'danger'
                           ? 'bg-[var(--pv-danger)]'
                           : manuallyClassified
                             ? 'bg-[var(--pv-accent)]'
-                            : recognized || item.status === 'ready'
+                            : badge.tone === 'success'
                               ? 'bg-[var(--pv-success)]'
-                              : configured
+                              : badge.tone === 'warning'
                                 ? 'bg-[var(--pv-warning)]'
-                                : 'bg-[var(--pv-danger)]'
+                                : 'bg-[var(--pv-muted)]'
                       const dotLabel = busy
                         ? item.manualClassification
                           ? 'Verificando duplicidade'
                           : 'Verificando parametrização'
-                        : duplicate
-                          ? 'Duplicidade detectada'
-                          : manuallyClassified
-                            ? 'Classificação manual'
-                            : !configured
-                              ? 'Documento não parametrizado'
-                              : recognized || item.status === 'ready'
-                                ? 'Documento reconhecido — vai protocolar direto'
-                                : 'Classificado; exige conferência'
+                        : badge.label
                       return (
                         <tr key={item.id} className="align-middle">
                           <td className="px-2 py-2 text-center">
@@ -1844,8 +1868,19 @@ export function ConferenceDropzone() {
                             ) : null}
                           </td>
                           <td className="hidden w-32 px-2 py-2 text-xs xl:table-cell">
-                            <span className="block truncate" title={item.clientName}>
-                              {item.clientName ?? '—'}
+                            <span
+                              className="block truncate"
+                              title={
+                                item.clientName ??
+                                (item.extractedCnpj
+                                  ? `CNPJ ${formatConferenceCnpj(item.extractedCnpj)}`
+                                  : undefined)
+                              }
+                            >
+                              {item.clientName ??
+                                (item.extractedCnpj
+                                  ? formatConferenceCnpj(item.extractedCnpj)
+                                  : '—')}
                             </span>
                           </td>
                           <td className="w-36 min-w-0 px-2 py-2 text-xs">
@@ -1944,12 +1979,20 @@ export function ConferenceDropzone() {
                               <Badge variant="success">Aguardando protocolo</Badge>
                             ) : item.status === 'attention' || item.status === 'failed' ? (
                               <div className="min-w-0">
-                                <Badge variant={classified ? 'warning' : 'danger'}>
+                                <Badge
+                                  variant={
+                                    badge.tone === 'danger'
+                                      ? 'danger'
+                                      : badge.tone === 'success'
+                                        ? 'success'
+                                        : badge.tone === 'secondary'
+                                          ? 'secondary'
+                                          : 'warning'
+                                  }
+                                >
                                   {isLinkStartNeededMessage(item.errorCode)
                                     ? 'Sem vínculo'
-                                    : classified
-                                      ? 'Requer conferência'
-                                      : 'Não parametrizado'}
+                                    : badge.label}
                                 </Badge>
                                 <p
                                   className="mt-0.5 break-words text-[10px] leading-tight text-[var(--pv-muted)]"
@@ -2239,10 +2282,14 @@ export function ConferenceDropzone() {
       <Dialog
         open={duplicateTargetId !== null}
         onOpenChange={(open) => {
-          if (!open && !duplicateSaving) setDuplicateTargetId(null)
+          if (!open && !duplicateSaving) {
+            setDuplicateTargetId(null)
+            setReplaceTarget(null)
+            setPreviewExisting(null)
+          }
         }}
       >
-        <DialogContent className="max-w-lg">
+        <DialogContent className="max-w-2xl">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <span
@@ -2250,55 +2297,92 @@ export function ConferenceDropzone() {
                 aria-label="Duplicidade detectada"
                 className="inline-block h-3 w-3 rounded-full bg-[var(--pv-danger)]"
               />
-              Duplicidade — o que deseja fazer?
+              Já existe protocolo nesta competência
             </DialogTitle>
             <DialogDescription>
-              Já existe um protocolo registrado para esta obrigação e competência. Escolha como
-              proceder — o sistema não decide sozinho, e o arquivo será salvo na pasta do cliente em
-              ambos os casos.
               {duplicateTarget
-                ? ` ${duplicateTarget.clientName ?? ''} · ${duplicateTarget.obligationLabel ?? ''} · ${duplicateTarget.competence || ''}`
+                ? `${duplicateTarget.clientName ?? ''} · ${duplicateTarget.obligationLabel ?? ''} · ${duplicateTarget.competence || ''}. `
                 : ''}
+              Substitua apenas o documento necessário — cada protocolo é individual e os demais
+              documentos da competência são preservados.
             </DialogDescription>
           </DialogHeader>
-          <div className="grid gap-2">
-            <button
-              type="button"
-              disabled={duplicateSaving}
-              onClick={() => void resolveDuplicateInConference('replace')}
-              className="flex items-start gap-3 rounded-lg border border-[var(--pv-border)] p-3 text-left transition-colors hover:border-[var(--pv-danger)] hover:bg-[var(--pv-danger-soft)]/30 disabled:opacity-60"
-            >
-              <RefreshCw
-                className="mt-0.5 h-4 w-4 shrink-0 text-[var(--pv-danger)]"
-                aria-hidden="true"
-              />
-              <span className="space-y-0.5">
-                <span className="block text-sm font-bold">Substituir o arquivo já protocolado</span>
-                <span className="block text-xs text-[var(--pv-muted)]">
-                  O protocolo anterior vira histórico (superseded) e este documento passa a valer —
-                  ocupa o nome principal na pasta do cliente.
-                </span>
+
+          {protocoledExisting.loading ? (
+            <p className="flex items-center gap-2 rounded-lg border border-[var(--pv-border)] p-4 text-sm text-[var(--pv-muted)]">
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              Carregando documentos já protocolados…
+            </p>
+          ) : protocoledExisting.items.length > 0 ? (
+            <ul className="divide-y divide-[var(--pv-border)] rounded-lg border border-[var(--pv-border)]">
+              {protocoledExisting.items.map((doc) => (
+                <li key={doc.fileId} className="flex items-center gap-3 p-3">
+                  <FileCheck2
+                    className="h-4 w-4 shrink-0 text-[var(--pv-success)]"
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p
+                      className="truncate text-sm font-semibold"
+                      title={doc.documentType ?? undefined}
+                    >
+                      {doc.documentType || 'Documento protocolado'}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-[var(--pv-muted)]">
+                      Protocolo {doc.protocolo || 'não informado'} ·{' '}
+                      {doc.protocolStatus === 'complemented' ? 'Complementar' : 'Principal'} ·{' '}
+                      {new Date(doc.createdAt).toLocaleDateString('pt-BR')}
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setPreviewExisting(doc)}
+                    aria-label={`Visualizar ${doc.documentType ?? 'documento protocolado'}`}
+                    title="Visualizar documento"
+                  >
+                    <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={duplicateSaving}
+                    onClick={() => setReplaceTarget(doc)}
+                    aria-label={`Substituir ${doc.documentType ?? 'documento protocolado'}`}
+                    title="Substituir somente este documento"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                    Substituir
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="rounded-lg border border-dashed border-[var(--pv-border-strong)] p-3 text-xs text-[var(--pv-muted)]">
+              {protocoledExisting.error ??
+                'Nenhum documento protocolado ativo foi listado para esta competência. As opções abaixo continuam disponíveis.'}
+            </p>
+          )}
+
+          <button
+            type="button"
+            disabled={duplicateSaving}
+            onClick={() => void resolveDuplicateInConference('complement')}
+            className="flex items-start gap-3 rounded-lg border border-[var(--pv-border)] p-3 text-left transition-colors hover:border-[var(--pv-accent)] hover:bg-[var(--pv-accent-soft)]/30 disabled:opacity-60"
+          >
+            <FileCheck2
+              className="mt-0.5 h-4 w-4 shrink-0 text-[var(--pv-accent)]"
+              aria-hidden="true"
+            />
+            <span className="space-y-0.5">
+              <span className="block text-sm font-bold">Complementar o que já foi enviado</span>
+              <span className="block text-xs text-[var(--pv-muted)]">
+                Mantém os protocolos existentes e registra este documento como complementar, sem
+                substituir nada.
               </span>
-            </button>
-            <button
-              type="button"
-              disabled={duplicateSaving}
-              onClick={() => void resolveDuplicateInConference('complement')}
-              className="flex items-start gap-3 rounded-lg border border-[var(--pv-border)] p-3 text-left transition-colors hover:border-[var(--pv-accent)] hover:bg-[var(--pv-accent-soft)]/30 disabled:opacity-60"
-            >
-              <FileCheck2
-                className="mt-0.5 h-4 w-4 shrink-0 text-[var(--pv-accent)]"
-                aria-hidden="true"
-              />
-              <span className="space-y-0.5">
-                <span className="block text-sm font-bold">Complementar o que já foi enviado</span>
-                <span className="block text-xs text-[var(--pv-muted)]">
-                  Mantém o protocolo anterior e registra este como documento complementar (segundo
-                  arquivo na pasta do cliente).
-                </span>
-              </span>
-            </button>
-          </div>
+            </span>
+          </button>
+
           <DialogFooter>
             <Button
               variant="secondary"
@@ -2310,6 +2394,47 @@ export function ConferenceDropzone() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <ConfirmDialog
+        open={replaceTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && !duplicateSaving) setReplaceTarget(null)
+        }}
+        title="Substituir este documento?"
+        description={
+          replaceTarget ? (
+            <span>
+              O documento <strong>{replaceTarget.documentType || 'selecionado'}</strong>
+              {replaceTarget.protocolo ? ` (protocolo ${replaceTarget.protocolo})` : ''} vira
+              histórico e o novo protocolo passa a valer no lugar dele. Os demais documentos desta
+              competência não são alterados.
+            </span>
+          ) : null
+        }
+        confirmLabel="Substituir documento"
+        cancelLabel="Manter como está"
+        variant="destructive"
+        busy={duplicateSaving}
+        onConfirm={() => {
+          if (replaceTarget) void resolveDuplicateInConference('replace', replaceTarget.fileId)
+        }}
+      />
+      <DocumentReviewDialog
+        open={previewExisting !== null}
+        onOpenChange={(open) => {
+          if (!open) setPreviewExisting(null)
+        }}
+        item={previewExisting}
+        clientName={duplicateTarget?.clientName}
+        checklist={
+          previewExisting
+            ? buildProtocoledChecklist(previewExisting, {
+                clientName: duplicateTarget?.clientName,
+                obligationLabel: duplicateTarget?.obligationLabel,
+              })
+            : []
+        }
+        viewOnly
+      />
       <DocumentReviewDialog
         open={previewTarget !== null}
         onOpenChange={(open) => {

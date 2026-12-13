@@ -222,6 +222,8 @@ import {
 import { assertFilesPathRevealed, registerFilesHandlers } from '../files/handlers'
 import { registerNfseHandlers, type NfseHandle } from '../nfse/handlers'
 import { registerDfeHandlers, type DfeHandle } from '../dfe/dfe-handlers'
+import { registerEmailHandlers, type EmailHandle } from '../email/handlers'
+import type { EmailContainer } from '../email/container'
 import { createClientFoldersService } from '../files/client-folders'
 import { assertExplorerPathRevealed, createExplorerService } from '../files/explorer'
 import type { FilesHandle } from '../files/handlers'
@@ -250,8 +252,12 @@ export interface IpcHandlerDeps {
   isShuttingDown?: () => boolean
   /** Módulo Arquivos e Automação Documental (flag desligada por padrão). */
   filesContainer?: FilesContainer
+  /** Módulo de E-mail (peer da comunicação). */
+  emailContainer?: EmailContainer
   /** Para/reinicia o watcher de documentos quando a raiz ou a flag mudam. */
   reconcileFilesWatcher?: () => void
+  /** Liga/desliga o worker de e-mail quando a flag do módulo muda. */
+  reconcileEmailWorker?: () => void
   /** Raízes que não podem ser adotadas como diretório dos arquivos. */
   protectedFilesRoots?: () => string[]
   /** Seam de teste para o estado do cofre (padrão: controlado por app:lock/unlock). */
@@ -1430,6 +1436,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     })
     // Ligar/desligar o módulo também liga/desliga o watcher de documentos.
     if (patch.filesModuleEnabled !== undefined) deps.reconcileFilesWatcher?.()
+    if (patch.emailModuleEnabled !== undefined) deps.reconcileEmailWorker?.()
     return next
   })
   handle(IPC.settings.reset, null, () => {
@@ -1438,6 +1445,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     audit('settings.updated', 'settings', null, { reset: true })
     // A flag do módulo volta ao padrão; o watcher acompanha.
     deps.reconcileFilesWatcher?.()
+    deps.reconcileEmailWorker?.()
     return next
   })
   handle(IPC.reports.savePdf, reportSavePdfSchema, async (input, event) => {
@@ -2072,6 +2080,21 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         showOpenDialog: (event, options) => openDialogFor(event, options),
       })
     }
+  }
+
+  // Módulo de E-mail: handlers sempre que o container existe; flag e cofre
+  // são checados dentro de cada canal pelo próprio guard.
+  if (deps.emailContainer) {
+    const emailHandle: EmailHandle = (channel, schema, fn) => {
+      handle(channel, schema, (emailInput) => fn(emailInput))
+    }
+    registerEmailHandlers({
+      handle: emailHandle,
+      container: deps.emailContainer,
+      getSettings: () => getSettings(db),
+      isVaultUnlocked: vaultUnlockedNow,
+      audit: (type, entity, entityId, metadata) => audit(type, entity, entityId, metadata),
+    })
   }
 }
 

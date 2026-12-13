@@ -121,6 +121,7 @@ export function mapClientObligation(row: ClientObligationRow): ClientObligation 
     dataInicio: row.dataInicio,
     dataFim: row.dataFim,
     active: row.active,
+    sendToClient: row.sendToClient,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   }
@@ -763,7 +764,13 @@ export function listLinksByClient(db: AppDatabase, clientId: string): ClientObli
 
 export function setClientObligationLink(
   db: AppDatabase,
-  input: { clientId: string; obligationId: string; active: boolean; dataInicio?: string },
+  input: {
+    clientId: string
+    obligationId: string
+    active: boolean
+    dataInicio?: string
+    sendToClient?: boolean
+  },
 ): SetLinkResult {
   const parsed = setLinkSchema.parse(input)
   const client = db
@@ -796,7 +803,8 @@ export function setClientObligationLink(
     const sameState =
       existing.active === wantsActive &&
       existing.dataInicio === wantsInicio &&
-      (existing.dataFim ?? null) === (keepsFim ?? null)
+      (existing.dataFim ?? null) === (keepsFim ?? null) &&
+      existing.sendToClient === (parsed.sendToClient ?? existing.sendToClient)
     if (sameState) {
       return {
         link: mapClientObligation(existing),
@@ -821,6 +829,7 @@ export function setClientObligationLink(
         active: wantsActive,
         dataInicio: wantsInicio,
         dataFim: keepsFim ?? null,
+        sendToClient: parsed.sendToClient ?? existing.sendToClient,
         updatedAt: now,
       })
       .where(eq(clientObligations.id, existing.id))
@@ -848,6 +857,7 @@ export function setClientObligationLink(
     dataInicio: parsed.dataInicio ?? todayStr(),
     dataFim: null,
     active: true,
+    sendToClient: parsed.sendToClient ?? false,
     createdAt: now,
     updatedAt: now,
   }

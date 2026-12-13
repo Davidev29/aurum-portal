@@ -20,9 +20,15 @@ import * as eventRepo from './repositories/dfe-events'
 import * as logRepo from './repositories/dfe-sync-logs'
 import type { AppDatabase } from '../db/database'
 import { eq } from 'drizzle-orm'
-import { clients, clientFolders, dfeNsuControl } from '../db/schema'
+import { clients, clientFolders } from '../db/schema'
+import {
+  loadDfeCompanyOwnership,
+  resolveDfeOwnerCompanyId,
+  type DfeCompanyOwnership,
+} from './dfe-ownership'
 import { CLIENT_FOLDER_NAMES } from '../../../shared/client-folders'
-import type { DfeDirecao } from '../../../shared/dfe-direcao'
+import type { DfeDirecao, DfeDirecaoPasta } from '../../../shared/dfe-direcao'
+import { resolveDfeDirecaoPasta, emitenteCnpjFromChaveDigits } from '../../../shared/dfe-direcao'
 import { sanitizeFileName } from '../files/storage'
 import {
   classifySefazOutcome,
@@ -233,6 +239,35 @@ function direcaoParaContagem(args: {
 }
 
 /**
+ * Direção da PASTA de arquivamento (ENTRADA/SAIDA) pela perspectiva da
+ * empresa: recebida (tomador/destinatária) ⇒ ENTRADA; emitida ⇒ SAIDA.
+ * Usa a mesma regra compartilhada da Central (`resolveDfeDirecaoPasta`).
+ */
+function direcaoPastaParaArquivamento(args: {
+  chaveAcesso: string
+  emitenteD: string
+  destinatarioD: string
+  tomadorD: string
+  autXmlD: string[]
+  consultedDigits: string
+  companyCnpjs: Set<string>
+}): DfeDirecaoPasta {
+  return resolveDfeDirecaoPasta(
+    {
+      chaveAcesso: args.chaveAcesso,
+      emitenteCnpj: args.emitenteD,
+      destinatarioCnpj: args.destinatarioD,
+      tomadorCnpj: args.tomadorD,
+      companyCnpj: args.consultedDigits,
+      consultaCnpj: args.consultedDigits,
+      autXmlCnpjs: args.autXmlD,
+    },
+    undefined,
+    args.companyCnpjs,
+  )
+}
+
+/**
  * Terceiros autorizados (`<autXML>` CNPJ/CPF) extraídos do XML por regex —
  * sem depender do parser. O bloco pode trazer o texto direto (CT-e/MDF-e) ou
  * `<CNPJ>/<CPF>` dentro (NF-e).
@@ -248,57 +283,48 @@ function extractAutXmlDigits(xml: string): string[] {
   return [...out]
 }
 
-/** CNPJs conhecidos da empresa: `clients.document` + CNPJs já consultados (`dfe_nsu_control`). */
-function companyCnpjSet(db: AppDatabase, companyId: string): Set<string> {
-  const set = new Set<string>()
-  try {
-    const c = db.select().from(clients).where(eq(clients.id, companyId)).get()
-    const d = onlyDigits(c?.document)
-    if (d) set.add(d)
-  } catch {
-    /* base mínima: raiz-8 do consultado ainda cobre filial do mesmo titular */
-  }
-  try {
-    const rows = db.select().from(dfeNsuControl).where(eq(dfeNsuControl.companyId, companyId)).all()
-    for (const r of rows) {
-      const d = onlyDigits(r.cnpj)
-      if (d) set.add(d)
-    }
-  } catch {
-    /* idem */
-  }
-  return set
+/**
+ * CNPJs da empresa: cadastro + certificados com vínculo explícito
+ * (matriz/filial autorizada). Não inclui NSU control nem autXML: ter
+ * consultado um CNPJ não torna a empresa dona de documento nenhum.
+ */
+export function companyCnpjSet(
+  db: AppDatabase,
+  companyId: string,
+  ownership: DfeCompanyOwnership = loadDfeCompanyOwnership(db),
+): Set<string> {
+  return new Set(ownership.byCompany.get(companyId) ?? [])
 }
 
 /**
- * Guarda de atribuição: o documento é aceito se QUALQUER polo casar com a
- * empresa consultada — emitente/destinatário/tomador/autXML == CNPJ consultado,
- * qualquer polo ∈ CNPJs da empresa, ou emitente filial do mesmo titular
- * (mesma raiz-8 do CNPJ consultado). Terceiro total → `attribution_mismatch`.
- * Aceito por filial/autXML, arquiva na companyId consultada (o worker de
- * integridade reatribui se for outro cliente).
+ * Empresa dona do documento pelos polos reais. `<autXML>` não é polo e a
+ * raiz-8 sem vínculo explícito não conta: o documento pertence a quem é
+ * emitente, destinatário, tomador, remetente, expedidor ou recebedor.
+ * Prefere a empresa da consulta quando ela é dona de um polo; senão devolve a
+ * empresa cadastrada dona do primeiro polo (nunca arquiva em quem só consultou).
  */
-function isDocAttributable(args: {
+function resolveDocOwner(args: {
+  ownership: DfeCompanyOwnership
+  companyId: string
   emitenteD: string
   destinatarioD: string
   tomadorD: string
-  autXmlD: string[]
-  consultedDigits: string
-  companyCnpjs: Set<string>
-}): boolean {
-  const { emitenteD, destinatarioD, tomadorD, autXmlD, consultedDigits, companyCnpjs } = args
-  if (emitenteD && emitenteD === consultedDigits) return true
-  if (destinatarioD && destinatarioD === consultedDigits) return true
-  if (tomadorD && tomadorD === consultedDigits) return true
-  if (autXmlD.includes(consultedDigits)) return true
-  if (emitenteD && companyCnpjs.has(emitenteD)) return true
-  if (destinatarioD && companyCnpjs.has(destinatarioD)) return true
-  if (tomadorD && companyCnpjs.has(tomadorD)) return true
-  if (autXmlD.some((d) => companyCnpjs.has(d))) return true
-  const rEmit = raiz8Cnpj(emitenteD)
-  const rCons = raiz8Cnpj(consultedDigits)
-  if (rEmit && rCons && rEmit === rCons) return true
-  return false
+  remetenteD?: string
+  expedidorD?: string
+  recebedorD?: string
+}): string | null {
+  return resolveDfeOwnerCompanyId(
+    args.ownership,
+    [
+      args.emitenteD,
+      args.destinatarioD,
+      args.tomadorD,
+      args.remetenteD,
+      args.expedidorD,
+      args.recebedorD,
+    ],
+    args.companyId,
+  )
 }
 
 /** Máscara de chave para logs (nunca a chave completa). */
@@ -341,6 +367,7 @@ export function buildDfeSubDir(
   dataEmissao: string | null,
   numero: string | null,
   ext: 'PDF' | 'XML',
+  direcao: DfeDirecaoPasta,
 ): string {
   const year = (dataEmissao ?? new Date().toISOString()).slice(0, 4)
   const competencia = (dataEmissao ?? new Date().toISOString()).slice(0, 7)
@@ -362,6 +389,9 @@ export function buildDfeSubDir(
     modeloLabel,
     year,
     competencia,
+    // Direção fiscal dentro da competência: nota recebida (empresa
+    // tomadora/destinatária) em ENTRADA; emitida pela empresa em SAIDA.
+    direcao,
     ext,
   ].join('\\\\')
 }
@@ -371,7 +401,7 @@ export function buildDfeFileName(
   ext: 'pdf' | 'xml',
   modelo?: string,
 ): string {
-  const num = (numero ?? '0').replace(/\\D/g, '') || '0'
+  const num = (numero ?? '0').replace(/\D/g, '') || '0'
   const prefix =
     modelo === '57' || modelo === '67'
       ? 'CT-e'
@@ -557,9 +587,27 @@ export async function syncCompany(
 
     // Pasta do cliente resolvida uma vez por invocação (caminho quente por documento).
     const clientFolderCached = resolveClientFolder(db, companyId)
-    // CNPJs da empresa (documento + já consultados) para a guarda de atribuição.
-    const companyCnpjs = companyCnpjSet(db, companyId)
-    companyCnpjs.add(onlyDigits(cnpj))
+    // Propriedade por empresa (cadastro + certificados com vínculo explícito):
+    // documentos recebidos são atribuídos à empresa dona de um polo, nunca a
+    // quem apenas consultou.
+    const ownership = loadDfeCompanyOwnership(db)
+    const companyCnpjs = companyCnpjSet(db, companyId, ownership)
+    const folderCache = new Map<string, string>([[companyId, clientFolderCached]])
+    const folderFor = (id: string): string => {
+      const hit = folderCache.get(id)
+      if (hit !== undefined) return hit
+      const folder = resolveClientFolder(db, id)
+      folderCache.set(id, folder)
+      return folder
+    }
+    const cnpjSetCache = new Map<string, Set<string>>([[companyId, companyCnpjs]])
+    const cnpjSetFor = (id: string): Set<string> => {
+      const hit = cnpjSetCache.get(id)
+      if (hit) return hit
+      const set = companyCnpjSet(db, id, ownership)
+      cnpjSetCache.set(id, set)
+      return set
+    }
     try {
       let loop = true
       while (loop) {
@@ -849,13 +897,11 @@ export async function syncCompany(
                 )
               }
               if (parsed) {
-                // Guarda de atribuição (resumo): sem <dest> no XML, aceita pela
-                // confiança na consulta por CNPJ do certificado — entrada
-                // inferida (emitente terceiro) ou SAÍDA (emitente == consultado,
-                // inclusive filial/autXML idem). Com destinatário presente,
-                // exige vínculo: qualquer polo (emitente/destinatário/tomador/
-                // autXML) casando com o consultado, emitente ∈ CNPJs da empresa
-                // ou emitente filial (mesma raiz-8) — senão é de outro contribuinte.
+                // Atribuição (resumo): a empresa dona vem dos polos reais.
+                // Sem <dest>, confia no certificado da própria empresa (o
+                // vínculo do certificado é explícito), mas ainda roteia pelo
+                // emitente quando ele é de outra empresa cadastrada. autXML
+                // não dá posse e raiz-8 sem vínculo não conta.
                 const consultedDigits = cnpj.replace(/\D/g, '')
                 const emitD = (parsed.emitenteCnpj ?? '').replace(/\D/g, '')
                 const destD = (parsed.destinatarioCnpj ?? '').replace(/\D/g, '')
@@ -866,43 +912,64 @@ export async function syncCompany(
                     onlyDigits,
                   ),
                 ]
-                if (
-                  destD &&
-                  !isDocAttributable({
-                    emitenteD: emitD,
-                    destinatarioD: destD,
-                    tomadorD: tomD,
-                    autXmlD,
-                    consultedDigits,
-                    companyCnpjs,
-                  })
-                ) {
+                const ownerCompanyId = destD
+                  ? resolveDocOwner({
+                      ownership,
+                      companyId,
+                      emitenteD: emitD,
+                      destinatarioD: destD,
+                      tomadorD: tomD,
+                    })
+                  : (resolveDocOwner({
+                      ownership,
+                      companyId,
+                      emitenteD: emitD,
+                      destinatarioD: '',
+                      tomadorD: '',
+                    }) ?? companyId)
+                if (!ownerCompanyId) {
                   throw new DfeQuarantineError(
                     'attribution_mismatch',
                     'documento sem vínculo com o CNPJ consultado (resumo)',
                     parsed.chaveAcesso,
                   )
                 }
-                const clientFolder = clientFolderCached
+                const ownerCnpjs = cnpjSetFor(ownerCompanyId)
+                const clientFolder = folderFor(ownerCompanyId)
                 const xmlSubDir = buildDfeSubDir(
                   clientFolder,
                   parsed.modelo,
                   parsed.dataEmissao,
                   parsed.numero,
                   'XML',
+                  direcaoPastaParaArquivamento({
+                    chaveAcesso: parsed.chaveAcesso,
+                    emitenteD: emitD,
+                    destinatarioD: destD,
+                    tomadorD: tomD,
+                    autXmlD,
+                    consultedDigits,
+                    companyCnpjs: ownerCnpjs,
+                  }),
                 )
                 const xmlFileName = buildDfeFileName(parsed.numero, 'xml')
-                const stored = await saveRawXml(rootPath, companyId, parsed.chaveAcesso, d.xml, {
-                  subDir: xmlSubDir,
-                  fileName: xmlFileName,
-                })
+                const stored = await saveRawXml(
+                  rootPath,
+                  ownerCompanyId,
+                  parsed.chaveAcesso,
+                  d.xml,
+                  {
+                    subDir: xmlSubDir,
+                    fileName: xmlFileName,
+                  },
+                )
                 // PDF fora do caminho crítico: enfileirado para a fila de PDF
                 // (processada ao fim do sync com limite e nas rondas do worker).
-                const existedBefore = docRepo.getByChaveRaw(db, companyId, parsed.chaveAcesso)
+                const existedBefore = docRepo.getByChaveRaw(db, ownerCompanyId, parsed.chaveAcesso)
                 const savedDoc = docRepo.upsert(
                   db,
                   {
-                    companyId,
+                    companyId: ownerCompanyId,
                     chaveAcesso: parsed.chaveAcesso,
                     modelo: parsed.modelo,
                     tipo: parsed.tipo,
@@ -932,17 +999,21 @@ export async function syncCompany(
                 qtdDocs++
                 if (existedBefore) qtdDocsUpgrade++
                 else qtdDocsNovos++
-                contarDirecaoColeta(
-                  direcaoParaContagem({
-                    direcao: savedDoc.direcao,
-                    emitenteD: emitD,
-                    destinatarioD: destD,
-                    tomadorD: tomD,
-                    autXmlD,
-                    consultedDigits,
-                    companyCnpjs,
-                  }),
-                )
+                // O log de direção é da consulta; documento roteado para outra
+                // empresa não infla ENTRADA/SAÍDA desta.
+                if (ownerCompanyId === companyId) {
+                  contarDirecaoColeta(
+                    direcaoParaContagem({
+                      direcao: savedDoc.direcao,
+                      emitenteD: emitD,
+                      destinatarioD: destD,
+                      tomadorD: tomD,
+                      autXmlD,
+                      consultedDigits,
+                      companyCnpjs: ownerCnpjs,
+                    }),
+                  )
+                }
                 enqueueFollowupJobs(db, savedDoc, ambiente)
                 options?.onDocumentSaved?.(savedDoc)
               }
@@ -971,42 +1042,59 @@ export async function syncCompany(
                     onlyDigits,
                   ),
                 ]
-                if (
-                  !isDocAttributable({
-                    emitenteD: emitD,
-                    destinatarioD: destD,
-                    tomadorD: tomD,
-                    autXmlD,
-                    consultedDigits,
-                    companyCnpjs,
-                  })
-                ) {
+                const ownerCompanyId = resolveDocOwner({
+                  ownership,
+                  companyId,
+                  emitenteD: emitD,
+                  destinatarioD: destD,
+                  tomadorD: tomD,
+                  remetenteD: onlyDigits(parsed.remetenteCnpj),
+                  expedidorD: onlyDigits(parsed.expedidorCnpj),
+                  recebedorD: onlyDigits(parsed.recebedorCnpj),
+                })
+                if (!ownerCompanyId) {
                   throw new DfeQuarantineError(
                     'attribution_mismatch',
                     'documento sem vínculo com o CNPJ consultado (completo)',
                     parsed.chaveAcesso,
                   )
                 }
-                const clientFolder2 = clientFolderCached
+                const ownerCnpjs = cnpjSetFor(ownerCompanyId)
+                const clientFolder2 = folderFor(ownerCompanyId)
                 const xmlSubDir2 = buildDfeSubDir(
                   clientFolder2,
                   parsed.modelo,
                   parsed.dataEmissao,
                   parsed.numero,
                   'XML',
+                  direcaoPastaParaArquivamento({
+                    chaveAcesso: parsed.chaveAcesso,
+                    emitenteD: emitD,
+                    destinatarioD: destD,
+                    tomadorD: tomD,
+                    autXmlD,
+                    consultedDigits,
+                    companyCnpjs: ownerCnpjs,
+                  }),
                 )
                 const xmlFileName2 = buildDfeFileName(parsed.numero, 'xml')
-                const stored = await saveRawXml(rootPath, companyId, parsed.chaveAcesso, d.xml, {
-                  overwriteIfComplete: true,
-                  subDir: xmlSubDir2,
-                  fileName: xmlFileName2,
-                })
+                const stored = await saveRawXml(
+                  rootPath,
+                  ownerCompanyId,
+                  parsed.chaveAcesso,
+                  d.xml,
+                  {
+                    overwriteIfComplete: true,
+                    subDir: xmlSubDir2,
+                    fileName: xmlFileName2,
+                  },
+                )
                 // PDF fora do caminho crítico: fila de PDF ao fim do sync/worker.
-                const existing = docRepo.getByChaveRaw(db, companyId, parsed.chaveAcesso)
+                const existing = docRepo.getByChaveRaw(db, ownerCompanyId, parsed.chaveAcesso)
                 const savedDoc = docRepo.upsert(
                   db,
                   {
-                    companyId,
+                    companyId: ownerCompanyId,
                     chaveAcesso: parsed.chaveAcesso,
                     modelo: parsed.modelo,
                     tipo: parsed.tipo,
@@ -1036,17 +1124,19 @@ export async function syncCompany(
                 qtdDocs++
                 if (existing) qtdDocsUpgrade++
                 else qtdDocsNovos++
-                contarDirecaoColeta(
-                  direcaoParaContagem({
-                    direcao: savedDoc.direcao,
-                    emitenteD: emitD,
-                    destinatarioD: destD,
-                    tomadorD: tomD,
-                    autXmlD,
-                    consultedDigits,
-                    companyCnpjs,
-                  }),
-                )
+                if (ownerCompanyId === companyId) {
+                  contarDirecaoColeta(
+                    direcaoParaContagem({
+                      direcao: savedDoc.direcao,
+                      emitenteD: emitD,
+                      destinatarioD: destD,
+                      tomadorD: tomD,
+                      autXmlD,
+                      consultedDigits,
+                      companyCnpjs: ownerCnpjs,
+                    }),
+                  )
+                }
                 enqueueFollowupJobs(db, savedDoc, ambiente)
                 options?.onDocumentSaved?.(savedDoc)
               }
@@ -1061,8 +1151,16 @@ export async function syncCompany(
               }
               if (ev) {
                 const safeEvName = `${ev.chaveAcesso}-ev-${ev.tpEvento}-${(nsuDoc || '1').replace(/\D/g, '') || '1'}`
-                const stored = await saveRawXml(rootPath, companyId, safeEvName, d.xml)
-                const ddoc = docRepo.getByChave(db, companyId, ev.chaveAcesso)
+                // Evento segue o dono do documento (ou o emitente da chave),
+                // nunca a empresa do certificado que só consultou.
+                const docDaChave = docRepo.getByChaveAnyCompany(db, ev.chaveAcesso)
+                const emitenteDaChave = emitenteCnpjFromChaveDigits(ev.chaveAcesso)
+                const eventCompanyId =
+                  docDaChave?.companyId ??
+                  resolveDfeOwnerCompanyId(ownership, [emitenteDaChave], companyId) ??
+                  companyId
+                const stored = await saveRawXml(rootPath, eventCompanyId, safeEvName, d.xml)
+                const ddoc = docRepo.getByChave(db, eventCompanyId, ev.chaveAcesso)
                 const already = eventRepo
                   .listByChave(db, ev.chaveAcesso)
                   .some((e) => e.tpEvento === ev.tpEvento && (e.nsu ?? '') === (nsuDoc ?? ''))
@@ -1363,8 +1461,8 @@ export async function fetchCompleteXmlByChaveDetailed(
     }
   }
   const consulted = cnpj.replace(/\D/g, '')
-  const companyCnpjsChave = companyCnpjSet(db, companyId)
-  companyCnpjsChave.add(consulted)
+  const ownershipChave = loadDfeCompanyOwnership(db)
+  const companyCnpjsChave = companyCnpjSet(db, companyId, ownershipChave)
   let lastReason: string | undefined
   const logCompletudeFalha = (erro: string) => {
     lastReason = erro
@@ -1417,16 +1515,19 @@ export async function fetchCompleteXmlByChaveDetailed(
         ...extractAutXmlDigits(d.xml),
         ...((parsed as { autXmlCnpjs?: string[] | null }).autXmlCnpjs ?? []).map(onlyDigits),
       ]
-      if (
-        !isDocAttributable({
-          emitenteD: emitD,
-          destinatarioD: destD,
-          tomadorD: tomD,
-          autXmlD,
-          consultedDigits: consulted,
-          companyCnpjs: companyCnpjsChave,
-        })
-      ) {
+      // A completude é dirigida ao documento já arquivado nesta empresa: o XML
+      // devolvido precisa pertencer a ela. autXML/raiz-8 não dão posse.
+      const ownerChave = resolveDocOwner({
+        ownership: ownershipChave,
+        companyId,
+        emitenteD: emitD,
+        destinatarioD: destD,
+        tomadorD: tomD,
+        remetenteD: onlyDigits(parsed.remetenteCnpj),
+        expedidorD: onlyDigits(parsed.expedidorCnpj),
+        recebedorD: onlyDigits(parsed.recebedorCnpj),
+      })
+      if (ownerChave !== companyId) {
         // SEFAZ respondeu documento de terceiro para a chave: erro nomeado e
         // visível (nunca sucesso falso, nunca descarte silencioso).
         logCompletudeFalha(
@@ -1441,6 +1542,15 @@ export async function fetchCompleteXmlByChaveDetailed(
         parsed.dataEmissao,
         parsed.numero,
         'XML',
+        direcaoPastaParaArquivamento({
+          chaveAcesso: parsed.chaveAcesso,
+          emitenteD: emitD,
+          destinatarioD: destD,
+          tomadorD: tomD,
+          autXmlD,
+          consultedDigits: consulted,
+          companyCnpjs: companyCnpjsChave,
+        }),
       )
       const xmlFileName = buildDfeFileName(parsed.numero, 'xml')
       const stored = await saveRawXml(rootPath, companyId, parsed.chaveAcesso, d.xml, {
@@ -1900,13 +2010,14 @@ export async function syncAllCompanies(
         .slice(0, 20)
       for (const doc of remaining) {
         // Transporte pelo polo: emitida → emitente == CNPJ do transporte;
-        // recebida → destinatário/tomador == CNPJ do transporte. Filial do
-        // mesmo titular (mesma raiz-8) também resolve. Sem polo correspondente:
+        // recebida → destinatário/tomador == CNPJ do transporte. Matriz/filial
+        // só resolve quando o certificado está explicitamente vinculado (o
+        // CNPJ dela então está em `transports`). Sem polo correspondente:
         // falha visível nomeada — nunca fallback silencioso para transports[0].
         const emitD = onlyDigits(doc.emitenteCnpj)
         const destD = onlyDigits(doc.destinatarioCnpj)
         const tomD = onlyDigits(doc.tomadorCnpj)
-        const exactTransport = transports.find((t) => {
+        const porChaveTransport = transports.find((t) => {
           const tc = onlyDigits(t.cnpj)
           return (
             Boolean(tc) &&
@@ -1915,16 +2026,6 @@ export async function syncAllCompanies(
               (tomD !== '' && tomD === tc))
           )
         })
-        const porChaveTransport =
-          exactTransport ??
-          transports.find((t) => {
-            const rTc = raiz8Cnpj(onlyDigits(t.cnpj))
-            if (!rTc) return false
-            return [emitD, destD, tomD].some((p) => {
-              const rp = raiz8Cnpj(p)
-              return rp !== null && rp === rTc
-            })
-          })
         if (!porChaveTransport) {
           const msgSemTransporte = `completude por chave sem transporte por polo (chave ${maskChave(doc.chaveAcesso)})`
           try {

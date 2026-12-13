@@ -651,6 +651,153 @@ export interface LetterheadSettings {
   showBarcodeOnAllPages: boolean
 }
 
+// ---------------------------------------------------------------------------
+// Módulo de E-mail (peer da comunicação).
+// ---------------------------------------------------------------------------
+
+export type EmailProvider = 'zoho' | 'google' | 'microsoft' | 'outlook' | 'generic'
+export type EmailTransport = 'smtp_imap' | 'microsoft_graph'
+export type EmailAuthKind = 'password' | 'app_password' | 'oauth2'
+export type EmailAccountStatus =
+  'disconnected' | 'connected' | 'auth_error' | 'offline' | 'disabled'
+
+export interface EmailAddress {
+  name: string | null
+  address: string
+}
+
+/** Conta de e-mail exposta ao renderer: nunca inclui senha ou token. */
+export interface EmailAccount {
+  id: string
+  label: string
+  provider: EmailProvider
+  emailAddress: string
+  displayName: string | null
+  authKind: EmailAuthKind
+  transport: EmailTransport
+  smtpHost: string | null
+  smtpPort: number | null
+  smtpSecure: boolean
+  imapHost: string | null
+  imapPort: number | null
+  imapSecure: boolean
+  region: string | null
+  status: EmailAccountStatus
+  isDefault: boolean
+  lastSyncAt: string | null
+  lastError: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface EmailProviderPreset {
+  provider: EmailProvider
+  label: string
+  smtpHost: string
+  smtpPort: number
+  smtpSecure: boolean
+  imapHost: string
+  imapPort: number
+  imapSecure: boolean
+  authKinds: EmailAuthKind[]
+  requiresAppPassword: boolean
+  helpUrl: string | null
+}
+
+export interface EmailMessageSummary {
+  id: string
+  accountId: string
+  direction: 'in' | 'out'
+  from: EmailAddress
+  to: EmailAddress[]
+  subject: string | null
+  snippet: string | null
+  sentAt: string | null
+  seen: boolean
+  hasAttachments: boolean
+  folder: string
+  clientId: string | null
+  deliveryId: string | null
+}
+
+export interface EmailAttachmentSummary {
+  id: string
+  filename: string
+  mime: string
+  sizeBytes: number
+  scanStatus: 'pending' | 'clean' | 'blocked'
+}
+
+export interface EmailMessageDetail extends EmailMessageSummary {
+  cc: EmailAddress[]
+  bodyText: string | null
+  bodyHtml: string | null
+  attachments: EmailAttachmentSummary[]
+}
+
+export interface EmailOutboxItem {
+  id: string
+  accountId: string | null
+  clientId: string | null
+  deliveryId: string | null
+  kind: 'document_notice' | 'broadcast' | 'reply' | 'test'
+  to: EmailAddress[]
+  subject: string | null
+  status: 'queued' | 'sending' | 'sent' | 'failed' | 'attention' | 'cancelled'
+  attempts: number
+  lastErrorCode: string | null
+  providerMessageId: string | null
+  sentAt: string | null
+  createdAt: string
+}
+
+export interface EmailBroadcast {
+  id: string
+  title: string
+  channel: 'whatsapp' | 'email' | 'both'
+  subject: string | null
+  status:
+    'draft' | 'pending_approval' | 'scheduled' | 'running' | 'paused' | 'completed' | 'cancelled'
+  scheduledAt: string | null
+  approvedAt: string | null
+  approvedBy: string | null
+  startedAt: string | null
+  finishedAt: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface EmailBroadcastProgress {
+  total: number
+  pending: number
+  sent: number
+  failed: number
+  skipped: number
+}
+
+export interface EmailSchedule {
+  id: string
+  name: string
+  kind: 'broadcast' | 'delivery_notice' | 'delivery_documents'
+  recurrence: 'once' | 'daily' | 'weekly' | 'monthly'
+  runAt: string
+  timezone: string
+  weekdays: number[] | null
+  dayOfMonth: number | null
+  nextRunAt: string | null
+  lastRunAt: string | null
+  enabled: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export interface EmailSyncStatus {
+  running: boolean
+  lastRunAt: string | null
+  lastError: string | null
+  pendingOutbox: number
+}
+
 export interface AppSettings {
   theme: ThemePreference
   language: 'pt-BR'
@@ -712,6 +859,18 @@ export interface AppSettings {
   filesMetadataRetentionDays: number
   office: OfficeProfile
   letterhead: LetterheadSettings
+  /** Módulo de e-mail habilitado (menu E-mail). */
+  emailModuleEnabled: boolean
+  /** Dias até apagar corpo/anexos de e-mail (envelope e auditoria permanecem). */
+  emailRetentionDays: number
+  /** Guarda um trecho curto do corpo para busca rápida; false = só metadados. */
+  emailStoreSnippets: boolean
+  /** Marca \Seen no servidor depois de persistir (default false). */
+  emailMarkSeenOnServer: boolean
+  /** Intervalo do worker de sincronização IMAP, em minutos. */
+  emailSyncPollMinutes: number
+  /** Limite prático de anexo por mensagem enviada. */
+  emailMaxAttachmentMb: number
 }
 
 export interface AppInfo {
@@ -979,6 +1138,8 @@ export interface ClientObligation {
   dataInicio: string
   dataFim: string | null
   active: boolean
+  /** Envia aviso por e-mail ao cliente quando a guia é protocolada. */
+  sendToClient: boolean
   createdAt: string
   updatedAt: string
 }

@@ -6,9 +6,16 @@ import type { DfeVerifyExecutor } from './dfe-worker-client'
 import {
   buildDfeFileName,
   buildDfeSubDir,
+  companyCnpjSet,
   resolveClientFolder,
   DfeQuarantineError,
 } from './dfe-sync'
+import { resolveDfeDirecaoPasta } from '../../../shared/dfe-direcao'
+import {
+  loadDfeCompanyOwnership,
+  resolveDfeOwnerCompanyId,
+  type DfeCompanyOwnership,
+} from './dfe-ownership'
 import {
   consultarDistribuicaoServico,
   consultarNsuServico,
@@ -89,28 +96,37 @@ function nowMs(now: SyncServicoOptions['now']): number {
   return Date.now()
 }
 
-function temVinculoComCnpj(parsed: DfeResumo, consultedDigits: string): boolean {
-  if (!consultedDigits) return false
-  const poles = [
-    parsed.emitenteCnpj,
-    parsed.destinatarioCnpj,
-    parsed.tomadorCnpj,
-    parsed.remetenteCnpj,
-    parsed.expedidorCnpj,
-    parsed.recebedorCnpj,
-    parsed.proprietarioCnpj,
-    ...(parsed.autXmlCnpjs ?? []),
-  ]
-    .map((v) => (v ?? '').replace(/\D/g, ''))
-    .filter(Boolean)
-  return poles.includes(consultedDigits)
+/**
+ * Empresa dona do documento do serviço pelos polos reais. `<autXML>` não é
+ * polo e raiz-8 sem vínculo explícito não conta; preferindo a empresa da
+ * consulta quando ela é dona de um polo.
+ */
+function resolveServicoOwnerCompanyId(
+  ownership: DfeCompanyOwnership,
+  companyId: string,
+  parsed: DfeResumo,
+): string | null {
+  return resolveDfeOwnerCompanyId(
+    ownership,
+    [
+      parsed.emitenteCnpj,
+      parsed.destinatarioCnpj,
+      parsed.tomadorCnpj,
+      parsed.remetenteCnpj,
+      parsed.expedidorCnpj,
+      parsed.recebedorCnpj,
+      parsed.proprietarioCnpj,
+    ],
+    companyId,
+  )
 }
 
 /**
  * Persiste um documento completo do serviço (XML + PDF + upsert COMPLETO).
- * Lança erro quando o XML não parseia, o modelo é de outro serviço ou nenhum
- * polo/`autXML` vincula o documento ao CNPJ consultado — o chamador conta a
- * falha e NÃO avança o NSU.
+ * Lança erro quando o XML não parseia, o modelo é de outro serviço ou nenhuma
+ * empresa cadastrada é dona de um polo do documento — o chamador conta a
+ * falha e NÃO avança o NSU. O documento é arquivado na empresa dona, nunca na
+ * empresa do certificado que apenas consultou.
  */
 async function saveCompleteServicoDocument(
   db: AppDatabase,
@@ -120,7 +136,7 @@ async function saveCompleteServicoDocument(
   rootPath: string,
   xml: string,
   nsuDoc: string | null,
-  resolvedClientFolder?: string,
+  ownership: DfeCompanyOwnership,
 ): Promise<docRepo.DfeDocument> {
   const servico = servicoDistribuicao(servicoId)
   const parsed = parseProcNFe(xml)
@@ -129,22 +145,48 @@ async function saveCompleteServicoDocument(
     throw new Error(`modelo ${parsed.modelo} fora do servico ${servico.rotulo}`)
   }
   const consulted = cnpjConsultado.replace(/\D/g, '')
-  if (!temVinculoComCnpj(parsed, consulted)) {
-    throw new Error('documento sem vinculo com o CNPJ consultado')
+  const ownerCompanyId = resolveServicoOwnerCompanyId(ownership, companyId, parsed)
+  if (!ownerCompanyId) {
+    throw new DfeQuarantineError(
+      'attribution_mismatch',
+      'documento sem empresa dona cadastrada',
+      parsed.chaveAcesso,
+    )
   }
 
-  const clientFolder = resolvedClientFolder ?? resolveClientFolder(db, companyId)
-  const stored = await saveRawXml(rootPath, companyId, parsed.chaveAcesso, xml, {
+  const clientFolder = resolveClientFolder(db, ownerCompanyId)
+  const companyCnpjs = companyCnpjSet(db, ownerCompanyId, ownership)
+  const ownerMain = [...companyCnpjs][0] ?? consulted
+  const stored = await saveRawXml(rootPath, ownerCompanyId, parsed.chaveAcesso, xml, {
     overwriteIfComplete: true,
-    subDir: buildDfeSubDir(clientFolder, parsed.modelo, parsed.dataEmissao, parsed.numero, 'XML'),
+    subDir: buildDfeSubDir(
+      clientFolder,
+      parsed.modelo,
+      parsed.dataEmissao,
+      parsed.numero,
+      'XML',
+      resolveDfeDirecaoPasta(
+        {
+          chaveAcesso: parsed.chaveAcesso,
+          emitenteCnpj: parsed.emitenteCnpj,
+          destinatarioCnpj: parsed.destinatarioCnpj,
+          tomadorCnpj: parsed.tomadorCnpj,
+          companyCnpj: ownerMain,
+          consultaCnpj: consulted,
+          autXmlCnpjs: parsed.autXmlCnpjs,
+        },
+        undefined,
+        companyCnpjs,
+      ),
+    ),
     fileName: buildDfeFileName(parsed.numero, 'xml', parsed.modelo),
   })
 
-  const existing = docRepo.getByChaveRaw(db, companyId, parsed.chaveAcesso)
+  const existing = docRepo.getByChaveRaw(db, ownerCompanyId, parsed.chaveAcesso)
   const savedDoc = docRepo.upsert(
     db,
     {
-      companyId,
+      companyId: ownerCompanyId,
       chaveAcesso: parsed.chaveAcesso,
       modelo: parsed.modelo,
       tipo: parsed.tipo,
@@ -274,7 +316,7 @@ export async function syncServiceCompany(
     }
 
     serviceNsuRepo.upsert(db, companyId, cnpj, servicoId, ambiente, { status: 'running' })
-    const clientFolderCached = resolveClientFolder(db, companyId)
+    const ownership = loadDfeCompanyOwnership(db)
     const ultInicio = ctrl.ultNsu
     let ultNsu = ctrl.ultNsu
     let maxNsu = ctrl.maxNsu
@@ -515,7 +557,7 @@ export async function syncServiceCompany(
                 rootPath,
                 d.xml,
                 d.nsu || null,
-                clientFolderCached,
+                ownership,
               )
               inboxRepo.markApplied(db, inboxItem.id)
               qtdDocs++
@@ -726,6 +768,7 @@ export async function fetchDocumentoServicoPorNsu(
     return false
   }
   let saved = false
+  const ownership = loadDfeCompanyOwnership(db)
   for (const d of res.documentos) {
     try {
       if (!isCompleteDfeXml(d.xml)) continue
@@ -739,6 +782,7 @@ export async function fetchDocumentoServicoPorNsu(
         rootPath,
         d.xml,
         d.nsu || nsu,
+        ownership,
       )
       saved = true
     } catch {

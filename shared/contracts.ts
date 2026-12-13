@@ -57,6 +57,15 @@ import type {
   DocumentTemplate,
   DocumentTemplateSourcePreview,
   StagedDocumentPreview,
+  EmailAccount,
+  EmailMessageDetail,
+  EmailMessageSummary,
+  EmailOutboxItem,
+  EmailProviderPreset,
+  EmailBroadcast,
+  EmailBroadcastProgress,
+  EmailSchedule,
+  EmailSyncStatus,
   FileEntry,
   FilesProgressEvent,
   GeneratedArtifactFilter,
@@ -286,6 +295,8 @@ export const IPC = {
     canonicalSweep: 'files:canonicalSweep',
     canonicalPending: 'files:canonicalPending',
     protocolRecords: 'files:protocolRecords',
+    /** Prévia interna de documento já arquivado (por id, nunca por caminho). */
+    previewDocument: 'files:previewDocument',
     /** Conferência somente leitura antes de trocar a raiz. */
     rootPreview: 'files:rootPreview',
     explorer: {
@@ -399,6 +410,51 @@ export const IPC = {
     openLogs: 'app:openLogs',
     checkUpdates: 'app:checkUpdates',
   },
+  /** Módulo de E-mail (peer da comunicação). */
+  email: {
+    presets: 'email:presets',
+    accounts: {
+      list: 'email:accounts:list',
+      create: 'email:accounts:create',
+      update: 'email:accounts:update',
+      remove: 'email:accounts:remove',
+      test: 'email:accounts:test',
+      setDefault: 'email:accounts:setDefault',
+    },
+    messages: {
+      list: 'email:messages:list',
+      get: 'email:messages:get',
+      send: 'email:messages:send',
+    },
+    outbox: {
+      list: 'email:outbox:list',
+      retry: 'email:outbox:retry',
+      cancel: 'email:outbox:cancel',
+    },
+    broadcasts: {
+      previewAudience: 'email:broadcasts:previewAudience',
+      create: 'email:broadcasts:create',
+      approve: 'email:broadcasts:approve',
+      start: 'email:broadcasts:start',
+      pause: 'email:broadcasts:pause',
+      cancel: 'email:broadcasts:cancel',
+      list: 'email:broadcasts:list',
+      progress: 'email:broadcasts:progress',
+      runBatch: 'email:broadcasts:runBatch',
+    },
+    schedules: {
+      list: 'email:schedules:list',
+      create: 'email:schedules:create',
+      update: 'email:schedules:update',
+      toggle: 'email:schedules:toggle',
+      remove: 'email:schedules:remove',
+      runNow: 'email:schedules:runNow',
+    },
+    sync: {
+      run: 'email:sync:run',
+      status: 'email:sync:status',
+    },
+  },
   events: {
     sessionsChanged: 'sessions:changed',
     certificatesChanged: 'certificates:changed',
@@ -425,6 +481,9 @@ export const IPC = {
     filesWatcherDetected: 'files:watcherDetected',
     obligationsDocumentsChanged: 'obligations:documentsChanged',
     mandatesChanged: 'mandates:changed',
+    emailChanged: 'email:changed',
+    emailSyncProgress: 'email:syncProgress',
+    emailOutboxChanged: 'email:outboxChanged',
   },
 } as const
 
@@ -973,6 +1032,13 @@ export const settingsUpdateSchema = z
     filesDuplicateMode: z.enum(['strict', 'hash-obligation-competence']).optional(),
     filesRetentionDays: z.number().int().min(1).max(FILES_RETENTION_MAX_DAYS).optional(),
     filesMetadataRetentionDays: z.number().int().min(1).max(FILES_RETENTION_MAX_DAYS).optional(),
+    // Módulo de E-mail.
+    emailModuleEnabled: z.boolean().optional(),
+    emailRetentionDays: z.number().int().min(1).max(3650).optional(),
+    emailStoreSnippets: z.boolean().optional(),
+    emailMarkSeenOnServer: z.boolean().optional(),
+    emailSyncPollMinutes: z.number().int().min(1).max(60).optional(),
+    emailMaxAttachmentMb: z.number().int().min(1).max(48).optional(),
     // Perfil do escritório: aceita atualização parcial campo a campo.
     office: officeProfileSchema.partial(),
     // Timbrado: aceita atualização parcial campo a campo.
@@ -1596,6 +1662,8 @@ export const jobsUploadSchema = z.object({
 })
 export const jobsUploadResultSchema = z.object({ stagingPath: safeRelativePathSchema })
 export const jobsPreviewSchema = z.object({ stagingPath: safeRelativePathSchema })
+/** Prévia de documento arquivado: o Main resolve o caminho pelo id. */
+export const filesPreviewDocumentSchema = z.object({ fileId: idSchema })
 export const jobsDiscardSchema = z
   .object({
     stagingPath: safeRelativePathSchema.optional(),
@@ -1625,12 +1693,16 @@ export const obligationsProtocolSchema = z.object({
   fileId: idSchema,
   decision: z.enum(PROTOCOL_DECISIONS_INPUT),
   competence: competenceSchema.optional(),
+  /** Documento existente a substituir/complementar; ausente = o Main escolhe. */
+  targetFileId: idSchema.optional(),
   /** Protocolo digitado pelo operador; validado como oficial antes de registrar. */
   protocolo: z.string().trim().max(40).optional(),
 })
 export const obligationsProtocolResultSchema = z.object({
   file: fileEntrySchema,
   deliveryId: idSchema.optional(),
+  /** Documento que virou histórico nesta substituição (só o alvo). */
+  replacedFileId: idSchema.optional(),
 })
 export const obligationsProtocolBatchSchema = z.object({
   fileIds: z.array(idSchema).min(1).max(200),
@@ -1642,6 +1714,8 @@ export const obligationsProtocolBatchResultSchema = z.object({
 export const obligationsDocumentsResultSchema = z.object({
   ready: z.array(documentPanelItemSchema),
   attention: z.array(documentPanelItemSchema),
+  /** Já protocolados (principal/complementar) nesta competência — alvos de substituição. */
+  protocoled: z.array(documentPanelItemSchema).default([]),
   /** Verdadeiro apenas para bytes idênticos já protocolados nesta competência. */
   duplicateExists: z.boolean().optional(),
   delivery: z
@@ -1870,12 +1944,15 @@ export const setLinkSchema = z.object({
   obligationId: idSchema,
   active: z.boolean(),
   dataInicio: dateOnlySchema.optional(),
+  /** Enviar aviso por e-mail ao cliente quando a guia for protocolada. */
+  sendToClient: z.boolean().optional(),
 })
 export const updateLinkSchema = z.object({
   id: idSchema,
   dataInicio: dateOnlySchema.optional(),
   dataFim: dateOnlySchema.nullish(),
   active: z.boolean().optional(),
+  sendToClient: z.boolean().optional(),
 })
 export const removeLinkSchema = z.object({ id: idSchema })
 export const listLinksByClientSchema = z.object({ clientId: idSchema })
@@ -1958,6 +2035,103 @@ export interface DownloadProgress {
   sessionId?: string
 }
 
+/* ---------------------------------------------------------------------------
+ * Módulo de E-mail
+ * ------------------------------------------------------------------------- */
+
+export const emailProviderSchema = z.enum(['zoho', 'google', 'microsoft', 'outlook', 'generic'])
+export const emailAuthKindSchema = z.enum(['password', 'app_password', 'oauth2'])
+export const emailTransportSchema = z.enum(['smtp_imap', 'microsoft_graph'])
+
+const emailAddressSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .max(254)
+  .refine((value) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value), 'E-mail inválido')
+
+export const emailAccountInputSchema = z.object({
+  label: z.string().trim().min(1).max(80),
+  provider: emailProviderSchema,
+  emailAddress: emailAddressSchema,
+  displayName: z.string().trim().max(120).optional().nullable(),
+  authKind: emailAuthKindSchema,
+  transport: emailTransportSchema.optional(),
+  smtpHost: z.string().trim().max(255).optional().nullable(),
+  smtpPort: z
+    .number()
+    .int()
+    .min(1)
+    .max(65535)
+    .refine((port) => port !== 25, 'A porta 25 é bloqueada')
+    .optional()
+    .nullable(),
+  smtpSecure: z.boolean().optional(),
+  imapHost: z.string().trim().max(255).optional().nullable(),
+  imapPort: z.number().int().min(1).max(65535).optional().nullable(),
+  imapSecure: z.boolean().optional(),
+  region: z.string().trim().max(40).optional().nullable(),
+  /** Senha ou senha de app; nunca volta do Main. */
+  password: z.string().min(1).max(1024).optional(),
+  isDefault: z.boolean().optional(),
+})
+
+export const emailAccountUpdateSchema = emailAccountInputSchema.partial().extend({ id: idSchema })
+export const emailAccountIdSchema = z.object({ id: idSchema })
+export const emailMessageListSchema = z
+  .object({
+    accountId: idSchema.optional(),
+    folder: z.string().trim().max(120).optional(),
+    clientId: idSchema.optional(),
+    query: z.string().trim().max(200).optional(),
+    limit: z.number().int().min(1).max(200).optional(),
+    before: z.string().datetime().optional(),
+  })
+  .optional()
+export const emailMessageGetSchema = z.object({ id: idSchema })
+export const emailSendSchema = z.object({
+  accountId: idSchema.optional(),
+  to: z.array(emailAddressSchema).min(1).max(20),
+  cc: z.array(emailAddressSchema).max(20).optional(),
+  bcc: z.array(emailAddressSchema).max(20).optional(),
+  subject: z.string().trim().min(1).max(300),
+  body: z.string().min(1).max(100_000),
+  inReplyTo: z.string().max(500).optional(),
+  documentFileIds: z.array(idSchema).max(10).optional(),
+})
+export const emailOutboxActionSchema = z.object({ id: idSchema })
+export const emailOutboxListSchema = z
+  .object({
+    status: z.enum(['queued', 'sending', 'sent', 'failed', 'attention', 'cancelled']).optional(),
+    limit: z.number().int().min(1).max(200).optional(),
+  })
+  .optional()
+
+export const emailBroadcastInputSchema = z.object({
+  title: z.string().trim().min(1).max(160),
+  channel: z.enum(['email', 'whatsapp', 'both']).default('email'),
+  subject: z.string().trim().max(300).optional().nullable(),
+  body: z.string().min(1).max(100_000),
+  templateKey: z.string().trim().max(120).optional().nullable(),
+  scheduledAt: z.string().datetime().optional().nullable(),
+})
+export const emailBroadcastIdSchema = z.object({ id: idSchema })
+export const emailBroadcastPreviewSchema = z.object({
+  channel: z.enum(['email', 'whatsapp', 'both']).default('email'),
+})
+export const emailScheduleInputSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  kind: z.enum(['broadcast', 'delivery_notice', 'delivery_documents']),
+  payload: z.record(z.string(), z.unknown()).optional(),
+  recurrence: z.enum(['once', 'daily', 'weekly', 'monthly']),
+  runAt: z.string().regex(/^\d{2}:\d{2}$/, 'Use HH:MM'),
+  weekdays: z.array(z.number().int().min(1).max(7)).max(7).optional().nullable(),
+  dayOfMonth: z.number().int().min(1).max(31).optional().nullable(),
+})
+export const emailScheduleUpdateSchema = emailScheduleInputSchema.partial().extend({ id: idSchema })
+export const emailScheduleToggleSchema = z.object({ id: idSchema, enabled: z.boolean() })
+export const emailScheduleIdSchema = z.object({ id: idSchema })
+
 export interface AurumBitPortalEvents {
   onSessionsChanged(callback: (sessions: PortalSession[]) => void): () => void
   onCertificatesChanged(callback: () => void): () => void
@@ -1993,6 +2167,17 @@ export interface AurumBitPortalEvents {
   onNfseChanged?(callback: () => void): () => void
   onDfeProgress?(callback: (progress: unknown) => void): () => void
   onDfeChanged?(callback: (payload?: unknown) => void): () => void
+  onEmailChanged?(callback: () => void): () => void
+  onEmailSyncProgress?(
+    callback: (progress: {
+      accountId: string
+      folder: string
+      fetched: number
+      stored: number
+      error: string | null
+    }) => void,
+  ): () => void
+  onEmailOutboxChanged?(callback: () => void): () => void
 }
 
 export interface AurumBitPortalApi {
@@ -2189,12 +2374,16 @@ export interface AurumBitPortalApi {
     documents?(input: z.input<typeof obligationsDocumentsSchema>): Promise<{
       ready: DocumentPanelItem[]
       attention: DocumentPanelItem[]
+      /** Já protocolados na competência (principal/complementar) — alvos de substituição. */
+      protocoled?: DocumentPanelItem[]
       duplicateExists?: boolean
       delivery?: { id: string; completedAt: string; dueDate?: string }
     }>
     protocol?(input: z.input<typeof obligationsProtocolSchema>): Promise<{
       file: FileEntry
       deliveryId?: string
+      /** Documento que virou histórico nesta substituição (só o alvo). */
+      replacedFileId?: string
     }>
     protocolBatch?(input: z.input<typeof obligationsProtocolBatchSchema>): Promise<{
       done: number
@@ -2238,6 +2427,9 @@ export interface AurumBitPortalApi {
       failed: Array<{ fileId: string; errorCode: string }>
     }>
     canonicalPending(): Promise<{ pending: number; sample: string[] }>
+    previewDocument?(
+      input: z.input<typeof filesPreviewDocumentSchema>,
+    ): Promise<StagedDocumentPreview>
     protocolRecords(input?: { limit?: number }): Promise<
       Array<{
         id: string
@@ -2551,6 +2743,52 @@ export interface AurumBitPortalApi {
       runNow(input?: { maxPerRun?: number }): Promise<unknown>
       retry(id: string): Promise<unknown>
       cancel(id: string): Promise<unknown>
+    }
+  }
+  email: {
+    presets(): Promise<EmailProviderPreset[]>
+    accounts: {
+      list(): Promise<EmailAccount[]>
+      create(input: z.input<typeof emailAccountInputSchema>): Promise<EmailAccount>
+      update(input: z.input<typeof emailAccountUpdateSchema>): Promise<EmailAccount>
+      remove(id: string): Promise<void>
+      test(id: string): Promise<{ ok: boolean; errorCode?: string }>
+      setDefault(id: string): Promise<EmailAccount>
+    }
+    messages: {
+      list(input?: z.input<typeof emailMessageListSchema>): Promise<EmailMessageSummary[]>
+      get(id: string): Promise<EmailMessageDetail>
+      send(input: z.input<typeof emailSendSchema>): Promise<EmailOutboxItem>
+    }
+    outbox: {
+      list(input?: z.input<typeof emailOutboxListSchema>): Promise<EmailOutboxItem[]>
+      retry(id: string): Promise<EmailOutboxItem>
+      cancel(id: string): Promise<EmailOutboxItem>
+    }
+    broadcasts: {
+      previewAudience(
+        input: z.input<typeof emailBroadcastPreviewSchema>,
+      ): Promise<{ total: number; email: number; whatsapp: number }>
+      create(input: z.input<typeof emailBroadcastInputSchema>): Promise<EmailBroadcast>
+      approve(id: string): Promise<EmailBroadcast>
+      start(id: string): Promise<EmailBroadcast>
+      pause(id: string): Promise<EmailBroadcast>
+      cancel(id: string): Promise<EmailBroadcast>
+      list(): Promise<EmailBroadcast[]>
+      progress(id: string): Promise<EmailBroadcastProgress>
+      runBatch(id: string): Promise<EmailBroadcastProgress>
+    }
+    schedules: {
+      list(): Promise<EmailSchedule[]>
+      create(input: z.input<typeof emailScheduleInputSchema>): Promise<EmailSchedule>
+      update(input: z.input<typeof emailScheduleUpdateSchema>): Promise<EmailSchedule>
+      toggle(input: z.input<typeof emailScheduleToggleSchema>): Promise<EmailSchedule>
+      remove(id: string): Promise<void>
+      runNow(id: string): Promise<void>
+    }
+    sync: {
+      run(): Promise<{ accounts: number; stored: number; errors: number }>
+      status(): Promise<EmailSyncStatus>
     }
   }
   app: {

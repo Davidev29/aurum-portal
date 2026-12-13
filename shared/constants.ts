@@ -177,6 +177,23 @@ export const AUDIT_TYPES = [
   'mandate.created',
   'mandate.updated',
   'autoProtocol.updated',
+  // Módulo de E-mail (peer da comunicação).
+  'email.account_created',
+  'email.account_updated',
+  'email.account_removed',
+  'email.account_tested',
+  'email.account_default_changed',
+  'email.message_read',
+  'email.sent',
+  'email.outbox_retried',
+  'email.outbox_cancelled',
+  'email.sync_run',
+  'email.broadcast_changed',
+  'email.broadcast_batch',
+  'email.schedule_changed',
+  'email.schedule_run',
+  'email.notice_enqueued',
+  'email.notice_skipped',
 ] as const
 
 export type AuditType = (typeof AUDIT_TYPES)[number]

@@ -14,6 +14,9 @@ export type ConferenceQueueStatus =
   | 'protocol-review'
   | 'failed'
 
+/** O que falta depois que um layout foi reconhecido. */
+export type ConferenceQueueGap = 'client' | 'obligation' | 'competence'
+
 export interface ConferenceQueueItem {
   id: string
   fileName: string
@@ -25,6 +28,12 @@ export interface ConferenceQueueItem {
   clientId: string
   clientName?: string
   clientDocument?: string
+  /** CNPJ lido do documento mesmo sem cliente correspondente. */
+  extractedCnpj?: string
+  /** Quantos clientes ativos usam o CNPJ lido (0 nenhum, >1 ambíguo). */
+  clientMatchCount?: number
+  /** Preenchido pelo reconhecimento: cliente, obrigação ou competência em falta. */
+  gap?: ConferenceQueueGap
   clientNameVerified?: boolean
   obligationId: string
   obligationLabel?: string
@@ -60,6 +69,8 @@ const STATUSES = new Set<ConferenceQueueStatus>([
   'protocol-review',
   'failed',
 ])
+
+const GAPS = new Set<ConferenceQueueGap>(['client', 'obligation', 'competence'])
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -116,6 +127,15 @@ export function restoreConferenceQueue(serialized: string | null): ConferenceQue
           clientId: typeof raw.clientId === 'string' ? raw.clientId : '',
           ...(typeof raw.clientName === 'string' ? { clientName: raw.clientName } : {}),
           ...(typeof raw.clientDocument === 'string' ? { clientDocument: raw.clientDocument } : {}),
+          ...(typeof raw.extractedCnpj === 'string' ? { extractedCnpj: raw.extractedCnpj } : {}),
+          ...(typeof raw.clientMatchCount === 'number' &&
+          Number.isInteger(raw.clientMatchCount) &&
+          raw.clientMatchCount >= 0
+            ? { clientMatchCount: raw.clientMatchCount }
+            : {}),
+          ...(typeof raw.gap === 'string' && GAPS.has(raw.gap as ConferenceQueueGap)
+            ? { gap: raw.gap as ConferenceQueueGap }
+            : {}),
           ...(typeof raw.clientNameVerified === 'boolean'
             ? { clientNameVerified: raw.clientNameVerified }
             : {}),
@@ -183,10 +203,63 @@ export function canProtocolQueueItem(item: ConferenceQueueItem): boolean {
   )
 }
 
+/** '' quando nada foi lido; nunca finge um CNPJ que o documento não tem. */
 export function formatConferenceCnpj(value: string): string {
   const digits = value.replace(/\D/g, '')
-  if (digits.length !== 14) return value || 'CNPJ não identificado'
+  if (!digits) return ''
+  if (digits.length !== 14) return `CNPJ incompleto: ${value}`
   return `${digits.slice(0, 2)}.${digits.slice(2, 5)}.${digits.slice(5, 8)}/${digits.slice(8, 12)}-${digits.slice(12)}`
+}
+
+/**
+ * O que falta depois do layout: cliente, obrigação ou competência.
+ * `null` = nada falta (ou nem layout foi reconhecido).
+ */
+export function conferenceQueueGap(item: ConferenceQueueItem): ConferenceQueueGap | null {
+  if (item.manualClassification && item.manualData) {
+    if (!item.clientId) return 'client'
+    if (!item.obligationId) return 'obligation'
+    if (!item.competence) return 'competence'
+    return null
+  }
+  if (!item.templateId) return null
+  if (!item.clientId) return 'client'
+  if (!item.obligationId) return 'obligation'
+  if (!item.competence) return 'competence'
+  return null
+}
+
+export interface ConferenceQueueBadge {
+  label: string
+  tone: 'danger' | 'warning' | 'success' | 'secondary'
+}
+
+/**
+ * Fonte única do selo da linha: "Não parametrizado" fala de MOLDE, nunca de
+ * cliente/obrigação/competência. Layout reconhecido sem cliente = "Cliente não
+ * identificado".
+ */
+export function conferenceQueueBadge(item: ConferenceQueueItem): ConferenceQueueBadge {
+  if (conferenceQueueDuplicateReason(item)) return { label: 'Duplicidade', tone: 'danger' }
+  if (item.manualClassification && item.manualData) return { label: 'Manual', tone: 'secondary' }
+  if (item.status === 'ready') return { label: 'Reconhecido', tone: 'success' }
+  if (item.status === 'protocol-review') {
+    return { label: 'Aguardando protocolo', tone: 'success' }
+  }
+  if (item.status === 'failed') return { label: 'Falhou no processamento', tone: 'danger' }
+  if (!item.templateId) return { label: 'Não parametrizado', tone: 'danger' }
+  switch (conferenceQueueGap(item)) {
+    case 'client':
+      return (item.clientMatchCount ?? 0) > 1
+        ? { label: 'Cliente ambíguo', tone: 'warning' }
+        : { label: 'Cliente não identificado', tone: 'warning' }
+    case 'obligation':
+      return { label: 'Obrigação não identificada', tone: 'warning' }
+    case 'competence':
+      return { label: 'Competência não identificada', tone: 'warning' }
+    default:
+      return { label: 'Requer conferência', tone: 'warning' }
+  }
 }
 
 export function groupConferenceQueue(
@@ -197,8 +270,11 @@ export function groupConferenceQueue(
   for (const item of items) {
     const client = clients.find((candidate) => candidate.id === item.clientId)
     const clientName = item.clientName ?? client?.name ?? 'Cliente não identificado'
-    const clientDocument = item.clientDocument ?? client?.document ?? ''
-    const key = item.clientId || `unknown:${item.id}`
+    const clientDocument = item.clientDocument ?? item.extractedCnpj ?? client?.document ?? ''
+    // Desconhecidos com CNPJ lido agrupam pelo CNPJ; sem CNPJ, cada um é único.
+    const key =
+      item.clientId ||
+      (item.extractedCnpj ? `unknown-cnpj:${item.extractedCnpj}` : `unknown:${item.id}`)
     const existing = groups.get(key)
     if (existing) existing.items.push(item)
     else groups.set(key, { key, clientName, clientDocument, items: [item] })

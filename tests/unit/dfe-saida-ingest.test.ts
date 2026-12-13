@@ -171,7 +171,7 @@ describe('DF-e SAÍDA — ingestão de notas emitidas do portal', () => {
     }
   })
 
-  it('aceita filial de mesma raiz-8 e cliente cadastrado como PF via âncora do certificado', async () => {
+  it('rejeita filial de mesma raiz sem vínculo explícito e PF sem e-CNPJ vinculado', async () => {
     const { db, close, rootPath } = setup()
     try {
       const filial = procNFeXml(502, FILIAL_ALPHA, 'ALPHA FILIAL LTDA')
@@ -179,7 +179,9 @@ describe('DF-e SAÍDA — ingestão de notas emitidas do portal', () => {
       const resFilial = await ingestEmittedBatch(db, rootPath, pj.id, [
         { name: 'filial.xml', data: Buffer.from(filial.xml, 'utf8') },
       ])
-      expect(resFilial.importados).toBe(1)
+      // Raiz-8 sem vínculo explícito não autoriza a filial.
+      expect(resFilial.importados).toBe(0)
+      expect(resFilial.rejeitados.some((r) => r.reason === 'emitente_divergente')).toBe(true)
 
       const pf = createClient(db, {
         name: 'ANTONIO MARCOS MORAES DOS SANTOS',
@@ -194,8 +196,9 @@ describe('DF-e SAÍDA — ingestão de notas emitidas do portal', () => {
         [{ name: 'pf.xml', data: Buffer.from(própriaPf.xml, 'utf8') }],
         { consultaCnpj: ALPHA },
       )
-      expect(resPf.importados).toBe(1)
-      expect(docRepo.listAllOrFiltered(db, { companyId: pf.id, direcao: 'SAIDA' })).toHaveLength(1)
+      // Âncora de certificado só vale quando o CNPJ tem vínculo explícito com a empresa.
+      expect(resPf.importados).toBe(0)
+      expect(resPf.rejeitados.some((r) => r.reason === 'empresa_sem_cnpj_vinculado')).toBe(true)
     } finally {
       close()
     }

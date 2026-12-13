@@ -1,15 +1,9 @@
 import { eq, and, inArray, sql } from 'drizzle-orm'
 import { randomUUID } from 'node:crypto'
 import type { AppDatabase } from '../../db/database'
-import {
-  certificateClients,
-  certificates,
-  clients,
-  dfeDocuments,
-  dfeNsuControl,
-  dfeServiceNsuControl,
-} from '../../db/schema'
+import { clients, dfeDocuments } from '../../db/schema'
 import type { DfeDocumentRow, NewDfeDocumentRow } from '../../db/schema'
+import { loadDfeCompanyOwnership } from '../dfe-ownership'
 import {
   emitenteCnpjFromChave,
   modeloFromChave,
@@ -297,89 +291,21 @@ function onlyDigits(v: string | null | undefined): string {
 }
 
 interface DirecaoContext {
-  /** Todos os CNPJ/CPF de clientes cadastrados (universo da regra de direção). */
+  /** Todos os CNPJ/CPF de empresas e certificados com vínculo explícito. */
   registered: Set<string>
-  /** CNPJ/CPF vinculados a cada empresa (cadastro + certificados/NSU: matriz/filiais). */
+  /** CNPJ/CPF vinculados a cada empresa (cadastro + certificado explícito: matriz/filiais). */
   byCompany: Map<string, Set<string>>
 }
 
 function loadDirecaoContext(db: AppDatabase): DirecaoContext {
-  const registered = new Set<string>()
+  // Fonte única de propriedade: cadastro + certificados com vínculo explícito.
+  // NSU control e consultaCnpj de documentos ficam de fora: consultar não
+  // torna o CNPJ parte da empresa (autXML/terceiros não vazam para a direção).
+  const ownership = loadDfeCompanyOwnership(db)
+  const registered = new Set<string>(ownership.byCnpj.keys())
   const byCompany = new Map<string, Set<string>>()
-  const addTo = (companyId: string | null, digits: string) => {
-    if (!digits) return
-    registered.add(digits)
-    if (companyId) {
-      const set = byCompany.get(companyId) ?? new Set<string>()
-      set.add(digits)
-      byCompany.set(companyId, set)
-    }
-  }
-  try {
-    for (const r of db.select({ id: clients.id, document: clients.document }).from(clients).all()) {
-      addTo(r.id, onlyDigits(r.document))
-    }
-  } catch {
-    // fallback silencioso: direção cai para a inferência pela empresa do registro
-  }
-  try {
-    for (const r of db
-      .select({ companyId: dfeNsuControl.companyId, cnpj: dfeNsuControl.cnpj })
-      .from(dfeNsuControl)
-      .all()) {
-      addTo(r.companyId, onlyDigits(r.cnpj))
-    }
-  } catch {
-    // idem
-  }
-  try {
-    for (const r of db
-      .select({ companyId: dfeServiceNsuControl.companyId, cnpj: dfeServiceNsuControl.cnpj })
-      .from(dfeServiceNsuControl)
-      .all()) {
-      addTo(r.companyId, onlyDigits(r.cnpj))
-    }
-  } catch {
-    // tabela de serviço ainda não migrada — direção cai para as demais fontes
-  }
-  try {
-    // Certificados vinculados à empresa (clientId direto do certificado):
-    // matriz/filiais que só aparecem emitindo entram no conjunto da empresa.
-    for (const r of db
-      .select({ clientId: certificates.clientId, document: certificates.document })
-      .from(certificates)
-      .all()) {
-      addTo(r.clientId, onlyDigits(r.document))
-    }
-  } catch {
-    // tabela de certificados indisponível — demais fontes seguem valendo
-  }
-  try {
-    // Vínculos certificado ↔ cliente (certificate_clients): mesmo documento
-    // do certificado passa a valer para cada cliente vinculado.
-    for (const r of db
-      .select({ clientId: certificateClients.clientId, document: certificates.document })
-      .from(certificateClients)
-      .innerJoin(certificates, eq(certificates.id, certificateClients.certificateId))
-      .all()) {
-      addTo(r.clientId, onlyDigits(r.document))
-    }
-  } catch {
-    // idem
-  }
-  try {
-    // ConsultaCnpj distinct já presente nos documentos da empresa: filial/PF
-    // que só aparece emitindo (e foi consultada) entra no conjunto mesmo sem
-    // certificado/NSU cadastrado.
-    for (const r of db
-      .select({ companyId: dfeDocuments.companyId, cnpj: dfeDocuments.consultaCnpj })
-      .from(dfeDocuments)
-      .groupBy(dfeDocuments.companyId, dfeDocuments.consultaCnpj)
-      .all()) {
-      addTo(r.companyId, onlyDigits(r.cnpj))
-    }
-  } catch {
-    // coluna ainda não migrada — direção cai para as demais fontes
+  for (const [companyId, cnpjs] of ownership.byCompany) {
+    byCompany.set(companyId, new Set(cnpjs))
   }
   return { registered, byCompany }
 }
@@ -1148,6 +1074,19 @@ export function getByChave(
     .get()
   if (!row) return null
   return enrichDocument(map(row), loadSingleCompany(db, companyId), loadDirecaoContext(db))
+}
+
+/** Documento por chave em QUALQUER empresa (roteamento de eventos/atribuição). */
+export function getByChaveAnyCompany(
+  db: AppDatabase,
+  chaveAcesso: string,
+): { id: string; companyId: string } | null {
+  const row = db
+    .select({ id: dfeDocuments.id, companyId: dfeDocuments.companyId })
+    .from(dfeDocuments)
+    .where(eq(dfeDocuments.chaveAcesso, chaveAcesso))
+    .get()
+  return row ?? null
 }
 
 export function getById(db: AppDatabase, id: string): DfeDocument | null {

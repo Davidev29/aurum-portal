@@ -35,6 +35,7 @@ import {
 } from './documents/watcher'
 import { verifyChainChunked } from './files/audit'
 import { createFilesContainer, type FilesContainer } from './files/container'
+import { createEmailContainer, type EmailContainer } from './email/container'
 import { startPurgeScheduler } from './files/purge'
 import { startObligationReminderScheduler } from './notifications/obligations-scheduler'
 import { startDfeIntegrityWorker } from './dfe/dfe-integrity-worker'
@@ -144,6 +145,7 @@ if (!singleInstance) {
   let documentWatcherSupervisor: DocumentWatcherSupervisor | null = null
   let stopPurgeSchedulerFn: (() => void) | null = null
   let filesContainer: FilesContainer | null = null
+  let emailContainer: EmailContainer | null = null
   const trusted = new TrustedContentsRegistry()
 
   const buildAppUrl = (route: string): string => {
@@ -271,6 +273,8 @@ if (!singleInstance) {
       documentWatcherSupervisor = null
       stopPurgeSchedulerFn?.()
       stopPurgeSchedulerFn = null
+      emailContainer?.stop()
+      emailContainer = null
       filesContainer?.cancelActiveExtractions()
       manager?.closeAll()
       database?.close()
@@ -369,6 +373,15 @@ if (!singleInstance) {
       }
       const registry = new SessionContextRegistry()
       const db = database.db
+      // Módulo de e-mail: peer da comunicação. Criado antes do de arquivos
+      // para receber o aviso de entrega registrada (flag "enviar ao cliente").
+      emailContainer = createEmailContainer({
+        db,
+        vault,
+        getSettings: () => getSettings(db),
+        broadcast,
+        attachmentDir: path.join(app.getPath('userData'), 'email-attachments'),
+      })
       // Módulo de arquivos: container com a mesma chave mestra do cofre para o
       // HMAC de `resource`; a flag desligada mantém tudo inerte.
       filesContainer = createFilesContainer({
@@ -376,6 +389,9 @@ if (!singleInstance) {
         getSettings: () => getSettings(db),
         broadcast,
         masterKey,
+        onDeliveryRegistered: (notice) => {
+          emailContainer?.enqueueDocumentNotice(notice)
+        },
       })
       // Dono do ciclo de vida do watcher: o mesmo supervisor atende o boot,
       // o canal files:setRoot e settings:set (flag do módulo).
@@ -471,8 +487,13 @@ if (!singleInstance) {
         databasePath,
         isShuttingDown: () => quitting,
         filesContainer: filesContainer ?? undefined,
+        emailContainer: emailContainer ?? undefined,
         reconcileFilesWatcher: () => {
           documentWatcherSupervisor?.reconcile()
+        },
+        reconcileEmailWorker: () => {
+          if (getSettings(db).emailModuleEnabled) emailContainer?.start()
+          else emailContainer?.stop()
         },
         protectedFilesRoots: () => [app.getPath('home'), app.getPath('documents')],
       })
@@ -523,6 +544,8 @@ if (!singleInstance) {
       }
 
       stopObligationReminders = startObligationReminderScheduler({ db, broadcast })
+      // Worker de e-mail: outbox + sync IMAP enquanto o app está aberto.
+      emailContainer?.start()
       if (getSettings(db).dfeModuleEnabled !== false) {
         stopDfeIntegrityWorkerFn = startDfeIntegrityWorker({
           db,

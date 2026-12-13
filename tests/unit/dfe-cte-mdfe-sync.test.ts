@@ -92,7 +92,7 @@ describe('DF-e serviços — sync CT-e/MDF-e', () => {
     }
   })
 
-  it('procMDFe com autXML=consultado: aceito (emitente é terceiro)', async () => {
+  it('procMDFe com autXML=consultado: autXML não dá posse ⇒ quarentena, nada arquivado', async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'dfe-mdfe-sync-'))
     const { db, close } = createDatabase(path.join(dir, 'test.db'))
     try {
@@ -108,11 +108,13 @@ describe('DF-e serviços — sync CT-e/MDF-e', () => {
         dir,
         opts,
       )
-      expect(res.qtdDocumentos).toBe(1)
-      const docs = docRepo.listAllOrFiltered(db, { modelo: '58' })
-      expect(docs).toHaveLength(1)
-      expect(docs[0]?.numero).toBe('77')
-      expect(docs[0]?.consultaCnpj).toBe(CNPJ_A)
+      expect(res.qtdDocumentos).toBe(0)
+      expect(res.qtdQuarentena).toBe(1)
+      expect(res.erro).toBeUndefined()
+      expect(docRepo.listAllOrFiltered(db, { modelo: '58' })).toHaveLength(0)
+      const quar = inboxRepo.listQuarantined(db, {})
+      expect(quar).toHaveLength(1)
+      expect(quar[0]?.reasonCode).toBe('attribution_mismatch')
       expect(serviceNsuRepo.get(db, a.id, CNPJ_A, 'mdfe', 'producao')?.ultNsu).toBe(
         '000000000000010',
       )

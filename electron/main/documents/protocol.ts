@@ -97,6 +97,11 @@ export interface RegisterProtocolInput {
   fileId: string
   /** `register` = protocolar; `replace`/`complement`/`keep` = escolha humana. */
   decision: ProtocolDecisionInput
+  /**
+   * Alvo explícito da substituição/complemento. Sem ele o Main escolhe o
+   * primeiro protocolo ativo — com ele, SÓ esse documento vira histórico.
+   */
+  targetFileId?: string
   /** Quando presente, sobrescreve a competência do arquivo (conferência). */
   competence?: string
   /** Exige os 5 guardrails antes de `register` (modo `direct`). */
@@ -114,6 +119,8 @@ export interface RegisterProtocolResult {
   deliveryId: string | null
   /** Vencimento baixado, quando houve baixa (para protocol_records/auditoria). */
   deliveryDueDate: string | null
+  /** Documento marcado como `superseded` nesta operação (apenas o alvo). */
+  replacedFileId: string | null
 }
 
 function decisionOutcome(decision: ProtocolDecisionInput): FileProtocolStatus {
@@ -177,6 +184,30 @@ export function registerProtocol(
     })
   }
 
+  // Alvo explícito: só ele pode virar histórico. Validado contra o MESMO
+  // cliente/obrigação/competência para nunca substituir documento alheio.
+  const requestedTarget = input.targetFileId
+    ? getDocumentFile(deps.db, input.targetFileId)
+    : undefined
+  if (input.targetFileId) {
+    const target = requestedTarget
+    const invalidTarget =
+      !target ||
+      target.id === file.id ||
+      target.clientId !== file.clientId ||
+      target.obligationId !== file.obligationId ||
+      target.competence !== competence ||
+      target.status !== 'archived' ||
+      (target.protocolStatus !== 'registered' && target.protocolStatus !== 'complemented')
+    if (!target || invalidTarget) {
+      audit('delivery.protocol_recorded', file.id, 'PROTOCOL_CONFLICT', 'denied')
+      throw fileAppError(
+        'PROTOCOL_CONFLICT',
+        'Documento de destino inválido para substituição/complemento',
+      )
+    }
+    audit('delivery.protocol_recorded', target.id, null, 'success')
+  }
   const conflicting = findConflictingProtocol(deps.db, {
     clientId: file.clientId,
     obligationId: file.obligationId,
@@ -193,7 +224,11 @@ export function registerProtocol(
           excludeId: file.id,
         })
       : undefined
-  const other = conflicting && conflicting.id !== file.id ? conflicting : fallbackActive
+  const other = requestedTarget
+    ? requestedTarget
+    : conflicting && conflicting.id !== file.id
+      ? conflicting
+      : fallbackActive
   const identicalProtocolled = findPreviouslyProtocolledIdentical(deps.db, {
     clientId: file.clientId,
     obligationId: file.obligationId,
@@ -277,12 +312,14 @@ export function registerProtocol(
     }
   }
 
+  let replacedFileId: string | null = null
   if (input.decision === 'replace' && other) {
     updateDocumentFile(deps.db, other.id, { protocolStatus: 'superseded' })
+    replacedFileId = other.id
     audit('delivery.protocol_recorded', other.id, null, 'success')
   }
 
   const updated = updateDocumentFile(deps.db, file.id, patch)
   audit('delivery.protocol_recorded', file.id, null, 'success')
-  return { file: updated, deliveryId: delivery?.id ?? null, deliveryDueDate }
+  return { file: updated, deliveryId: delivery?.id ?? null, deliveryDueDate, replacedFileId }
 }

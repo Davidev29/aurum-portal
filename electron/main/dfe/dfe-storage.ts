@@ -93,8 +93,10 @@ export function xmlContentMatchesChave(
 async function findFileByName(
   rootPath: string,
   fileName: string,
-  maxDepth = 8,
-  maxEntries = 8000,
+  // Cliente→DEPARTAMENTOS→FISCAL→modelo→AAAA→competência→direção→XML =
+  // profundidade 8 no layout atual; folga para subpastas futuras.
+  maxDepth = 12,
+  maxEntries = 20000,
 ): Promise<string | null> {
   const queue: Array<{ dir: string; depth: number }> = [{ dir: rootPath, depth: 0 }]
   let visited = 0
@@ -131,7 +133,7 @@ export async function saveRawXml(
   xml: string,
   options?: {
     overwriteIfComplete?: boolean
-    /** Subpasta relativa à raiz (ex.: "CLIENTE\\DEPARTAMENTOS\\FISCAL\\NF 55\\2026\\2026-12\\XML"). */
+    /** Subpasta relativa à raiz (ex.: "CLIENTE\\DEPARTAMENTOS\\FISCAL\\NF 55\\2026\\2026-12\\ENTRADA\\XML"). */
     subDir?: string
     /** Nome do arquivo (com extensão). Se informado, substitui o padrão `<chave>.xml`. */
     fileName?: string
@@ -289,8 +291,8 @@ export async function readStoredXml(
 /** Lista XMLs sob a raiz (busca limitada) para localizar legado por conteúdo. */
 async function findXmlFiles(
   rootPath: string,
-  maxDepth = 8,
-  maxEntries = 8000,
+  maxDepth = 12,
+  maxEntries = 20000,
   maxFiles = 500,
 ): Promise<string[]> {
   const found: string[] = []

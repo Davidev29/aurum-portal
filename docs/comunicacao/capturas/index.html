@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Módulo de E-mail — capturas</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f6f6f8;
+        --panel: #ffffff;
+        --border: #e5e5ea;
+        --text: #1b1b22;
+        --muted: #6b6b76;
+        --accent: #0f766e;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font-family:
+          'Segoe UI',
+          system-ui,
+          -apple-system,
+          sans-serif;
+      }
+      header {
+        padding: 28px 32px 12px;
+        max-width: 1500px;
+        margin: 0 auto;
+      }
+      h1 {
+        margin: 0 0 6px;
+        font-size: 22px;
+      }
+      header p {
+        margin: 0;
+        color: var(--muted);
+        font-size: 13px;
+      }
+      main {
+        max-width: 1500px;
+        margin: 0 auto;
+        padding: 16px 32px 48px;
+        display: grid;
+        gap: 24px;
+      }
+      figure {
+        margin: 0;
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        overflow: hidden;
+      }
+      figcaption {
+        display: flex;
+        align-items: baseline;
+        gap: 10px;
+        padding: 14px 16px;
+        border-bottom: 1px solid var(--border);
+      }
+      figcaption strong {
+        font-size: 14px;
+      }
+      figcaption span {
+        color: var(--muted);
+        font-size: 12px;
+      }
+      img {
+        display: block;
+        width: 100%;
+        height: auto;
+      }
+      code {
+        font-family: ui-monospace, Consolas, monospace;
+        font-size: 11.5px;
+        color: var(--accent);
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Módulo de E-mail — capturas da interface</h1>
+      <p>
+        Renderizadas do próprio app (Next static export) no Electron, com API simulada e nenhum dado
+        real. Arquivos em <code>docs/comunicacao/capturas/</code>.
+      </p>
+    </header>
+    <main>
+      <figure>
+        <figcaption>
+          <strong>Caixa de entrada</strong><span>contas · lista · leitura</span>
+        </figcaption>
+        <img src="./email-inbox.png" alt="Caixa de entrada do módulo de e-mail" />
+      </figure>
+      <figure>
+        <figcaption>
+          <strong>Leitura de mensagem</strong><span>corpo em texto seguro · anexos</span>
+        </figcaption>
+        <img src="./email-inbox-leitura.png" alt="Leitura segura de uma mensagem" />
+      </figure>
+      <figure>
+        <figcaption>
+          <strong>Contas</strong><span>presets · teste de conexão · padrão</span>
+        </figcaption>
+        <img src="./email-contas.png" alt="Tela de contas de e-mail" />
+      </figure>
+      <figure>
+        <figcaption>
+          <strong>Configuração</strong><span>sincronização · retenção · privacidade</span>
+        </figcaption>
+        <img src="./email-configuracao.png" alt="Tela de configuração do módulo de e-mail" />
+      </figure>
+      <figure>
+        <figcaption>
+          <strong>Comunicados</strong><span>público · aprovação · progresso</span>
+        </figcaption>
+        <img src="./email-comunicados.png" alt="Tela de comunicados" />
+      </figure>
+      <figure>
+        <figcaption>
+          <strong>Rotinas</strong><span>recorrência · próxima execução · ativação</span>
+        </figcaption>
+        <img src="./email-rotinas.png" alt="Tela de rotinas agendadas" />
+      </figure>
+    </main>
+  </body>
+</html>

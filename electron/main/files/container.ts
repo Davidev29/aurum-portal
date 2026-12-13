@@ -21,6 +21,16 @@ import type { FileAuditEventInput } from './audit'
 
 export type RegisterDeliveryFn = (input: ProtocolDeliveryInput) => ProtocolDelivery
 
+/** Aviso a outro módulo (e-mail) quando uma entrega é registrada. */
+export type OnDeliveryRegistered = (input: {
+  clientId: string
+  obligationId: string
+  deliveryId: string
+  documentFileId: string
+  competence: string
+  dueDate: string
+}) => void
+
 /**
  * Adaptador real com a raiz lida a cada chamada: `files:setRoot` pode trocar
  * a raiz durante a sessão e o adaptador não pode ficar preso ao caminho antigo.
@@ -83,7 +93,10 @@ class LazyPdfjsAdapter implements ExtractionAdapter {
  * for mês de ocorrência da obrigação, o erro é acionável em vez de deslizar
  * em silêncio para outra ocorrência (a baixa é identificada pelo dueDate).
  */
-export function createRegisterDelivery(db: AppDatabase): RegisterDeliveryFn {
+export function createRegisterDelivery(
+  db: AppDatabase,
+  onDeliveryRegistered?: OnDeliveryRegistered,
+): RegisterDeliveryFn {
   return (input: ProtocolDeliveryInput): ProtocolDelivery => {
     const obligation = getObligationRow(db, input.obligationId)
     if (!obligation) throw new AppError('NOT_FOUND', 'Obrigação não encontrada')
@@ -139,6 +152,19 @@ export function createRegisterDelivery(db: AppDatabase): RegisterDeliveryFn {
       )
       .get()
     if (!row) throw new AppError('NOT_FOUND', 'Baixa registrada sem identificador')
+    // Aviso externo (e-mail) é best-effort: nunca desfaz a baixa já gravada.
+    try {
+      onDeliveryRegistered?.({
+        clientId: input.clientId,
+        obligationId: input.obligationId,
+        deliveryId: row.id,
+        documentFileId: input.fileId,
+        competence: input.competence,
+        dueDate: resolution.dueDate,
+      })
+    } catch {
+      // silencioso de propósito; o módulo de e-mail registra o próprio erro
+    }
     return { id: row.id, completedAt: result.completedAt, dueDate: resolution.dueDate }
   }
 }
@@ -157,6 +183,8 @@ export interface FilesContainerInput {
   adapter?: ExtractionAdapter
   /** Seam de teste; padrão: gravação via `setDelivery`. */
   registerDelivery?: RegisterDeliveryFn
+  /** Aviso best-effort após registrar a entrega (módulo de e-mail). */
+  onDeliveryRegistered?: OnDeliveryRegistered
   /** Seam de teste; padrão: mandato ativo em `document_mandates`. */
   mandateResolver?: (clientId: string, obligationId: string) => string | null
   /** Seam de teste; padrão: `document_auto_protocol` com fallback global. */
@@ -194,7 +222,8 @@ export function createFilesContainer(input: FilesContainerInput): FilesContainer
   const audit =
     input.audit ??
     ((event: FileAuditEventInput) => appendFileAuditEvent(db, buildFileAuditEvent(event)))
-  const registerDelivery = input.registerDelivery ?? createRegisterDelivery(db)
+  const registerDelivery =
+    input.registerDelivery ?? createRegisterDelivery(db, input.onDeliveryRegistered)
   const mandateIdFor =
     input.mandateResolver ??
     ((clientId: string, obligationId: string) => {

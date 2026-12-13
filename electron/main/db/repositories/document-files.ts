@@ -339,12 +339,12 @@ export function countDocumentFilesByStatus(
   return [...counts.entries()].map(([status, count]) => ({ status, count }))
 }
 
-/** Qualquer protocolo ativo da obrigação/competência (mesmo com hash diferente). */
-export function findActiveProtocolForCompetence(
+/** Todos os protocolos ativos da obrigação/competência (principal e complementares). */
+export function listActiveProtocolsForCompetence(
   db: AppDatabase,
   input: { clientId: string; obligationId: string; competence: string; excludeId?: string },
-): DocumentFileRow | undefined {
-  const rows = db
+): DocumentFileRow[] {
+  return db
     .select()
     .from(documentFiles)
     .where(
@@ -359,9 +359,17 @@ export function findActiveProtocolForCompetence(
         ),
       ),
     )
-    .orderBy(asc(documentFiles.createdAt))
+    .orderBy(asc(documentFiles.createdAt), asc(documentFiles.id))
     .all()
-  return rows.find((row) => row.id !== input.excludeId)
+    .filter((row) => row.id !== input.excludeId)
+}
+
+/** Qualquer protocolo ativo da obrigação/competência (mesmo com hash diferente). */
+export function findActiveProtocolForCompetence(
+  db: AppDatabase,
+  input: { clientId: string; obligationId: string; competence: string; excludeId?: string },
+): DocumentFileRow | undefined {
+  return listActiveProtocolsForCompetence(db, input)[0]
 }
 export function findConflictingProtocol(
   db: AppDatabase,

@@ -50,7 +50,12 @@ export function ClientLinksDialog({
 
   const update = async (
     id: string,
-    patch: { dataInicio?: string; dataFim?: string | null; active?: boolean },
+    patch: {
+      dataInicio?: string
+      dataFim?: string | null
+      active?: boolean
+      sendToClient?: boolean
+    },
   ) => {
     try {
       await aurumBitPortal().obligations.updateLink({ id, ...patch })
@@ -92,8 +97,9 @@ export function ClientLinksDialog({
           <DialogHeader>
             <DialogTitle>Vínculos de {client?.name ?? '—'}</DialogTitle>
             <DialogDescription>
-              Datas de início/fim de cada vínculo. Deslize para ativar/inativar; a lixeira remove o
-              vínculo definitivamente.
+              Datas de início/fim de cada vínculo. Deslize para ativar/inativar. “Enviar ao cliente”
+              dispara o aviso por e-mail quando a guia for protocolada; a lixeira remove o vínculo
+              definitivamente.
             </DialogDescription>
           </DialogHeader>
 
@@ -113,6 +119,7 @@ export function ClientLinksDialog({
                     <th className="px-3 py-2.5">Obrigação</th>
                     <th className="px-3 py-2.5">Início</th>
                     <th className="px-3 py-2.5">Fim</th>
+                    <th className="px-3 py-2.5">Enviar ao cliente</th>
                     <th className="px-3 py-2.5">Ativo</th>
                     <th className="px-3 py-2.5 text-right">Remover</th>
                   </tr>
@@ -151,6 +158,19 @@ export function ClientLinksDialog({
                             }
                             aria-label="Data de fim (opcional)"
                             className="h-9 rounded-lg border border-[var(--pv-border-strong)] bg-[var(--pv-panel)] px-2 text-xs"
+                          />
+                        </td>
+                        <td className="px-3 py-2">
+                          <Switch
+                            checked={link.sendToClient}
+                            onCheckedChange={(checked) =>
+                              void update(link.id, { sendToClient: checked })
+                            }
+                            aria-label={
+                              link.sendToClient
+                                ? 'Desativar envio ao cliente'
+                                : 'Ativar envio ao cliente'
+                            }
                           />
                         </td>
                         <td className="px-3 py-2">

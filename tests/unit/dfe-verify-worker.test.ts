@@ -414,12 +414,12 @@ describe('sweep DF-e com executor injetado (on/shadow/fallback)', () => {
       const folder = resolveClientFolder(db, client.id)
       const xmlPath = path.join(
         dir,
-        buildDfeSubDir(folder, '55', '2026-01-20T09:15:00-03:00', numero, 'XML'),
+        buildDfeSubDir(folder, '55', '2026-01-20T09:15:00-03:00', numero, 'XML', 'ENTRADA'),
         buildDfeFileName(numero, 'xml', '55'),
       )
       const pdfPath = path.join(
         dir,
-        buildDfeSubDir(folder, '55', '2026-01-20T09:15:00-03:00', numero, 'PDF'),
+        buildDfeSubDir(folder, '55', '2026-01-20T09:15:00-03:00', numero, 'PDF', 'ENTRADA'),
         buildDfeFileName(numero, 'pdf', '55'),
       )
       expect(existsSync(xmlPath)).toBe(true)
@@ -489,6 +489,7 @@ describe('sweep DF-e com executor injetado (on/shadow/fallback)', () => {
           '2026-02-10T14:30:00-03:00',
           '456',
           'XML',
+          'ENTRADA',
         ),
         fileName: buildDfeFileName('456', 'xml', '55'),
       })
@@ -584,6 +585,7 @@ describe('processPdfJobs com executor (binding do método)', () => {
           '2026-02-10T14:30:00-03:00',
           '456',
           'XML',
+          'ENTRADA',
         ),
         fileName: buildDfeFileName('456', 'xml', '55'),
       })
