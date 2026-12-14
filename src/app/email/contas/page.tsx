@@ -68,7 +68,9 @@ export default function EmailAccountsPage() {
         if (result.ok) toast.success(`Conexão OK para ${account.label}.`)
         else
           toast.error(`Falha ao conectar ${account.label}.`, {
-            description: emailErrorLabel(result.errorCode),
+            description: [emailErrorLabel(result.errorCode), result.smtpResponse ?? result.message]
+              .filter(Boolean)
+              .join(' '),
           })
       },
       onError: (error) => toast.error(errorMessage(error)),

@@ -9,6 +9,7 @@ import {
   useEmailAccounts,
   useEmailMessage,
   useEmailMessages,
+  useEmailPresets,
   type EmailMessageListInput,
 } from '@/lib/email-queries'
 import { useSettings } from '@/lib/queries'
@@ -23,6 +24,7 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { ScreenSkeleton } from '@/components/ui/primitives'
 import { Select } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { AccountDialog } from '@/components/email/account-dialog'
 import { ComposeDialog } from '@/components/email/compose-dialog'
 import { MessageList } from '@/components/email/message-list'
 import { MessageReader } from '@/components/email/message-reader'
@@ -105,7 +107,9 @@ export default function EmailPage() {
   const { data: settings, isLoading: settingsLoading } = useSettings()
   const moduleEnabled = settings?.emailModuleEnabled !== false
   const accountsQ = useEmailAccounts({ enabled: moduleEnabled })
+  const presetsQ = useEmailPresets({ enabled: moduleEnabled })
   const accounts = accountsQ.data ?? []
+  const [setupOpen, setSetupOpen] = React.useState(false)
 
   const [accountFilter, setAccountFilter] = React.useState('all')
   const [search, setSearch] = React.useState('')
@@ -204,11 +208,7 @@ export default function EmailPage() {
           icon={<Mail className="h-6 w-6" />}
           title="Nenhuma conta de e-mail configurada"
           description="Conecte uma conta para receber mensagens e enviar documentos aos clientes."
-          action={
-            <Link href="/email/contas" className={buttonVariants()}>
-              Configurar conta
-            </Link>
-          }
+          action={<Button onClick={() => setSetupOpen(true)}>Configurar conta</Button>}
         />
       ) : (
         <div className="flex min-h-0 flex-1 flex-col">
@@ -285,6 +285,14 @@ export default function EmailPage() {
           </Tabs>
         </div>
       )}
+
+      <AccountDialog
+        open={setupOpen}
+        onOpenChange={setSetupOpen}
+        account={null}
+        presets={presetsQ.data ?? []}
+        hasDefaultAccount={false}
+      />
 
       <ComposeDialog
         open={composeOpen}

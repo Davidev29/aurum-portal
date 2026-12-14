@@ -1,16 +1,43 @@
 'use client'
 
 import * as React from 'react'
-import { FlaskConical, Save } from 'lucide-react'
-import { toast } from 'sonner'
-import type { EmailAccount, EmailAuthKind, EmailProvider, EmailProviderPreset } from '@shared/types'
-import { errorMessage } from '@/lib/api'
 import {
+  ArrowLeft,
+  ArrowRight,
+  AtSign,
+  Building2,
+  Check,
+  Chrome,
+  Copy,
+  Eye,
+  EyeOff,
+  Loader2,
+  PlugZap,
+  SlidersHorizontal,
+} from 'lucide-react'
+import { useRouter } from 'next/navigation'
+import { toast } from 'sonner'
+import type {
+  EmailAccount,
+  EmailAuthKind,
+  EmailConnectionTestResult,
+  EmailProvider,
+  EmailProviderPreset,
+} from '@shared/types'
+import { errorMessage } from '@/lib/api'
+import { cn } from '@/lib/utils'
+import {
+  EMAIL_AUTH_ERROR_CODES,
   emailErrorLabel,
   isValidEmailAddress,
   useEmailAccountCreate,
   useEmailAccountTest,
+  useEmailAccountTestDraft,
   useEmailAccountUpdate,
+  useGoogleOAuthStart,
+  useGoogleOAuthStatus,
+  useMicrosoftOAuthStart,
+  useMicrosoftOAuthStatus,
   type EmailAccountInput,
 } from '@/lib/email-queries'
 import { Alert } from '@/components/ui/alert'
@@ -19,13 +46,13 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Field, Input, Label } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
+import { ConnectionAnimation, type ConnectionTestState } from './connection-animation'
 
 const AUTH_KIND_LABELS: Record<EmailAuthKind, string> = {
   password: 'Senha',
@@ -35,6 +62,16 @@ const AUTH_KIND_LABELS: Record<EmailAuthKind, string> = {
 
 function preferredAuthKind(preset: EmailProviderPreset | undefined): EmailAuthKind {
   if (!preset) return 'password'
+  // Google e Microsoft: OAuth2 é o caminho principal (senha básica é recusada
+  // por política em grande parte das contas Workspace/M365/Outlook atuais).
+  if (
+    (preset.provider === 'google' ||
+      preset.provider === 'microsoft' ||
+      preset.provider === 'outlook') &&
+    preset.authKinds.includes('oauth2')
+  ) {
+    return 'oauth2'
+  }
   if (preset.authKinds.includes('app_password')) return 'app_password'
   if (preset.authKinds.includes('password')) return 'password'
   return preset.authKinds[0] ?? 'password'
@@ -43,6 +80,66 @@ function preferredAuthKind(preset: EmailProviderPreset | undefined): EmailAuthKi
 type FieldErrors = Partial<
   Record<'label' | 'emailAddress' | 'password' | 'smtpPort' | 'imapPort', string>
 >
+
+const STEPS = [
+  { id: 'provider', label: 'Provedor', icon: Building2 },
+  { id: 'account', label: 'Sua conta', icon: AtSign },
+  { id: 'sender', label: 'Remetente', icon: SlidersHorizontal },
+  { id: 'connect', label: 'Conectar', icon: PlugZap },
+] as const
+
+const MIN_TEST_MS = 1200
+
+/**
+ * Normaliza a credencial colada: senha de app costuma vir agrupada com
+ * espaços ("xxxx xxxx xxxx") — esses espaços são só exibição e quebram o
+ * login se enviados. Senha comum ganha apenas trim nas pontas.
+ */
+function normalizePassword(value: string, kind: EmailAuthKind): string {
+  return kind === 'app_password' ? value.replace(/\s+/g, '') : value.trim()
+}
+
+/** Datacenters Zoho: o host errado devolve 535 "credencial inválida" com a senha correta. */
+const ZOHO_REGIONS = [
+  { id: 'com', label: 'Global (.com)' },
+  { id: 'eu', label: 'Europa (.eu)' },
+  { id: 'in', label: 'Índia (.in)' },
+  { id: 'com.au', label: 'Austrália (.com.au)' },
+  { id: 'jp', label: 'Japão (.jp)' },
+] as const
+
+function zohoHostsForRegion(region: string | null): { smtpHost: string; imapHost: string } {
+  const suffix = ZOHO_REGIONS.some((item) => item.id === region) ? region : 'com'
+  return { smtpHost: `smtp.zoho.${suffix}`, imapHost: `imap.zoho.${suffix}` }
+}
+
+function portError(value: string): string | undefined {
+  if (!value) return undefined
+  const parsed = Number(value)
+  return Number.isInteger(parsed) && parsed >= 1 && parsed <= 65535
+    ? undefined
+    : 'Porta entre 1 e 65535.'
+}
+
+/** Passo que provavelmente corrige cada código de erro do teste. */
+function stepForError(code: string | undefined): number {
+  if ((code && EMAIL_AUTH_ERROR_CODES.has(code)) || code === 'oauth_not_configured') return 1
+  return 2
+}
+
+/** Fase da animação (0 discar · 1 autenticar · 2 registrar) onde a falha cai. */
+function failedPhaseForError(code: string | undefined): number | undefined {
+  if ((code && EMAIL_AUTH_ERROR_CODES.has(code)) || code === 'oauth_not_configured') return 1
+  if (code === 'smtp_tls_error' || code === 'smtp_network' || code === 'smtp_timeout') return 0
+  return undefined
+}
+
+interface TestDiagnostics {
+  message?: string
+  responseCode?: number
+  smtpResponse?: string
+  command?: string
+}
 
 export function AccountDialog({
   open,
@@ -60,6 +157,25 @@ export function AccountDialog({
   const create = useEmailAccountCreate()
   const update = useEmailAccountUpdate()
   const test = useEmailAccountTest()
+  const testDraft = useEmailAccountTestDraft()
+  const googleOAuth = useGoogleOAuthStart()
+  const microsoftOAuth = useMicrosoftOAuthStart()
+  // Conta criada pelo login Google no meio do wizard (passa a valer como edição).
+  const [createdAccount, setCreatedAccount] = React.useState<EmailAccount | null>(null)
+  const [oauthError, setOauthError] = React.useState<string | null>(null)
+  const [oauthUrl, setOauthUrl] = React.useState<string | null>(null)
+  const router = useRouter()
+
+  const [step, setStep] = React.useState(0)
+  const [direction, setDirection] = React.useState(1)
+  const [advancedOpen, setAdvancedOpen] = React.useState(false)
+  const [showPassword, setShowPassword] = React.useState(false)
+  const [testState, setTestState] = React.useState<ConnectionTestState>('idle')
+  const [testErrorCode, setTestErrorCode] = React.useState<string | undefined>(undefined)
+  const [testErrorMessage, setTestErrorMessage] = React.useState<string | null>(null)
+  const [testDiagnostics, setTestDiagnostics] = React.useState<TestDiagnostics | null>(null)
+  const labelTouched = React.useRef(false)
+  const stepPanelRef = React.useRef<HTMLDivElement>(null)
 
   const [label, setLabel] = React.useState('')
   const [emailAddress, setEmailAddress] = React.useState('')
@@ -74,10 +190,8 @@ export function AccountDialog({
   const [imapHost, setImapHost] = React.useState('')
   const [imapPort, setImapPort] = React.useState('')
   const [imapSecure, setImapSecure] = React.useState(true)
+  const [region, setRegion] = React.useState<string | null>(null)
   const [fieldErrors, setFieldErrors] = React.useState<FieldErrors>({})
-  const [testResult, setTestResult] = React.useState<{ ok: boolean; errorCode?: string } | null>(
-    null,
-  )
 
   const applyPreset = React.useCallback(
     (nextProvider: EmailProvider, nextPresets: EmailProviderPreset[]) => {
@@ -89,9 +203,18 @@ export function AccountDialog({
       setImapHost(preset.imapHost)
       setImapPort(preset.imapHost ? String(preset.imapPort) : '')
       setImapSecure(preset.imapSecure)
-      setAuthKind((current) =>
-        preset.authKinds.includes(current) ? current : preferredAuthKind(preset),
-      )
+      // Estado OAuth/teste do provedor anterior não pode sobreviver à troca.
+      setCreatedAccount(null)
+      setOauthError(null)
+      setOauthUrl(null)
+      setTestState('idle')
+      setTestErrorCode(undefined)
+      setTestErrorMessage(null)
+      setTestDiagnostics(null)
+      // applyPreset só roda ao abrir ou ao TROCAR de provedor: cada provedor
+      // começa com o seu tipo preferido (Google → OAuth2, Zoho → senha de app).
+      setAuthKind(preferredAuthKind(preset))
+      setRegion(nextProvider === 'zoho' ? 'com' : null)
     },
     [],
   )
@@ -111,6 +234,7 @@ export function AccountDialog({
       setImapHost(account.imapHost ?? '')
       setImapPort(account.imapPort ? String(account.imapPort) : '')
       setImapSecure(account.imapSecure)
+      setRegion(account.region ?? (account.provider === 'zoho' ? 'com' : null))
     } else {
       const preset = presets[0]
       setLabel('')
@@ -129,40 +253,129 @@ export function AccountDialog({
         setImapSecure(true)
       }
     }
+    labelTouched.current = Boolean(account)
     setPassword('')
     setFieldErrors({})
-    setTestResult(null)
+    setStep(0)
+    setDirection(1)
+    setAdvancedOpen(false)
+    setShowPassword(false)
+    setTestState('idle')
+    setTestErrorCode(undefined)
+    setTestErrorMessage(null)
+    setTestDiagnostics(null)
+    setCreatedAccount(null)
+    setOauthError(null)
+    setOauthUrl(null)
     // Inicializa apenas na abertura: refetch de contas não pode sobrescrever o formulário.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
 
+  React.useEffect(() => {
+    if (open) stepPanelRef.current?.focus({ preventScroll: true })
+  }, [step, open])
+
+  const microsoftFamily = provider === 'microsoft' || provider === 'outlook'
+  // OAuth2 realmente conectável: Google (SMTP/IMAP XOAUTH2) e Microsoft (Graph).
+  const oauthProvider: 'google' | 'microsoft' | null =
+    authKind === 'oauth2'
+      ? provider === 'google'
+        ? 'google'
+        : microsoftFamily
+          ? 'microsoft'
+          : null
+      : null
+  const oauthMode = oauthProvider !== null
+  const oauthLabel = oauthProvider === 'microsoft' ? 'Microsoft' : 'Google'
+
+  // Enquanto o consentimento está aberto, o Main publica a URL do navegador:
+  // se o navegador não abrir, o usuário copia e cola o link manualmente.
+  React.useEffect(() => {
+    if (!open || !oauthMode) return
+    if (typeof window === 'undefined' || !window.aurumBitPortal) return
+    const unsubscribe = window.aurumBitPortal.events?.onEmailOAuthUrl?.((payload) => {
+      setOauthUrl(payload.url)
+    })
+    return () => unsubscribe?.()
+  }, [open, oauthMode])
+
   const preset = presets.find((item) => item.provider === provider)
   const authKinds = preset?.authKinds ?? ['password', 'app_password', 'oauth2']
-  const busy = create.isPending || update.isPending
+  const editing = account ?? createdAccount
+  const needsOAuthLogin = oauthMode && !editing
+  const googleOAuthStatusQ = useGoogleOAuthStatus({
+    enabled: open && oauthProvider === 'google',
+  })
+  const microsoftOAuthStatusQ = useMicrosoftOAuthStatus({
+    enabled: open && oauthProvider === 'microsoft',
+  })
+  const oauthStatusQ = oauthProvider === 'microsoft' ? microsoftOAuthStatusQ : googleOAuthStatusQ
+  const oauthMutation = oauthProvider === 'microsoft' ? microsoftOAuth : googleOAuth
+  const busy =
+    create.isPending ||
+    update.isPending ||
+    testDraft.isPending ||
+    googleOAuth.isPending ||
+    microsoftOAuth.isPending ||
+    testState === 'connecting'
 
-  const validate = (): EmailAccountInput | null => {
+  const goToStep = (next: number) => {
+    if (busy) return
+    setDirection(next >= step ? 1 : -1)
+    setStep(next)
+  }
+
+  const invalidateTest = () => {
+    if (testState === 'connecting') return
+    setTestState('idle')
+    setTestErrorCode(undefined)
+    setTestErrorMessage(null)
+    setTestDiagnostics(null)
+  }
+
+  const validateStep = (current: number): boolean => {
+    const errors: FieldErrors = { ...fieldErrors }
+    if (current === 1) {
+      if (oauthMode) {
+        // E-mail é dica de login opcional; o provedor devolve o endereço verificado.
+        if (emailAddress.trim() && !isValidEmailAddress(emailAddress))
+          errors.emailAddress = 'E-mail inválido.'
+        else delete errors.emailAddress
+        delete errors.password
+      } else {
+        if (!isValidEmailAddress(emailAddress)) errors.emailAddress = 'E-mail inválido.'
+        else delete errors.emailAddress
+        if (!editing && !normalizePassword(password, authKind))
+          errors.password = 'Informe a senha ou a senha de app.'
+        else delete errors.password
+      }
+    }
+    if (current === 2) {
+      if (!label.trim()) errors.label = 'Informe um rótulo para identificar a conta.'
+      else delete errors.label
+      const smtp = portError(smtpPort)
+      if (smtp) errors.smtpPort = smtp
+      else delete errors.smtpPort
+      const imap = portError(imapPort)
+      if (imap) errors.imapPort = imap
+      else delete errors.imapPort
+    }
+    setFieldErrors(errors)
+    if (current === 1) return !errors.emailAddress && !errors.password
+    if (current === 2) return !errors.label && !errors.smtpPort && !errors.imapPort
+    return true
+  }
+
+  const buildPayload = (): EmailAccountInput | null => {
     const errors: FieldErrors = {}
     if (!label.trim()) errors.label = 'Informe um rótulo para identificar a conta.'
     if (!isValidEmailAddress(emailAddress)) errors.emailAddress = 'E-mail inválido.'
-    if (!account && !password) errors.password = 'Informe a senha ou a senha de app.'
-    const smtpPortNumber = smtpPort ? Number(smtpPort) : null
-    if (
-      smtpPort &&
-      (!Number.isInteger(smtpPortNumber) ||
-        Number(smtpPortNumber) < 1 ||
-        Number(smtpPortNumber) > 65535)
-    ) {
-      errors.smtpPort = 'Porta entre 1 e 65535.'
-    }
-    const imapPortNumber = imapPort ? Number(imapPort) : null
-    if (
-      imapPort &&
-      (!Number.isInteger(imapPortNumber) ||
-        Number(imapPortNumber) < 1 ||
-        Number(imapPortNumber) > 65535)
-    ) {
-      errors.imapPort = 'Porta entre 1 e 65535.'
-    }
+    if (!editing && !oauthMode && !normalizePassword(password, authKind))
+      errors.password = 'Informe a senha ou a senha de app.'
+    const smtp = portError(smtpPort)
+    if (smtp) errors.smtpPort = smtp
+    const imap = portError(imapPort)
+    if (imap) errors.imapPort = imap
     setFieldErrors(errors)
     if (Object.keys(errors).length > 0) return null
     const payload: EmailAccountInput = {
@@ -177,257 +390,912 @@ export function AccountDialog({
       imapHost: imapHost.trim() || null,
       imapPort: imapPort ? Number(imapPort) : null,
       imapSecure,
+      region: provider === 'zoho' ? region : null,
       isDefault,
     }
-    if (password) payload.password = password
+    if (password) payload.password = normalizePassword(password, authKind)
     return payload
   }
 
-  const submit = (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    const payload = validate()
-    if (!payload) return
-    const callbacks = {
-      onSuccess: () => {
-        toast.success(account ? 'Conta atualizada.' : 'Conta de e-mail criada.')
-        onOpenChange(false)
-      },
-      onError: (error: unknown) => toast.error(errorMessage(error)),
+  const runTest = async () => {
+    // Sem login OAuth feito, "Testar conexão" não teria token. Abrimos o
+    // consentimento diretamente em vez de falhar com erro técnico.
+    if (needsOAuthLogin) {
+      await runOAuth()
+      return
     }
-    if (account) update.mutate({ id: account.id, ...payload }, callbacks)
-    else create.mutate(payload, callbacks)
+    if (!buildPayloadForTest()) {
+      setDirection(-1)
+      setStep(
+        !isValidEmailAddress(emailAddress) ||
+          (!editing && !oauthMode && !normalizePassword(password, authKind))
+          ? 1
+          : 2,
+      )
+      return
+    }
+    setTestState('connecting')
+    setTestErrorCode(undefined)
+    setTestErrorMessage(null)
+    setTestDiagnostics(null)
+    const startedAt = Date.now()
+    try {
+      let result: EmailConnectionTestResult
+      if (editing) {
+        const payload = buildPayload()
+        if (!payload) {
+          setTestState('idle')
+          return
+        }
+        await update.mutateAsync({ id: editing.id, ...payload })
+        result = await test.mutateAsync(editing.id)
+      } else {
+        result = await testDraft.mutateAsync({
+          provider,
+          emailAddress: emailAddress.trim().toLowerCase(),
+          authKind,
+          smtpHost: smtpHost.trim() || null,
+          smtpPort: smtpPort ? Number(smtpPort) : null,
+          smtpSecure,
+          password: normalizePassword(password, authKind),
+        })
+      }
+      const elapsed = Date.now() - startedAt
+      if (elapsed < MIN_TEST_MS) {
+        await new Promise((resolve) => setTimeout(resolve, MIN_TEST_MS - elapsed))
+      }
+      if (result.ok) {
+        setTestState('success')
+      } else {
+        setTestErrorCode(result.errorCode)
+        setTestDiagnostics({
+          message: result.message,
+          responseCode: result.responseCode,
+          smtpResponse: result.smtpResponse,
+          command: result.command,
+        })
+        setTestState('failed')
+      }
+    } catch (error) {
+      setTestErrorMessage(errorMessage(error))
+      setTestState('failed')
+    }
   }
 
-  const runTest = () => {
-    if (!account) return
-    test.mutate(account.id, {
-      onSuccess: (result) => setTestResult(result),
-      onError: (error) => toast.error(errorMessage(error)),
-    })
+  /** Valida sem montar payload completo; usado pelo teste de rascunho. */
+  const buildPayloadForTest = (): boolean => {
+    const errors: FieldErrors = {}
+    if (!isValidEmailAddress(emailAddress)) errors.emailAddress = 'E-mail inválido.'
+    if (!editing && !oauthMode && !normalizePassword(password, authKind))
+      errors.password = 'Informe a senha ou a senha de app.'
+    if (!label.trim()) errors.label = 'Informe um rótulo para identificar a conta.'
+    const smtp = portError(smtpPort)
+    if (smtp) errors.smtpPort = smtp
+    const imap = portError(imapPort)
+    if (imap) errors.imapPort = imap
+    setFieldErrors(errors)
+    return Object.keys(errors).length === 0
   }
+
+  /** Copia o diagnóstico para suporte — nunca inclui senha, e o e-mail é mascarado. */
+  const copyDiagnostic = async () => {
+    const rawUser = emailAddress.trim().toLowerCase()
+    const [localPart = '', domain = ''] = rawUser.split('@')
+    const maskedUser = localPart
+      ? `${localPart.slice(0, 3)}${'*'.repeat(Math.max(1, localPart.length - 3))}@${domain}`
+      : '—'
+    const text = [
+      'Diagnóstico de conexão SMTP — AurumBit Portal',
+      `Provedor: ${preset?.label ?? provider}`,
+      `Servidor: ${smtpHost.trim() || '—'}${smtpPort ? `:${smtpPort}` : ''}${smtpSecure ? ' (TLS implícito)' : ''}`,
+      `Usuário: ${maskedUser}`,
+      `Autenticação: ${authKind}`,
+      `Código: ${testErrorCode ?? '—'}`,
+      testDiagnostics?.responseCode != null
+        ? `Resposta SMTP: ${testDiagnostics.responseCode}`
+        : null,
+      testDiagnostics?.command ? `Comando: ${testDiagnostics.command}` : null,
+      testDiagnostics?.smtpResponse
+        ? `Servidor: ${testDiagnostics.smtpResponse}`
+        : (testDiagnostics?.message ?? testErrorMessage)
+          ? `Detalhe: ${testDiagnostics?.message ?? testErrorMessage}`
+          : null,
+    ]
+      .filter(Boolean)
+      .join('\n')
+    try {
+      await navigator.clipboard.writeText(text)
+      toast.success('Diagnóstico copiado.')
+    } catch {
+      toast.error('Não foi possível copiar automaticamente.')
+    }
+  }
+
+  /**
+   * Login OAuth2 (Google/Microsoft): abre o navegador, recebe o código no
+   * loopback local e o Main guarda os tokens no cofre (criando a conta, se for
+   * a 1ª vez). Depois o wizard segue para remetente/teste como uma edição.
+   */
+  const runOAuth = async () => {
+    if (!oauthProvider) return
+    setOauthError(null)
+    setOauthUrl(null)
+    // Sem o app OAuth configurado o provedor nem abriria o consentimento:
+    // o clique leva à configuração em vez de "não fazer nada".
+    if (oauthStatusQ.data && !oauthStatusQ.data.clientIdConfigured) {
+      toast.error(`Login com ${oauthLabel}`, {
+        description: `Configure o Client ID do app ${oauthLabel} antes de entrar.`,
+      })
+      onOpenChange(false)
+      router.push('/email/configuracao')
+      return
+    }
+    try {
+      const connected = await oauthMutation.mutateAsync({
+        accountId: editing?.id,
+        loginHint: isValidEmailAddress(emailAddress) ? emailAddress.trim() : undefined,
+      })
+      setCreatedAccount(connected)
+      setEmailAddress(connected.emailAddress)
+      if (oauthProvider === 'google') setProvider('google')
+      setAuthKind('oauth2')
+      setLabel(connected.label)
+      labelTouched.current = true
+      invalidateTest()
+      toast.success(`Login com ${oauthLabel} conectado.`)
+      setDirection(1)
+      setStep(2)
+    } catch (error) {
+      setOauthError(errorMessage(error))
+      // O Alert do OAuth vive no passo da conta: voltar garante que o erro
+      // não fique escondido atrás da animação de conexão.
+      setDirection(-1)
+      setStep(1)
+      // Toast além do Alert: a falha nunca passa despercebida.
+      toast.error('Login com o Google', { description: errorMessage(error) })
+    }
+  }
+
+  const copyOauthUrl = async () => {
+    if (!oauthUrl) return
+    try {
+      await navigator.clipboard.writeText(oauthUrl)
+      toast.success('Link de login copiado.')
+    } catch {
+      toast.error('Não foi possível copiar o link.')
+    }
+  }
+
+  const activate = async () => {
+    const payload = buildPayload()
+    if (!payload) {
+      goToStep(stepForError(testErrorCode))
+      return
+    }
+    try {
+      if (editing) {
+        toast.success('Alterações salvas.')
+      } else {
+        await create.mutateAsync(payload)
+        toast.success('Conta de e-mail conectada.')
+      }
+      onOpenChange(false)
+    } catch (error) {
+      toast.error(errorMessage(error))
+    }
+  }
+
+  const primaryAction = () => {
+    if (busy) return
+    if (step < 3) {
+      if (validateStep(step)) goToStep(step + 1)
+      return
+    }
+    if (testState === 'success') void activate()
+    else void runTest()
+  }
+
+  const suggestLabel = () => {
+    if (labelTouched.current || editing) return
+    const localPart = emailAddress.trim().split('@')[0] ?? ''
+    if (localPart) setLabel(localPart.charAt(0).toUpperCase() + localPart.slice(1))
+  }
+
+  const providerOptions =
+    presets.length > 0
+      ? presets
+      : [
+          {
+            provider: 'generic' as EmailProvider,
+            label: 'Outro (SMTP/IMAP)',
+            smtpHost: '',
+            smtpPort: 0,
+            smtpSecure: false,
+            imapHost: '',
+            imapPort: 0,
+            imapSecure: true,
+            authKinds: ['password', 'app_password', 'oauth2'] as EmailAuthKind[],
+            requiresAppPassword: false,
+          },
+        ]
+
+  const serverSummary = `SMTP ${smtpHost.trim() || '—'}${smtpPort ? `:${smtpPort}` : ''}${
+    smtpSecure ? ' (TLS)' : ''
+  } · IMAP ${imapHost.trim() || '—'}${imapPort ? `:${imapPort}` : ''}${imapSecure ? ' (TLS)' : ''}`
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl">
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next && busy) return
+        onOpenChange(next)
+      }}
+    >
+      <DialogContent className="max-w-3xl">
         <DialogHeader>
-          <DialogTitle>{account ? 'Editar conta de e-mail' : 'Nova conta de e-mail'}</DialogTitle>
+          <DialogTitle>
+            {account ? 'Editar conta de e-mail' : 'Conectar caixa de e-mail'}
+          </DialogTitle>
           <DialogDescription>
-            Hosts e portas vêm do preset do provedor e podem ser ajustados. A senha fica cifrada no
-            cofre e nunca é exibida de volta.
+            {account
+              ? 'Revise provedor, conta e servidores. A conexão é testada antes de salvar.'
+              : 'Quatro passos rápidos: provedor, conta, remetente e o teste de conexão. Nada é salvo antes do teste passar.'}
           </DialogDescription>
         </DialogHeader>
 
-        <form className="grid gap-4" onSubmit={submit} noValidate>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Provedor">
-              <Select
-                value={provider}
-                onChange={(event) => {
-                  const next = event.target.value as EmailProvider
-                  setProvider(next)
-                  setTestResult(null)
-                  applyPreset(next, presets)
-                }}
-              >
-                {presets.length ? (
-                  presets.map((item) => (
-                    <option key={item.provider} value={item.provider}>
-                      {item.label}
-                    </option>
-                  ))
-                ) : (
-                  <option value="generic">Outro (SMTP/IMAP)</option>
-                )}
-              </Select>
-            </Field>
-            <Field label="Rótulo" required error={fieldErrors.label} hint="Ex.: Financeiro, Matriz">
-              <Input
-                value={label}
-                onChange={(event) => setLabel(event.target.value)}
-                maxLength={80}
-              />
-            </Field>
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="E-mail" required error={fieldErrors.emailAddress}>
-              <Input
-                value={emailAddress}
-                onChange={(event) => setEmailAddress(event.target.value)}
-                placeholder="financeiro@escritorio.com.br"
-                inputMode="email"
-                autoComplete="off"
-              />
-            </Field>
-            <Field label="Nome de exibição" hint="Aparece como remetente.">
-              <Input
-                value={displayName}
-                onChange={(event) => setDisplayName(event.target.value)}
-                maxLength={120}
-              />
-            </Field>
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Autenticação">
-              <Select
-                value={authKind}
-                onChange={(event) => setAuthKind(event.target.value as EmailAuthKind)}
-              >
-                {authKinds.map((kind) => (
-                  <option key={kind} value={kind}>
-                    {AUTH_KIND_LABELS[kind]}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <Field
-              label={account ? 'Nova senha (opcional)' : 'Senha / senha de app'}
-              required={!account}
-              error={fieldErrors.password}
-              hint={
-                account
-                  ? 'Deixe em branco para manter a senha atual.'
-                  : preset?.requiresAppPassword
-                    ? 'Este provedor normalmente exige senha de app.'
-                    : undefined
-              }
-            >
-              <Input
-                type="password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                autoComplete="new-password"
-                placeholder={account ? '•••••••• (manter)' : ''}
-              />
-            </Field>
-          </div>
-
-          {authKind === 'oauth2' ? (
-            <Alert variant="warning" title="OAuth2 ainda não conecta nesta versão">
-              Use senha ou senha de app enquanto a autorização OAuth2 não estiver disponível.
-            </Alert>
-          ) : null}
-
-          <div className="flex items-center justify-between gap-4 rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)]/50 px-3 py-2.5">
-            <div>
-              <Label htmlFor="email-account-default">Definir como padrão</Label>
-              <p className="mt-0.5 text-xs text-[var(--pv-muted)]">
-                Usada nos envios quando nenhuma conta é escolhida.
-              </p>
-            </div>
-            <Switch
-              id="email-account-default"
-              checked={isDefault}
-              onCheckedChange={setIsDefault}
-              aria-label="Definir como conta padrão"
-            />
-          </div>
-
-          <fieldset className="space-y-3 rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] p-3">
-            <legend className="px-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--pv-faint)]">
-              Servidores
-            </legend>
-            <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_110px_auto] sm:items-end">
-              <Field label="Host SMTP">
-                <Input
-                  value={smtpHost}
-                  onChange={(event) => setSmtpHost(event.target.value)}
-                  placeholder="smtp.provedor.com"
-                  autoComplete="off"
-                />
-              </Field>
-              <Field label="Porta SMTP" error={fieldErrors.smtpPort}>
-                <Input
-                  type="number"
-                  min={1}
-                  max={65535}
-                  value={smtpPort}
-                  onChange={(event) => setSmtpPort(event.target.value)}
-                />
-              </Field>
-              <div className="flex h-10 items-center gap-2">
-                <Switch
-                  checked={smtpSecure}
-                  onCheckedChange={setSmtpSecure}
-                  aria-label="SMTP seguro (TLS)"
-                />
-                <span className="text-xs text-[var(--pv-muted)]">TLS</span>
-              </div>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_110px_auto] sm:items-end">
-              <Field label="Host IMAP">
-                <Input
-                  value={imapHost}
-                  onChange={(event) => setImapHost(event.target.value)}
-                  placeholder="imap.provedor.com"
-                  autoComplete="off"
-                />
-              </Field>
-              <Field label="Porta IMAP" error={fieldErrors.imapPort}>
-                <Input
-                  type="number"
-                  min={1}
-                  max={65535}
-                  value={imapPort}
-                  onChange={(event) => setImapPort(event.target.value)}
-                />
-              </Field>
-              <div className="flex h-10 items-center gap-2">
-                <Switch
-                  checked={imapSecure}
-                  onCheckedChange={setImapSecure}
-                  aria-label="IMAP seguro (TLS)"
-                />
-                <span className="text-xs text-[var(--pv-muted)]">TLS</span>
-              </div>
-            </div>
-            <p className="text-[11px] leading-snug text-[var(--pv-faint)]">
-              O teste de conexão usa os dados já salvos no servidor; salve antes de testar
-              alterações.
-            </p>
-          </fieldset>
-
-          {testResult ? (
-            testResult.ok ? (
-              <Alert variant="success" title="Conexão SMTP testada com sucesso">
-                O servidor aceitou as credenciais desta conta.
-              </Alert>
-            ) : (
-              <Alert variant="danger" title="Não foi possível conectar">
-                {emailErrorLabel(testResult.errorCode)}
-              </Alert>
+        {/* Indicador de progresso */}
+        <ol className="flex items-start" aria-label="Etapas de configuração">
+          {STEPS.map((item, index) => {
+            const Icon = item.icon
+            const completed =
+              index < step || (index === STEPS.length - 1 && testState === 'success')
+            const current = index === step
+            return (
+              <React.Fragment key={item.id}>
+                <li className="flex flex-col items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => goToStep(index)}
+                    disabled={!completed || busy}
+                    aria-current={current ? 'step' : undefined}
+                    aria-label={`${index + 1}. ${item.label}${completed ? ' (concluída)' : ''}`}
+                    className={cn(
+                      'flex h-9 w-9 items-center justify-center rounded-full border transition-colors duration-200',
+                      completed
+                        ? 'border-transparent bg-[var(--pv-accent-solid)] text-[var(--pv-on-accent)] hover:bg-[var(--pv-accent-solid-hover)]'
+                        : current
+                          ? 'border-[var(--pv-accent-soft-border)] bg-[var(--pv-accent-soft)] text-[var(--pv-accent)] ring-2 ring-[var(--pv-accent)]/30'
+                          : 'border-[var(--pv-border)] bg-[var(--pv-panel-2)] text-[var(--pv-faint)]',
+                      completed && 'cursor-pointer',
+                    )}
+                  >
+                    {completed ? (
+                      <Check className="h-4 w-4" strokeWidth={3} aria-hidden="true" />
+                    ) : (
+                      <Icon className="h-4 w-4" aria-hidden="true" />
+                    )}
+                  </button>
+                  <span
+                    className={cn(
+                      'text-[11px] font-medium whitespace-nowrap transition-colors duration-200',
+                      current ? 'text-[var(--pv-text)]' : 'text-[var(--pv-faint)]',
+                    )}
+                  >
+                    {item.label}
+                  </span>
+                </li>
+                {index < STEPS.length - 1 ? (
+                  <li
+                    aria-hidden="true"
+                    className="mx-2 mt-[17px] h-0.5 flex-1 overflow-hidden rounded-full bg-[var(--pv-panel-3)]"
+                  >
+                    <div
+                      className="h-full bg-[var(--pv-accent-solid)] transition-[width] duration-300 ease-out"
+                      style={{ width: index < step ? '100%' : '0%' }}
+                    />
+                  </li>
+                ) : null}
+              </React.Fragment>
             )
-          ) : null}
+          })}
+        </ol>
 
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() => onOpenChange(false)}
-              disabled={busy}
-            >
-              Cancelar
-            </Button>
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={runTest}
-              disabled={!account || test.isPending}
-              title={
-                account
-                  ? 'Testar a conexão SMTP desta conta'
-                  : 'Salve a conta primeiro para testar a conexão'
-              }
-            >
-              <FlaskConical className="h-4 w-4" aria-hidden="true" />
-              {test.isPending ? 'Testando…' : 'Testar conexão'}
-            </Button>
-            <Button type="submit" disabled={busy}>
-              <Save className="h-4 w-4" aria-hidden="true" />
-              {busy ? 'Salvando…' : 'Salvar'}
-            </Button>
-          </DialogFooter>
+        <form
+          className="grid gap-5"
+          onSubmit={(event) => {
+            event.preventDefault()
+            primaryAction()
+          }}
+          noValidate
+        >
+          <div
+            key={step}
+            ref={stepPanelRef}
+            tabIndex={-1}
+            className={cn(
+              'min-h-[280px] outline-none',
+              direction > 0 ? 'pv-anim-slide-left' : 'pv-anim-slide-right',
+            )}
+          >
+            {step === 0 ? (
+              <div
+                className="grid gap-3 sm:grid-cols-2"
+                role="radiogroup"
+                aria-label="Provedor de e-mail"
+              >
+                {providerOptions.map((option) => {
+                  const selected = option.provider === provider
+                  return (
+                    <button
+                      key={option.provider}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      onClick={() => {
+                        if (option.provider === provider) return
+                        setProvider(option.provider)
+                        invalidateTest()
+                        if (presets.length) applyPreset(option.provider, presets)
+                      }}
+                      className={cn(
+                        'relative rounded-[var(--pv-radius)] border px-4 py-3.5 text-left transition-[border-color,background-color,box-shadow] duration-200',
+                        selected
+                          ? 'border-[var(--pv-accent-solid)] bg-[var(--pv-accent-soft)] shadow-[var(--pv-shadow-sm)]'
+                          : 'border-[var(--pv-border)] bg-[var(--pv-panel)] hover:border-[var(--pv-border-strong)] hover:bg-[var(--pv-panel-2)]',
+                      )}
+                    >
+                      <span className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-semibold text-[var(--pv-text)]">
+                          {option.label}
+                        </span>
+                        {selected ? (
+                          <span
+                            className="pv-anim-check-pop flex h-5 w-5 items-center justify-center rounded-full bg-[var(--pv-accent-solid)] text-[var(--pv-on-accent)]"
+                            aria-hidden="true"
+                          >
+                            <Check className="h-3 w-3" strokeWidth={3} />
+                          </span>
+                        ) : null}
+                      </span>
+                      <span className="mt-1 block truncate text-xs text-[var(--pv-muted)]">
+                        {option.smtpHost
+                          ? `${option.smtpHost}:${option.smtpPort}`
+                          : 'Servidor personalizado (SMTP/IMAP)'}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            ) : null}
+
+            {step === 1 ? (
+              <div className="grid gap-4">
+                {oauthError ? (
+                  <Alert variant="danger" title="Login com o Google">
+                    <span className="break-words">{oauthError}</span>
+                  </Alert>
+                ) : null}
+                <Field
+                  label="E-mail"
+                  required
+                  error={fieldErrors.emailAddress}
+                  hint="O endereço completo da caixa que você vai conectar."
+                >
+                  <Input
+                    value={emailAddress}
+                    onChange={(event) => {
+                      setEmailAddress(event.target.value)
+                      invalidateTest()
+                    }}
+                    onBlur={suggestLabel}
+                    placeholder="financeiro@escritorio.com.br"
+                    inputMode="email"
+                    autoComplete="off"
+                  />
+                </Field>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field label="Autenticação">
+                    <Select
+                      value={authKind}
+                      onChange={(event) => {
+                        setAuthKind(event.target.value as EmailAuthKind)
+                        invalidateTest()
+                      }}
+                    >
+                      {authKinds.map((kind) => (
+                        <option key={kind} value={kind}>
+                          {AUTH_KIND_LABELS[kind]}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                  {oauthMode ? (
+                    <div className="grid content-start gap-1.5">
+                      <Label>Login com {oauthLabel}</Label>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        onClick={() => void runOAuth()}
+                        disabled={busy}
+                        className="h-10 justify-start"
+                      >
+                        {oauthMutation.isPending ? (
+                          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                        ) : oauthProvider === 'microsoft' ? (
+                          <Building2 className="h-4 w-4" aria-hidden="true" />
+                        ) : (
+                          <Chrome className="h-4 w-4" aria-hidden="true" />
+                        )}
+                        {oauthMutation.isPending
+                          ? 'Aguardando no navegador…'
+                          : editing
+                            ? `Reconectar com ${oauthLabel}`
+                            : `Entrar com ${oauthLabel}`}
+                      </Button>
+                      {oauthStatusQ.data && !oauthStatusQ.data.clientIdConfigured ? (
+                        <div className="space-y-1.5 text-xs leading-snug text-[var(--pv-warning)]">
+                          <p>
+                            O login com {oauthLabel} ainda não está configurado (Client ID do app).
+                          </p>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 px-2"
+                            onClick={() => {
+                              onOpenChange(false)
+                              router.push('/email/configuracao')
+                            }}
+                          >
+                            Abrir configurações de e-mail
+                          </Button>
+                        </div>
+                      ) : (
+                        <p className="text-xs leading-snug text-[var(--pv-muted)]">
+                          {editing
+                            ? `Sessão salva no cofre e renovada automaticamente; reconectar só se ${oauthLabel} revogar o acesso.`
+                            : 'Abre o navegador para você fazer login e consentir — a senha nunca é digitada aqui.'}
+                        </p>
+                      )}
+                      {oauthMutation.isPending ? (
+                        <div className="rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)]/50 px-2.5 py-2">
+                          <p className="text-[11px] leading-snug text-[var(--pv-muted)]">
+                            Se o navegador não abrir, copie o link e cole no seu navegador:
+                          </p>
+                          <div className="mt-1 flex items-center gap-1.5">
+                            <code
+                              className="min-w-0 flex-1 truncate font-mono text-[10.5px] text-[var(--pv-faint)]"
+                              title={oauthUrl ?? undefined}
+                            >
+                              {oauthUrl ?? 'Gerando link…'}
+                            </code>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              className="h-6 px-1.5 text-[11px]"
+                              onClick={() => void copyOauthUrl()}
+                              disabled={!oauthUrl}
+                            >
+                              <Copy className="h-3 w-3" aria-hidden="true" />
+                              Copiar
+                            </Button>
+                          </div>
+                          <p className="mt-1.5 text-[10.5px] leading-snug text-[var(--pv-faint)]">
+                            Se {oauthLabel} mostrar <strong>redirect_uri_mismatch</strong>,{' '}
+                            <strong>unverified app</strong> ou{' '}
+                            <strong>admin_policy_enforced</strong>, revise o tipo de app (Desktop),
+                            os usuários de teste e a autorização do Client ID em Configurações de
+                            e-mail.
+                          </p>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
+                  {/* Composição manual: o botão de visibilidade envolve o input
+                      e quebraria a associação automática do Field. */}
+                  {!oauthMode ? (
+                    <div className="grid content-start gap-1.5">
+                      <Label htmlFor="email-account-password">
+                        {account ? 'Nova senha (opcional)' : 'Senha / senha de app'}
+                        {!account ? (
+                          <span
+                            className="ml-1 font-bold text-[var(--pv-danger)]"
+                            aria-hidden="true"
+                          >
+                            *
+                          </span>
+                        ) : null}
+                      </Label>
+                      <div className="relative">
+                        <Input
+                          id="email-account-password"
+                          type={showPassword ? 'text' : 'password'}
+                          value={password}
+                          onChange={(event) => {
+                            setPassword(event.target.value)
+                            invalidateTest()
+                          }}
+                          autoComplete="new-password"
+                          placeholder={account ? '•••••••• (manter)' : ''}
+                          className="pr-11"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword((current) => !current)}
+                          aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                          aria-pressed={showPassword}
+                          className="pv-icon-btn absolute top-1/2 right-1 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-[var(--pv-radius-control)] text-[var(--pv-muted)] hover:bg-[var(--pv-panel-2)]"
+                        >
+                          {showPassword ? (
+                            <EyeOff className="h-4 w-4" aria-hidden="true" />
+                          ) : (
+                            <Eye className="h-4 w-4" aria-hidden="true" />
+                          )}
+                        </button>
+                      </div>
+                      {fieldErrors.password ? (
+                        <p className="pv-error pv-anim-slide-up" role="alert">
+                          {fieldErrors.password}
+                        </p>
+                      ) : account ? (
+                        <p className="text-xs text-[var(--pv-muted)]">
+                          Deixe em branco para manter a senha atual.
+                        </p>
+                      ) : authKind === 'app_password' ? (
+                        <p className="text-xs text-[var(--pv-muted)]">
+                          Senha de app: espaços são ignorados (só formatação do provedor).
+                        </p>
+                      ) : preset?.requiresAppPassword ? (
+                        <p className="text-xs text-[var(--pv-muted)]">
+                          Este provedor normalmente exige senha de app.
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+                {authKind === 'oauth2' && oauthProvider === null ? (
+                  <Alert variant="warning" title="OAuth2 ainda não conecta nesta versão">
+                    Use senha ou senha de app enquanto a autorização OAuth2 não estiver disponível.
+                  </Alert>
+                ) : null}
+                <p className="text-[11px] leading-snug text-[var(--pv-faint)]">
+                  A senha fica cifrada no cofre do AurumBit e nunca é exibida de volta.
+                </p>
+              </div>
+            ) : null}
+
+            {step === 2 ? (
+              <div className="grid gap-4">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field
+                    label="Rótulo"
+                    required
+                    error={fieldErrors.label}
+                    hint="Ex.: Financeiro, Matriz"
+                  >
+                    <Input
+                      value={label}
+                      onChange={(event) => {
+                        labelTouched.current = true
+                        setLabel(event.target.value)
+                      }}
+                      maxLength={80}
+                    />
+                  </Field>
+                  <Field label="Nome de exibição" hint="Aparece como remetente.">
+                    <Input
+                      value={displayName}
+                      onChange={(event) => setDisplayName(event.target.value)}
+                      maxLength={120}
+                    />
+                  </Field>
+                </div>
+
+                <div className="flex items-center justify-between gap-4 rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)]/50 px-3 py-2.5">
+                  <div>
+                    <Label htmlFor="email-account-default">Definir como padrão</Label>
+                    <p className="mt-0.5 text-xs text-[var(--pv-muted)]">
+                      Usada nos envios quando nenhuma conta é escolhida.
+                    </p>
+                  </div>
+                  <Switch
+                    id="email-account-default"
+                    checked={isDefault}
+                    onCheckedChange={setIsDefault}
+                    aria-label="Definir como conta padrão"
+                  />
+                </div>
+
+                <div className="rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] px-3 py-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p
+                      className="min-w-0 truncate text-xs text-[var(--pv-muted)]"
+                      title={serverSummary}
+                    >
+                      <span className="font-semibold text-[var(--pv-faint)]">Servidores </span>
+                      {serverSummary}
+                    </p>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setAdvancedOpen((current) => !current)}
+                      aria-expanded={advancedOpen}
+                    >
+                      <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                      {advancedOpen ? 'Recolher' : 'Ajustar servidores'}
+                    </Button>
+                  </div>
+                  {provider === 'zoho' ? (
+                    <div className="pt-1.5">
+                      <Field label="Datacenter Zoho">
+                        <Select
+                          value={region ?? 'com'}
+                          onChange={(event) => {
+                            const next = event.target.value
+                            setRegion(next)
+                            const hosts = zohoHostsForRegion(next)
+                            setSmtpHost(hosts.smtpHost)
+                            setImapHost(hosts.imapHost)
+                            invalidateTest()
+                          }}
+                        >
+                          {ZOHO_REGIONS.map((item) => (
+                            <option key={item.id} value={item.id}>
+                              {item.label}
+                            </option>
+                          ))}
+                        </Select>
+                      </Field>
+                      <p className="pt-1 text-[11px] leading-snug text-[var(--pv-faint)]">
+                        Conta de outra região? O host errado gera "credencial inválida" mesmo com a
+                        senha correta. Os hosts acima são ajustados automaticamente.
+                      </p>
+                    </div>
+                  ) : null}
+                  {advancedOpen ? (
+                    <div className="pv-anim-fade-up grid gap-3 pt-3">
+                      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_110px_auto] sm:items-end">
+                        <Field label="Host SMTP">
+                          <Input
+                            value={smtpHost}
+                            onChange={(event) => {
+                              setSmtpHost(event.target.value)
+                              invalidateTest()
+                            }}
+                            placeholder="smtp.provedor.com"
+                            autoComplete="off"
+                          />
+                        </Field>
+                        <Field label="Porta SMTP" error={fieldErrors.smtpPort}>
+                          <Input
+                            type="number"
+                            min={1}
+                            max={65535}
+                            value={smtpPort}
+                            onChange={(event) => {
+                              setSmtpPort(event.target.value)
+                              invalidateTest()
+                            }}
+                          />
+                        </Field>
+                        <div className="flex h-10 items-center gap-2">
+                          <Switch
+                            checked={smtpSecure}
+                            onCheckedChange={(checked) => {
+                              setSmtpSecure(checked)
+                              invalidateTest()
+                            }}
+                            aria-label="SMTP seguro (TLS)"
+                          />
+                          <span className="text-xs text-[var(--pv-muted)]">TLS</span>
+                        </div>
+                      </div>
+                      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_110px_auto] sm:items-end">
+                        <Field label="Host IMAP">
+                          <Input
+                            value={imapHost}
+                            onChange={(event) => {
+                              setImapHost(event.target.value)
+                              invalidateTest()
+                            }}
+                            placeholder="imap.provedor.com"
+                            autoComplete="off"
+                          />
+                        </Field>
+                        <Field label="Porta IMAP" error={fieldErrors.imapPort}>
+                          <Input
+                            type="number"
+                            min={1}
+                            max={65535}
+                            value={imapPort}
+                            onChange={(event) => {
+                              setImapPort(event.target.value)
+                              invalidateTest()
+                            }}
+                          />
+                        </Field>
+                        <div className="flex h-10 items-center gap-2">
+                          <Switch
+                            checked={imapSecure}
+                            onCheckedChange={(checked) => {
+                              setImapSecure(checked)
+                              invalidateTest()
+                            }}
+                            aria-label="IMAP seguro (TLS)"
+                          />
+                          <span className="text-xs text-[var(--pv-muted)]">TLS</span>
+                        </div>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
+
+            {step === 3 ? (
+              <div className="grid gap-4">
+                <ConnectionAnimation
+                  state={testState}
+                  host={smtpHost}
+                  user={emailAddress}
+                  failedPhase={failedPhaseForError(testErrorCode)}
+                />
+                {testState === 'idle' ? (
+                  <p className="text-center text-xs leading-snug text-[var(--pv-muted)]">
+                    {needsOAuthLogin
+                      ? `Falta entrar com ${oauthLabel}: o botão abaixo abre o consentimento no navegador. A senha normal do provedor não funciona no SMTP.`
+                      : editing
+                        ? 'Salvamos as alterações e testamos a conexão com o servidor.'
+                        : 'Discamos para o servidor e conferimos suas credenciais — a conta só é criada se o teste passar.'}
+                  </p>
+                ) : null}
+                {testState === 'success' ? (
+                  <Alert variant="success" title="Conexão estabelecida">
+                    O servidor aceitou as credenciais de {emailAddress.trim().toLowerCase()}.
+                  </Alert>
+                ) : null}
+                {testState === 'failed' ? (
+                  <Alert
+                    variant="danger"
+                    title="Não foi possível conectar"
+                    action={
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => void copyDiagnostic()}
+                          title="Copiar diagnóstico (sem a senha) para o suporte"
+                        >
+                          <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                          Copiar diagnóstico
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => {
+                            // Google recusa senha comum por política: a saída é
+                            // OAuth2, não uma senha de app (que pode nem existir).
+                            if (
+                              provider === 'google' &&
+                              (testErrorCode === 'app_password_required' ||
+                                testErrorCode === 'smtp_auth_failed' ||
+                                testErrorCode === 'google_less_secure_blocked' ||
+                                testErrorCode === 'smtp_auth_disabled')
+                            ) {
+                              setAuthKind('oauth2')
+                              setOauthError(null)
+                              setOauthUrl(null)
+                            } else if (testErrorCode === 'app_password_required') {
+                              setAuthKind('app_password')
+                            }
+                            goToStep(stepForError(testErrorCode))
+                          }}
+                        >
+                          Corrigir dados
+                        </Button>
+                      </div>
+                    }
+                  >
+                    <span className="block">
+                      {testErrorMessage ?? emailErrorLabel(testErrorCode)}
+                      {!editing ? (
+                        <>
+                          {' '}
+                          <button
+                            type="button"
+                            onClick={() => void activate()}
+                            className="font-medium text-[var(--pv-accent)] underline-offset-2 hover:underline"
+                          >
+                            Salvar mesmo assim
+                          </button>
+                        </>
+                      ) : null}
+                    </span>
+                    {testDiagnostics?.smtpResponse || testDiagnostics?.responseCode != null ? (
+                      <details className="mt-2">
+                        <summary className="cursor-pointer text-xs font-medium text-[var(--pv-muted)] hover:text-[var(--pv-text)]">
+                          Resposta do servidor
+                          {testDiagnostics.responseCode != null
+                            ? ` (${testDiagnostics.responseCode})`
+                            : ''}
+                        </summary>
+                        <pre className="mt-1.5 overflow-x-auto rounded-[var(--pv-radius-control)] bg-[var(--pv-inset)] px-2.5 py-2 font-mono text-[11px] leading-snug break-words whitespace-pre-wrap text-[var(--pv-muted)]">
+                          {testDiagnostics.smtpResponse ??
+                            testDiagnostics.message ??
+                            'Sem resposta textual do servidor.'}
+                        </pre>
+                      </details>
+                    ) : null}
+                  </Alert>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+
+          {/* Rodapé do assistente */}
+          <div className="-mx-6 -mb-6 flex flex-col-reverse gap-2 border-t border-[var(--pv-border)] bg-[var(--pv-panel-2)] px-6 py-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => onOpenChange(false)}
+                disabled={busy}
+              >
+                Cancelar
+              </Button>
+              {step > 0 ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => goToStep(step - 1)}
+                  disabled={busy}
+                >
+                  <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                  Voltar
+                </Button>
+              ) : null}
+            </div>
+            <div className="flex items-center gap-2">
+              {step === 3 && testState === 'connecting' ? (
+                <Button type="submit" disabled>
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  Conectando…
+                </Button>
+              ) : step === 3 ? (
+                testState === 'success' ? (
+                  <Button type="submit">
+                    <Check className="h-4 w-4" aria-hidden="true" />
+                    {editing ? 'Concluir' : 'Ativar conta'}
+                  </Button>
+                ) : needsOAuthLogin ? (
+                  <Button type="submit" disabled={oauthMutation.isPending}>
+                    {oauthMutation.isPending ? (
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Chrome className="h-4 w-4" aria-hidden="true" />
+                    )}
+                    {oauthMutation.isPending
+                      ? 'Aguardando no navegador…'
+                      : `Entrar com ${oauthLabel}`}
+                  </Button>
+                ) : (
+                  <Button type="submit">
+                    <PlugZap className="h-4 w-4" aria-hidden="true" />
+                    {testState === 'failed' ? 'Tentar de novo' : 'Testar conexão'}
+                  </Button>
+                )
+              ) : (
+                <Button type="submit">
+                  Continuar
+                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </Button>
+              )}
+            </div>
+          </div>
         </form>
       </DialogContent>
     </Dialog>
