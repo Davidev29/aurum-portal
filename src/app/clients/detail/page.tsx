@@ -321,8 +321,7 @@ export default function ClientDetailPage() {
 
       {client.status === 'archived' ? (
         <Alert variant="warning" className="mb-5" title="Cliente arquivado">
-          Novas sessões estão bloqueadas. Restaure o cliente na lista de clientes para voltar a usar
-          certificados e credenciais.
+          Novas sessões bloqueadas. Restaure o cliente para voltar a usar certificados e credenciais.
         </Alert>
       ) : null}
 
@@ -559,7 +558,7 @@ export default function ClientDetailPage() {
             <EmptyState
               icon={<KeyRound className="h-5 w-5" />}
               title="Nenhuma credencial"
-              description="Cadastre logins por serviço. As senhas são cifradas e nunca aparecem em listagens."
+              description="Senhas cifradas, uma por serviço."
               action={
                 <Button
                   onClick={() => {
@@ -761,8 +760,7 @@ export default function ClientDetailPage() {
         description={
           <>
             O certificado <strong>{unlinkCertificate?.label}</strong> deixará de poder ser usado por{' '}
-            <strong>{client.name}</strong>. Ele permanece no cofre e no repositorio do Windows, e
-            pode ser vinculado novamente depois.
+            <strong>{client.name}</strong>. Ele permanece no cofre e no repositório do Windows.
           </>
         }
         confirmLabel="Desvincular"
