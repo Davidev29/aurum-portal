@@ -252,7 +252,7 @@ export function LetterheadEditor({ office, value, onChange, generating, onGenera
                   Tema: {currentThemeName}
                 </span>
                 <span className="block text-xs text-[var(--pv-muted)]">
-                  {LETTERHEAD_PRESETS.length} temas prontos — escolha pelo card, sem ajustar cores.
+                  {LETTERHEAD_PRESETS.length} temas prontos.
                 </span>
               </span>
             </div>

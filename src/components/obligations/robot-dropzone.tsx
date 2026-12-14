@@ -262,7 +262,7 @@ export function RobotDropzone({
         <p className="mt-2 text-sm font-bold">Arraste PDFs aqui ou clique para escolher</p>
         <p className="text-[11px] text-[var(--pv-muted)]">
           Colar (Ctrl+V) também funciona. Concorrência {concurrency} · lote até{' '}
-          {FILES_ROBOT_BATCH_MAX}. Idempotente: reenviar o mesmo arquivo não duplica.
+          {FILES_ROBOT_BATCH_MAX}. Reenviar o mesmo arquivo não duplica.
         </p>
         <input
           ref={inputRef}

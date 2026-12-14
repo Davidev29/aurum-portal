@@ -124,7 +124,7 @@ export function ClientReportDialog({
         <DialogHeader>
           <DialogTitle>Relatório do cliente</DialogTitle>
           <DialogDescription>
-            {client.name} — escolha o que imprimir. Senhas nunca são incluídas no documento.
+            {client.name} — senhas nunca são incluídas no documento.
           </DialogDescription>
         </DialogHeader>
 

@@ -340,7 +340,7 @@ export function NfseColetasManagePanel({ clientId }: { clientId?: string }) {
               </>
             ) : (
               <span className="text-xs text-[var(--pv-muted)]">
-                Para buscar no ADN ou importar, escolha uma empresa no seletor acima.
+                Escolha uma empresa no seletor acima.
               </span>
             )
           }
