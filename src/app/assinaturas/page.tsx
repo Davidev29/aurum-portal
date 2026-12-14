@@ -1537,7 +1537,7 @@ export default function AssinaturasPage() {
     <AppShell fullHeight>
       <PageHeader
         title="Assinaturas digitais"
-        description="Assine PDFs com certificado ICP-Brasil A1 (PAdES-B-T). O documento assinado nunca sobrescreve o original."
+        description="Assine PDFs com certificado A1 (PAdES-B-T) sem alterar o original."
         eyebrow="Assinatura PAdES-B-T"
         icon={<FileSignature className="h-5 w-5" />}
       />
@@ -1772,7 +1772,7 @@ export default function AssinaturasPage() {
             <EmptyState
               className="min-h-0 flex-1 overflow-y-auto pv-scroll"
               title="Nenhum certificado na aplicação ainda"
-              description="Nenhum certificado foi importado para o cofre. Você pode importar um PFX/P12 agora nesta mesma tela — a sessão do PDF é preservada."
+              description="Importe um PFX/P12 nesta tela; a sessão do PDF é preservada."
               action={
                 <div className="flex flex-wrap gap-2">
                   <Button onClick={() => setImportOpen(true)}>
@@ -2090,8 +2090,7 @@ export default function AssinaturasPage() {
               {!previewMatchesPicked && !loadingPreview ? (
                 <div className="px-6 py-4">
                   <Alert variant="danger" title="Prévia indisponível">
-                    A pré-visualização não corresponde ao documento selecionado. Volte ao documento
-                    e escolha o PDF novamente.
+                    A pré-visualização não corresponde ao documento. Escolha o PDF novamente.
                   </Alert>
                 </div>
               ) : (

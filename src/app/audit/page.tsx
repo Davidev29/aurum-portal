@@ -230,7 +230,7 @@ export default function AuditPage() {
     <AppShell>
       <PageHeader
         title="Auditoria"
-        description="Trilha local de operações sensíveis. Senhas, tokens e conteúdo de PFX nunca são registrados; apenas metadados redigidos."
+        description="Trilha local de operações sensíveis; senhas e tokens nunca são registrados."
         eyebrow="Rastreabilidade"
         icon={<FileClock className="h-5 w-5" />}
         actions={

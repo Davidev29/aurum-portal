@@ -925,10 +925,9 @@ export default function CertificatesPage() {
       >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Diagnostico de injecao</DialogTitle>
+            <DialogTitle>Diagnóstico de injeção</DialogTitle>
             <DialogDescription>
-              Servidor mTLS local efemero que verifica qual certificado o Chromium apresentou no
-              handshake.
+              Verifica qual certificado o Chromium apresentou no handshake mTLS.
             </DialogDescription>
           </DialogHeader>
           {!testResult ? (
@@ -982,8 +981,7 @@ export default function CertificatesPage() {
           <DialogHeader>
             <DialogTitle>Backup criptografado do PFX</DialogTitle>
             <DialogDescription>
-              O backup usa Argon2id + AES-256-GCM. Guarde a frase-senha em local separado; sem ela o
-              arquivo não pode ser restaurado.
+              Argon2id + AES-256-GCM. Guarde a frase-senha separadamente.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
@@ -996,8 +994,7 @@ export default function CertificatesPage() {
               />
             </Field>
             <Alert variant="warning">
-              O arquivo .pvbackup poderá ser restaurado apenas com esta frase-senha. Não há
-              recuperação pelo suporte.
+              Sem esta frase-senha o arquivo não pode ser restaurado; não há recuperação.
             </Alert>
           </div>
           <DialogFooter>
