@@ -239,7 +239,6 @@ export function NfseColetasManagePanel({ clientId }: { clientId?: string }) {
         <EmptyState
           icon={<FileText className="h-6 w-6" />}
           title="Nenhuma NFS-e coletada"
-          description="Escolha uma empresa acima para buscar no ADN Contribuintes ou importar XML/PDF."
         />
       </>
     )
@@ -276,7 +275,7 @@ export function NfseColetasManagePanel({ clientId }: { clientId?: string }) {
         <EmptyState
           icon={<FileText className="h-6 w-6" />}
           title={FILTRO_VAZIO_LABEL[coletaFiltro]}
-          description="Busque documentos fiscais no ADN Contribuintes por NSU (API oficial) ou importe XML/PDF. Cada nota é classificada como entrada ou saída e o par PDF+XML é arquivado em DEPARTAMENTOS/FISCAL/NFS-e/{Entradas|Saidas}."
+          description="Busque no ADN ou importe XML/PDF."
           action={
             clientId ? (
               <div className="flex flex-wrap items-center justify-center gap-2">
@@ -291,7 +290,7 @@ export function NfseColetasManagePanel({ clientId }: { clientId?: string }) {
               </div>
             ) : (
               <span className="text-xs text-[var(--pv-muted)]">
-                Escolha uma empresa no seletor acima para buscar no ADN ou importar.
+                Selecione uma empresa acima.
               </span>
             )
           }
@@ -299,7 +298,7 @@ export function NfseColetasManagePanel({ clientId }: { clientId?: string }) {
       ) : (
         <ColetasTable
           rows={coletaRows}
-          title="Central de notas · documentos fiscais coletados (ADN/importação) · PDF + XML no acervo"
+          title="NFS-e coletadas · PDF + XML no acervo"
           filter={coletaFiltro}
           onFilterChange={setColetaFiltro}
           counts={contagens}

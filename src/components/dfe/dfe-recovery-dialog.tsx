@@ -418,8 +418,7 @@ export function DfeRecoveryDialog({
             Recuperar notas
           </DialogTitle>
           <DialogDescription>
-            Baixe notas por chave de acesso ou recupere períodos antigos. O sistema controla cada
-            pedido: fila, tentativas, backoff e resultado por item.
+            Recupere notas por chave de acesso ou por período.
           </DialogDescription>
         </DialogHeader>
 
@@ -725,8 +724,7 @@ export function DfeRecoveryDialog({
                 </>
               )}
               <p className="text-[10px] text-[var(--pv-faint)]">
-                Previsão baseada nos prazos públicos da SEFAZ (processamento do SIGET em até ~48 h)
-                e no ritmo do worker; pode variar. Intervenções manuais não têm data estimada.
+                Previsão pelos prazos da SEFAZ e ritmo do worker; pode variar.
               </p>
             </>
           )}
@@ -738,8 +736,8 @@ export function DfeRecoveryDialog({
             <div>
               <h3 className="text-sm font-semibold text-[var(--pv-text)]">Por chave de acesso</h3>
               <p className="text-xs text-[var(--pv-muted)]">
-                Cole quantas chaves quiser (44 dígitos, uma por linha ou separadas por vírgula).
-                Nota emitida pela empresa (rejeição 641) é encaminhada sozinha para o portal DT-e.
+                44 dígitos, uma por linha ou separadas por vírgula. Emitida pela empresa (641) vai
+                sozinha ao DT-e.
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -1028,9 +1026,7 @@ export function DfeRecoveryDialog({
               Por período (competências)
             </h3>
             <p className="text-xs text-[var(--pv-muted)]">
-              Enfileira TODOS os meses da faixa na cobertura de emitidas. O worker solicita no
-              portal DT-e, aguarda o processamento da SEFAZ e baixa cada mês, reconciliando com o
-              que já está arquivado.
+              Enfileira os meses da faixa para coleta no DT-e.
             </p>
           </div>
 
@@ -1059,9 +1055,6 @@ export function DfeRecoveryDialog({
             </Button>
           </div>
 
-          <p className="text-[11px] text-[var(--pv-muted)]">
-            O andamento de cada competência e o prazo estimado ficam na fila acima.
-          </p>
         </section>
       </DialogContent>
     </Dialog>

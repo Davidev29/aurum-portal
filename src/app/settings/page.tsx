@@ -423,7 +423,7 @@ export default function SettingsPage() {
                 Configurações
               </h1>
               <p className="mt-0.5 max-w-xl text-[13px] leading-relaxed text-[var(--pv-muted)]">
-                Preferências locais do aplicativo. Nenhuma sincronização com a nuvem.
+                Preferências locais, sem sincronização com a nuvem.
               </p>
             </div>
           </header>
@@ -463,7 +463,7 @@ export default function SettingsPage() {
                 Configurações
               </h1>
               <p className="mt-0.5 max-w-xl text-[13px] leading-relaxed text-[var(--pv-muted)]">
-                Preferências locais do aplicativo. Nenhuma sincronização com a nuvem.
+                Preferências locais, sem sincronização com a nuvem.
               </p>
             </div>
           </div>
@@ -481,7 +481,7 @@ export default function SettingsPage() {
           <Section
             icon={<Building2 className="h-4 w-4" aria-hidden="true" />}
             title="Escritório e responsável"
-            subtitle="Identificação, responsável e contato usados nos relatórios. Clique no título para recolher."
+            subtitle="Identificação, responsável e contato usados nos relatórios."
           >
             <SubGroup title="Identificação">
               <div className="flex flex-wrap items-end gap-3">
@@ -758,7 +758,6 @@ export default function SettingsPage() {
 
               <ToggleRow
                 title="Mascarar senhas"
-                description="Exibe marcadores até a revelação explícita."
                 checked={draft.maskPasswords}
                 onCheckedChange={(checked) => patch('maskPasswords', checked)}
               />
@@ -784,9 +783,6 @@ export default function SettingsPage() {
                 </Field>
               </div>
 
-              <p className="text-xs text-[var(--pv-muted)]">
-                Idioma fixo em português do Brasil (pt-BR) nesta versão.
-              </p>
             </Section>
 
             {/* Segurança */}
@@ -825,7 +821,7 @@ export default function SettingsPage() {
 
               <ToggleRow
                 title="Consultar dados públicos de CNPJ (automático)"
-                description="Preenche a razão social via Brasil API na importação ou cadastro. Apenas o CNPJ é enviado; consultas são auditadas."
+                description="Preenche a razão social via Brasil API; só o CNPJ sai da estação."
                 checked={draft.externalCnpjLookup}
                 onCheckedChange={(checked) => patch('externalCnpjLookup', checked)}
               />
@@ -895,28 +891,27 @@ export default function SettingsPage() {
           >
             <ToggleRow
               title="Módulo de arquivos"
-              description="Explorador, modelos de documento e painel de obrigações. Desligue para ocultar todos os fluxos."
               checked={draft.filesModuleEnabled}
               onCheckedChange={(checked) => patch('filesModuleEnabled', checked)}
             />
 
             <ToggleRow
               title="Distribuição de CT-e no Worker DF-e"
-              description="Coleta de CT-e (57) e CT-e OS (67) pelo Ambiente Nacional do CT-e, com NSU próprio. Ligado por padrão junto ao módulo DF-e — desligue apenas para pausar este serviço."
+              description="CT-e (57) e CT-e OS (67), com NSU próprio."
               checked={draft.dfeCteEnabled}
               onCheckedChange={(checked) => patch('dfeCteEnabled', checked)}
             />
 
             <ToggleRow
               title="Distribuição de MDF-e no Worker DF-e"
-              description="Coleta de MDF-e (58) pelo Ambiente Nacional (SVRS), com NSU próprio. Ligado por padrão junto ao módulo DF-e — desligue apenas para pausar este serviço."
+              description="MDF-e (58), com NSU próprio."
               checked={draft.dfeMdfeEnabled}
               onCheckedChange={(checked) => patch('dfeMdfeEnabled', checked)}
             />
 
             <ToggleRow
               title="Padrão global de protocolo direto"
-              description="Usado quando o par cliente/obligação não tem configuração própria; pode ser sobrescrito no painel de documentos."
+              description="Usado quando o par cliente/obligação não tem configuração própria."
               checked={draft.autoProtocolEnabledDefault}
               onCheckedChange={(checked) => patch('autoProtocolEnabledDefault', checked)}
             />
@@ -951,9 +946,8 @@ export default function SettingsPage() {
             </div>
 
             <Alert variant="info" title="Purga auditada">
-              A purga é registrada na auditoria e nunca apaga documentos com protocolo registrado
-              antes do fim da retenção de metadados. A prévia mostra apenas quantidades — nomes de
-              arquivos não são exibidos.
+              Registrada na auditoria; documentos com protocolo não são apagados antes do fim da
+              retenção de metadados.
             </Alert>
 
             <div className="flex flex-wrap gap-2">
@@ -999,7 +993,7 @@ export default function SettingsPage() {
           <Section
             icon={<FolderOpen className="h-4 w-4" aria-hidden="true" />}
             title="Diretório e pastas dos clientes"
-            subtitle="Valide o diretório raiz, sincronize a arquitetura de pastas e gerencie os modelos de documento. A página Arquivos fica só com o explorador."
+            subtitle="Diretório raiz, arquitetura de pastas e modelos de documento."
           >
             <FilesStorageCard onBusyChange={setFilesBusy} />
           </Section>
@@ -1140,7 +1134,7 @@ export default function SettingsPage() {
         open={resetOpen}
         onOpenChange={setResetOpen}
         title="Restaurar configurações?"
-        description="Tema, dados do escritório e responsável, limites de sessão, retenção de auditoria e demais preferências voltam ao padrão. Nenhum dado de cliente, certificado ou credencial é apagado."
+        description="Tema, dados do escritório e demais preferências voltam ao padrão. Nenhum dado de cliente ou certificado é apagado."
         confirmLabel="Restaurar padrões"
         onConfirm={() => void reset()}
       />
@@ -1151,7 +1145,7 @@ export default function SettingsPage() {
         title="Executar purga?"
         description={
           purgePlan
-            ? `${purgePlan.documents.length} documento(s) e ${purgePlan.metadata.length} metadado(s) serão apurados. ${purgePlan.keep.length} registro(s) serão preservados, incluindo protocolos registrados no prazo. Nomes de arquivos não são exibidos.`
+            ? `${purgePlan.documents.length} documento(s) e ${purgePlan.metadata.length} metadado(s) serão removidos; ${purgePlan.keep.length} registro(s) preservados.`
             : 'Calcule a prévia antes de executar.'
         }
         confirmLabel="Executar purga"
@@ -1163,7 +1157,7 @@ export default function SettingsPage() {
         open={closeConfirmOpen}
         onOpenChange={setCloseConfirmOpen}
         title="Alterações não salvas"
-        description="Existem alterações de configuração não salvas. Deseja sair mesmo assim? As alterações serão perdidas."
+        description="As alterações não salvas serão perdidas."
         confirmLabel="Sair sem salvar"
         cancelLabel="Continuar editando"
         variant="destructive"

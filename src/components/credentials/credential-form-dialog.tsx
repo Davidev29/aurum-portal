@@ -248,7 +248,7 @@ export function CredentialFormDialog({
         <DialogHeader>
           <DialogTitle>{credential ? 'Editar credencial' : 'Nova credencial'}</DialogTitle>
           <DialogDescription>
-            A senha e cifrada com AES-256-GCM. O texto claro nunca e gravado no banco.
+            A senha é cifrada no cofre; o texto claro nunca é gravado.
           </DialogDescription>
         </DialogHeader>
 
@@ -284,14 +284,14 @@ export function CredentialFormDialog({
             </Field>
           </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <Field label="Rotulo" required hint="Ex.: Matriz, Filial SP, e-CAC principal">
+            <Field label="Rótulo" required hint="Ex.: Matriz, Filial SP, e-CAC principal">
               <Input
                 value={label}
                 onChange={(event) => setLabel(event.target.value)}
                 maxLength={100}
               />
             </Field>
-            <Field label="Tipo de usuario">
+            <Field label="Tipo de usuário">
               <Select
                 value={usernameType}
                 onChange={(event) => setUsernameType(event.target.value as UsernameType)}
@@ -306,10 +306,7 @@ export function CredentialFormDialog({
           <div className="rounded-xl border border-[var(--pv-border)] bg-[var(--pv-panel-2)] px-3 py-2 text-[11px] leading-snug">
             <p className="font-semibold text-[var(--pv-text)]">Como o robô localiza cada campo</p>
             <p className="mt-0.5 text-[var(--pv-muted)]">
-              Informe a <strong>legenda</strong> (o texto que aparece ao lado do campo no portal —
-              ex.: “Usuário”, “CPF”, “Senha”, “Código da empresa”) e o <strong>valor</strong>. O
-              robô procura a legenda na tela e preenche o valor de cada campo. Não existe nome
-              técnico obrigatório: vale o que o portal mostra.
+              O robô preenche cada campo pela legenda que aparece no portal.
             </p>
           </div>
           <Field
@@ -383,12 +380,12 @@ export function CredentialFormDialog({
                   <>
                     <Progress value={(strength / 5) * 100} />
                     <p className="mt-1 text-xs text-[var(--pv-muted)]">
-                      Forca: {strengthLabels[strength] ?? 'Muito fraca'}
+                      Força: {strengthLabels[strength] ?? 'Muito fraca'}
                     </p>
                   </>
                 ) : (
                   <p className="text-xs text-[var(--pv-muted)]">
-                    Senha cifrada no cofre — nunca gravada em claro.
+                    Cifrada no cofre; nunca em claro.
                   </p>
                 )}
               </div>
@@ -449,8 +446,7 @@ export function CredentialFormDialog({
                 ))}
               </div>
               <p className="mt-2 text-[11px] leading-snug text-[var(--pv-muted)]">
-                Os valores ficam cifrados no cofre; nunca saem do seu computador. Em branco na
-                edição, o valor guardado é preservado.
+                Valores cifrados no cofre; em branco, o valor guardado é preservado.
               </p>
             </div>
           ) : (
@@ -461,9 +457,7 @@ export function CredentialFormDialog({
                     Campos adicionais
                   </p>
                   <p className="mt-0.5 text-[11px] leading-snug text-[var(--pv-muted)]">
-                    Para os campos que o portal pede além de usuário e senha (ex.: código da
-                    empresa, inscrição estadual). A mesma regra: legenda + valor — o robô procura a
-                    legenda na tela.
+                    Campos extras do portal, com legenda + valor.
                   </p>
                 </div>
                 <Button
@@ -543,12 +537,7 @@ export function CredentialFormDialog({
                     ? `Legenda repetida: ${duplicateLegends.join(', ')}. O robô localiza o campo pela legenda — mantenha uma única legenda por campo.`
                     : 'Há um valor sem legenda — o robô não saberá onde inserir. Preencha a legenda.'}
                 </p>
-              ) : (
-                <p className="mt-2 text-[11px] leading-snug text-[var(--pv-muted)]">
-                  O robô localiza o campo na tela pelo mesmo texto da legenda e insere o valor
-                  cifrado. Em branco na edição, o valor guardado é preservado.
-                </p>
-              )}
+              ) : null}
             </div>
           )}
           <Field label="Notas">

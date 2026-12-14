@@ -346,7 +346,7 @@ export default function AuditPage() {
                     <EmptyState
                       icon={<FileClock className="h-5 w-5" />}
                       title="Nenhum evento encontrado"
-                      description="Ajuste os filtros. A auditoria e criada automaticamente pelo aplicativo e nunca e editavel pela interface."
+                      description="Trilha criada automaticamente; não editável."
                     />
                   ) : (
                     <>
@@ -541,7 +541,7 @@ export default function AuditPage() {
                     <EmptyState
                       icon={<FolderOpen className="h-5 w-5" />}
                       title="Nenhum arquivo gerado encontrado"
-                      description="PDFs timbrados e listagens exportadas aparecem aqui com o código de rastreio. Ajuste a busca ou o filtro."
+                      description="PDFs timbrados e listagens exportadas, com código de rastreio."
                     />
                   ) : (
                     <>

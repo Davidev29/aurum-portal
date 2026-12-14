@@ -419,12 +419,12 @@ export default function CentralNotasFiscaisPage() {
 
   const header = (
     <PageHeader
-      eyebrow="Consulta, coleta mTLS e conferência · documentos fiscais eletrônicos"
+      eyebrow="Documentos fiscais eletrônicos"
       title="Central de notas fiscais"
       description={
         selectedClient
-          ? `Escopo filtrado: ${selectedClient.name} · ${formatDocumentMasked(selectedClient.document)} · acervo DF-e`
-          : 'Acervo unificado dos últimos 90 dias · todas as empresas e certificados e-CNPJ cadastrados.'
+          ? `Escopo: ${selectedClient.name} · ${formatDocumentMasked(selectedClient.document)}`
+          : 'Acervo dos últimos 90 dias de todas as empresas.'
       }
       icon={<Inbox className="h-5 w-5" />}
       actions={
