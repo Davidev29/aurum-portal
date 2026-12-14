@@ -690,6 +690,18 @@ export interface EmailAccount {
   updatedAt: string
 }
 
+/** Resultado de teste de conexão SMTP (conta salva ou rascunho), com diagnóstico. */
+export interface EmailConnectionTestResult {
+  ok: boolean
+  /** Código estável (smtp_auth_failed, app_password_required, smtp_network…). */
+  errorCode?: string
+  /** Resumo legível: resposta do servidor quando houver, senão a mensagem do erro. */
+  message?: string
+  responseCode?: number
+  smtpResponse?: string
+  command?: string
+}
+
 export interface EmailProviderPreset {
   provider: EmailProvider
   label: string
@@ -871,6 +883,10 @@ export interface AppSettings {
   emailSyncPollMinutes: number
   /** Limite prático de anexo por mensagem enviada. */
   emailMaxAttachmentMb: number
+  /** Client ID do app OAuth do Google (público; o segredo fica no cofre). */
+  emailGoogleOAuthClientId: string
+  /** Client ID do app OAuth da Microsoft/Azure (público; segredo no cofre). */
+  emailMicrosoftOAuthClientId: string
 }
 
 export interface AppInfo {

@@ -3,6 +3,11 @@ import {
   IPC,
   emailAccountIdSchema,
   emailAccountInputSchema,
+  emailAccountTestDraftSchema,
+  emailGoogleOAuthSetConfigSchema,
+  emailGoogleOAuthStartSchema,
+  emailMicrosoftOAuthSetConfigSchema,
+  emailMicrosoftOAuthStartSchema,
   emailAccountUpdateSchema,
   emailBroadcastIdSchema,
   emailBroadcastInputSchema,
@@ -96,9 +101,82 @@ export function registerEmailHandlers(input: RegisterEmailHandlersInput): void {
     input.audit('email.account_tested', 'email_account', id, {
       ok: result.ok,
       errorCode: result.errorCode ?? null,
+      responseCode: result.responseCode ?? null,
+      smtpResponse: result.smtpResponse ?? null,
     })
     return result
   })
+
+  handle(IPC.email.accounts.testDraft, emailAccountTestDraftSchema, async (draft) => {
+    guard()
+    const result = await container.testDraftAccount(draft)
+    input.audit('email.account_test_draft', 'email_account', null, {
+      ok: result.ok,
+      errorCode: result.errorCode ?? null,
+      responseCode: result.responseCode ?? null,
+      provider: draft.provider ?? null,
+      smtpResponse: result.smtpResponse ?? null,
+    })
+    return result
+  })
+
+  handle(IPC.email.oauth.googleStatus, null, () => {
+    guard()
+    return container.googleOAuthStatus()
+  })
+
+  handle(IPC.email.oauth.setGoogleConfig, emailGoogleOAuthSetConfigSchema, (config) => {
+    guard()
+    const status = container.setGoogleOAuthConfig(config)
+    input.audit('email.oauth_google_configured', 'email_account', null, {
+      configured: status.configured,
+      secretConfigured: status.secretConfigured,
+    })
+    return status
+  })
+
+  handle(
+    IPC.email.oauth.startGoogle,
+    emailGoogleOAuthStartSchema.optional(),
+    async (oauthInput) => {
+      guard()
+      const account = await container.startGoogleOAuth(oauthInput)
+      input.audit('email.oauth_google_connected', 'email_account', account.id, {
+        provider: account.provider,
+        reconnect: Boolean(oauthInput?.accountId),
+      })
+      return account
+    },
+  )
+
+  handle(IPC.email.oauth.microsoftStatus, null, () => {
+    guard()
+    return container.microsoftOAuthStatus()
+  })
+
+  handle(IPC.email.oauth.setMicrosoftConfig, emailMicrosoftOAuthSetConfigSchema, (config) => {
+    guard()
+    const status = container.setMicrosoftOAuthConfig(config)
+    input.audit('email.oauth_microsoft_configured', 'email_account', null, {
+      configured: status.configured,
+      secretConfigured: status.secretConfigured,
+    })
+    return status
+  })
+
+  handle(
+    IPC.email.oauth.startMicrosoft,
+    emailMicrosoftOAuthStartSchema.optional(),
+    async (oauthInput) => {
+      guard()
+      const account = await container.startMicrosoftOAuth(oauthInput)
+      input.audit('email.oauth_microsoft_connected', 'email_account', account.id, {
+        provider: account.provider,
+        reconnect: Boolean(oauthInput?.accountId),
+      })
+      return account
+    },
+  )
 
   handle(IPC.email.accounts.setDefault, emailAccountIdSchema, ({ id }) => {
     guard()

@@ -97,6 +97,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   emailMarkSeenOnServer: false,
   emailSyncPollMinutes: 2,
   emailMaxAttachmentMb: 20,
+  emailGoogleOAuthClientId: '',
+  emailMicrosoftOAuthClientId: '',
   office: { ...DEFAULT_OFFICE_PROFILE },
   letterhead: { ...DEFAULT_LETTERHEAD },
 }
@@ -237,6 +239,8 @@ export const appSettingsSchema = z.object({
   emailMarkSeenOnServer: z.boolean(),
   emailSyncPollMinutes: z.number().int().min(1).max(60),
   emailMaxAttachmentMb: z.number().int().min(1).max(48),
+  emailGoogleOAuthClientId: z.string().max(255),
+  emailMicrosoftOAuthClientId: z.string().max(255),
   office: officeProfileSchema,
   letterhead: letterheadSettingsSchema,
 })

@@ -11,7 +11,9 @@ export function createSmtpTransport(config: SmtpConfig): EmailTransportAdapter {
     // senha seguiria em claro.
     requireTLS: !config.secure,
     tls: { minVersion: 'TLSv1.2' },
-    auth: { user: config.user, pass: config.password },
+    auth: config.accessToken
+      ? { type: 'OAUTH2', user: config.user, accessToken: config.accessToken }
+      : { user: config.user, pass: config.password },
     connectionTimeout: 20_000,
     greetingTimeout: 20_000,
     socketTimeout: 30_000,

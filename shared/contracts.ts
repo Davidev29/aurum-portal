@@ -58,6 +58,7 @@ import type {
   DocumentTemplateSourcePreview,
   StagedDocumentPreview,
   EmailAccount,
+  EmailConnectionTestResult,
   EmailMessageDetail,
   EmailMessageSummary,
   EmailOutboxItem,
@@ -419,7 +420,16 @@ export const IPC = {
       update: 'email:accounts:update',
       remove: 'email:accounts:remove',
       test: 'email:accounts:test',
+      testDraft: 'email:accounts:testDraft',
       setDefault: 'email:accounts:setDefault',
+    },
+    oauth: {
+      googleStatus: 'email:oauth:googleStatus',
+      setGoogleConfig: 'email:oauth:setGoogleConfig',
+      startGoogle: 'email:oauth:startGoogle',
+      microsoftStatus: 'email:oauth:microsoftStatus',
+      setMicrosoftConfig: 'email:oauth:setMicrosoftConfig',
+      startMicrosoft: 'email:oauth:startMicrosoft',
     },
     messages: {
       list: 'email:messages:list',
@@ -484,6 +494,8 @@ export const IPC = {
     emailChanged: 'email:changed',
     emailSyncProgress: 'email:syncProgress',
     emailOutboxChanged: 'email:outboxChanged',
+    /** URL de consentimento OAuth (para abrir/copiar manualmente se preciso). */
+    emailOAuthUrl: 'email:oauthUrl',
   },
 } as const
 
@@ -1039,6 +1051,7 @@ export const settingsUpdateSchema = z
     emailMarkSeenOnServer: z.boolean().optional(),
     emailSyncPollMinutes: z.number().int().min(1).max(60).optional(),
     emailMaxAttachmentMb: z.number().int().min(1).max(48).optional(),
+    emailGoogleOAuthClientId: z.string().trim().max(255).optional(),
     // Perfil do escritório: aceita atualização parcial campo a campo.
     office: officeProfileSchema.partial(),
     // Timbrado: aceita atualização parcial campo a campo.
@@ -2050,6 +2063,17 @@ const emailAddressSchema = z
   .max(254)
   .refine((value) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value), 'E-mail inválido')
 
+/**
+ * Senha/senha de app: trim nas pontas remove o espaço invisível de colar —
+ * causa clássica de "senha inválida" com a senha certa. Espaços internos de
+ * senha de app são removidos no wizard (agrupamento de exibição do provedor).
+ */
+const emailPasswordSchema = z
+  .string()
+  .max(1024)
+  .transform((value) => value.trim())
+  .pipe(z.string().min(1).max(1024))
+
 export const emailAccountInputSchema = z.object({
   label: z.string().trim().min(1).max(80),
   provider: emailProviderSchema,
@@ -2071,13 +2095,61 @@ export const emailAccountInputSchema = z.object({
   imapPort: z.number().int().min(1).max(65535).optional().nullable(),
   imapSecure: z.boolean().optional(),
   region: z.string().trim().max(40).optional().nullable(),
-  /** Senha ou senha de app; nunca volta do Main. */
-  password: z.string().min(1).max(1024).optional(),
+  /** Senha ou senha de app; nunca volta do Main. Trim remove espaço colado por engano. */
+  password: emailPasswordSchema.optional(),
   isDefault: z.boolean().optional(),
 })
 
 export const emailAccountUpdateSchema = emailAccountInputSchema.partial().extend({ id: idSchema })
+
+/**
+ * Teste de conexão com rascunho ainda não salvo (assistente de configuração):
+ * valida o servidor SMTP com as credenciais digitadas sem persistir nada.
+ */
+export const emailAccountTestDraftSchema = z.object({
+  emailAddress: emailAddressSchema,
+  /** Contexto de diagnóstico (preset escolhido); não afeta o teste. */
+  provider: emailProviderSchema.optional(),
+  authKind: emailAuthKindSchema,
+  smtpHost: z.string().trim().max(255).optional().nullable(),
+  smtpPort: z
+    .number()
+    .int()
+    .min(1)
+    .max(65535)
+    .refine((port) => port !== 25, 'A porta 25 é bloqueada')
+    .optional()
+    .nullable(),
+  smtpSecure: z.boolean().optional(),
+  password: emailPasswordSchema,
+})
 export const emailAccountIdSchema = z.object({ id: idSchema })
+
+/** Configuração do app OAuth do Google: ID público + segredo (vai ao cofre). */
+export const emailGoogleOAuthSetConfigSchema = z.object({
+  clientId: z.string().trim().min(1).max(255),
+  /** '' = remover o segredo antigo; cliente Desktop pode funcionar só com PKCE. */
+  clientSecret: z.string().trim().max(1024).optional(),
+})
+
+/** Configuração do app OAuth da Microsoft/Azure (mesmo formato do Google). */
+export const emailMicrosoftOAuthSetConfigSchema = emailGoogleOAuthSetConfigSchema
+
+/** Inicia (ou reconecta) o login Google; com accountId, atualiza tokens dela. */
+export const emailGoogleOAuthStartSchema = z.object({
+  accountId: idSchema.optional(),
+  loginHint: emailAddressSchema.optional(),
+})
+
+/** Inicia (ou reconecta) o login Microsoft; com accountId, atualiza tokens dela. */
+export const emailMicrosoftOAuthStartSchema = emailGoogleOAuthStartSchema
+
+/** Estado de configuração do OAuth do Google — só booleanos, nunca o segredo. */
+export interface EmailGoogleOAuthStatus {
+  configured: boolean
+  clientIdConfigured: boolean
+  secretConfigured: boolean
+}
 export const emailMessageListSchema = z
   .object({
     accountId: idSchema.optional(),
@@ -2168,6 +2240,8 @@ export interface AurumBitPortalEvents {
   onDfeProgress?(callback: (progress: unknown) => void): () => void
   onDfeChanged?(callback: (payload?: unknown) => void): () => void
   onEmailChanged?(callback: () => void): () => void
+  /** URL de consentimento OAuth assim que o servidor local estiver pronto. */
+  onEmailOAuthUrl?(callback: (payload: { url: string }) => void): () => void
   onEmailSyncProgress?(
     callback: (progress: {
       accountId: string
@@ -2752,8 +2826,23 @@ export interface AurumBitPortalApi {
       create(input: z.input<typeof emailAccountInputSchema>): Promise<EmailAccount>
       update(input: z.input<typeof emailAccountUpdateSchema>): Promise<EmailAccount>
       remove(id: string): Promise<void>
-      test(id: string): Promise<{ ok: boolean; errorCode?: string }>
+      test(id: string): Promise<EmailConnectionTestResult>
+      testDraft(
+        input: z.input<typeof emailAccountTestDraftSchema>,
+      ): Promise<EmailConnectionTestResult>
       setDefault(id: string): Promise<EmailAccount>
+    }
+    oauth: {
+      googleStatus(): Promise<EmailGoogleOAuthStatus>
+      setGoogleConfig(
+        input: z.input<typeof emailGoogleOAuthSetConfigSchema>,
+      ): Promise<EmailGoogleOAuthStatus>
+      startGoogle(input?: z.input<typeof emailGoogleOAuthStartSchema>): Promise<EmailAccount>
+      microsoftStatus(): Promise<EmailGoogleOAuthStatus>
+      setMicrosoftConfig(
+        input: z.input<typeof emailMicrosoftOAuthSetConfigSchema>,
+      ): Promise<EmailGoogleOAuthStatus>
+      startMicrosoft(input?: z.input<typeof emailMicrosoftOAuthStartSchema>): Promise<EmailAccount>
     }
     messages: {
       list(input?: z.input<typeof emailMessageListSchema>): Promise<EmailMessageSummary[]>

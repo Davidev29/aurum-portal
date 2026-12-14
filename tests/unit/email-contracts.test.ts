@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   IPC,
   emailAccountInputSchema,
+  emailAccountTestDraftSchema,
   emailSendSchema,
   settingsUpdateSchema,
 } from '../../shared/contracts'
@@ -35,6 +36,56 @@ describe('e-mail — contratos compartilhados', () => {
       }),
     ).toThrow()
     expect(() => emailSendSchema.parse({ to: [], subject: 'x', body: 'y' })).toThrow()
+  })
+
+  it('expõe o canal de teste de rascunho do assistente', () => {
+    expect(IPC.email.accounts.testDraft).toBe('email:accounts:testDraft')
+    const parsed = emailAccountTestDraftSchema.parse({
+      emailAddress: 'Financeiro@Escritorio.COM.BR',
+      authKind: 'app_password',
+      smtpHost: 'smtp.zoho.com',
+      smtpPort: 465,
+      smtpSecure: true,
+      password: 'segredo-de-app',
+    })
+    expect(parsed.emailAddress).toBe('financeiro@escritorio.com.br')
+    expect(() =>
+      emailAccountTestDraftSchema.parse({
+        emailAddress: 'a@b.com.br',
+        authKind: 'password',
+        smtpHost: 'smtp.exemplo.com',
+        smtpPort: 465,
+      }),
+    ).toThrow()
+    expect(() =>
+      emailAccountTestDraftSchema.parse({
+        emailAddress: 'a@b.com.br',
+        authKind: 'password',
+        smtpHost: 'smtp.exemplo.com',
+        smtpPort: 25,
+        password: 'x',
+      }),
+    ).toThrow()
+  })
+
+  it('apara espaços nas pontas da senha colada', () => {
+    const draft = emailAccountTestDraftSchema.parse({
+      emailAddress: 'a@b.com.br',
+      authKind: 'password',
+      smtpHost: 'smtp.exemplo.com',
+      smtpPort: 465,
+      password: '  segredo  ',
+    })
+    expect(draft.password).toBe('segredo')
+    expect(() =>
+      emailAccountTestDraftSchema.parse({
+        emailAddress: 'a@b.com.br',
+        authKind: 'password',
+        smtpHost: 'smtp.exemplo.com',
+        smtpPort: 465,
+        password: '   ',
+      }),
+    ).toThrow()
   })
 
   it('aceita as chaves de e-mail em settings', () => {

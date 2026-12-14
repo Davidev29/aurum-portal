@@ -18,14 +18,57 @@ import {
   type EmailAccountRow,
   type EmailOutboxRow,
 } from './repository'
+import { describeSmtpError } from './smtp-errors'
 import { createSmtpTransport } from './transport'
+import { createGraphClient } from './graph'
 import type { EmailAttachmentInput, EmailTransportAdapter, OutgoingEmail } from './types'
 
 const MAX_ATTEMPTS = 5
 const BACKOFF_MS = [30_000, 120_000, 600_000, 1_800_000]
 
+/** Limite prático de anexo inline no sendMail do Graph (acima disso: upload session). */
+const GRAPH_MAX_ATTACHMENT_BYTES = 3 * 1024 * 1024
+
 function emailError(code: string, message: string): AppError {
   return new AppError('UNAVAILABLE', message, message, { code })
+}
+
+/** Envia pela API do Microsoft Graph (M365/Outlook.com sem SMTP AUTH). */
+async function sendViaGraph(
+  accessToken: string,
+  message: OutgoingEmail,
+): Promise<{ providerMessageId: string }> {
+  const client = createGraphClient({ accessToken })
+  const attachments = await Promise.all(
+    (message.attachments ?? []).map(async (attachment) => {
+      const bytes =
+        attachment.content ??
+        (attachment.path ? await fs.readFile(attachment.path) : Buffer.alloc(0))
+      if (bytes.length > GRAPH_MAX_ATTACHMENT_BYTES) {
+        throw emailError(
+          'file_too_large',
+          'O Microsoft Graph aceita anexos de até 3 MB por mensagem. Reduza o documento ou use uma conta SMTP.',
+        )
+      }
+      return {
+        filename: attachment.filename,
+        contentBytes: bytes.toString('base64'),
+        contentType: attachment.contentType,
+      }
+    }),
+  )
+  await client.sendMail({
+    from: message.from,
+    to: message.to,
+    cc: message.cc,
+    bcc: message.bcc,
+    subject: message.subject,
+    text: message.text,
+    html: message.html,
+    attachments,
+  })
+  // O sendMail do Graph responde 202 sem id: usa o Message-ID gerado.
+  return { providerMessageId: message.messageId ?? '' }
 }
 
 function parseAddresses(json: string): EmailAddress[] {
@@ -72,14 +115,7 @@ function classifyOutboxError(error: unknown): string {
     const code = error.details?.code
     if (typeof code === 'string') return code
   }
-  const message = error instanceof Error ? error.message : String(error)
-  if (/auth|535|5355|invalid login|username and password/i.test(message)) {
-    return 'smtp_auth_failed'
-  }
-  if (/ENOTFOUND|ECONNREFUSED|ETIMEDOUT|ECONNRESET|network|socket/i.test(message)) {
-    return 'smtp_network'
-  }
-  return 'smtp_error'
+  return describeSmtpError(error).errorCode
 }
 
 export interface EnqueueEmailInput {
@@ -182,6 +218,8 @@ export interface ProcessOutboxDeps {
   vault: VaultService
   getSettings: () => AppSettings
   transportFactory?: (account: EmailAccountRow, password: string) => EmailTransportAdapter
+  /** Token OAuth2 válido para contas google/oauth2 (renovado pelo container). */
+  accessTokenForAccount?: (account: EmailAccountRow) => Promise<string>
   broadcast?: (channel: string, payload?: unknown) => void
   now?: () => Date
 }
@@ -231,33 +269,39 @@ export async function processEmailOutbox(deps: ProcessOutboxDeps): Promise<Proce
         ? getEmailAccount(db, item.accountId)
         : getDefaultEmailAccount(db)
       if (!account) throw emailError('email_not_configured', 'Nenhuma conta de e-mail configurada.')
-      if (account.transport === 'microsoft_graph') {
-        throw emailError(
-          'graph_not_configured',
-          'O transporte Microsoft Graph ainda não está configurado. Use SMTP/IMAP ou senha de app.',
-        )
-      }
-      if (account.authKind === 'oauth2') {
-        throw emailError(
-          'oauth_not_configured',
-          'O login OAuth2 ainda não está configurado. Use senha ou senha de app.',
-        )
-      }
-      if (!account.smtpHost || !account.smtpPort) {
+      const usesGraph =
+        account.transport === 'microsoft_graph' ||
+        (account.authKind === 'oauth2' &&
+          (account.provider === 'microsoft' || account.provider === 'outlook'))
+      if (!usesGraph && (!account.smtpHost || !account.smtpPort)) {
         throw emailError('email_not_configured', 'Servidor SMTP não configurado.')
       }
-      const password = readEmailSecret(db, vault, account.id, 'password')
-      if (!password) throw emailError('smtp_auth_failed', 'Credenciais de e-mail ausentes.')
-
-      const transport = deps.transportFactory
-        ? deps.transportFactory(account, password)
-        : createSmtpTransport({
-            host: account.smtpHost,
-            port: account.smtpPort,
-            secure: account.smtpSecure === true,
-            user: account.emailAddress,
-            password,
-          })
+      let password = ''
+      let accessToken: string | undefined
+      if (account.authKind === 'oauth2') {
+        const oauthSupported = account.provider === 'google' || usesGraph
+        if (!oauthSupported || !deps.accessTokenForAccount) {
+          throw emailError(
+            'oauth_not_configured',
+            'O login OAuth2 ainda não está conectado para este provedor.',
+          )
+        }
+        try {
+          accessToken = await deps.accessTokenForAccount(account)
+        } catch (error) {
+          const code =
+            error instanceof AppError && typeof error.details?.code === 'string'
+              ? error.details.code
+              : 'oauth_reconnect_required'
+          throw emailError(
+            code,
+            error instanceof Error ? error.message : 'Sessão Google indisponível',
+          )
+        }
+      } else {
+        password = readEmailSecret(db, vault, account.id, 'password') ?? ''
+        if (!password) throw emailError('smtp_auth_failed', 'Credenciais de e-mail ausentes.')
+      }
 
       const body = vault.openEmailContent('email_outbox', item.id, 'body_enc', item.bodyEnc)
       const attachments = await resolveAttachments(db, getSettings, item)
@@ -273,7 +317,20 @@ export async function processEmailOutbox(deps: ProcessOutboxDeps): Promise<Proce
         attachments,
       }
 
-      const sent = await transport.send(message)
+      const transport = deps.transportFactory
+        ? deps.transportFactory(account, accessToken ?? password)
+        : createSmtpTransport({
+            host: account.smtpHost ?? '',
+            port: account.smtpPort ?? 587,
+            secure: account.smtpSecure === true,
+            user: account.emailAddress,
+            password: accessToken ? undefined : password,
+            accessToken,
+          })
+
+      const sent = usesGraph
+        ? await sendViaGraph(accessToken as string, message)
+        : await transport.send(message)
       try {
         const messageRowId = randomUUID()
         insertEmailMessage(db, {
@@ -324,12 +381,23 @@ export async function processEmailOutbox(deps: ProcessOutboxDeps): Promise<Proce
       result.failed += 1
       const code = classifyOutboxError(error)
       const attempts = item.attempts + 1
+      // Erros de credencial/configuração não melhoram com retry: insistir
+      // apenas gasta backoff e pode bloquear a conta por tentativas repetidas.
       const terminal =
         attempts >= MAX_ATTEMPTS ||
         code === 'smtp_auth_failed' ||
+        code === 'app_password_required' ||
+        code === 'smtp_auth_disabled' ||
+        code === 'smtp_auth_unsupported' ||
+        code === 'google_less_secure_blocked' ||
+        code === 'zoho_region_mismatch' ||
+        code === 'smtp_tls_error' ||
         code === 'email_not_configured' ||
         code === 'file_unavailable' ||
         code === 'oauth_not_configured' ||
+        code === 'oauth_reconnect_required' ||
+        code === 'oauth_client_not_configured' ||
+        code === 'oauth_scope_missing' ||
         code === 'graph_not_configured'
       updateEmailOutbox(db, item.id, {
         status: terminal ? 'attention' : 'failed',

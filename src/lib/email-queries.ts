@@ -142,6 +142,82 @@ export function useEmailAccountTest() {
   })
 }
 
+export type EmailAccountTestDraftInput = Parameters<EmailApi['accounts']['testDraft']>[0]
+
+/** Teste de conexão com rascunho não salvo (assistente) — não persiste nada. */
+export function useEmailAccountTestDraft() {
+  return useMutation({
+    mutationFn: (input: EmailAccountTestDraftInput) =>
+      aurumBitPortal().email.accounts.testDraft(input),
+  })
+}
+
+export const googleOAuthStatusKey = ['email', 'oauth', 'googleStatus'] as const
+
+export function useGoogleOAuthStatus(options?: { enabled?: boolean }) {
+  return useQuery({
+    queryKey: googleOAuthStatusKey,
+    queryFn: () => aurumBitPortal().email.oauth.googleStatus(),
+    enabled: options?.enabled ?? true,
+  })
+}
+
+export function useGoogleOAuthSetConfig() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (input: { clientId: string; clientSecret?: string }) =>
+      aurumBitPortal().email.oauth.setGoogleConfig(input),
+    onSuccess: (status) => {
+      queryClient.setQueryData(googleOAuthStatusKey, status)
+    },
+  })
+}
+
+export function useGoogleOAuthStart() {
+  const invalidate = useEmailInvalidate()
+  return useMutation({
+    mutationFn: (input: { accountId?: string; loginHint?: string }) =>
+      aurumBitPortal().email.oauth.startGoogle(input),
+    onSuccess: () => {
+      void invalidate.accounts()
+      void invalidate.syncStatus()
+    },
+  })
+}
+
+export const microsoftOAuthStatusKey = ['email', 'oauth', 'microsoftStatus'] as const
+
+export function useMicrosoftOAuthStatus(options?: { enabled?: boolean }) {
+  return useQuery({
+    queryKey: microsoftOAuthStatusKey,
+    queryFn: () => aurumBitPortal().email.oauth.microsoftStatus(),
+    enabled: options?.enabled ?? true,
+  })
+}
+
+export function useMicrosoftOAuthSetConfig() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (input: { clientId: string; clientSecret?: string }) =>
+      aurumBitPortal().email.oauth.setMicrosoftConfig(input),
+    onSuccess: (status) => {
+      queryClient.setQueryData(microsoftOAuthStatusKey, status)
+    },
+  })
+}
+
+export function useMicrosoftOAuthStart() {
+  const invalidate = useEmailInvalidate()
+  return useMutation({
+    mutationFn: (input: { accountId?: string; loginHint?: string }) =>
+      aurumBitPortal().email.oauth.startMicrosoft(input),
+    onSuccess: () => {
+      void invalidate.accounts()
+      void invalidate.syncStatus()
+    },
+  })
+}
+
 export function useEmailAccountSetDefault() {
   const invalidate = useEmailInvalidate()
   return useMutation({
@@ -236,12 +312,51 @@ export function parseEmailAddressList(value: string): string[] {
 }
 
 const TEST_ERROR_LABELS: Record<string, string> = {
-  smtp_auth_failed: 'Senha inválida ou senha de app necessária.',
+  smtp_auth_failed:
+    'O servidor rejeitou usuário/senha (535). Confira a senha — em Google/Zoho com verificação em duas etapas, use a senha de app gerada pelo provedor, não a senha normal. Contas Google Workspace costumam exigir "Entrar com Google" (OAuth2) em vez de senha.',
+  google_less_secure_blocked:
+    'O Google bloqueou o acesso por senha (política "menos seguros", 535 5.7.14). A senha pode estar correta: use "Entrar com Google" (OAuth2) no assistente.',
+  zoho_region_mismatch:
+    'O Zoho recusou a credencial no datacenter errado. Confira a região da conta (.com, .eu, .in, .com.au, .jp) em "Ajustar servidores".',
+  app_password_required:
+    'Este provedor exige uma senha de app, não a senha normal da conta. Gere uma em "Contas → Segurança → Senhas de app" do provedor e use-a aqui.',
+  smtp_auth_disabled:
+    'O servidor desativou o login por senha (SMTP AUTH/básica). Nenhuma senha funciona assim: use OAuth2 quando disponível ou peça ao administrador para habilitar o SMTP AUTH da conta.',
+  smtp_auth_unsupported:
+    'O servidor não anunciou o método de autenticação esperado para esta configuração. Confira o provedor e os dados avançados.',
+  smtp_tls_error:
+    'Falha na negociação TLS com o servidor (certificado ou porta/TLS incompatíveis). Confira host, porta e se a opção TLS corresponde à porta.',
+  smtp_timeout:
+    'O servidor não respondeu a tempo (timeout). Verifique sua conexão, host e porta, e tente de novo.',
   smtp_network: 'Não foi possível conectar ao servidor. Verifique host, porta e rede.',
   smtp_error: 'O servidor recusou a conexão de teste.',
   email_not_configured: 'Nenhuma conta de e-mail configurada ou servidor SMTP incompleto.',
+  oauth_not_configured:
+    'Para testar o login OAuth2, clique em "Entrar com Google" no passo da conta. Senha e senha de app continuam disponíveis para provedores que as aceitam.',
+  oauth_client_not_configured:
+    'O login com o Google não está configurado. Defina o Client ID em Configurações de e-mail → Login com Google. O segredo é opcional em app Desktop (PKCE).',
+  oauth_reconnect_required:
+    'A sessão com o Google expirou ou foi revogada. Reconecte a conta com "Entrar com Google".',
+  oauth_scope_missing:
+    'O consentimento do Google não concedeu acesso ao Gmail (IMAP/SMTP). Reconecte e aceite todas as permissões.',
+  graph_not_configured:
+    'O transporte Microsoft Graph ainda não está ligado nesta versão. Use SMTP/IMAP com senha de app quando o SMTP AUTH estiver habilitado.',
   client_email_missing: 'O cliente não possui e-mail cadastrado.',
 }
+
+/** Códigos de erro de conexão que indicam problema de autenticação. */
+export const EMAIL_AUTH_ERROR_CODES: ReadonlySet<string> = new Set([
+  'smtp_auth_failed',
+  'app_password_required',
+  'smtp_auth_disabled',
+  'smtp_auth_unsupported',
+  'google_less_secure_blocked',
+  'zoho_region_mismatch',
+  'oauth_reconnect_required',
+  'oauth_client_not_configured',
+  'oauth_scope_missing',
+  'oauth_not_configured',
+])
 
 /** Códigos técnicos do Main → frase legível em pt-BR. */
 export function emailErrorLabel(code: string | null | undefined): string {

@@ -20,6 +20,8 @@ export interface OAuthTokens {
   /** ISO 8601 derivado de expires_in; null quando o provedor não informa. */
   expiresAt: string | null
   scopes: string[]
+  /** id_token OIDC (quando concedido): fonte confiável de e-mail verificado. */
+  idToken?: string
 }
 
 /** Endpoints padrão; Zoho é regional e deve ser sobrescrito via `endpoints`. */
@@ -40,7 +42,9 @@ const DEFAULT_ENDPOINTS: Record<OAuthProvider, OAuthEndpoints> = {
 
 const DEFAULT_SCOPES: Record<OAuthProvider, string> = {
   google: 'openid email profile https://mail.google.com/',
-  microsoft: 'offline_access Mail.Send Mail.Read',
+  // Graph para envio e leitura; openid/profile/email dão o id_token com a
+  // identidade da conta no consentimento.
+  microsoft: 'openid profile email offline_access Mail.Send Mail.Read',
   zoho: 'ZohoMail.messages.ALL ZohoMail.accounts.READ',
 }
 
@@ -74,6 +78,8 @@ export interface BuildAuthorizationUrlInput {
   challenge: string
   loginHint?: string
   scope?: string
+  /** Ex.: 'consent' para forçar a tela de consentimento e obter refresh_token. */
+  prompt?: string
   endpoints?: OAuthEndpoints
 }
 
@@ -89,6 +95,7 @@ export function buildAuthorizationUrl(input: BuildAuthorizationUrlInput): string
   url.searchParams.set('code_challenge_method', 'S256')
   url.searchParams.set('scope', input.scope ?? DEFAULT_SCOPES[input.provider])
   if (input.loginHint) url.searchParams.set('login_hint', input.loginHint)
+  if (input.prompt) url.searchParams.set('prompt', input.prompt)
   // Sem access_type=offline o Google/Zoho não emitem refresh_token.
   if (input.provider === 'google' || input.provider === 'zoho') {
     url.searchParams.set('access_type', 'offline')
@@ -209,6 +216,7 @@ async function requestToken(
     refreshToken: readString(data, 'refresh_token'),
     expiresAt: expiresIn === null ? null : new Date(Date.now() + expiresIn * 1000).toISOString(),
     scopes: parseScopes(readString(data, 'scope')),
+    idToken: readString(data, 'id_token') ?? undefined,
   }
 }
 

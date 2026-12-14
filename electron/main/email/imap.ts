@@ -11,6 +11,7 @@ import type { VaultService } from '../vault/service'
 import { logger } from '../logger'
 import { canAutoAcceptReply, parseAuthenticationResults, parseReplyIntent } from './consent'
 import { readEmailSecret } from './credentials'
+import { describeSmtpError, isSmtpAuthErrorCode } from './smtp-errors'
 import {
   finishEmailSyncRun,
   getEmailSyncState,
@@ -56,7 +57,9 @@ export interface ImapClientConfig {
   port: number
   secure: boolean
   user: string
-  password: string
+  password?: string
+  /** Token OAuth2 válido (AUTH XOAUTH2); tem precedência sobre a senha. */
+  accessToken?: string
 }
 
 export type ImapClientFactory = (config: ImapClientConfig) => ImapClientLike
@@ -67,11 +70,16 @@ export const createImapClient: ImapClientFactory = (config) =>
     host: config.host,
     port: config.port,
     secure: config.secure,
+    // Fail-closed: sem STARTTLS obrigatório a imapflow pode continuar em
+    // cleartext quando o servidor remove a capacidade (MITM ativo).
+    doSTARTTLS: !config.secure,
     tls: { minVersion: 'TLSv1.2' },
     connectionTimeout: 20_000,
     greetingTimeout: 20_000,
     socketTimeout: 60_000,
-    auth: { user: config.user, pass: config.password },
+    auth: config.accessToken
+      ? { user: config.user, accessToken: config.accessToken }
+      : { user: config.user, pass: config.password },
     logger: false,
   }) as unknown as ImapClientLike
 
@@ -121,6 +129,8 @@ export interface SyncEmailAccountInput {
   clientFactory?: ImapClientFactory
   /** Diretório de quarentena dos anexos recebidos (fora do renderer). */
   attachmentDir?: string
+  /** Access token OAuth2 válido (contas google/oauth2), resolvido pelo container. */
+  accessToken?: string
   now?: () => string
 }
 
@@ -157,8 +167,23 @@ function snippetOf(text: string | undefined, store: boolean): string | null {
 }
 
 function classifyImapError(error: unknown): 'smtp_auth_failed' | 'imap_offline' {
+  // imapflow sinaliza credencial rejeitada por propriedade e por mensagem;
+  // o descritor compartilhado cobre os dois formatos.
+  const record =
+    error && typeof error === 'object' ? (error as { authenticationFailed?: unknown }) : null
+  if (record?.authenticationFailed === true) return 'smtp_auth_failed'
+  const diagnostics = describeSmtpError(error)
+  if (isSmtpAuthErrorCode(diagnostics.errorCode)) return 'smtp_auth_failed'
   const message = error instanceof Error ? error.message : String(error)
-  if (/auth|login|credential|password|535|invalid/i.test(message)) return 'smtp_auth_failed'
+  // "invalid certificate", "invalid date" etc. não são credencial: restringir
+  // o fallback a frases de autenticação para não rotular erro de rede/TLS.
+  if (
+    /authentication failed|invalid credentials|invalid login|login failed|access denied/i.test(
+      message,
+    )
+  ) {
+    return 'smtp_auth_failed'
+  }
   return 'imap_offline'
 }
 
@@ -175,8 +200,10 @@ export async function syncEmailAccount(
   const factory = input.clientFactory ?? createImapClient
   const result: SyncEmailAccountResult = { fetched: 0, stored: 0, errors: 0 }
 
-  const password = readEmailSecret(db, vault, account.id, 'password')
-  if (!password) {
+  const password = input.accessToken
+    ? undefined
+    : readEmailSecret(db, vault, account.id, 'password')
+  if (!password && !input.accessToken) {
     updateEmailAccount(db, account.id, { status: 'auth_error', lastError: 'Credenciais ausentes' })
     throw new Error('Credenciais de e-mail ausentes')
   }
@@ -194,7 +221,8 @@ export async function syncEmailAccount(
     port: account.imapPort,
     secure: account.imapSecure !== false,
     user: account.emailAddress,
-    password,
+    password: password ?? undefined,
+    accessToken: input.accessToken,
   })
 
   try {
@@ -378,7 +406,11 @@ export async function syncEmailAccount(
           ? 'Falha de autenticação no servidor de e-mail'
           : 'Falha de conexão com o servidor de e-mail',
     })
-    logger.warn('email.imap_sync_failed', { accountId: account.id, code })
+    logger.warn('email.imap_sync_failed', {
+      accountId: account.id,
+      code,
+      errorCode: describeSmtpError(error).errorCode,
+    })
     throw error
   } finally {
     await client.logout().catch(() => undefined)

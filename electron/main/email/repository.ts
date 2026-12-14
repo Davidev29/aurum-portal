@@ -422,9 +422,18 @@ export function upsertEmailSyncState(
         uidValidity: input.uidValidity ?? null,
         uidNext: input.uidNext ?? null,
         modseq: input.modseq ?? null,
-        deltaLink: input.deltaLink ?? null,
-        deltaExpiresAt: input.deltaExpiresAt ?? null,
-        graphFolderId: input.graphFolderId ?? null,
+        // Cursor do Graph não pode ser apagado por um sync IMAP na mesma
+        // conta/pasta: quando o chamador não informa, preserva o valor atual.
+        deltaLink:
+          input.deltaLink !== undefined ? input.deltaLink : sql`${emailSyncState.deltaLink}`,
+        deltaExpiresAt:
+          input.deltaExpiresAt !== undefined
+            ? input.deltaExpiresAt
+            : sql`${emailSyncState.deltaExpiresAt}`,
+        graphFolderId:
+          input.graphFolderId !== undefined
+            ? input.graphFolderId
+            : sql`${emailSyncState.graphFolderId}`,
         lastSyncAt: input.lastSyncAt ?? null,
         lastError: input.lastError ?? null,
       },

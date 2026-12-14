@@ -3,11 +3,18 @@
 import * as React from 'react'
 import Link from 'next/link'
 import { useQueryClient } from '@tanstack/react-query'
-import { Activity, Mail, RefreshCw, Save } from 'lucide-react'
+import { Activity, Chrome, Mail, RefreshCw, Save } from 'lucide-react'
 import { toast } from 'sonner'
 import type { AppSettings } from '@shared/types'
 import { aurumBitPortal, errorMessage } from '@/lib/api'
-import { useEmailAccounts, useEmailSyncStatus } from '@/lib/email-queries'
+import {
+  useEmailAccounts,
+  useEmailSyncStatus,
+  useGoogleOAuthSetConfig,
+  useGoogleOAuthStatus,
+  useMicrosoftOAuthSetConfig,
+  useMicrosoftOAuthStatus,
+} from '@/lib/email-queries'
 import { queryKeys, useSettings } from '@/lib/queries'
 import { formatDateTime } from '@/lib/utils'
 import { AppShell } from '@/components/app-shell'
@@ -27,6 +34,8 @@ interface EmailSettingsDraft {
   emailSyncPollMinutes: string
   emailMaxAttachmentMb: string
   emailRetentionDays: string
+  emailGoogleOAuthClientId: string
+  emailMicrosoftOAuthClientId: string
 }
 
 function toDraft(settings: AppSettings): EmailSettingsDraft {
@@ -37,6 +46,8 @@ function toDraft(settings: AppSettings): EmailSettingsDraft {
     emailSyncPollMinutes: String(settings.emailSyncPollMinutes),
     emailMaxAttachmentMb: String(settings.emailMaxAttachmentMb),
     emailRetentionDays: String(settings.emailRetentionDays),
+    emailGoogleOAuthClientId: settings.emailGoogleOAuthClientId ?? '',
+    emailMicrosoftOAuthClientId: settings.emailMicrosoftOAuthClientId ?? '',
   }
 }
 
@@ -85,6 +96,12 @@ export default function EmailSettingsPage() {
   const moduleEnabled = settings?.emailModuleEnabled !== false
   const accountsQ = useEmailAccounts({ enabled: moduleEnabled })
   const syncQ = useEmailSyncStatus({ enabled: moduleEnabled, refetchInterval: 30_000 })
+  const googleOAuthStatusQ = useGoogleOAuthStatus({ enabled: moduleEnabled })
+  const setGoogleConfig = useGoogleOAuthSetConfig()
+  const microsoftOAuthStatusQ = useMicrosoftOAuthStatus({ enabled: moduleEnabled })
+  const setMicrosoftConfig = useMicrosoftOAuthSetConfig()
+  const [googleSecret, setGoogleSecret] = React.useState('')
+  const [microsoftSecret, setMicrosoftSecret] = React.useState('')
   const sync = syncQ.data
 
   const update = <K extends keyof EmailSettingsDraft>(key: K, value: EmailSettingsDraft[K]) => {
@@ -111,6 +128,26 @@ export default function EmailSettingsPage() {
     setSaving(true)
     setFormError(null)
     try {
+      const clientId = draft.emailGoogleOAuthClientId.trim()
+      const currentId = settings?.emailGoogleOAuthClientId?.trim() ?? ''
+      // Trocar só o Client ID deve apagar o segredo antigo (o Google mostra o
+      // segredo apenas uma vez); '' é o sinal de remoção para o Main.
+      if (clientId && (googleSecret.trim() || clientId !== currentId)) {
+        await setGoogleConfig.mutateAsync({
+          clientId,
+          clientSecret: googleSecret.trim(),
+        })
+        setGoogleSecret('')
+      }
+      const msClientId = draft.emailMicrosoftOAuthClientId.trim()
+      const msCurrentId = settings?.emailMicrosoftOAuthClientId?.trim() ?? ''
+      if (msClientId && (microsoftSecret.trim() || msClientId !== msCurrentId)) {
+        await setMicrosoftConfig.mutateAsync({
+          clientId: msClientId,
+          clientSecret: microsoftSecret.trim(),
+        })
+        setMicrosoftSecret('')
+      }
       const updated = await aurumBitPortal().settings.set({
         emailModuleEnabled: draft.emailModuleEnabled,
         emailStoreSnippets: draft.emailStoreSnippets,
@@ -118,6 +155,8 @@ export default function EmailSettingsPage() {
         emailSyncPollMinutes: poll,
         emailMaxAttachmentMb: maxAttachment,
         emailRetentionDays: retention,
+        emailGoogleOAuthClientId: clientId,
+        emailMicrosoftOAuthClientId: msClientId,
       })
       queryClient.setQueryData(queryKeys.settings, updated)
       setDraft(toDraft(updated))
@@ -159,87 +198,215 @@ export default function EmailSettingsPage() {
         </Alert>
       ) : draft ? (
         <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
-          <Card>
-            <CardHeader>
-              <CardTitle>Preferências do módulo</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <ToggleRow
-                id="email-module-enabled"
-                label="Módulo de e-mail habilitado"
-                description="Mostra o menu E-mail e permite usar a caixa de entrada e a fila."
-                checked={draft.emailModuleEnabled}
-                onChange={(checked) => update('emailModuleEnabled', checked)}
-              />
-              <ToggleRow
-                id="email-store-snippets"
-                label="Guardar trechos das mensagens"
-                description="Salva um resumo curto do corpo para busca rápida; desligado, guarda só metadados."
-                checked={draft.emailStoreSnippets}
-                onChange={(checked) => update('emailStoreSnippets', checked)}
-              />
-              <ToggleRow
-                id="email-mark-seen"
-                label="Marcar como lido no servidor"
-                description="Depois de persistir a mensagem, marca \\Seen na caixa original (desligado por padrão)."
-                checked={draft.emailMarkSeenOnServer}
-                onChange={(checked) => update('emailMarkSeenOnServer', checked)}
-              />
+          <div className="space-y-5">
+            <Card>
+              <CardHeader>
+                <CardTitle>Preferências do módulo</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <ToggleRow
+                  id="email-module-enabled"
+                  label="Módulo de e-mail habilitado"
+                  description="Mostra o menu E-mail e permite usar a caixa de entrada e a fila."
+                  checked={draft.emailModuleEnabled}
+                  onChange={(checked) => update('emailModuleEnabled', checked)}
+                />
+                <ToggleRow
+                  id="email-store-snippets"
+                  label="Guardar trechos das mensagens"
+                  description="Salva um resumo curto do corpo para busca rápida; desligado, guarda só metadados."
+                  checked={draft.emailStoreSnippets}
+                  onChange={(checked) => update('emailStoreSnippets', checked)}
+                />
+                <ToggleRow
+                  id="email-mark-seen"
+                  label="Marcar como lido no servidor"
+                  description="Depois de persistir a mensagem, marca \\Seen na caixa original (desligado por padrão)."
+                  checked={draft.emailMarkSeenOnServer}
+                  onChange={(checked) => update('emailMarkSeenOnServer', checked)}
+                />
 
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Field
-                  label="Intervalo de sincronização (min)"
-                  hint="De quanto em quanto tempo o worker busca novas mensagens (1 a 60)."
-                >
-                  <Input
-                    type="number"
-                    min={1}
-                    max={60}
-                    value={draft.emailSyncPollMinutes}
-                    onChange={(event) => update('emailSyncPollMinutes', event.target.value)}
-                  />
-                </Field>
-                <Field
-                  label="Limite de anexo (MB)"
-                  hint="Tamanho máximo por anexo enviado (1 a 48)."
-                >
-                  <Input
-                    type="number"
-                    min={1}
-                    max={48}
-                    value={draft.emailMaxAttachmentMb}
-                    onChange={(event) => update('emailMaxAttachmentMb', event.target.value)}
-                  />
-                </Field>
-                <Field
-                  label="Retenção (dias)"
-                  hint="Dias até apagar corpo e anexos; envelope e auditoria permanecem (1 a 3650)."
-                  className="sm:col-span-2"
-                >
-                  <Input
-                    type="number"
-                    min={1}
-                    max={3650}
-                    value={draft.emailRetentionDays}
-                    onChange={(event) => update('emailRetentionDays', event.target.value)}
-                  />
-                </Field>
-              </div>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field
+                    label="Intervalo de sincronização (min)"
+                    hint="De quanto em quanto tempo o worker busca novas mensagens (1 a 60)."
+                  >
+                    <Input
+                      type="number"
+                      min={1}
+                      max={60}
+                      value={draft.emailSyncPollMinutes}
+                      onChange={(event) => update('emailSyncPollMinutes', event.target.value)}
+                    />
+                  </Field>
+                  <Field
+                    label="Limite de anexo (MB)"
+                    hint="Tamanho máximo por anexo enviado (1 a 48)."
+                  >
+                    <Input
+                      type="number"
+                      min={1}
+                      max={48}
+                      value={draft.emailMaxAttachmentMb}
+                      onChange={(event) => update('emailMaxAttachmentMb', event.target.value)}
+                    />
+                  </Field>
+                  <Field
+                    label="Retenção (dias)"
+                    hint="Dias até apagar corpo e anexos; envelope e auditoria permanecem (1 a 3650)."
+                    className="sm:col-span-2"
+                  >
+                    <Input
+                      type="number"
+                      min={1}
+                      max={3650}
+                      value={draft.emailRetentionDays}
+                      onChange={(event) => update('emailRetentionDays', event.target.value)}
+                    />
+                  </Field>
+                </div>
 
-              {formError ? (
-                <Alert variant="danger" title="Revise os valores">
-                  {formError}
-                </Alert>
-              ) : null}
+                {formError ? (
+                  <Alert variant="danger" title="Revise os valores">
+                    {formError}
+                  </Alert>
+                ) : null}
 
-              <div className="flex justify-end">
-                <Button onClick={() => void save()} disabled={saving}>
-                  <Save className="h-4 w-4" aria-hidden="true" />
-                  {saving ? 'Salvando…' : 'Salvar configurações'}
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
+                <div className="flex justify-end">
+                  <Button onClick={() => void save()} disabled={saving}>
+                    <Save className="h-4 w-4" aria-hidden="true" />
+                    {saving ? 'Salvando…' : 'Salvar configurações'}
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader className="flex-row items-center justify-between gap-2">
+                <CardTitle className="flex items-center gap-2">
+                  <Chrome className="h-4 w-4 text-[var(--pv-accent)]" aria-hidden="true" />
+                  Login com Google (OAuth2)
+                </CardTitle>
+                {googleOAuthStatusQ.data ? (
+                  <Badge variant={googleOAuthStatusQ.data.configured ? 'success' : 'warning'}>
+                    {googleOAuthStatusQ.data.configured ? 'Configurado' : 'Não configurado'}
+                  </Badge>
+                ) : null}
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <p className="text-xs leading-snug text-[var(--pv-muted)]">
+                  Para contas Google que recusam a senha no SMTP (política de "acesso a apps menos
+                  seguros" do Workspace), use o login com o Google. No Google Cloud Console: ative a
+                  Gmail API, configure a tela de consentimento com o escopo{' '}
+                  <code className="font-mono">https://mail.google.com/</code> e adicione os e-mails
+                  dos operadores como usuários de teste se o app estiver em Testing; crie a
+                  credencial do tipo <strong>App para computador (Desktop)</strong> — o loopback{' '}
+                  <code className="font-mono">http://127.0.0.1:&lt;porta&gt;/oauth/callback</code> é
+                  aceito automaticamente, mas não com uma credencial do tipo "Aplicativo Web". Cole
+                  o Client ID aqui; o segredo é <strong>opcional</strong> em app Desktop (PKCE) e
+                  fica cifrado no cofre quando informado. Depois conecte em Contas de e-mail →
+                  Entrar com o Google. Após atualizar o aplicativo, reinicie-o para carregar o fluxo
+                  OAuth do Main. As variáveis de ambiente{' '}
+                  <code className="font-mono">AURUMBIT_GOOGLE_CLIENT_ID</code> e{' '}
+                  <code className="font-mono">AURUMBIT_GOOGLE_CLIENT_SECRET</code> têm prioridade
+                  quando definidas.
+                </p>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field
+                    label="Client ID"
+                    hint="Identificador público do app (…apps.googleusercontent.com)."
+                  >
+                    <Input
+                      value={draft.emailGoogleOAuthClientId}
+                      onChange={(event) => update('emailGoogleOAuthClientId', event.target.value)}
+                      placeholder="123456789012-abc…apps.googleusercontent.com"
+                      autoComplete="off"
+                    />
+                  </Field>
+                  <Field
+                    label="Client secret"
+                    hint={
+                      googleOAuthStatusQ.data?.secretConfigured
+                        ? 'Segredo salvo no cofre — deixe vazio para manter; troque o Client ID para apagar o antigo.'
+                        : 'Opcional em app Desktop (PKCE). Cifrado no cofre; nunca é exibido de volta.'
+                    }
+                  >
+                    <Input
+                      type="password"
+                      value={googleSecret}
+                      onChange={(event) => setGoogleSecret(event.target.value)}
+                      autoComplete="new-password"
+                      placeholder={
+                        googleOAuthStatusQ.data?.secretConfigured ? '•••••••• (manter)' : ''
+                      }
+                    />
+                  </Field>
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader className="flex-row items-center justify-between gap-2">
+                <CardTitle className="flex items-center gap-2">
+                  <Chrome className="h-4 w-4 text-[var(--pv-accent)]" aria-hidden="true" />
+                  Login com Microsoft (OAuth2/Graph)
+                </CardTitle>
+                {microsoftOAuthStatusQ.data ? (
+                  <Badge variant={microsoftOAuthStatusQ.data.configured ? 'success' : 'warning'}>
+                    {microsoftOAuthStatusQ.data.configured ? 'Configurado' : 'Não configurado'}
+                  </Badge>
+                ) : null}
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <p className="text-xs leading-snug text-[var(--pv-muted)]">
+                  Para Microsoft 365 e Outlook.com, o envio e a leitura usam o Microsoft Graph (o
+                  SMTP AUTH é desativado pela Microsoft). Registre um app no Entra ID
+                  (portal.azure.com): contas pessoais e organizacionais, tipo{' '}
+                  <strong>“Aplicativo móvel e desktop”</strong>, redirecionamento{' '}
+                  <code className="font-mono">http://127.0.0.1</code> (loopback), permissões
+                  delegadas <code className="font-mono">Mail.Read</code> e{' '}
+                  <code className="font-mono">Mail.Send</code> com consentimento do administrador.
+                  Cole o Client ID aqui; o segredo é opcional em cliente público (PKCE). As
+                  variáveis <code className="font-mono">AURUMBIT_MICROSOFT_CLIENT_ID</code> e{' '}
+                  <code className="font-mono">AURUMBIT_MICROSOFT_CLIENT_SECRET</code> têm
+                  prioridade.
+                </p>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field
+                    label="Client ID"
+                    hint="Application (client) ID do app registration no Entra ID."
+                  >
+                    <Input
+                      value={draft.emailMicrosoftOAuthClientId}
+                      onChange={(event) =>
+                        update('emailMicrosoftOAuthClientId', event.target.value)
+                      }
+                      placeholder="00000000-0000-0000-0000-000000000000"
+                      autoComplete="off"
+                    />
+                  </Field>
+                  <Field
+                    label="Client secret"
+                    hint={
+                      microsoftOAuthStatusQ.data?.secretConfigured
+                        ? 'Segredo salvo no cofre — deixe vazio para manter; troque o Client ID para apagar o antigo.'
+                        : 'Opcional em cliente público (PKCE). Cifrado no cofre; nunca é exibido de volta.'
+                    }
+                  >
+                    <Input
+                      type="password"
+                      value={microsoftSecret}
+                      onChange={(event) => setMicrosoftSecret(event.target.value)}
+                      autoComplete="new-password"
+                      placeholder={
+                        microsoftOAuthStatusQ.data?.secretConfigured ? '•••••••• (manter)' : ''
+                      }
+                    />
+                  </Field>
+                </div>
+              </CardContent>
+            </Card>
+          </div>
 
           <Card className="h-fit">
             <CardHeader className="flex-row items-center justify-between gap-2">

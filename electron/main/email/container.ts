@@ -8,17 +8,35 @@ import type {
   EmailBroadcastProgress,
   EmailMessageDetail,
   EmailMessageSummary,
+  EmailProvider,
   EmailOutboxItem,
   EmailSchedule,
   EmailSyncStatus,
 } from '../../../shared/types'
 import type { AppDatabase } from '../db/database'
-import { clientObligations, clients, emailAttachments, obligations } from '../db/schema'
+import {
+  clientObligations,
+  clients,
+  emailAttachments,
+  obligations,
+  settings as settingsTable,
+} from '../db/schema'
 import { AppError } from '../errors'
 import { logger } from '../logger'
 import type { VaultService } from '../vault/service'
+import { saveSettings } from '../db/seed'
 import { readEmailSecret, saveEmailSecret } from './credentials'
+import { OAuthError, defaultOAuthEndpoints, refreshAccessToken, type OAuthTokens } from './oauth'
+import {
+  runGoogleLoopbackAuth,
+  runLoopbackAuth,
+  type GoogleAuthResult,
+  type RunGoogleLoopbackAuthInput,
+} from './oauth-flow'
+import type { EmailGoogleOAuthStatus } from '../../../shared/contracts'
 import { syncEmailAccount } from './imap'
+import { syncGraphAccount } from './graph-sync'
+import { GraphError, createGraphClient } from './graph'
 import { cancelEmailOutbox, enqueueEmail, processEmailOutbox, retryEmailOutbox } from './outbox'
 import {
   createEmailAccount as createAccountRow,
@@ -26,6 +44,7 @@ import {
   deleteEmailCredentials,
   getDefaultEmailAccount,
   getEmailAccount,
+  getEmailCredential,
   getEmailMessage,
   listEmailAccounts,
   listEmailMessages,
@@ -38,8 +57,9 @@ import {
   type EmailMessageFilter,
   type EmailOutboxRow,
 } from './repository'
+import { describeSmtpError, isSmtpAuthErrorCode } from './smtp-errors'
 import { createSmtpTransport } from './transport'
-import { isEmailAddress } from './providers'
+import { isEmailAddress, normalizeEmailAddress } from './providers'
 import {
   approveBroadcast as approveBroadcastRow,
   broadcastProgress as broadcastProgressOf,
@@ -66,7 +86,7 @@ import {
   updateSchedule as updateScheduleRow,
   type ScheduleRow,
 } from './scheduler'
-import type { DocumentNoticeInput } from './types'
+import type { DocumentNoticeInput, EmailConnectionTestResult } from './types'
 
 export interface EmailContainerInput {
   db: AppDatabase
@@ -79,6 +99,10 @@ export interface EmailContainerInput {
   autoProcess?: boolean
   /** Quarentena dos anexos recebidos (fora do renderer). */
   attachmentDir?: string
+  /** Seam de teste do fluxo OAuth do Google (loopback real por padrão). */
+  googleAuthRunner?: (input: RunGoogleLoopbackAuthInput) => Promise<GoogleAuthResult>
+  /** Seam de teste do fluxo OAuth da Microsoft (loopback real por padrão). */
+  microsoftAuthRunner?: (input: RunGoogleLoopbackAuthInput) => Promise<GoogleAuthResult>
 }
 
 export interface CreateEmailAccountInput {
@@ -117,8 +141,25 @@ export interface EmailContainer {
   createAccount(input: CreateEmailAccountInput): EmailAccount
   updateAccount(input: Partial<CreateEmailAccountInput> & { id: string }): EmailAccount
   removeAccount(id: string): void
-  testAccount(id: string): Promise<{ ok: boolean; errorCode?: string }>
+  testAccount(id: string): Promise<EmailConnectionTestResult>
+  testDraftAccount(draft: {
+    emailAddress: string
+    authKind: EmailAccount['authKind']
+    smtpHost?: string | null
+    smtpPort?: number | null
+    smtpSecure?: boolean
+    password: string
+  }): Promise<EmailConnectionTestResult>
   setDefault(id: string): EmailAccount
+  googleOAuthStatus(): EmailGoogleOAuthStatus
+  setGoogleOAuthConfig(input: { clientId: string; clientSecret?: string }): EmailGoogleOAuthStatus
+  startGoogleOAuth(input?: { accountId?: string; loginHint?: string }): Promise<EmailAccount>
+  microsoftOAuthStatus(): EmailGoogleOAuthStatus
+  setMicrosoftOAuthConfig(input: {
+    clientId: string
+    clientSecret?: string
+  }): EmailGoogleOAuthStatus
+  startMicrosoftOAuth(input?: { accountId?: string; loginHint?: string }): Promise<EmailAccount>
   listMessages(filter?: EmailMessageFilter): EmailMessageSummary[]
   getMessage(id: string): EmailMessageDetail
   sendMessage(input: SendEmailInput): EmailOutboxItem
@@ -287,11 +328,315 @@ function sanitizeAttachmentName(value: string): string {
   return cleaned.slice(0, 120) || 'documentos.pdf'
 }
 
-function classifyTestError(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error)
-  if (/auth|535|invalid login|username and password/i.test(message)) return 'smtp_auth_failed'
-  if (/ENOTFOUND|ECONNREFUSED|ETIMEDOUT|network|socket/i.test(message)) return 'smtp_network'
-  return 'smtp_error'
+/**
+ * Verifica credenciais SMTP sem tocar no banco: base do teste de contas salvas
+ * e do teste de rascunho do assistente (antes de criar a conta). Em falha,
+ * devolve o diagnóstico estruturado (código estável + resposta crua do
+ * servidor) para a UI explicar e a auditoria/log guardarem evidência —
+ * nunca host/usuário/senha além do necessário ao diagnóstico.
+ */
+async function verifySmtpCredentials(input: {
+  host: string
+  port: number
+  secure: boolean
+  user: string
+  password?: string
+  accessToken?: string
+  provider?: EmailProvider
+}): Promise<EmailConnectionTestResult> {
+  try {
+    const transport = createSmtpTransport({
+      host: input.host,
+      port: input.port,
+      secure: input.secure,
+      user: input.user,
+      password: input.password,
+      accessToken: input.accessToken,
+    })
+    await transport.test()
+    return { ok: true }
+  } catch (error) {
+    const diagnostics = describeSmtpError(error, { provider: input.provider })
+    logger.warn('email.smtp_test_failed', {
+      errorCode: diagnostics.errorCode,
+      responseCode: diagnostics.responseCode ?? null,
+      nodeCode: diagnostics.nodeCode ?? null,
+      command: diagnostics.command ?? null,
+      permanent: diagnostics.permanent ?? null,
+      secure: input.secure,
+      port: input.port,
+    })
+    return {
+      ok: false,
+      errorCode: diagnostics.errorCode,
+      message: diagnostics.message,
+      responseCode: diagnostics.responseCode,
+      smtpResponse: diagnostics.smtpResponse,
+      command: diagnostics.command,
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// OAuth2 do Google: configuração do cliente do app + tokens no cofre
+// ---------------------------------------------------------------------------
+
+const TOKEN_REFRESH_SKEW_MS = 60_000
+
+type OAuthMailProvider = 'google' | 'microsoft'
+
+interface OAuthProviderSetup {
+  /** ID sintético usado no AAD do segredo do cliente (não é conta real). */
+  accountId: string
+  secretKey: string
+  clientIdSetting: 'emailGoogleOAuthClientId' | 'emailMicrosoftOAuthClientId'
+  envClientId: string
+  envClientSecret: string
+  label: string
+}
+
+const OAUTH_SETUPS: Record<OAuthMailProvider, OAuthProviderSetup> = {
+  google: {
+    accountId: 'oauth:google',
+    secretKey: 'email:oauth:google',
+    clientIdSetting: 'emailGoogleOAuthClientId',
+    envClientId: 'AURUMBIT_GOOGLE_CLIENT_ID',
+    envClientSecret: 'AURUMBIT_GOOGLE_CLIENT_SECRET',
+    label: 'Google',
+  },
+  microsoft: {
+    accountId: 'oauth:microsoft',
+    secretKey: 'email:oauth:microsoft',
+    clientIdSetting: 'emailMicrosoftOAuthClientId',
+    envClientId: 'AURUMBIT_MICROSOFT_CLIENT_ID',
+    envClientSecret: 'AURUMBIT_MICROSOFT_CLIENT_SECRET',
+    label: 'Microsoft',
+  },
+}
+
+/**
+ * Segredo do cliente OAuth guardado selado numa linha própria de settings —
+ * a tabela email_credentials tem FK para contas e enum fechado de kinds, e
+ * o segredo do app não pertence a nenhuma conta.
+ */
+function readOAuthClientSecret(
+  db: AppDatabase,
+  vault: VaultService,
+  provider: OAuthMailProvider,
+): string | null {
+  const setup = OAUTH_SETUPS[provider]
+  const row = db.select().from(settingsTable).where(eq(settingsTable.key, setup.secretKey)).get()
+  const value = row?.value as { secretEnc?: unknown } | null
+  if (!value || typeof value.secretEnc !== 'string') return null
+  return vault.openEmailSecret(setup.accountId, 'client_secret', value.secretEnc)
+}
+
+function saveOAuthClientSecret(
+  db: AppDatabase,
+  vault: VaultService,
+  provider: OAuthMailProvider,
+  secret: string,
+): void {
+  const setup = OAUTH_SETUPS[provider]
+  const secretEnc = vault.sealEmailSecret(setup.accountId, 'client_secret', secret)
+  const updatedAt = new Date().toISOString()
+  db.insert(settingsTable)
+    .values({ key: setup.secretKey, value: { secretEnc }, updatedAt })
+    .onConflictDoUpdate({
+      target: settingsTable.key,
+      set: { value: { secretEnc }, updatedAt },
+    })
+    .run()
+}
+
+/** String vazia remove o segredo antigo (rotação/troca de Client ID). */
+function deleteOAuthClientSecret(db: AppDatabase, provider: OAuthMailProvider): void {
+  db.delete(settingsTable).where(eq(settingsTable.key, OAUTH_SETUPS[provider].secretKey)).run()
+}
+
+interface OAuthClientConfig {
+  clientId: string
+  clientSecret?: string
+}
+
+function resolveOAuthConfig(
+  db: AppDatabase,
+  vault: VaultService,
+  getSettings: () => AppSettings,
+  provider: OAuthMailProvider,
+): OAuthClientConfig | null {
+  const setup = OAUTH_SETUPS[provider]
+  const envId = process.env[setup.envClientId]?.trim()
+  const envSecret = process.env[setup.envClientSecret]?.trim()
+  const clientId = envId || getSettings()[setup.clientIdSetting]?.trim() || ''
+  if (!clientId) return null
+  const clientSecret = envSecret || readOAuthClientSecret(db, vault, provider) || undefined
+  return { clientId, clientSecret }
+}
+
+function oauthStatus(
+  db: AppDatabase,
+  vault: VaultService,
+  getSettings: () => AppSettings,
+  provider: OAuthMailProvider,
+): EmailGoogleOAuthStatus {
+  const setup = OAUTH_SETUPS[provider]
+  const clientIdConfigured = Boolean(
+    process.env[setup.envClientId]?.trim() || getSettings()[setup.clientIdSetting]?.trim(),
+  )
+  const secretConfigured = Boolean(
+    process.env[setup.envClientSecret]?.trim() || readOAuthClientSecret(db, vault, provider),
+  )
+  return {
+    clientIdConfigured,
+    secretConfigured,
+    // Cliente Desktop é público: PKCE substitui o segredo, que é opcional
+    // inclusive na documentação do Google. Exigi-lo aqui fazia o botão
+    // "Entrar com Google" parecer inerte quando só o Client ID foi preenchido.
+    configured: clientIdConfigured,
+  }
+}
+
+function saveOAuthTokens(
+  db: AppDatabase,
+  vault: VaultService,
+  accountId: string,
+  tokens: OAuthTokens,
+): void {
+  saveEmailSecret(db, vault, accountId, 'access_token', tokens.accessToken, tokens.expiresAt)
+  if (tokens.refreshToken) {
+    saveEmailSecret(db, vault, accountId, 'refresh_token', tokens.refreshToken)
+  }
+}
+
+function oauthAppError(code: string, message: string): AppError {
+  return new AppError('UNAVAILABLE', message, message, { code })
+}
+
+/**
+ * Transporte efetivo da conta: Graph para Microsoft/Outlook quando o
+ * transporte foi escolhido ou quando OAuth2 foi configurado (o token
+ * Microsoft é de Graph, não serve para XOAUTH2 em smtp.office365.com).
+ */
+type MailSource = 'google_oauth' | 'microsoft_graph' | 'smtp'
+
+function mailSourceOf(account: EmailAccountRow): MailSource {
+  if (account.transport === 'microsoft_graph') return 'microsoft_graph'
+  if (account.authKind === 'oauth2') {
+    if (account.provider === 'google') return 'google_oauth'
+    if (account.provider === 'microsoft' || account.provider === 'outlook') {
+      return 'microsoft_graph'
+    }
+  }
+  return 'smtp'
+}
+
+/** Microsoft 365 e Outlook.com compartilham o mesmo login/Graph. */
+function sameProviderFamily(a: EmailProvider, b: EmailProvider): boolean {
+  const microsoftFamily = (provider: EmailProvider) =>
+    provider === 'microsoft' || provider === 'outlook'
+  return a === b || (microsoftFamily(a) && microsoftFamily(b))
+}
+
+/** Traduz falha do Graph/OAuth Microsoft em código estável + status da conta. */
+function describeGraphFailure(error: unknown): {
+  code: string
+  message: string
+  status: EmailAccount['status']
+} {
+  if (error instanceof AppError && typeof error.details?.code === 'string') {
+    return { code: error.details.code, message: error.message, status: 'auth_error' }
+  }
+  if (error instanceof GraphError) {
+    if (error.code === 'graph_auth_failed') {
+      return {
+        code: 'oauth_reconnect_required',
+        message: 'A sessão com a Microsoft expirou ou foi revogada. Reconecte a conta.',
+        status: 'auth_error',
+      }
+    }
+    if (error.code === 'graph_rate_limited') {
+      return {
+        code: 'graph_rate_limited',
+        message: 'O Microsoft Graph limitou as requisições; tente novamente em instantes.',
+        status: 'offline',
+      }
+    }
+    return { code: 'graph_error', message: error.message, status: 'offline' }
+  }
+  return {
+    code: 'graph_error',
+    message: error instanceof Error ? error.message : 'Falha ao falar com o Microsoft Graph',
+    status: 'offline',
+  }
+}
+
+/**
+ * Access token OAuth2 válido para a conta (renova com o refresh_token quando
+ * perto de expirar). Lança AppError com código estável para a UI traduzir:
+ * `oauth_client_not_configured` ou `oauth_reconnect_required`.
+ */
+async function getValidOAuthAccessToken(deps: {
+  provider: OAuthMailProvider
+  db: AppDatabase
+  vault: VaultService
+  getSettings: () => AppSettings
+  account: EmailAccountRow
+}): Promise<string> {
+  const setup = OAUTH_SETUPS[deps.provider]
+  const config = resolveOAuthConfig(deps.db, deps.vault, deps.getSettings, deps.provider)
+  if (!config) {
+    throw oauthAppError(
+      'oauth_client_not_configured',
+      `O login com ${setup.label} não está configurado. Defina o Client ID em Configurações de e-mail (o segredo é opcional em app Desktop).`,
+    )
+  }
+  const accessRow = getEmailCredential(deps.db, deps.account.id, 'access_token')
+  const current = accessRow
+    ? deps.vault.openEmailSecret(deps.account.id, 'access_token', accessRow.secretEnc)
+    : null
+  const fresh =
+    current !== null &&
+    (accessRow?.expiresAt == null ||
+      Date.parse(accessRow.expiresAt) > Date.now() + TOKEN_REFRESH_SKEW_MS)
+  if (fresh) return current
+
+  const refreshToken = readEmailSecret(deps.db, deps.vault, deps.account.id, 'refresh_token')
+  if (!refreshToken) {
+    throw oauthAppError(
+      'oauth_reconnect_required',
+      `A sessão com ${setup.label} expirou. Reconecte a conta para continuar.`,
+    )
+  }
+  try {
+    const tokens = await refreshAccessToken({
+      tokenEndpoint: defaultOAuthEndpoints(deps.provider).tokenEndpoint,
+      refreshToken,
+      clientId: config.clientId,
+      clientSecret: config.clientSecret,
+    })
+    saveOAuthTokens(deps.db, deps.vault, deps.account.id, tokens)
+    return tokens.accessToken
+  } catch (error) {
+    const code = error instanceof OAuthError ? error.code : 'unknown'
+    // Token revogado não volta a funcionar: purge local para evitar retry
+    // cego contra o endpoint do provedor a cada envio/sincronização.
+    if (code === 'invalid_grant') {
+      deleteEmailCredentials(deps.db, deps.account.id)
+      updateEmailAccount(deps.db, deps.account.id, {
+        status: 'auth_error',
+        lastError: `Sessão de ${setup.label} revogada; reconecte a conta.`,
+      })
+      logger.info('email.oauth_token_revoked', { provider: deps.account.provider })
+    }
+    const detail =
+      code === 'invalid_grant'
+        ? `A sessão com ${setup.label} foi revogada ou expirou. Reconecte a conta.`
+        : error instanceof OAuthError
+          ? error.message
+          : `Não foi possível renovar a sessão com ${setup.label}.`
+    throw oauthAppError('oauth_reconnect_required', detail)
+  }
 }
 
 function toBroadcast(row: BroadcastRow): EmailBroadcast {
@@ -391,6 +736,14 @@ export function createEmailContainer(input: EmailContainerInput): EmailContainer
         vault,
         getSettings,
         transportFactory: input.transportFactory,
+        accessTokenForAccount: async (account) =>
+          getValidOAuthAccessToken({
+            provider: account.provider === 'google' ? 'google' : 'microsoft',
+            db,
+            vault,
+            getSettings,
+            account,
+          }),
         broadcast: input.broadcast,
         now: input.now,
       })
@@ -408,12 +761,43 @@ export function createEmailContainer(input: EmailContainerInput): EmailContainer
       if (account.status === 'disabled') continue
       result.accounts += 1
       try {
+        const source = mailSourceOf(account)
+        if (source === 'microsoft_graph') {
+          const accessToken = await getValidOAuthAccessToken({
+            provider: 'microsoft',
+            db,
+            vault,
+            getSettings,
+            account,
+          })
+          const synced = await syncGraphAccount({
+            db,
+            vault,
+            account,
+            accessToken,
+            storeSnippet: settings.emailStoreSnippets,
+            now: () => now().toISOString(),
+          })
+          result.stored += synced.stored
+          continue
+        }
+        const accessToken =
+          source === 'google_oauth'
+            ? await getValidOAuthAccessToken({
+                provider: 'google',
+                db,
+                vault,
+                getSettings,
+                account,
+              })
+            : undefined
         const synced = await syncEmailAccount({
           db,
           vault,
           account,
           settings,
           attachmentDir: input.attachmentDir,
+          accessToken,
           now: () => now().toISOString(),
         })
         result.stored += synced.stored
@@ -473,6 +857,149 @@ export function createEmailContainer(input: EmailContainerInput): EmailContainer
     }
   }
 
+  const applyOAuthConfig = (
+    provider: OAuthMailProvider,
+    config: { clientId: string; clientSecret?: string },
+  ): EmailGoogleOAuthStatus => {
+    saveSettings(
+      db,
+      provider === 'google'
+        ? { emailGoogleOAuthClientId: config.clientId }
+        : { emailMicrosoftOAuthClientId: config.clientId },
+    )
+    // '' = apagar segredo antigo (o provedor mostra o segredo só uma vez).
+    if (config.clientSecret === '') {
+      deleteOAuthClientSecret(db, provider)
+    } else if (config.clientSecret) {
+      saveOAuthClientSecret(db, vault, provider, config.clientSecret)
+    }
+    return oauthStatus(db, vault, getSettings, provider)
+  }
+
+  /**
+   * Login OAuth2 (Google/Microsoft) de ponta a ponta: consentimento no
+   * navegador, tokens no cofre e conta criada/reconectada. Microsoft sempre
+   * termina em Graph (o token não serve para XOAUTH2 no SMTP do Office 365).
+   */
+  const startOAuthFlow = async (
+    provider: OAuthMailProvider,
+    oauthInput?: { accountId?: string; loginHint?: string },
+  ): Promise<EmailAccount> => {
+    const setup = OAUTH_SETUPS[provider]
+    const config = resolveOAuthConfig(db, vault, getSettings, provider)
+    if (!config) {
+      logger.warn(`email.oauth_${provider}_not_configured`)
+      throw oauthAppError(
+        'oauth_client_not_configured',
+        `O login com ${setup.label} não está configurado. Defina o Client ID em Configurações de e-mail (o segredo é opcional em app Desktop).`,
+      )
+    }
+    const loginHint =
+      oauthInput?.loginHint ??
+      (oauthInput?.accountId
+        ? (getEmailAccount(db, oauthInput.accountId)?.emailAddress ?? undefined)
+        : undefined)
+    const runner =
+      provider === 'google'
+        ? (input.googleAuthRunner ?? runGoogleLoopbackAuth)
+        : (input.microsoftAuthRunner ??
+          ((flowInput: RunGoogleLoopbackAuthInput) =>
+            runLoopbackAuth({ ...flowInput, provider: 'microsoft' })))
+    logger.info(`email.oauth_${provider}_start`, {
+      reconnect: Boolean(oauthInput?.accountId),
+      hasLoginHint: Boolean(loginHint),
+    })
+    let tokens: Awaited<ReturnType<typeof runner>>
+    try {
+      tokens = await runner({
+        clientId: config.clientId,
+        clientSecret: config.clientSecret,
+        loginHint,
+        onAuthorizationUrl: (url) => input.broadcast?.('email:oauthUrl', { url }),
+      })
+    } catch (error) {
+      logger.warn(`email.oauth_${provider}_failed`, {
+        code: error instanceof OAuthError ? error.code : 'unknown',
+        message: error instanceof Error ? error.message.slice(0, 200) : 'erro desconhecido',
+      })
+      throw error
+    }
+    logger.info(`email.oauth_${provider}_consent_ok`, {
+      hasRefreshToken: Boolean(tokens.refreshToken),
+      hasEmail: Boolean(tokens.email),
+      emailVerified: tokens.emailVerified === true,
+    })
+    // Nunca vincular uma conta de escritório a um e-mail não confirmado.
+    if (
+      !tokens.emailVerified ||
+      !tokens.email ||
+      !isEmailAddress(normalizeEmailAddress(tokens.email))
+    ) {
+      throw new AppError(
+        'VALIDATION',
+        `O ${setup.label} não confirmou um e-mail verificado para esta conta. Tente novamente.`,
+      )
+    }
+    if (provider === 'google' && !tokens.scopes.includes('https://mail.google.com/')) {
+      throw oauthAppError(
+        'oauth_scope_missing',
+        'O consentimento não concedeu acesso ao Gmail (IMAP/SMTP). Reconecte e aceite todas as permissões.',
+      )
+    }
+    if (
+      provider === 'microsoft' &&
+      (!tokens.scopes.some((scope) => /Mail\.Read$/i.test(scope)) ||
+        !tokens.scopes.some((scope) => /Mail\.Send$/i.test(scope)))
+    ) {
+      throw oauthAppError(
+        'oauth_scope_missing',
+        'O consentimento não concedeu Mail.Read/Mail.Send do Microsoft Graph. Reconecte e aceite todas as permissões.',
+      )
+    }
+    if (!tokens.refreshToken) logger.warn(`email.oauth_${provider}_no_refresh_token`)
+    const email = normalizeEmailAddress(tokens.email)
+    const accountProvider: EmailProvider =
+      provider === 'google'
+        ? 'google'
+        : /@(outlook|hotmail|live|msn)\./i.test(email)
+          ? 'outlook'
+          : 'microsoft'
+
+    let row = oauthInput?.accountId ? getEmailAccount(db, oauthInput.accountId) : null
+    if (!row) {
+      row =
+        listEmailAccounts(db).find(
+          (candidate) =>
+            sameProviderFamily(candidate.provider as EmailProvider, accountProvider) &&
+            candidate.emailAddress === email,
+        ) ?? null
+    }
+    if (row) {
+      saveOAuthTokens(db, vault, row.id, tokens)
+      updateEmailAccount(db, row.id, {
+        provider: accountProvider,
+        emailAddress: email,
+        authKind: 'oauth2',
+        ...(provider === 'microsoft' ? { transport: 'microsoft_graph' as const } : {}),
+        status: 'disconnected',
+        lastError: null,
+      })
+    } else {
+      const localPart = email.split('@')[0] ?? email
+      row = createAccountRow(db, {
+        label: localPart.charAt(0).toUpperCase() + localPart.slice(1),
+        provider: accountProvider,
+        emailAddress: email,
+        authKind: 'oauth2',
+        ...(provider === 'microsoft' ? { transport: 'microsoft_graph' as const } : {}),
+        isDefault: listEmailAccounts(db).length === 0,
+      })
+      saveOAuthTokens(db, vault, row.id, tokens)
+    }
+    input.broadcast?.('email:changed', null)
+    return toEmailAccount(getEmailAccount(db, row.id) ?? row)
+  }
+
   const container: EmailContainer = {
     start() {
       if (timer) return
@@ -525,46 +1052,134 @@ export function createEmailContainer(input: EmailContainerInput): EmailContainer
     async testAccount(id) {
       const account = getEmailAccount(db, id)
       if (!account) throw new AppError('NOT_FOUND', 'Conta de e-mail não encontrada')
-      if (account.transport === 'microsoft_graph') {
-        return { ok: false, errorCode: 'graph_not_configured' }
-      }
-      if (account.authKind === 'oauth2') {
-        return { ok: false, errorCode: 'oauth_not_configured' }
-      }
-      const password = readEmailSecret(db, vault, id, 'password')
-      if (!password) {
-        updateEmailAccount(db, id, { status: 'auth_error', lastError: 'Credenciais ausentes' })
-        return { ok: false, errorCode: 'smtp_auth_failed' }
-      }
-      if (!account.smtpHost || !account.smtpPort) {
+      const source = mailSourceOf(account)
+      let result: EmailConnectionTestResult
+      if (source === 'microsoft_graph') {
+        try {
+          const accessToken = await getValidOAuthAccessToken({
+            provider: 'microsoft',
+            db,
+            vault,
+            getSettings,
+            account,
+          })
+          // Uma chamada real ao Graph valida token, escopos e caixa.
+          await createGraphClient({ accessToken }).listMessages({ top: 1, maxPages: 1 })
+          result = { ok: true }
+        } catch (error) {
+          const failure = describeGraphFailure(error)
+          updateEmailAccount(db, id, { status: failure.status, lastError: failure.message })
+          input.broadcast?.('email:changed', null)
+          return { ok: false, errorCode: failure.code, message: failure.message }
+        }
+      } else if (!account.smtpHost || !account.smtpPort) {
         return { ok: false, errorCode: 'email_not_configured' }
-      }
-      try {
-        const transport = createSmtpTransport({
+      } else if (account.authKind === 'oauth2') {
+        if (source !== 'google_oauth') {
+          return {
+            ok: false,
+            errorCode: 'oauth_not_configured',
+            message: 'O login OAuth2 ainda não está conectado para este provedor.',
+          }
+        }
+        try {
+          const accessToken = await getValidOAuthAccessToken({
+            provider: 'google',
+            db,
+            vault,
+            getSettings,
+            account,
+          })
+          result = await verifySmtpCredentials({
+            host: account.smtpHost,
+            port: account.smtpPort,
+            secure: account.smtpSecure === true,
+            user: account.emailAddress,
+            accessToken,
+            provider: account.provider,
+          })
+        } catch (error) {
+          const code =
+            error instanceof AppError && typeof error.details?.code === 'string'
+              ? error.details.code
+              : 'oauth_reconnect_required'
+          const message = error instanceof Error ? error.message : 'Sessão Google indisponível'
+          updateEmailAccount(db, id, { status: 'auth_error', lastError: message })
+          input.broadcast?.('email:changed', null)
+          return { ok: false, errorCode: code, message }
+        }
+      } else {
+        const password = readEmailSecret(db, vault, id, 'password')
+        if (!password) {
+          updateEmailAccount(db, id, { status: 'auth_error', lastError: 'Credenciais ausentes' })
+          return { ok: false, errorCode: 'smtp_auth_failed' }
+        }
+        result = await verifySmtpCredentials({
           host: account.smtpHost,
           port: account.smtpPort,
           secure: account.smtpSecure === true,
           user: account.emailAddress,
           password,
+          provider: account.provider,
         })
-        await transport.test()
-        updateEmailAccount(db, id, { status: 'connected', lastError: null })
-        input.broadcast?.('email:changed', null)
-        return { ok: true }
-      } catch (error) {
-        const errorCode = classifyTestError(error)
-        updateEmailAccount(db, id, {
-          status: errorCode === 'smtp_auth_failed' ? 'auth_error' : 'offline',
-          lastError: error instanceof Error ? error.message.slice(0, 300) : String(error),
-        })
-        input.broadcast?.('email:changed', null)
-        return { ok: false, errorCode }
       }
+      if (result.ok) {
+        updateEmailAccount(db, id, { status: 'connected', lastError: null })
+      } else {
+        updateEmailAccount(db, id, {
+          status: isSmtpAuthErrorCode(result.errorCode) ? 'auth_error' : 'offline',
+          lastError: result.message ?? result.errorCode ?? 'Falha no teste de conexão',
+        })
+      }
+      input.broadcast?.('email:changed', null)
+      return result
+    },
+    async testDraftAccount(draft: {
+      emailAddress: string
+      provider?: EmailProvider
+      authKind: EmailAccount['authKind']
+      smtpHost?: string | null
+      smtpPort?: number | null
+      smtpSecure?: boolean
+      password: string
+    }) {
+      if (draft.authKind === 'oauth2') {
+        return { ok: false, errorCode: 'oauth_not_configured' }
+      }
+      if (!draft.smtpHost || !draft.smtpPort || !draft.password) {
+        return { ok: false, errorCode: 'email_not_configured' }
+      }
+      return verifySmtpCredentials({
+        host: draft.smtpHost,
+        port: draft.smtpPort,
+        secure: draft.smtpSecure === true,
+        user: draft.emailAddress,
+        password: draft.password,
+        provider: draft.provider,
+      })
     },
     setDefault(id) {
       const row = setDefaultEmailAccount(db, id)
       input.broadcast?.('email:changed', null)
       return toEmailAccount(row)
+    },
+    googleOAuthStatus() {
+      return oauthStatus(db, vault, getSettings, 'google')
+    },
+    microsoftOAuthStatus() {
+      return oauthStatus(db, vault, getSettings, 'microsoft')
+    },
+    setGoogleOAuthConfig(config) {
+      return applyOAuthConfig('google', config)
+    },
+    setMicrosoftOAuthConfig(config) {
+      return applyOAuthConfig('microsoft', config)
+    },
+    startGoogleOAuth(oauthInput) {
+      return startOAuthFlow('google', oauthInput)
+    },
+    startMicrosoftOAuth(oauthInput) {
+      return startOAuthFlow('microsoft', oauthInput)
     },
     listMessages(filter = {}) {
       return listEmailMessages(db, filter).map((row) => toMessageSummary(row))

@@ -43,6 +43,18 @@ export interface OutgoingEmail {
   attachments: EmailAttachmentInput[]
 }
 
+/** Resultado de teste de conexão (conta salva ou rascunho), com diagnóstico. */
+export interface EmailConnectionTestResult {
+  ok: boolean
+  /** Código estável (smtp_auth_failed, app_password_required, smtp_network…). */
+  errorCode?: string
+  /** Resumo legível: resposta do servidor quando houver, senão a mensagem do erro. */
+  message?: string
+  responseCode?: number
+  smtpResponse?: string
+  command?: string
+}
+
 export interface EmailTransportAdapter {
   send(message: OutgoingEmail): Promise<{ providerMessageId: string }>
   test(): Promise<void>
@@ -53,7 +65,10 @@ export interface SmtpConfig {
   port: number
   secure: boolean
   user: string
-  password: string
+  /** Senha/senha de app; omitida quando `accessToken` (XOAUTH2) é usado. */
+  password?: string
+  /** Token OAuth2 válido para AUTH XOAUTH2 (Google). */
+  accessToken?: string
 }
 
 export interface DocumentNoticeInput {

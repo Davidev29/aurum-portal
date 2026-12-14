@@ -48,6 +48,7 @@ const events: AurumBitPortalEvents = {
   onDfeProgress: (callback) => subscribe('dfe:progress', callback),
   onDfeChanged: (callback) => subscribe('dfe:changed', callback),
   onEmailChanged: (callback) => subscribe('email:changed', callback),
+  onEmailOAuthUrl: (callback) => subscribe('email:oauthUrl', callback),
   onEmailSyncProgress: (callback) => subscribe('email:syncProgress', callback),
   onEmailOutboxChanged: (callback) => subscribe('email:outboxChanged', callback),
 }
@@ -346,7 +347,16 @@ const api: Omit<AurumBitPortalApi, 'dfe'> & { dfe: DfeWithObservability } = {
       update: (input) => call('email:accounts:update', input),
       remove: (id) => call('email:accounts:remove', { id }),
       test: (id) => call('email:accounts:test', { id }),
+      testDraft: (input) => call('email:accounts:testDraft', input),
       setDefault: (id) => call('email:accounts:setDefault', { id }),
+    },
+    oauth: {
+      googleStatus: () => call('email:oauth:googleStatus'),
+      setGoogleConfig: (input) => call('email:oauth:setGoogleConfig', input),
+      startGoogle: (input) => call('email:oauth:startGoogle', input),
+      microsoftStatus: () => call('email:oauth:microsoftStatus'),
+      setMicrosoftConfig: (input) => call('email:oauth:setMicrosoftConfig', input),
+      startMicrosoft: (input) => call('email:oauth:startMicrosoft', input),
     },
     messages: {
       list: (input) => call('email:messages:list', input),
