@@ -20,3 +20,4 @@ permalink: aurumbit-portal/renderer-telas
 
 - relates_to [[Arquitetura do AurumBit Portal]]
 - relates_to [[Grafo de Conhecimento do Produto]]
+- relates_to [[Microcopy das Interfaces]]
