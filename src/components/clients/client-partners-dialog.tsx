@@ -195,7 +195,6 @@ export function ClientPartnersDialog({
             />
             <span>
               <span className="font-medium">Vincular sócio</span>
-
             </span>
           </label>
 

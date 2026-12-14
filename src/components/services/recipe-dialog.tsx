@@ -107,9 +107,9 @@ export function RecipeDialog({
         <DialogHeader>
           <DialogTitle>Receita de {service?.name}</DialogTitle>
           <DialogDescription>
-            A receita apenas preenche campos e clica em botoes declarados. CAPTCHA e 2FA pausam a
-            automacao para intervencao manual. Placeholders: {'{{credential.username}}'},{' '}
-            {'{{credential.password}}'}, {'{{client.document}}'}, {'{{client.name}}'}.
+            A receita preenche campos e clica em botões declarados; CAPTCHA/2FA pausam para ação
+            manual. Placeholders: {'{{credential.username}}'}, {'{{credential.password}}'},{' '}
+            {'{{client.document}}'}, {'{{client.name}}'}.
           </DialogDescription>
         </DialogHeader>
 
@@ -134,8 +134,7 @@ export function RecipeDialog({
             </Alert>
           ) : null}
           <Alert variant="info">
-            Prefira seletores estaveis (name, id, autocomplete). O autofill e assistido por padrao;
-            envio automatico exige opt-in explicito na receita.
+            Prefira seletores estáveis (name, id, autocomplete). O envio automático exige opt-in.
           </Alert>
         </div>
 

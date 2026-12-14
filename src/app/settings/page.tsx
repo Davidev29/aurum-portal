@@ -673,8 +673,7 @@ export default function SettingsPage() {
                 <div className="min-w-0 flex-1">
                   <div className="text-[13px] font-medium leading-snug">Logomarca</div>
                   <p className="mt-0.5 text-xs leading-relaxed text-[var(--pv-muted)]">
-                    PNG, JPG ou WebP (até 1 MB), convertido e salvo em Base64. Usada no cabeçalho de
-                    relatórios customizados.
+                    PNG, JPG ou WebP até 1 MB.
                     {draft.office.logoBase64
                       ? ` Tamanho atual: ${formatBytes(logoApproxBytes)}.`
                       : null}
@@ -782,7 +781,6 @@ export default function SettingsPage() {
                   />
                 </Field>
               </div>
-
             </Section>
 
             {/* Segurança */}
@@ -887,7 +885,7 @@ export default function SettingsPage() {
           <Section
             icon={<FolderOpen className="h-4 w-4" aria-hidden="true" />}
             title="Arquivos e retenção"
-            subtitle="Módulo ligado por padrão; mandato e protocolo direto são configurados por par cliente/obligação."
+            subtitle="Mandato e protocolo direto são por par cliente/obligação."
           >
             <ToggleRow
               title="Módulo de arquivos"
@@ -1254,7 +1252,7 @@ function ToggleRow({
   onCheckedChange,
 }: {
   title: string
-  description: string
+  description?: string
   checked: boolean
   onCheckedChange: (checked: boolean) => void
 }) {
@@ -1262,7 +1260,9 @@ function ToggleRow({
     <div className="flex items-center justify-between gap-4 border-t border-[var(--pv-border-subtle)] py-4">
       <div className="min-w-0">
         <div className="text-[13px] font-medium leading-snug">{title}</div>
-        <p className="mt-0.5 text-xs leading-relaxed text-[var(--pv-muted)]">{description}</p>
+        {description ? (
+          <p className="mt-0.5 text-xs leading-relaxed text-[var(--pv-muted)]">{description}</p>
+        ) : null}
       </div>
       <Switch checked={checked} onCheckedChange={onCheckedChange} aria-label={title} />
     </div>

@@ -242,8 +242,7 @@ export function DepartmentsTab() {
       )}
 
       <p className="text-xs text-[var(--pv-faint)]">
-        A exclusão é bloqueada quando há obrigações vinculadas; nesses casos, inative o
-        departamento. Obrigações inativas continuam vinculáveis a grupos e à matriz.
+        Exclusão bloqueada com obrigações vinculadas; nesse caso, inative.
       </p>
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>

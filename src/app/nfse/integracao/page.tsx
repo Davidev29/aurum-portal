@@ -80,8 +80,7 @@ export default function NfseIntegracaoPage() {
       />
 
       <Alert variant="warning" title="Produção permanece fail-closed">
-        As flags abaixo controlam o módulo NFS-e e o transporte real. Mesmo com produção habilitada,
-        o backend só opera em produção quando certificado e transporte estiverem configurados.
+        Produção só opera com certificado e transporte configurados.
       </Alert>
 
       <section className="mt-6 space-y-3 rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-surface)] p-4">

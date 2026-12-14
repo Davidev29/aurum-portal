@@ -96,7 +96,6 @@ export function ClientLinksDialog({
         <DialogContent className="max-w-3xl">
           <DialogHeader>
             <DialogTitle>Vínculos de {client?.name ?? '—'}</DialogTitle>
-
           </DialogHeader>
 
           <div className="max-h-[55vh] overflow-y-auto rounded-xl border border-[var(--pv-border)] pv-scroll">

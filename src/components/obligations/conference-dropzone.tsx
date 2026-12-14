@@ -2112,8 +2112,7 @@ export function ConferenceDropzone() {
           <DialogHeader>
             <DialogTitle>Classificar documento manualmente</DialogTitle>
             <DialogDescription>
-              Escolha os dados corretos. O documento ficará marcado como classificação manual e
-              continuará nesta fila até ser protocolado.
+              Ficará como classificação manual até ser protocolado.
               {manualTarget ? ` Arquivo: ${manualTarget.fileName}` : ''}
             </DialogDescription>
           </DialogHeader>
@@ -2235,8 +2234,7 @@ export function ConferenceDropzone() {
           <DialogHeader>
             <DialogTitle>Sem vínculo para protocolar</DialogTitle>
             <DialogDescription>
-              Para protocolar é preciso ativar o vínculo. Vamos criar o vínculo a partir da data
-              abaixo e retomar o protocolo sozinho — a fila continua.
+              O vínculo será criado e o protocolo retomado.
               {linkTarget
                 ? ` ${linkTarget.clientName ?? ''} · ${linkTarget.obligationLabel ?? ''} · ${linkTarget.competence || ''} · ${linkTarget.fileName ?? ''}`
                 : ''}
@@ -2371,8 +2369,7 @@ export function ConferenceDropzone() {
             <span className="space-y-0.5">
               <span className="block text-sm font-bold">Complementar o que já foi enviado</span>
               <span className="block text-xs text-[var(--pv-muted)]">
-                Mantém os protocolos existentes e registra este documento como complementar, sem
-                substituir nada.
+                Mantém os protocolos e registra este como complementar.
               </span>
             </span>
           </button>
@@ -2399,8 +2396,7 @@ export function ConferenceDropzone() {
             <span>
               O documento <strong>{replaceTarget.documentType || 'selecionado'}</strong>
               {replaceTarget.protocolo ? ` (protocolo ${replaceTarget.protocolo})` : ''} vira
-              histórico e o novo protocolo passa a valer no lugar dele. Os demais documentos desta
-              competência não são alterados.
+              histórico; os demais documentos não são alterados.
             </span>
           ) : null
         }

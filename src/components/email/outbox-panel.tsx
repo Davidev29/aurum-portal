@@ -109,10 +109,7 @@ export function OutboxPanel() {
           {errorMessage(outbox.error)}
         </Alert>
       ) : !outbox.data?.length ? (
-        <EmptyState
-          icon={<Send className="h-6 w-6" />}
-          title="Fila vazia"
-        />
+        <EmptyState icon={<Send className="h-6 w-6" />} title="Fila vazia" />
       ) : (
         <div className="overflow-hidden rounded-[var(--pv-radius)] border border-[var(--pv-border)]">
           <Table>

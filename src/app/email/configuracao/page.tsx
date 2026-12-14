@@ -66,7 +66,7 @@ function ToggleRow({
 }: {
   id: string
   label: string
-  description: string
+  description?: string
   checked: boolean
   onChange: (checked: boolean) => void
 }) {
@@ -74,7 +74,9 @@ function ToggleRow({
     <div className="flex items-start justify-between gap-4 rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)]/40 px-3 py-2.5">
       <div className="min-w-0">
         <Label htmlFor={id}>{label}</Label>
-        <p className="mt-0.5 text-xs leading-snug text-[var(--pv-muted)]">{description}</p>
+        {description ? (
+          <p className="mt-0.5 text-xs leading-snug text-[var(--pv-muted)]">{description}</p>
+        ) : null}
       </div>
       <Switch id={id} checked={checked} onCheckedChange={onChange} aria-label={label} />
     </div>
@@ -238,10 +240,7 @@ export default function EmailSettingsPage() {
                       onChange={(event) => update('emailSyncPollMinutes', event.target.value)}
                     />
                   </Field>
-                  <Field
-                    label="Limite de anexo (MB)"
-                    hint="1 a 48 MB por anexo."
-                  >
+                  <Field label="Limite de anexo (MB)" hint="1 a 48 MB por anexo.">
                     <Input
                       type="number"
                       min={1}

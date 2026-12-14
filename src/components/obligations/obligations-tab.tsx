@@ -418,7 +418,6 @@ export function ObligationsTab() {
         <DialogContent className="max-w-2xl">
           <DialogHeader>
             <DialogTitle>{form.id ? 'Editar obrigação' : 'Nova obrigação'}</DialogTitle>
-
           </DialogHeader>
 
           <div className="grid gap-4 sm:grid-cols-2">
@@ -494,8 +493,7 @@ export function ObligationsTab() {
               </Field>
             ) : (
               <div className="flex items-end pb-2 text-xs leading-relaxed text-[var(--pv-muted)]">
-                Obrigação eventual: sem vencimento automático. Os avisos não são gerados; o
-                acompanhamento é manual.
+                Eventual: sem vencimento nem avisos automáticos.
               </div>
             )}
             {form.dueRule === 'dia_fixo' && !isEventual ? (

@@ -331,8 +331,7 @@ export function RobotDropzone({
       ) : null}
 
       <p className="text-[11px] text-[var(--pv-faint)]">
-        Cliente: {clientName} · Baixa automática só com mandato + auto-protocolo; duplicidade mostra
-        bolinha vermelha no painel da obrigação.
+        Cliente: {clientName} · Baixa automática só com mandato + auto-protocolo.
       </p>
     </section>
   )

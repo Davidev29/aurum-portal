@@ -114,7 +114,6 @@ export function ComposeDialog({
       <DialogContent className="max-w-2xl">
         <DialogHeader>
           <DialogTitle>Novo e-mail</DialogTitle>
-
         </DialogHeader>
         <form className="grid gap-4" onSubmit={submit} noValidate>
           <Field label="Conta de envio" hint="A conta padrão é usada quando nenhuma é escolhida.">

@@ -826,8 +826,7 @@ function LegacyMarks({
       aria-label="Marcações antigas sem etapa"
     >
       <p className="text-[11px] font-bold text-[var(--pv-warning)]">
-        {items.length} marcação(ões) antiga(s) sem etapa. Para evitar reconhecimento incorreto,
-        remova e marque novamente na etapa correta.
+        {items.length} marcação(ões) antiga(s) sem etapa; remova e marque na etapa correta.
       </p>
       <ul className="space-y-1">
         {items.map((item) => (

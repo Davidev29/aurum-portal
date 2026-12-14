@@ -839,12 +839,7 @@ function ClientHistoryTab({ clientId }: { clientId: string }) {
   )
 
   if (events.length === 0) {
-    return (
-      <EmptyState
-        icon={<FileClock className="h-5 w-5" />}
-        title="Nenhum evento registrado"
-      />
-    )
+    return <EmptyState icon={<FileClock className="h-5 w-5" />} title="Nenhum evento registrado" />
   }
 
   return (

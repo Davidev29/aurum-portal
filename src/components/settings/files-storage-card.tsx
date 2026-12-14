@@ -247,9 +247,7 @@ export function FilesStorageCard({
         <div className="min-w-0 flex-1">
           <p className="text-sm font-bold">Arquitetura de pastas por cliente</p>
           <p className="mt-0.5 text-xs text-[var(--pv-muted)]">
-            Cada cliente recebe ARMAZENAMENTO, DEPARTAMENTOS (FISCAL, CONTABIL, PESSOAL),
-            DOCUMENTAÇÃO DA EMPRESA (CONTRATOS SOCIAIS) e DOCUMENTAÇÃO SOCIAL › sócios — com uma
-            pasta por sócio vinculado. Nada é apagado na sincronização.
+            Cada cliente recebe a estrutura padrão; nada é apagado na sincronização.
           </p>
           {seedReport ? (
             <p className="mt-1 text-[11px] text-[var(--pv-muted)]">

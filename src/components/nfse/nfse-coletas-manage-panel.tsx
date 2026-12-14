@@ -236,10 +236,7 @@ export function NfseColetasManagePanel({ clientId }: { clientId?: string }) {
     return (
       <>
         {empresaSelector}
-        <EmptyState
-          icon={<FileText className="h-6 w-6" />}
-          title="Nenhuma NFS-e coletada"
-        />
+        <EmptyState icon={<FileText className="h-6 w-6" />} title="Nenhuma NFS-e coletada" />
       </>
     )
   }
@@ -289,9 +286,7 @@ export function NfseColetasManagePanel({ clientId }: { clientId?: string }) {
                 </Button>
               </div>
             ) : (
-              <span className="text-xs text-[var(--pv-muted)]">
-                Selecione uma empresa acima.
-              </span>
+              <span className="text-xs text-[var(--pv-muted)]">Selecione uma empresa acima.</span>
             )
           }
         />

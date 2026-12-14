@@ -53,9 +53,7 @@ export function RootPreviewDialog({
             <FolderSearch className="h-5 w-5 text-[var(--pv-accent)]" aria-hidden="true" />
             Conferir novo diretório
           </DialogTitle>
-          <DialogDescription>
-            Nada será sobrescrito nem duplicado.
-          </DialogDescription>
+          <DialogDescription>Nada será sobrescrito nem duplicado.</DialogDescription>
         </DialogHeader>
 
         {!preview ? (

@@ -34,8 +34,7 @@ export default function ArquivosPage() {
         <div className="rounded-[var(--pv-radius)] border border-dashed border-[var(--pv-border-strong)] bg-[var(--pv-panel)] p-8 text-center">
           <h2 className="text-base font-bold">{FILES_UI_STRINGS.moduleTitle}</h2>
           <p className="mt-2 text-sm text-[var(--pv-muted)]">
-            O módulo vem ligado por padrão e foi desativado nas Configurações. Reative em
-            Configurações → Arquivos e retenção para usar o explorador e a automação documental.
+            Módulo desativado. Reative em Configurações → Arquivos e retenção.
           </p>
         </div>
       ) : (
@@ -68,8 +67,7 @@ export default function ArquivosPage() {
                 </Button>
               }
             >
-              O explorador continua disponível, mas ações que dependem do vínculo com clientes ficam
-              limitadas até a árvore carregar.
+              Ações ligadas a clientes ficam limitadas até a árvore carregar.
             </Alert>
           ) : null}
           <DiskExplorer enabled={enabled && hasRoot} tree={tree ?? []} />

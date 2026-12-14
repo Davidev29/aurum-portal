@@ -328,9 +328,7 @@ export function LaunchDialog({
       <DialogContent className="max-w-2xl">
         <DialogHeader>
           <DialogTitle>Abrir {service?.name ?? 'portal'}</DialogTitle>
-          <DialogDescription>
-            Escolha o cliente e o certificado da sessão.
-          </DialogDescription>
+          <DialogDescription>Escolha o cliente e o certificado da sessão.</DialogDescription>
         </DialogHeader>
 
         {!service ? null : (

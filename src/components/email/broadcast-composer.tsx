@@ -131,7 +131,6 @@ export function BroadcastComposer({
       <DialogContent className="max-w-2xl">
         <DialogHeader>
           <DialogTitle>Novo comunicado</DialogTitle>
-
         </DialogHeader>
 
         <form className="grid gap-4" onSubmit={submit} noValidate>

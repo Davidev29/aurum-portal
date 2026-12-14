@@ -417,9 +417,7 @@ export function DfeRecoveryDialog({
             <KeyRound className="h-5 w-5 text-[var(--pv-accent)]" />
             Recuperar notas
           </DialogTitle>
-          <DialogDescription>
-            Recupere notas por chave de acesso ou por período.
-          </DialogDescription>
+          <DialogDescription>Recupere notas por chave de acesso ou por período.</DialogDescription>
         </DialogHeader>
 
         <div className="flex flex-wrap items-center gap-2 rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] px-3 py-2">
@@ -1054,7 +1052,6 @@ export function DfeRecoveryDialog({
               Recuperar período
             </Button>
           </div>
-
         </section>
       </DialogContent>
     </Dialog>

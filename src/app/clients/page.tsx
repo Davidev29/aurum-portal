@@ -576,8 +576,7 @@ export default function ClientsPage() {
           <DialogHeader>
             <DialogTitle>Cadastro em lote</DialogTitle>
             <DialogDescription>
-              Cole CPFs ou CNPJs (um por linha, separados por vírgula ou ponto e vírgula). Os dados
-              básicos serão consultados na Brasil API quando disponível.
+              Um CPF/CNPJ por linha; consulta à Brasil API quando disponível.
             </DialogDescription>
           </DialogHeader>
           <Textarea
@@ -606,10 +605,9 @@ export default function ClientsPage() {
         title="Arquivar cliente?"
         description={
           <>
-            <strong>{archiving?.name}</strong> será marcado como arquivado. Credenciais deixam de
-            ser elegíveis, sessões existentes continuam até serem fechadas e o histórico de
-            auditoria é preservado. A remoção do certificado do Windows exige ação separada em
-            Certificados.
+            <strong>{archiving?.name}</strong> será arquivado: credenciais ficam inelegíveis e
+            sessões abertas continuam. A auditoria é preservada; remover o certificado do Windows
+            exige ação em Certificados.
           </>
         }
         confirmLabel="Arquivar cliente"
@@ -624,18 +622,8 @@ export default function ClientsPage() {
         title="Atualizar todos (Brasil API e certificados)"
         description={
           <>
-            Clientes <strong>pessoa jurídica (CNPJ)</strong> são consultados na
-            <strong>brasilapi.com.br</strong> usando apenas o CNPJ (nenhum nome, e-mail ou outro
-            dado sai desta estação). Razão social, e-mail e telefone oficiais são gravados no
-            cadastro.
-            <br />
-            Clientes <strong>pessoa física (CPF)</strong> têm o nome preenchido automaticamente a
-            partir do <strong>titular do certificado digital</strong> vinculado ao cadastro (quando
-            houver).
-            <br />
-            <br />
-            <strong>Certificados, credenciais e sessões não são alterados</strong>— apenas os dados
-            de cadastro. A operação é registrada na auditoria com o documento mascarado.
+            CNPJ é consultado na <strong>Brasil API</strong> (só o CNPJ sai da estação); CPF usa o
+            titular do certificado vinculado. Certificados, credenciais e sessões não mudam.
           </>
         }
         confirmLabel="Atualizar todos"
@@ -652,8 +640,7 @@ export default function ClientsPage() {
           <DialogHeader className="shrink-0">
             <DialogTitle>Atualizando clientes...</DialogTitle>
             <DialogDescription>
-              Consultando CNPJ na Brasil API e preenchendo nome de CPF a partir do certificado
-              vinculado. Não feche a janela.
+              Consultando CNPJ e certificados. Não feche a janela.
             </DialogDescription>
           </DialogHeader>
 

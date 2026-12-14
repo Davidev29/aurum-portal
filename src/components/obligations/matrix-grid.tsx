@@ -409,8 +409,7 @@ export function MatrixGrid() {
             ) : columns.length === 0 ? (
               <tr>
                 <td colSpan={1} className="px-4 py-10 text-center text-sm text-[var(--pv-muted)]">
-                  Nenhuma obrigação ativa para os filtros selecionados. Cadastre obrigações na aba
-                  “Obrigações” ou ajuste os departamentos/grupo.
+                  Nenhuma obrigação ativa para os filtros.
                 </td>
               </tr>
             ) : (

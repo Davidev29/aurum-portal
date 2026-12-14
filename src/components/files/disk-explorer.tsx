@@ -1229,7 +1229,6 @@ export function DiskExplorer({ enabled, tree }: { enabled: boolean; tree: Folder
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>Nova pasta</DialogTitle>
-
           </DialogHeader>
           <Input
             value={creating ?? ''}
@@ -1252,7 +1251,6 @@ export function DiskExplorer({ enabled, tree }: { enabled: boolean; tree: Folder
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>Renomear</DialogTitle>
-
           </DialogHeader>
           <Input
             value={renaming?.name ?? ''}

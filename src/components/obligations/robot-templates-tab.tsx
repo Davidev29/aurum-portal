@@ -91,7 +91,9 @@ export function RobotTemplatesTab() {
       <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--pv-border)] bg-[var(--pv-panel-2)]/40 p-3">
         <Bot className="h-5 w-5 text-[var(--pv-accent)]" aria-hidden="true" />
         <p className="min-w-0 flex-1 text-xs text-[var(--pv-muted)]">
-          <strong className="text-[var(--pv-text)]">Molde único, vale para todos os clientes.</strong>
+          <strong className="text-[var(--pv-text)]">
+            Molde único, vale para todos os clientes.
+          </strong>
         </p>
         <Button size="sm" onClick={openNew}>
           <Plus className="h-4 w-4" aria-hidden="true" />
@@ -225,8 +227,8 @@ export function RobotTemplatesTab() {
         title="Excluir parametrização?"
         description={
           <>
-            O molde <strong>{pendingDelete?.name}</strong> deixará de aparecer no reconhecimento
-            automático. Arquivos já processados e a trilha de auditoria serão preservados.
+            O molde <strong>{pendingDelete?.name}</strong> sai do reconhecimento; arquivos e
+            auditoria ficam preservados.
           </>
         }
         confirmLabel="Excluir molde"

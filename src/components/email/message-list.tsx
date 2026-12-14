@@ -119,9 +119,7 @@ export function MessageList({
           <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
             <Inbox className="h-8 w-8 text-[var(--pv-faint)]" aria-hidden="true" />
             <p className="text-sm font-medium">Nenhuma mensagem</p>
-            <p className="text-xs text-[var(--pv-muted)]">
-              Caixa vazia para este filtro.
-            </p>
+            <p className="text-xs text-[var(--pv-muted)]">Caixa vazia para este filtro.</p>
           </div>
         ) : (
           <ul className="divide-y divide-[var(--pv-border-subtle)]" aria-label="Lista de mensagens">

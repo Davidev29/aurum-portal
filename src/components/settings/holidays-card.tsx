@@ -84,10 +84,8 @@ export function HolidaysCard() {
         <div className="min-w-0">
           <h3 className="text-[15px] font-bold tracking-tight">Feriados e dias não úteis</h3>
           <p className="mt-0.5 text-xs leading-relaxed text-[var(--pv-muted)]">
-            Feriados nacionais já são calculados automaticamente (incluindo Carnaval, Sexta-feira da
-            Paixão e Corpus Christi). Adicione abaixo feriados municipais, estaduais ou facultativos
-            da sua praça — com ícone e cor próprios, eles valem para o cálculo do N-ésimo dia útil,
-            para os avisos de vencimento e para o calendário de Obrigações.
+            Nacionais calculados automaticamente. Adicione municipais, estaduais ou facultativos
+            abaixo.
           </p>
         </div>
       </div>

@@ -796,8 +796,8 @@ export function ServiceFormDialog({
               {strippedParams.length > 0 ? (
                 <p className="-mt-2 flex items-start gap-1.5 text-xs leading-snug text-[var(--pv-muted)]">
                   <Globe className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  Removemos do endereço: <strong>{strippedParams.join(', ')}</strong> — esses
-                  códigos mudam a cada acesso e invalidariam o portal amanhã.
+                  Removidos do endereço: <strong>{strippedParams.join(', ')}</strong> — mudam a cada
+                  acesso.
                 </p>
               ) : null}
 
@@ -844,8 +844,8 @@ export function ServiceFormDialog({
               </Field>
 
               <p className="flex items-center gap-1.5 rounded-xl bg-[var(--pv-accent-soft)] px-3 py-2 text-[11px] font-medium text-brand-700 dark:text-brand-200">
-                <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />A automação é
-                configurada sozinha: nada de domínios, slug ou receitas para preencher.
+                <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                Automação configurada automaticamente.
               </p>
 
               {/* ---------------- Avançado ---------------- */}
@@ -865,10 +865,7 @@ export function ServiceFormDialog({
                 {advancedOpen ? (
                   <div className="grid gap-4 border-t border-[var(--pv-border-subtle)] p-4">
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                      <Field
-                        label="Identificador (slug)"
-                        hint="Gerado automaticamente; só mude se souber o que está fazendo"
-                      >
+                      <Field label="Identificador (slug)" hint="Gerado automaticamente.">
                         <Input
                           value={slug}
                           onChange={(event) => setSlug(slugifyServiceName(event.target.value))}
@@ -1000,8 +997,7 @@ export function ServiceFormDialog({
                           <div className="min-w-0">
                             <p className="text-sm font-semibold leading-tight">Entrar sozinho</p>
                             <p className="mt-0.5 text-[11px] leading-snug text-[var(--pv-muted)]">
-                              Após preencher usuário e senha, o aplicativo clica em Entrar sozinho.
-                              Desligado, você clica para finalizar (mais seguro).
+                              Entra sozinho após preencher. Desligado, você confirma.
                             </p>
                           </div>
                           <Switch
@@ -1037,10 +1033,7 @@ export function ServiceFormDialog({
                 <div className="text-sm leading-snug">
                   <p className="font-semibold">Quer ensinar o login ao AurumBit?</p>
                   <p className="mt-1 text-[var(--pv-muted)]">
-                    Em vez de adivinhar a tela de login, você mostra <strong>uma vez</strong> como
-                    entrar — os cliques e campos viram referência à credencial (
-                    <strong>nunca gravamos o que você digitou</strong>). Você confere tudo antes de
-                    salvar.
+                    Você mostra o login <strong>uma vez</strong>; nada do que digitar é gravado.
                   </p>
                 </div>
               </div>
@@ -1185,9 +1178,7 @@ export function ServiceFormDialog({
 
               <p className="flex items-start gap-1.5 rounded-xl bg-[var(--pv-accent-soft)] px-3 py-2 text-[11px] leading-snug text-brand-700 dark:text-brand-200">
                 <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                Durante a gravação, digite como você digita hoje e resolva captcha/2FA na mão — o
-                robô não aprende (nem precisa) a driblar desafios. Não use o preenchimento
-                automático do Chrome.
+                Digite normalmente e resolva captcha/2FA manualmente; não use o autofill do Chrome.
               </p>
             </div>
           ) : null}
@@ -1314,8 +1305,7 @@ export function ServiceFormDialog({
                 <div className="min-w-0">
                   <p className="text-sm font-semibold leading-tight">Entrar sozinho</p>
                   <p className="mt-0.5 text-[11px] leading-snug text-[var(--pv-muted)]">
-                    Após preencher, o aplicativo clica em Entrar sozinho. Desligado, você clica para
-                    finalizar.
+                    Entra sozinho após preencher. Desligado, você confirma.
                   </p>
                 </div>
                 <Switch
@@ -1358,9 +1348,7 @@ export function ServiceFormDialog({
                 <div className="text-sm leading-snug">
                   <p className="font-semibold">Robô salvo para este acesso.</p>
                   <p className="mt-1 text-[var(--pv-muted)]">
-                    A gravação ensinou o caminho — mas ainda não testamos se o robô acerta sozinho.
-                    Em uns 20 segundos dá para descobrir (o teste abre o portal com a credencial e o
-                    app detecta se entrou).
+                    Ainda não testado; o teste leva cerca de 20 s.
                   </p>
                 </div>
               </div>

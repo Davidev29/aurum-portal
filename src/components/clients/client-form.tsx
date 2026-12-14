@@ -265,10 +265,7 @@ export function ClientForm({
         </p>
       ) : null}
 
-      <Field
-        label="Honorários"
-        hint="Opcional; apagar tudo remove o valor salvo."
-      >
+      <Field label="Honorários" hint="Opcional; apagar tudo remove o valor salvo.">
         <div className="relative">
           <Banknote
             className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--pv-muted)]"

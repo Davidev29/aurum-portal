@@ -489,8 +489,7 @@ function ApplyGroupDialog({
         <DialogHeader>
           <DialogTitle>Aplicar “{group?.name}” a clientes</DialogTitle>
           <DialogDescription>
-            Serão criados vínculos individuais (um por cliente e obrigação do grupo). Vínculos já
-            existentes são ignorados; vínculos inativos são reativados.
+            Vínculos individuais por cliente; os existentes são ignorados e os inativos reativados.
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-3">

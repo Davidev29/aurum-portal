@@ -48,9 +48,7 @@ export function ProtocolConflictDialog({
             <AlertTriangle className="h-5 w-5 text-[var(--pv-danger)]" aria-hidden="true" />
             Duplicidade — documento já enviado
           </DialogTitle>
-          <DialogDescription>
-            {FILES_UI_STRINGS.conflict}
-          </DialogDescription>
+          <DialogDescription>{FILES_UI_STRINGS.conflict}</DialogDescription>
         </DialogHeader>
 
         <div className="rounded-xl border border-[var(--pv-danger-border)] bg-[var(--pv-danger-soft)]/40 p-4 text-sm">

@@ -360,7 +360,6 @@ export function FilesExplorer({ initialClientId }: { initialClientId?: string })
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>Renomear arquivo</DialogTitle>
-
           </DialogHeader>
           <Input
             value={renameValue}
@@ -381,7 +380,6 @@ export function FilesExplorer({ initialClientId }: { initialClientId?: string })
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>Mover para obrigação</DialogTitle>
-
           </DialogHeader>
           <Select
             value={moveObligationId}

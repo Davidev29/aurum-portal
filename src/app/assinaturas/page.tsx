@@ -1621,9 +1621,7 @@ export default function AssinaturasPage() {
                   >
                     {picked.fileName}
                   </div>
-                  <div className="mt-0.5 text-[11px] text-[var(--pv-muted)]">
-                    PDF
-                  </div>
+                  <div className="mt-0.5 text-[11px] text-[var(--pv-muted)]">PDF</div>
                 </div>
                 <Button
                   variant="secondary"
