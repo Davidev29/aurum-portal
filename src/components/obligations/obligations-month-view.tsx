@@ -824,21 +824,11 @@ export function ObligationsMonthView() {
             </span>
             <span className="inline-flex items-center gap-1.5">
               <Flag className="h-3 w-3 text-[#b91c1c]" aria-hidden="true" />
-              Feriado (cor personalizada nos extras)
-            </span>
-            <span className="ml-auto">
-              Clique em qualquer dia para ver ou adicionar feriados e dar baixa.
+              Feriado
             </span>
           </div>
         </section>
       </div>
-
-      <p className="text-xs text-[var(--pv-faint)]">
-        O calendário é organizado pelo mês do vencimento. A competência do documento é sempre o mês
-        anterior à entrega (ex.: competência 11/2026 vence em 12/2026). Vínculos valem a partir da
-        data de início: se o vencimento do mês já passou, a obrigação só conta a partir do mês
-        seguinte. Obrigações eventuais não têm vencimento (sem baixa).
-      </p>
 
       {/* ================= Modal do dia — baixa e feriados ================= */}
       <DayDeliveryDialog

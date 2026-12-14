@@ -1049,8 +1049,7 @@ export function AccountDialog({
                         </Select>
                       </Field>
                       <p className="pt-1 text-[11px] leading-snug text-[var(--pv-faint)]">
-                        Conta de outra região? O host errado gera "credencial inválida" mesmo com a
-                        senha correta. Os hosts acima são ajustados automaticamente.
+                        O host é ajustado automaticamente por região.
                       </p>
                     </div>
                   ) : null}

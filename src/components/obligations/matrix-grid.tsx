@@ -541,13 +541,6 @@ export function MatrixGrid() {
         </table>
       </div>
 
-      <p className="text-xs text-[var(--pv-faint)]">
-        Clique na célula para vincular/desvincular. As ações de cada cliente aparecem abaixo do nome
-        ao passar o mouse (ou ao focar com Tab). Desvincular na célula inativa o vínculo (o
-        histórico é preservado); a remoção definitiva fica em “Gerenciar vínculos”. A cópia de
-        vínculos fica apenas na memória de sessão e cria registros independentes por cliente.
-      </p>
-
       <ConfirmDialog
         open={pendingRemoval !== null}
         onOpenChange={(open) => {

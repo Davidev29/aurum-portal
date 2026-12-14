@@ -54,8 +54,7 @@ export function RootPreviewDialog({
             Conferir novo diretório
           </DialogTitle>
           <DialogDescription>
-            O sistema comparou o conteúdo do diretório com os clientes cadastrados antes de qualquer
-            gravação. Nada será sobrescrito e nenhuma pasta será duplicada.
+            Nada será sobrescrito nem duplicado.
           </DialogDescription>
         </DialogHeader>
 

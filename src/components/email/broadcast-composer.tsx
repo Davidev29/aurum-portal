@@ -131,10 +131,7 @@ export function BroadcastComposer({
       <DialogContent className="max-w-2xl">
         <DialogHeader>
           <DialogTitle>Novo comunicado</DialogTitle>
-          <DialogDescription>
-            O comunicado é criado como rascunho. Depois de aprovar o público, ele pode ser iniciado,
-            pausado ou processado em lotes.
-          </DialogDescription>
+
         </DialogHeader>
 
         <form className="grid gap-4" onSubmit={submit} noValidate>
@@ -147,7 +144,7 @@ export function BroadcastComposer({
                 placeholder="Ex.: Aviso de férias coletivas"
               />
             </Field>
-            <Field label="Canal" hint="Padrão do escritório: e-mail.">
+            <Field label="Canal">
               <Select
                 value={channel}
                 onChange={(event) => changeChannel(event.target.value as EmailBroadcastChannel)}
@@ -187,7 +184,7 @@ export function BroadcastComposer({
           <div className="grid gap-4 sm:grid-cols-2">
             <Field
               label="Template (opcional)"
-              hint="Chave do template aprovado; necessária para WhatsApp fora da janela de 24 h."
+              hint="Necessária para WhatsApp fora da janela de 24 h."
             >
               <Input
                 value={templateKey}
@@ -237,7 +234,7 @@ export function BroadcastComposer({
               </div>
             ) : (
               <p className="text-xs text-[var(--pv-muted)]">
-                Conta apenas clientes ativos com endereço válido para o canal escolhido.
+                Conta clientes ativos com endereço válido no canal.
               </p>
             )}
           </div>

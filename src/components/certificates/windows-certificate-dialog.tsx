@@ -148,9 +148,7 @@ export function WindowsCertificateDialog({
         <DialogHeader>
           <DialogTitle>Importar do Windows</DialogTitle>
           <DialogDescription>
-            Lista os certificados com chave privada em Cert:\CurrentUser\My. Use “Importar todos”
-            para registrar todos de uma vez, sem selecionar um por um — o PFX não é copiado: o app
-            guarda apenas a referencia pelo thumbprint.
+            Certificados com chave privada em Cert:\CurrentUser\My. O PFX não é copiado.
           </DialogDescription>
         </DialogHeader>
 

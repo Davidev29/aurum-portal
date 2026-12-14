@@ -49,8 +49,7 @@ export function ProtocolConflictDialog({
             Duplicidade — documento já enviado
           </DialogTitle>
           <DialogDescription>
-            {FILES_UI_STRINGS.conflict} Escolha Sobrescrever (apaga/substitui com histórico),
-            Complementar (mantém e registra 2º protocolo) ou Cancelar.
+            {FILES_UI_STRINGS.conflict}
           </DialogDescription>
         </DialogHeader>
 
@@ -92,11 +91,6 @@ export function ProtocolConflictDialog({
               </dd>
             </div>
           </dl>
-          <p className="mt-3 text-xs text-[var(--pv-muted)]">
-            1. Sobrescrever: apaga/substitui o existente, mantém histórico e auditoria. 2.
-            Complementar: mantém o existente e registra um segundo protocolo. 3. Cancelar: nada
-            muda.
-          </p>
         </div>
 
         <DialogFooter>

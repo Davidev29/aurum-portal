@@ -68,7 +68,7 @@ export default function SessionsPage() {
     <AppShell>
       <PageHeader
         title="Sessões"
-        description="Cada janela tem contexto próprio de cliente, certificado e partição. Fechar uma sessão descarta os cookies e o storage daquela partição."
+        description="Cada janela isola cliente, certificado e partição; fechar descarta cookies e storage."
         eyebrow="Janelas isoladas"
         icon={<Bookmark className="h-5 w-5" />}
         actions={
@@ -100,7 +100,7 @@ export default function SessionsPage() {
         <EmptyState
           icon={<Bookmark className="h-5 w-5" />}
           title="Nenhuma sessão aberta"
-          description="Abra um portal pela tela Acessos. Popups de OAuth herdam a mesma partição e o mesmo contexto de certificado."
+          description="Abra um portal pela tela Acessos."
           action={
             <Button onClick={() => router.push('/')}>
               <Monitor className="h-4 w-4" />

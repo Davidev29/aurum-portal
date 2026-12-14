@@ -120,7 +120,7 @@ export function MessageList({
             <Inbox className="h-8 w-8 text-[var(--pv-faint)]" aria-hidden="true" />
             <p className="text-sm font-medium">Nenhuma mensagem</p>
             <p className="text-xs text-[var(--pv-muted)]">
-              A caixa está vazia para este filtro. Sincronize para buscar novas mensagens.
+              Caixa vazia para este filtro.
             </p>
           </div>
         ) : (

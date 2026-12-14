@@ -154,7 +154,7 @@ export function DepartmentsTab() {
         <EmptyState
           icon={<Building2 className="h-6 w-6" aria-hidden="true" />}
           title={search ? 'Nenhum departamento encontrado' : 'Nenhum departamento cadastrado'}
-          description="Departamentos organizam o catálogo de obrigações (Fiscal, Trabalhista, Contábil…). Toda obrigação pertence a um departamento."
+          description="Cada obrigação pertence a um departamento."
           action={
             search ? undefined : (
               <Button onClick={openNew}>

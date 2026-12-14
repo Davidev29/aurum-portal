@@ -198,7 +198,7 @@ export function CertificateImportWizard({
               <FolderOpen className="h-7 w-7 text-[var(--pv-accent)]" />
               <span className="text-sm font-medium">Selecionar arquivos .pfx ou .p12</span>
               <span className="text-xs text-[var(--pv-muted)]">
-                O seletor nativo permite multiplos arquivos. Limite de 20 MB por arquivo.
+                Múltiplos arquivos; até 20 MB por arquivo.
               </span>
             </button>
             {files.length > 0 ? (

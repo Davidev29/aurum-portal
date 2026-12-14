@@ -131,8 +131,7 @@ export function ScheduleForm({
         <DialogHeader>
           <DialogTitle>{schedule ? 'Editar rotina' : 'Nova rotina'}</DialogTitle>
           <DialogDescription>
-            A rotina dispara o tipo escolhido no horário configurado, enquanto o aplicativo estiver
-            aberto.
+            Roda no horário configurado enquanto o aplicativo estiver aberto.
           </DialogDescription>
         </DialogHeader>
 

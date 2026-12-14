@@ -200,11 +200,7 @@ export function ClientContactsManager({ clientId }: { clientId: string }) {
         >
           <div className="flex flex-wrap items-center gap-2">
             <p className="text-sm font-semibold">{editingId ? 'Editar contato' : 'Novo contato'}</p>
-            {!editingId ? (
-              <span className="text-[11px] text-[var(--pv-muted)]">
-                Cadastre quantos contatos forem necessários.
-              </span>
-            ) : null}
+
             {editingId ? (
               <Button type="button" variant="ghost" size="sm" onClick={cancel} disabled={busy}>
                 Cancelar

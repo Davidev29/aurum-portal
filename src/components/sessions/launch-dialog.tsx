@@ -329,8 +329,7 @@ export function LaunchDialog({
         <DialogHeader>
           <DialogTitle>Abrir {service?.name ?? 'portal'}</DialogTitle>
           <DialogDescription>
-            Escolha o cliente. Cada sessão usa uma partição isolada e o certificado vinculado ao
-            contexto — não existe cliente atual global.
+            Escolha o cliente e o certificado da sessão.
           </DialogDescription>
         </DialogHeader>
 
@@ -557,8 +556,7 @@ export function LaunchDialog({
                 </div>
                 {selectedCertificate && !selectedCertificate.installed ? (
                   <p className="text-[11px] text-[var(--pv-muted)]">
-                    Este certificado está no cofre — ele será instalado no Windows ao abrir a
-                    sessão.
+                    Será instalado no Windows ao abrir a sessão.
                   </p>
                 ) : null}
               </div>
@@ -629,7 +627,7 @@ export function LaunchDialog({
 
         <DialogFooter className="sm:items-center sm:justify-between">
           <p className="text-xs text-[var(--pv-muted)]">
-            O certificado e sempre selecionado explicitamente no handshake TLS.
+            Certificado selecionado explicitamente no handshake TLS.
           </p>
           <div className="flex gap-2">
             <Button variant="secondary" onClick={() => onOpenChange(false)} disabled={busy}>

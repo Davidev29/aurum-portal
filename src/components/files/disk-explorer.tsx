@@ -868,10 +868,7 @@ export function DiskExplorer({ enabled, tree }: { enabled: boolean; tree: Folder
 
       {!allowed ? (
         <p className="shrink-0 rounded-lg border border-dashed border-[var(--pv-border)] px-3 py-2 text-xs text-[var(--pv-muted)]">
-          Navegue até uma pasta de cliente para criar, colar, recortar e anexar. A raiz e as áreas
-          reservadas são somente leitura. Atalhos: duplo-clique abre · Enter abre · F2 renomeia ·
-          Ctrl+A seleciona tudo · Ctrl+C/X/V copiar/recortar/colar · Delete quarentena · Backspace
-          volta · Alt+←/→ volta e avança.
+          A raiz e as áreas reservadas são somente leitura.
         </p>
       ) : null}
 
@@ -1034,9 +1031,6 @@ export function DiskExplorer({ enabled, tree }: { enabled: boolean; tree: Folder
             {selected.size > 0 ? ` · ${selected.size} selecionado(s)` : ''}
           </span>
           {!allowed ? <span>Somente leitura fora da pasta do cliente.</span> : null}
-          <span className="ml-auto hidden sm:inline">
-            Duplo-clique abre · Enter abre · F2 renomeia · Delete quarentena · Backspace volta
-          </span>
         </div>
       </div>
 
@@ -1235,9 +1229,7 @@ export function DiskExplorer({ enabled, tree }: { enabled: boolean; tree: Folder
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>Nova pasta</DialogTitle>
-            <DialogDescription>
-              Criada dentro da pasta do cliente — nunca na raiz.
-            </DialogDescription>
+
           </DialogHeader>
           <Input
             value={creating ?? ''}
@@ -1260,7 +1252,7 @@ export function DiskExplorer({ enabled, tree }: { enabled: boolean; tree: Folder
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>Renomear</DialogTitle>
-            <DialogDescription>Nomes em uso recebem sufixo — nada é sobrescrito.</DialogDescription>
+
           </DialogHeader>
           <Input
             value={renaming?.name ?? ''}
@@ -1289,9 +1281,7 @@ export function DiskExplorer({ enabled, tree }: { enabled: boolean; tree: Folder
               Excluir{' '}
               {deleting?.length === 1 ? deleting[0]?.name : `${deleting?.length ?? 0} itens`}?
             </DialogTitle>
-            <DialogDescription>
-              Os itens são movidos para quarentena, recuperáveis depois. Nada é apagado do disco.
-            </DialogDescription>
+            <DialogDescription>Vão para a quarentena; nada é apagado do disco.</DialogDescription>
           </DialogHeader>
           <ul className="max-h-40 space-y-1 overflow-auto rounded-lg border border-[var(--pv-border)] p-2 text-xs pv-scroll">
             {(deleting ?? []).map((entry) => (

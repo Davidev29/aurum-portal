@@ -262,7 +262,7 @@ export default function AcessosPage() {
     <AppShell>
       <PageHeader
         title="Acessos"
-        description="Abra os portais com o cliente correto, certificado explícito e sessão isolada. Adicione novos acessos em segundos."
+        description="Portais por cliente, com certificado e sessão isolada."
         eyebrow="Visão geral"
         icon={<Vault className="h-5 w-5" />}
         actions={
@@ -317,8 +317,7 @@ export default function AcessosPage() {
             </Link>
           }
         >
-          {expiring.length} certificado(s) vencido(s) ou próximo(s) do vencimento. Certificados
-          vencidos não autenticam.
+          {expiring.length} certificado(s) vencido(s) ou a vencer — vencidos não autenticam.
         </Alert>
       ) : null}
 

@@ -164,10 +164,6 @@ export function GroupsTab() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2 rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-3 shadow-[var(--pv-shadow)]">
-        <p className="text-xs leading-relaxed text-[var(--pv-muted)]">
-          Grupos são <strong>templates reutilizáveis</strong>: aplicá-los a clientes gera vínculos
-          individuais (um por cliente/obrigação), nunca um vínculo compartilhado.
-        </p>
         <Button size="sm" className="ml-auto" onClick={openNew}>
           <Plus className="h-4 w-4" aria-hidden="true" />
           Novo grupo
@@ -180,7 +176,7 @@ export function GroupsTab() {
         <EmptyState
           icon={<FolderOpen className="h-6 w-6" aria-hidden="true" />}
           title="Nenhum grupo de obrigações"
-          description="Crie um template com as obrigações comuns a um perfil de cliente (ex.: “MEI”, “Lucro Presumido”) e aplique em lote."
+          description="Template de obrigações comuns a um perfil de cliente."
           action={
             <Button onClick={openNew}>
               <Plus className="h-4 w-4" aria-hidden="true" />

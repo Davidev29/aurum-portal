@@ -96,11 +96,7 @@ export function ClientLinksDialog({
         <DialogContent className="max-w-3xl">
           <DialogHeader>
             <DialogTitle>Vínculos de {client?.name ?? '—'}</DialogTitle>
-            <DialogDescription>
-              Datas de início/fim de cada vínculo. Deslize para ativar/inativar. “Enviar ao cliente”
-              dispara o aviso por e-mail quando a guia for protocolada; a lixeira remove o vínculo
-              definitivamente.
-            </DialogDescription>
+
           </DialogHeader>
 
           <div className="max-h-[55vh] overflow-y-auto rounded-xl border border-[var(--pv-border)] pv-scroll">

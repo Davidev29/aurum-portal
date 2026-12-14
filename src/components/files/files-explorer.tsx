@@ -339,8 +339,7 @@ export function FilesExplorer({ initialClientId }: { initialClientId?: string })
           <AlertDialogHeader>
             <AlertDialogTitle>Excluir arquivo?</AlertDialogTitle>
             <AlertDialogDescription>
-              O arquivo será movido para quarentena — nada é apagado do disco. Você pode desfazer
-              por 5 minutos.
+              Vai para a quarentena; desfazer por 5 minutos.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <div className="rounded-lg bg-[var(--pv-panel-2)] p-3 font-mono text-xs">
@@ -361,7 +360,7 @@ export function FilesExplorer({ initialClientId }: { initialClientId?: string })
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>Renomear arquivo</DialogTitle>
-            <DialogDescription>Nome válido no Windows, sem caminho absoluto.</DialogDescription>
+
           </DialogHeader>
           <Input
             value={renameValue}
@@ -382,9 +381,7 @@ export function FilesExplorer({ initialClientId }: { initialClientId?: string })
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>Mover para obrigação</DialogTitle>
-            <DialogDescription>
-              A movimentação só acontece após confirmação no dry-run.
-            </DialogDescription>
+
           </DialogHeader>
           <Select
             value={moveObligationId}

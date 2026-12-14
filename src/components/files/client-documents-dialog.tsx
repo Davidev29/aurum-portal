@@ -156,9 +156,7 @@ export function ClientDocumentsDialog({
         <DialogHeader>
           <DialogTitle>Documentos de {client?.name ?? 'cliente'}</DialogTitle>
           <DialogDescription>
-            Arquitetura padrão semeada no diretório raiz. Selecione uma pasta para anexar um
-            documento — o sistema cria as pastas que estiverem faltando e registra a operação na
-            auditoria.
+            Selecione a pasta de destino e anexe o documento.
           </DialogDescription>
         </DialogHeader>
 
@@ -220,8 +218,8 @@ export function ClientDocumentsDialog({
                 />
               </label>
               <p className="text-[11px] leading-relaxed text-[var(--pv-muted)]">
-                O arquivo é gravado na pasta escolhida sem sobrescrever documentos existentes —
-                colisões recebem sufixo <span className="font-mono">(2)</span>.
+                Nada é sobrescrito: colisões recebem sufixo{' '}
+                <span className="font-mono">(2)</span>.
               </p>
             </div>
           </div>

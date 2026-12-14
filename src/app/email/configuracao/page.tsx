@@ -207,21 +207,20 @@ export default function EmailSettingsPage() {
                 <ToggleRow
                   id="email-module-enabled"
                   label="Módulo de e-mail habilitado"
-                  description="Mostra o menu E-mail e permite usar a caixa de entrada e a fila."
                   checked={draft.emailModuleEnabled}
                   onChange={(checked) => update('emailModuleEnabled', checked)}
                 />
                 <ToggleRow
                   id="email-store-snippets"
                   label="Guardar trechos das mensagens"
-                  description="Salva um resumo curto do corpo para busca rápida; desligado, guarda só metadados."
+                  description="Guarda um resumo do corpo para busca; desligado, só metadados."
                   checked={draft.emailStoreSnippets}
                   onChange={(checked) => update('emailStoreSnippets', checked)}
                 />
                 <ToggleRow
                   id="email-mark-seen"
                   label="Marcar como lido no servidor"
-                  description="Depois de persistir a mensagem, marca \\Seen na caixa original (desligado por padrão)."
+                  description="Marca \\Seen na caixa original."
                   checked={draft.emailMarkSeenOnServer}
                   onChange={(checked) => update('emailMarkSeenOnServer', checked)}
                 />
@@ -229,7 +228,7 @@ export default function EmailSettingsPage() {
                 <div className="grid gap-4 sm:grid-cols-2">
                   <Field
                     label="Intervalo de sincronização (min)"
-                    hint="De quanto em quanto tempo o worker busca novas mensagens (1 a 60)."
+                    hint="Minutos entre sincronizações (1 a 60)."
                   >
                     <Input
                       type="number"
@@ -241,7 +240,7 @@ export default function EmailSettingsPage() {
                   </Field>
                   <Field
                     label="Limite de anexo (MB)"
-                    hint="Tamanho máximo por anexo enviado (1 a 48)."
+                    hint="1 a 48 MB por anexo."
                   >
                     <Input
                       type="number"
@@ -253,7 +252,7 @@ export default function EmailSettingsPage() {
                   </Field>
                   <Field
                     label="Retenção (dias)"
-                    hint="Dias até apagar corpo e anexos; envelope e auditoria permanecem (1 a 3650)."
+                    hint="Dias até apagar corpo e anexos; envelope e auditoria ficam."
                     className="sm:col-span-2"
                   >
                     <Input

@@ -1524,7 +1524,7 @@ export default function AssinaturasPage() {
       <AppShell fullHeight>
         <PageHeader
           title="Assinaturas digitais"
-          description="Assine PDFs com certificado ICP-Brasil A1 (PAdES-B-T). O documento assinado nunca sobrescreve o original."
+          description="Assine PDFs com certificado A1 (PAdES-B-T) sem alterar o original."
           eyebrow="Assinatura PAdES-B-T"
           icon={<FileSignature className="h-5 w-5" />}
         />
@@ -1592,7 +1592,7 @@ export default function AssinaturasPage() {
                 <Upload className="h-8 w-8 text-[var(--pv-accent)]" aria-hidden="true" />
               </span>
               <p className="max-w-md shrink-0 text-sm leading-relaxed text-[var(--pv-muted)]">
-                Escolha um arquivo PDF (até 50 MB). O original não será alterado.
+                PDF até 50 MB; o original não é alterado.
               </p>
               <Button
                 onClick={() => void onPickFile()}
@@ -1622,7 +1622,7 @@ export default function AssinaturasPage() {
                     {picked.fileName}
                   </div>
                   <div className="mt-0.5 text-[11px] text-[var(--pv-muted)]">
-                    PDF · nada será sobrescrito
+                    PDF
                   </div>
                 </div>
                 <Button
@@ -2071,9 +2071,7 @@ export default function AssinaturasPage() {
                   Posição do carimbo de assinatura
                 </h2>
                 <p className="text-xs text-[var(--pv-muted)]">
-                  Desenhe um bloco sobre o campo de assinatura e o sistema coloca a assinatura
-                  dentro dele, igual ao Adobe. O bloco adota exatamente o tamanho desenhado (o
-                  conteúdo do carimbo encolhe proporcionalmente para caber).
+                  Desenhe o bloco; a assinatura encolhe para caber.
                 </p>
               </div>
             </div>
@@ -2424,8 +2422,7 @@ export default function AssinaturasPage() {
               </span>
               <h2 className="text-lg font-semibold">PDF assinado com sucesso</h2>
               <p className="text-sm text-[var(--pv-muted)]">
-                O original foi preservado — um novo documento verificado foi gravado ao lado dele
-                (nunca sobrescreve).
+                Original preservado; o novo arquivo foi gravado ao lado.
               </p>
               <div className="w-full space-y-2 rounded-xl border border-[var(--pv-border)] bg-[var(--pv-panel)] p-4 text-left text-sm">
                 <div className="flex items-center justify-between gap-4">

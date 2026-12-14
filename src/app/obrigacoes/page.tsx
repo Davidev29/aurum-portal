@@ -76,7 +76,7 @@ export default function ObrigacoesPage() {
       <PageHeader
         eyebrow="Rotinas recorrentes"
         title="Obrigações"
-        description="Conferência com reconhecimento automático pelo molde global, calendário do mês com baixa por dia, catálogo, matriz de vínculos, grupos, departamentos e avisos de vencimento. O Robô é a parametrização global de guias (última aba) — um molde serve para todos os clientes."
+        description="Conferência de guias, calendário, catálogo e vínculos por cliente."
         icon={<ClipboardCheck className="h-6 w-6" aria-hidden="true" />}
       />
 

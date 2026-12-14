@@ -91,9 +91,7 @@ export function RobotTemplatesTab() {
       <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--pv-border)] bg-[var(--pv-panel-2)]/40 p-3">
         <Bot className="h-5 w-5 text-[var(--pv-accent)]" aria-hidden="true" />
         <p className="min-w-0 flex-1 text-xs text-[var(--pv-muted)]">
-          <strong className="text-[var(--pv-text)]">Molde único, vale para todo mundo.</strong> Uma
-          obrigação pode ter vários moldes (ex.: layouts diferentes por prefeitura). Não é preciso
-          criar um robô por cliente.
+          <strong className="text-[var(--pv-text)]">Molde único, vale para todos os clientes.</strong>
         </p>
         <Button size="sm" onClick={openNew}>
           <Plus className="h-4 w-4" aria-hidden="true" />

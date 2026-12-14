@@ -843,7 +843,6 @@ function ClientHistoryTab({ clientId }: { clientId: string }) {
       <EmptyState
         icon={<FileClock className="h-5 w-5" />}
         title="Nenhum evento registrado"
-        description="Aberturas de sessão, certificados, credenciais e alterações aparecem aqui."
       />
     )
   }

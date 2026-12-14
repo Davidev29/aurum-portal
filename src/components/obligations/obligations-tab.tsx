@@ -311,7 +311,7 @@ export function ObligationsTab() {
         <EmptyState
           icon={<CalendarClock className="h-6 w-6" aria-hidden="true" />}
           title="Nenhuma obrigação cadastrada"
-          description="Cadastre obrigações recorrentes (SPED, DCTF, FGTS, eSocial…) vinculadas a um departamento. Cada obrigação pode ser vinculada aos clientes na matriz."
+          description="Obrigações recorrentes vinculadas a um departamento."
           action={
             <Button onClick={openNew}>
               <Plus className="h-4 w-4" aria-hidden="true" />
@@ -418,10 +418,7 @@ export function ObligationsTab() {
         <DialogContent className="max-w-2xl">
           <DialogHeader>
             <DialogTitle>{form.id ? 'Editar obrigação' : 'Nova obrigação'}</DialogTitle>
-            <DialogDescription>
-              A sigla é única dentro do departamento. A regra de vencimento define quando o
-              agendador diário dispara o aviso na central de avisos.
-            </DialogDescription>
+
           </DialogHeader>
 
           <div className="grid gap-4 sm:grid-cols-2">

@@ -1633,9 +1633,7 @@ export function ConferenceDropzone() {
           Arraste guias/documentos aqui ou clique para anexar
         </p>
         <p className="text-[11px] text-[var(--pv-muted)]">
-          O sistema identifica o molde, localiza o cliente pelo CNPJ e usa a obrigação vinculada ao
-          molde. Use o lápis em qualquer linha para ajustar este documento manualmente, sem alterar
-          o molde global.
+          Reconhecimento automático pelo molde global.
         </p>
         <input
           ref={inputRef}
@@ -1651,10 +1649,6 @@ export function ConferenceDropzone() {
           }}
         />
       </div>
-      <p className="text-[10px] text-[var(--pv-faint)]">
-        A fila fica salva neste dispositivo e pode ser retomada ao reabrir o sistema. Verde
-        protocola direto, sem abrir tela — pode selecionar centenas e protocolar em lote.
-      </p>
 
       {items.length === 0 ? (
         <p className="rounded-xl border border-dashed p-4 text-xs text-[var(--pv-muted)]">

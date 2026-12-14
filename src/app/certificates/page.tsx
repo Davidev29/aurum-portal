@@ -424,7 +424,7 @@ export default function CertificatesPage() {
     <AppShell>
       <PageHeader
         title="Certificados A1"
-        description="Importe PFX/P12, leia certificados do Windows e acompanhe vencimentos. A instalação usa Cert:\\CurrentUser\\My sem administrador."
+        description="Importe PFX/P12, leia do Windows e acompanhe vencimentos."
         eyebrow="Identidades digitais"
         icon={<ShieldCheck className="h-5 w-5" />}
         actions={
@@ -1030,8 +1030,8 @@ export default function CertificatesPage() {
           <DialogHeader>
             <DialogTitle>Remover certificado do Windows</DialogTitle>
             <DialogDescription>
-              Esta ação remove o certificado de Cert:\CurrentUser\My. Outros aplicativos do Windows
-              (Chrome, Edge, etc.) deixarão de vê-lo. A cópia no cofre é preservada.
+              Outros aplicativos do Windows deixarão de ver o certificado; a cópia no cofre é
+              preservada.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
@@ -1069,10 +1069,7 @@ export default function CertificatesPage() {
       <Dialog open={reportModalOpen} onOpenChange={setReportModalOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Gerar relatorio de certificados</DialogTitle>
-            <DialogDescription>
-              Escolha o filtro a aplicar aos certificados no relatorio PDF timbrado do sistema.
-            </DialogDescription>
+            <DialogTitle>Gerar relatório de certificados</DialogTitle>
           </DialogHeader>
           <div className="space-y-2">
             <Button

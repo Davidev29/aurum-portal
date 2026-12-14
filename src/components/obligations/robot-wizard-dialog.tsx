@@ -504,8 +504,7 @@ export function RobotWizardDialog({
               ) : null}
             </DialogTitle>
             <DialogDescription>
-              Um molde, todos os clientes. Marque no documento à esquerda e confira os dados lidos
-              ao vivo à direita.
+              Marque no documento; os dados lidos aparecem à direita.
             </DialogDescription>
           </DialogHeader>
 
@@ -1019,8 +1018,7 @@ function StepIdentity({
             <span className="font-extrabold text-[var(--pv-warning)]">
               {existing.length} molde(s) nesta obrigação:
             </span>{' '}
-            {existing.map((item) => `${item.name} v${item.version}`).join(' · ')}. Layout de outra
-            prefeitura? Siga criando — use a cidade no nome.
+            {existing.map((item) => `${item.name} v${item.version}`).join(' · ')}
           </p>
         ) : null}
       </div>
@@ -1084,8 +1082,7 @@ function StepCnpj({
               onRemove={onRemove}
             >
               <p className="rounded-md bg-[var(--pv-panel-2)]/60 px-2 py-1 text-[10px] text-[var(--pv-muted)]">
-                Valor exibido é apenas uma amostra do molde. O CNPJ do cliente será lido de cada
-                documento na conferência; este número não fica vinculado ao cliente.
+                Amostra do molde; o CNPJ é lido de cada documento na conferência.
               </p>
               <VariabilitySwitch
                 index={item.index}
@@ -1103,10 +1100,6 @@ function StepCnpj({
             label="Razão social"
             onRemove={onRemove}
           >
-            <p className="rounded-md bg-[var(--pv-panel-2)]/60 px-2 py-1 text-[10px] text-[var(--pv-muted)]">
-              Opcional: se marcada, a razão social lida também será comparada ao cadastro do cliente
-              identificado pelo CNPJ.
-            </p>
             <VariabilitySwitch
               index={item.index}
               confidence={item.anchor.confidence}
@@ -1123,7 +1116,7 @@ function StepCnpj({
             : 'CNPJ marcado. Você também pode marcar a razão social para uma validação adicional.'}
         </p>
         {rolesClientName.length === 0 ? (
-          <p>Razão social é opcional; se marcada, precisa corresponder ao cadastro.</p>
+          <p>Razão social opcional; se marcada, deve corresponder ao cadastro.</p>
         ) : null}
       </div>
     </div>
@@ -1438,8 +1431,7 @@ function QuickObligationDialog({
         <DialogHeader>
           <DialogTitle>Nova obrigação</DialogTitle>
           <DialogDescription>
-            Criada na hora e já vinculada a este molde. Ajustes finos (regra de vencimento, grupos)
-            continuam no Catálogo.
+            Já vinculada a este molde; ajustes finos ficam no Catálogo.
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-3">

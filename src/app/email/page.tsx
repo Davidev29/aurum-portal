@@ -139,7 +139,7 @@ export default function EmailPage() {
     <AppShell fullHeight>
       <PageHeader
         title="E-mail"
-        description="Caixa de entrada, leitura segura e fila de envio do escritório."
+        description="Caixa de entrada e fila de envio."
         icon={<Mail className="h-5 w-5" />}
         actions={
           <>

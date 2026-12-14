@@ -417,10 +417,6 @@ export function ObligationDocumentsPanel({
                   {reconcile.isPending ? 'Verificando…' : 'Verificar e corrigir'}
                 </Button>
               </div>
-              <p className="text-xs text-[var(--pv-muted)]">
-                Confere arquivo protocolado → baixa no calendário → vínculo → registro de protocolo.
-                Corrige sozinho o que é seguro e mantém o resto para conferência.
-              </p>
               {reconcileReport ? (
                 <p className="text-xs text-[var(--pv-faint)]">
                   Última verificação: {reconcileReport.checked} documento(s) ·{' '}

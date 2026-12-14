@@ -47,9 +47,7 @@ export function MessageReader({
           </div>
           <div>
             <p className="font-semibold">Selecione uma mensagem</p>
-            <p className="mt-1 text-sm text-[var(--pv-muted)]">
-              O conteúdo é exibido como texto, sem executar HTML.
-            </p>
+            <p className="mt-1 text-sm text-[var(--pv-muted)]">Exibição segura, sem HTML.</p>
           </div>
         </div>
       ) : isLoading ? (

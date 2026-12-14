@@ -14,7 +14,6 @@ import {
   FileCode2,
   FileText,
   Filter,
-  MousePointerClick,
   RotateCcw,
   Search,
   Sparkles,
@@ -659,7 +658,7 @@ export function DfeDocumentsTable({
             <div className="flex items-center gap-2">
               <Filter className="h-4 w-4 text-[var(--pv-accent)]" />
               <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--pv-text)]">
-                Filtros de Pesquisa Fiscal
+                Filtros
               </h2>
               <Badge variant={datePreset === '90d' ? 'default' : 'secondary'}>
                 {datePreset === '90d'
@@ -896,16 +895,6 @@ export function DfeDocumentsTable({
           </div>
         </div>
       )}
-
-      {/* Dica de interação: esquerdo seleciona · direito abre ações · duplo clique visualiza */}
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-[var(--pv-faint)]">
-        <span className="inline-flex items-center gap-1.5">
-          <MousePointerClick className="h-3.5 w-3.5" aria-hidden />
-          Clique na linha para selecionar
-        </span>
-        <span>Botão direito: visualizar · baixar PDF/XML · copiar chave</span>
-        <span>Duplo clique: visualizar o documento</span>
-      </div>
 
       {/* TABELA PAGINÁVEL — table-fixed: preenche a largura sem scroll horizontal;
           textos longos truncam com reticências (título completo no hover). */}

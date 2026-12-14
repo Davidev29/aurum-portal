@@ -112,7 +112,6 @@ export function OutboxPanel() {
         <EmptyState
           icon={<Send className="h-6 w-6" />}
           title="Fila vazia"
-          description="Nenhum envio pendente para este filtro. Mensagens enviadas pela caixa aparecem aqui até a entrega."
         />
       ) : (
         <div className="overflow-hidden rounded-[var(--pv-radius)] border border-[var(--pv-border)]">

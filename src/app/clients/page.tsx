@@ -314,7 +314,7 @@ export default function ClientsPage() {
     <AppShell>
       <PageHeader
         title="Clientes"
-        description="Titulares PF/PJ atendidos pelo escritório. Cada cliente pode ter vários certificados, credenciais e sessões simultâneas."
+        description="Titulares PF/PJ e seus certificados, credenciais e sessões."
         eyebrow="Gestão de clientes"
         icon={<Users className="h-5 w-5" />}
         actions={

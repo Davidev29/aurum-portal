@@ -133,8 +133,7 @@ export function ClientPartnersDialog({
         <DialogHeader>
           <DialogTitle>Sócios de {company?.name ?? 'empresa'}</DialogTitle>
           <DialogDescription>
-            CPFs vinculados a este CNPJ ficam dentro da empresa e não aparecem na listagem principal
-            de clientes. Um A1 futuro com o mesmo CPF é vinculado automaticamente a esta empresa.
+            CPFs vinculados ficam dentro da empresa, fora da listagem principal.
           </DialogDescription>
         </DialogHeader>
 
@@ -164,9 +163,7 @@ export function ClientPartnersDialog({
                           <ShieldCheck className="mr-1 h-3 w-3" /> {partner.certificateLabel}
                         </Badge>
                       ) : (
-                        <span>
-                          Sem A1 vinculado — o próximo importado com este CPF será associado.
-                        </span>
+                        <span>Sem A1 vinculado.</span>
                       )}
                       <span>Desde {formatDate(partner.createdAt)}</span>
                     </div>
@@ -198,9 +195,7 @@ export function ClientPartnersDialog({
             />
             <span>
               <span className="font-medium">Vincular sócio</span>
-              <span className="block text-xs text-[var(--pv-muted)]">
-                Escolha um certificado A1 de pessoa física já instalado ou cadastre o nome e o CPF.
-              </span>
+
             </span>
           </label>
 
@@ -208,7 +203,7 @@ export function ClientPartnersDialog({
             <div className="grid gap-4 rounded-xl border border-[var(--pv-border)] bg-[var(--pv-panel-2)] p-4">
               <Field
                 label="Certificado digital existente"
-                hint="Quando o sócio já tem A1 no cofre, selecione-o: nome e CPF são preenchidos automaticamente."
+                hint="Preenche nome e CPF automaticamente."
               >
                 <Select
                   value={certificateId}

@@ -216,8 +216,7 @@ export function ClientForm({
             </Button>
           </div>
           <p className="-mt-2 text-xs text-[var(--pv-muted)]">
-            Consulta os dados publicos do CNPJ na Brasil API e preenche os campos vazios. Somente o
-            CNPJ digitado sai desta estação, e a busca é registrada na auditoria.
+            Somente o CNPJ sai da estação; a consulta é auditada.
           </p>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Field label="Telefone">
@@ -268,7 +267,7 @@ export function ClientForm({
 
       <Field
         label="Honorários"
-        hint="Opcional. Valor em moeda (R$). Deixe vazio para não informar; apague tudo para remover o valor salvo."
+        hint="Opcional; apagar tudo remove o valor salvo."
       >
         <div className="relative">
           <Banknote
@@ -299,7 +298,7 @@ export function ClientForm({
           className="mt-0.5"
         />
         <span>
-          Declaro que o escritorio possui autorizacao do titular para tratar os dados e usar os
+          Declaro que o escritório possui autorização do titular para tratar os dados e usar os
           certificados deste cliente (LGPD).
         </span>
       </label>
