@@ -141,8 +141,7 @@ export function MessageReader({
                 </ul>
                 <p className="mt-1.5 flex items-center gap-1 text-[11px] text-[var(--pv-faint)]">
                   <Mail className="h-3 w-3" aria-hidden="true" />
-                  Anexos são apenas listados nesta tela; a abertura é feita pelos fluxos de
-                  documentos.
+                  Anexos apenas listados; abra pelos fluxos de documentos.
                 </p>
               </section>
             ) : null}

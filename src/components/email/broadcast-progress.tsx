@@ -45,7 +45,7 @@ export function BroadcastProgressPanel({ broadcast }: { broadcast: EmailBroadcas
           <h2 className="text-sm font-semibold">Progresso</h2>
         </div>
         <p className="mt-2 text-xs leading-relaxed text-[var(--pv-muted)]">
-          Selecione um comunicado na lista para acompanhar o envio e processar os próximos lotes.
+          Selecione um comunicado para acompanhar o envio.
         </p>
       </Card>
     )
@@ -147,7 +147,7 @@ export function BroadcastProgressPanel({ broadcast }: { broadcast: EmailBroadcas
 
       {broadcast.channel !== 'email' ? (
         <Alert variant="info" className="mt-4">
-          Destinatários de WhatsApp ficam como pulados até o canal oficial estar disponível.
+          WhatsApp fica pulado até o canal oficial estar disponível.
         </Alert>
       ) : null}
 

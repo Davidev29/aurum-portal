@@ -175,7 +175,7 @@ export default function EmailSettingsPage() {
     <AppShell>
       <PageHeader
         title="Configurações de e-mail"
-        description="Ajuste o comportamento do módulo, a retenção e o diagnóstico da sincronização."
+        description="Comportamento do módulo, retenção e diagnóstico da sincronização."
         icon={<Mail className="h-5 w-5" />}
         actions={
           <Link href="/email" className={buttonVariants({ variant: 'secondary', size: 'sm' })}>
@@ -478,8 +478,7 @@ export default function EmailSettingsPage() {
                 </p>
               ) : null}
               <p className="mt-4 text-[11px] leading-snug text-[var(--pv-faint)]">
-                O diagnóstico reflete o worker em execução. Alterações acima só valem depois de
-                salvar.
+                Alterações só valem depois de salvar; o diagnóstico reflete o worker em execução.
               </p>
             </CardContent>
           </Card>

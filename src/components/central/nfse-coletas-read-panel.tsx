@@ -92,7 +92,7 @@ export function NfseColetasReadPanel({ clientId }: { clientId: string }) {
                 : 'Nenhuma NFS-e coletada'
               : FILTRO_VAZIO_LABEL[coletaFiltro]
           }
-          description="Os documentos NFS-e (XML e PDF) aparecem aqui após a coleta no ADN Contribuintes ou a importação manual."
+          description="Aparecem após coleta no ADN ou importação manual."
           action={
             <Link href={gerenciarHref}>
               <Button>

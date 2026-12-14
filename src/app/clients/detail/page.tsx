@@ -775,8 +775,8 @@ export default function ClientDetailPage() {
         title="Excluir credencial?"
         description={
           <>
-            A credencial <strong>{deletingCredential?.label}</strong> será removida definitivamente
-            do cofre. Sessões abertas continuam funcionando até serem fechadas.
+            A credencial <strong>{deletingCredential?.label}</strong> será removida do cofre. Sessões
+            abertas seguem até serem fechadas.
           </>
         }
         confirmLabel="Excluir"

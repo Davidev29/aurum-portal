@@ -108,8 +108,7 @@ export function TemplateDialog({
             {template ? `Editar molde global — ${template.name}` : 'Novo molde global'}
           </DialogTitle>
           <DialogDescription>
-            Molde único para todos os clientes: arraste para marcar campos de qualquer tamanho, de
-            um caractere à página inteira.
+            Molde único para todos os clientes; arraste para marcar cada campo.
             {template ? ` Versão atual: ${template.version} (salvar cria nova versão).` : ''}
           </DialogDescription>
         </DialogHeader>

@@ -70,7 +70,7 @@ export default function NfseIntegracaoPage() {
       <PageHeader
         eyebrow="Módulo NFS-e · Integração"
         title="Integração e flags"
-        description="Flags sensíveis do módulo NFS-e. Alterações exigem confirmação forte e ficam auditadas."
+        description="Flags do módulo NFS-e; alterações exigem confirmação forte e são auditadas."
         icon={<ShieldCheck className="h-5 w-5" />}
         actions={
           <Button variant="secondary" size="sm" onClick={() => void settingsQ.refetch()}>
@@ -86,7 +86,7 @@ export default function NfseIntegracaoPage() {
       <section className="mt-6 space-y-3 rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-surface)] p-4">
         <SectionTitle
           title="Flags sensíveis"
-          hint="Toda alteração exige motivo + CIENTE. Produção sem transporte real permanece bloqueada pelo backend."
+          hint="Exige motivo + CIENTE; produção sem transporte real fica bloqueada."
         />
         {flagCard(
           'nfseModuleEnabled',

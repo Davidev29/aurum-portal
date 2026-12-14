@@ -264,7 +264,7 @@ export function GroupsTab() {
           <DialogHeader>
             <DialogTitle>{form.id ? 'Editar grupo' : 'Novo grupo de obrigações'}</DialogTitle>
             <DialogDescription>
-              Selecione as obrigações que formam o template. A prévia abaixo mostra o resultado.
+              A prévia abaixo mostra o resultado.
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-4">

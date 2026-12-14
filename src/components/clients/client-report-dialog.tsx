@@ -169,8 +169,7 @@ export function ClientReportDialog({
         </fieldset>
 
         <p className="text-xs text-[var(--pv-muted)]">
-          O documento usa o Modelo Timbrado configurado nas Configurações e recebe um código de
-          rastreio único no cabeçalho.
+          Usa o modelo timbrado e recebe código de rastreio no cabeçalho.
         </p>
 
         <DialogFooter>

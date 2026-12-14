@@ -194,10 +194,6 @@ export function NotificationCenter() {
                     <p className="text-sm font-medium text-[var(--pv-muted)]">
                       Nenhum aviso pendente.
                     </p>
-                    <p className="max-w-[260px] text-xs leading-relaxed text-[var(--pv-faint)]">
-                      Os avisos de vencimento aparecem aqui conforme a antecedência configurada em
-                      cada obrigação.
-                    </p>
                   </div>
                 ) : (
                   <ul className="divide-y divide-[var(--pv-border)]">

@@ -716,8 +716,7 @@ export default function ClientsPage() {
           </DialogHeader>
           {refreshReport && refreshReport.errors > 0 ? (
             <Alert variant="warning">
-              Alguns CNPJs não foram encontrados ou a Brasil API estava indisponível. Os demais
-              clientes foram atualizados normalmente.
+              Alguns CNPJs não foram encontrados; os demais foram atualizados.
             </Alert>
           ) : null}
           {refreshReport && refreshReport.updated > 0 ? (

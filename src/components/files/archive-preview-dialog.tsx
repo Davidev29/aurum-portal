@@ -79,8 +79,7 @@ export function ArchivePreviewDialog({
         <DialogHeader>
           <DialogTitle>{FILES_UI_STRINGS.confirmMove}</DialogTitle>
           <DialogDescription>
-            Nenhum arquivo foi alterado até esta confirmação. O destino é relativo ao diretório raiz
-            configurado.
+            Nada muda até confirmar; o destino é relativo ao diretório raiz.
           </DialogDescription>
         </DialogHeader>
 

@@ -157,8 +157,7 @@ export function ClientsReportDialog({
         </fieldset>
 
         <p className="text-xs text-[var(--pv-muted)]">
-          O documento usa o Modelo Timbrado configurado nas Configurações. O relatório reflete
-          apenas os clientes visíveis com o filtro atual.
+          Usa o modelo timbrado; inclui apenas os clientes do filtro atual.
         </p>
 
         <DialogFooter>

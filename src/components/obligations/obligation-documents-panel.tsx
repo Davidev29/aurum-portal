@@ -875,8 +875,7 @@ export function ObligationDocumentsPanel({
             </DialogDescription>
           </DialogHeader>
           <p className="text-sm text-[var(--pv-muted)]">
-            Nada é apagado do disco. O arquivo permanece no local de origem até uma decisão
-            explícita.
+            Nada é apagado do disco; o arquivo fica na origem até uma decisão explícita.
           </p>
           <DialogFooter>
             <Button onClick={() => setReasonItem(null)}>Entendi</Button>

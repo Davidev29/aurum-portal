@@ -412,8 +412,7 @@ export function DocumentReviewDialog({
                 </p>
               )}
               <p className="text-[11px] text-[var(--pv-faint)]">
-                Atalhos: ←/→ troca de campo · Enter confirma · Ctrl+Z desfaz edição · Esc fecha sem
-                perder.
+                ←/→ campo · Enter confirma · Esc fecha.
               </p>
             </div>
           )}

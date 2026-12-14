@@ -250,7 +250,7 @@ export function DepartmentsTab() {
           <DialogHeader>
             <DialogTitle>{form.id ? 'Editar departamento' : 'Novo departamento'}</DialogTitle>
             <DialogDescription>
-              Departamentos agrupam obrigações por área (Fiscal, Trabalhista, Contábil…).
+              Agrupam obrigações por área.
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-4">

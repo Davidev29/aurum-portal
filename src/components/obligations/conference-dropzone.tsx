@@ -2295,8 +2295,7 @@ export function ConferenceDropzone() {
               {duplicateTarget
                 ? `${duplicateTarget.clientName ?? ''} · ${duplicateTarget.obligationLabel ?? ''} · ${duplicateTarget.competence || ''}. `
                 : ''}
-              Substitua apenas o documento necessário — cada protocolo é individual e os demais
-              documentos da competência são preservados.
+              Só este documento é substituído; os demais da competência ficam.
             </DialogDescription>
           </DialogHeader>
 

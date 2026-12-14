@@ -138,7 +138,7 @@ export default function EmailAccountsPage() {
         <EmptyState
           icon={<Mail className="h-6 w-6" />}
           title="Nenhuma conta conectada"
-          description="Adicione a primeira caixa de e-mail para começar a receber mensagens e enviar documentos."
+          description="Adicione uma caixa para receber mensagens e enviar documentos."
           action={
             <Button onClick={openCreate}>
               <Plus className="h-4 w-4" aria-hidden="true" />

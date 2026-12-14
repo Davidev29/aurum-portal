@@ -520,9 +520,8 @@ export default function AcessosPage() {
         title="Excluir acesso?"
         description={
           <>
-            O acesso <strong>{deleting?.name}</strong> será removido dos seus acessos. Credenciais e
-            eventos de auditoria já registrados são preservados; sessões abertas continuam até serem
-            fechadas.
+            O acesso <strong>{deleting?.name}</strong> será removido. Credenciais e auditoria ficam
+            preservadas; sessões abertas seguem até serem fechadas.
           </>
         }
         confirmLabel="Excluir acesso"

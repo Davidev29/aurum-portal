@@ -24,7 +24,7 @@ export default function NfseColetasPage() {
       <PageHeader
         eyebrow="Módulo NFS-e · Coleta de documentos fiscais"
         title={client?.name ?? 'Coletas NFS-e'}
-        description="Busca por NSU no ADN Contribuintes, importação manual de XML/PDF e acervo canônico com DANFSe."
+        description="Busca por NSU no ADN, importação XML/PDF e acervo com DANFSe."
         icon={<Inbox className="h-5 w-5" />}
         actions={
           <>

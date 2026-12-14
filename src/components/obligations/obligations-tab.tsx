@@ -25,7 +25,6 @@ import { ScreenSkeleton } from '@/components/ui/primitives'
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,

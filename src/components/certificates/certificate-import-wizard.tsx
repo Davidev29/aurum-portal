@@ -253,8 +253,7 @@ export function CertificateImportWizard({
               </div>
             )}
             <Alert variant="info">
-              A senha e enviada apenas para o processo principal, usada para abrir o PFX e cifrada
-              junto ao arquivo. Ela nunca aparece em logs.
+              A senha vai só ao processo principal e é cifrada com o arquivo; nunca vai para logs.
             </Alert>
           </div>
         ) : null}
@@ -263,7 +262,7 @@ export function CertificateImportWizard({
           <div className="space-y-4">
             <Field
               label="Vincular a um cliente"
-              hint="Detectar: casa pelo CPF/CNPJ — se o cliente já existe, apenas vincula (sem nova consulta)."
+              hint="Casa pelo CPF/CNPJ; cliente existente apenas vincula."
             >
               <Select value={clientId} onChange={(event) => setClientId(event.target.value)}>
                 <option value="">Detectar automaticamente pelo documento</option>
@@ -289,10 +288,10 @@ export function CertificateImportWizard({
                 className="mt-0.5"
               />
               <span>
-                Confirmo que o escritorio tem autorizacao do titular para importar e usar este
+                Confirmo que o escritório tem autorização do titular para importar e usar este
                 certificado. Para CNPJ, autorizo consultar a Brasil API (apenas o CNPJ) para gravar
-                razão social, e-mail e telefone no cadastro. O consentimento será registrado na
-                auditoria no primeiro vínculo.
+                razão social, e-mail e telefone no cadastro. O consentimento será auditado no
+                primeiro vínculo.
               </span>
             </label>
             {linksClient && !consent ? (

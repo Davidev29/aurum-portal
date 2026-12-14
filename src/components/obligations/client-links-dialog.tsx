@@ -10,7 +10,6 @@ import { describeObligationRule } from '@shared/obligation-rules'
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,

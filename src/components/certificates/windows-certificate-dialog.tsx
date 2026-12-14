@@ -288,7 +288,7 @@ export function WindowsCertificateDialog({
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <Field
                 label="Vincular a um cliente"
-                hint="Detectar: casa pelo documento — cliente existente é apenas vinculado, sem nova consulta."
+                hint="Casa pelo documento; cliente existente apenas vincula."
               >
                 <Select
                   value={clientId}

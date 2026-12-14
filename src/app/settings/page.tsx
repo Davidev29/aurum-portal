@@ -519,7 +519,7 @@ export default function SettingsPage() {
               </div>
               {!officeCnpjError ? (
                 <p className="text-xs text-[var(--pv-muted)]">
-                  Digite os 14 dígitos e busque os dados públicos na Brasil API (consulta auditada).
+                  14 dígitos; consulta auditada à Brasil API.
                 </p>
               ) : null}
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -1059,8 +1059,7 @@ export default function SettingsPage() {
             </div>
 
             <p className="border-t border-[var(--pv-border-subtle)] pt-3 text-xs leading-relaxed text-[var(--pv-muted)]">
-              Banco SQLite, logs e cofre ficam na pasta de dados do Windows. Backup do banco com o
-              aplicativo fechado.
+              Banco, logs e cofre ficam na pasta de dados do Windows; faça backup com o app fechado.
               {' • '}Última leitura: {formatDateTime(new Date().toISOString())}
               {info && !info.isDev
                 ? ` • Build de produção. Nenhum servidor remoto do ${APP_DISPLAY_NAME} é usado.`
@@ -1078,8 +1077,7 @@ export default function SettingsPage() {
                 Restaurar padrões
               </div>
               <p className="mt-1 text-xs leading-relaxed text-[var(--pv-muted)]">
-                Restaura apenas preferências. Clientes, certificados, credenciais e auditoria são
-                mantidos.
+                Só preferências; clientes, certificados e auditoria ficam.
               </p>
             </div>
             <Button

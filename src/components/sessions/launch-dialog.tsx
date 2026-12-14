@@ -610,8 +610,7 @@ export function LaunchDialog({
             {openSession && !forceNew ? (
               <div className="flex items-center gap-2 rounded-lg border border-[var(--pv-success-border)] bg-[var(--pv-success-soft)] p-3 text-xs text-[var(--pv-success)] dark:border-[var(--pv-success-border)] dark:bg-[var(--pv-success-soft)] dark:text-[var(--pv-success)]">
                 <Sparkles className="h-4 w-4" />
-                Já existe uma sessão deste cliente neste serviço. Abrir irá focar a janela
-                existente.
+                Já existe sessão deste cliente; abrir foca a janela.
               </div>
             ) : null}
 
