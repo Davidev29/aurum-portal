@@ -923,7 +923,7 @@ export function DiskExplorer({ enabled, tree }: { enabled: boolean; tree: Folder
               </div>
               {allowed ? (
                 <p className="text-[11px] text-[var(--pv-faint)]">
-                  Arraste arquivos do Windows para cá para anexar na pasta do cliente.
+                  Arraste arquivos para anexar na pasta do cliente.
                 </p>
               ) : null}
             </div>
@@ -1312,7 +1312,7 @@ export function DiskExplorer({ enabled, tree }: { enabled: boolean; tree: Folder
           <DialogHeader>
             <DialogTitle className="truncate">{previewEntry?.name ?? 'Visualizar'}</DialogTitle>
             <DialogDescription>
-              Visualização interna — o arquivo permanece no disco. Nada é alterado.
+              Visualização interna; o arquivo não é alterado.
               {previewData?.truncated ? ' Prévia limitada aos primeiros 10 MB.' : ''}
             </DialogDescription>
           </DialogHeader>
@@ -1444,10 +1444,7 @@ export function DiskExplorer({ enabled, tree }: { enabled: boolean; tree: Folder
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>Parametrizar — {parameterizeEntry?.name}</DialogTitle>
-            <DialogDescription>
-              Vincule à obrigação e informe a competência. A conferência completa continua no painel
-              de Obrigações.
-            </DialogDescription>
+            <DialogDescription>Vincule à obrigação e informe a competência.</DialogDescription>
           </DialogHeader>
           <div className="grid gap-3">
             <label className="grid gap-1 text-xs font-bold">

@@ -53,7 +53,7 @@ export function FoldersTree({
       <EmptyState
         icon={<FolderOpen className="h-5 w-5" />}
         title="Nenhuma pasta semeada ainda"
-        description="Valide o diretório raiz acima para criar a arquitetura padrão de todos os clientes."
+        description="Valide o diretório raiz para criar a estrutura dos clientes."
       />
     )
   }

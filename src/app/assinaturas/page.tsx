@@ -1894,7 +1894,7 @@ export default function AssinaturasPage() {
                 <EmptyState
                   className="min-h-0 flex-1 overflow-y-auto pv-scroll"
                   title="Nenhum certificado encontrado"
-                  description="Nenhum certificado válido corresponde à busca. Limpe a busca para ver todos."
+                  description="Nenhum certificado corresponde à busca."
                   action={
                     <Button
                       variant="secondary"

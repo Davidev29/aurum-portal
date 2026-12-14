@@ -348,7 +348,7 @@ export function MatrixGrid() {
             {clipboard.sourceClientName ?? 'cliente'}.
           </span>
           <span className="text-[var(--pv-muted)]">
-            Passe o mouse sobre outro cliente e clique em Colar.
+            Cole em outro cliente pela coluna de ações.
           </span>
           <button
             type="button"

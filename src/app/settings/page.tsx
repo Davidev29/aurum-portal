@@ -1130,7 +1130,7 @@ export default function SettingsPage() {
         open={resetOpen}
         onOpenChange={setResetOpen}
         title="Restaurar configurações?"
-        description="Tema, dados do escritório e demais preferências voltam ao padrão. Nenhum dado de cliente ou certificado é apagado."
+        description="Voltam ao padrão; nenhum dado de cliente ou certificado é apagado."
         confirmLabel="Restaurar padrões"
         onConfirm={() => void reset()}
       />

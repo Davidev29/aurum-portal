@@ -408,9 +408,7 @@ export function FilesExplorer({ initialClientId }: { initialClientId?: string })
         <DialogContent className="max-w-lg">
           <DialogHeader>
             <DialogTitle>{viewing?.storedName ?? 'Arquivo'}</DialogTitle>
-            <DialogDescription>
-              Metadados do registro — o conteúdo do arquivo permanece no disco local.
-            </DialogDescription>
+            <DialogDescription>Metadados; o arquivo permanece no disco.</DialogDescription>
           </DialogHeader>
           <div className="grid gap-2 rounded-lg border border-[var(--pv-border)] p-3 text-sm">
             <span>Caminho relativo: {viewing?.relativePath}</span>

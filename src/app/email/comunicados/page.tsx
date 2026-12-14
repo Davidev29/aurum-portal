@@ -69,7 +69,7 @@ export default function EmailBroadcastsPage() {
         <EmptyState
           icon={<Megaphone className="h-6 w-6" />}
           title="Nenhum comunicado criado"
-          description="Crie o primeiro comunicado, pré-visualize o público e acompanhe o envio em lotes."
+          description="Pré-visualize o público e acompanhe o envio em lotes."
           action={
             <Button onClick={() => setComposerOpen(true)}>
               <Plus className="h-4 w-4" aria-hidden="true" />

@@ -1067,8 +1067,7 @@ export function ServiceFormDialog({
                 </Select>
                 {teachAuthMethod === 'certificate' && (clientsQuery.data ?? []).length === 0 ? (
                   <p className="mt-1.5 text-xs text-[var(--pv-warning)]">
-                    Cadastre um cliente primeiro (Clientes → Novo cliente) para ensinar o fluxo de
-                    certificado — o certificado precisa de um dono.
+                    Cadastre um cliente primeiro (Clientes → Novo cliente).
                   </p>
                 ) : null}
               </Field>
@@ -1126,7 +1125,7 @@ export function ServiceFormDialog({
                 <Field
                   label="Qual certificado você quer usar?"
                   required
-                  hint="O portal pedirá o certificado no carregamento — o AurumBit injeta pela impressão digital (A1)"
+                  hint="O AurumBit injeta o A1 pela impressão digital."
                 >
                   <Select
                     value={teachCertificateId}
@@ -1141,8 +1140,7 @@ export function ServiceFormDialog({
                   </Select>
                   {usableCertificates.length === 0 ? (
                     <p className="mt-1.5 text-xs text-[var(--pv-warning)]">
-                      Nenhuma A1 válida instalada para este cliente — instale/vincule uma primeiro
-                      (Clientes → Certificados) e volte aqui.
+                      Nenhuma A1 válida para este cliente; vincule em Clientes → Certificados.
                     </p>
                   ) : null}
                 </Field>
@@ -1169,8 +1167,7 @@ export function ServiceFormDialog({
                   {teachClientId && (credentialsQuery.data ?? []).length === 0 ? (
                     <p className="-mt-2 flex items-start gap-1.5 text-xs leading-snug text-[var(--pv-warning)]">
                       <CircleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      Nenhuma credencial cadastrada ainda — a gravação segue mesmo assim; depois
-                      vincule uma credencial a este acesso.
+                      Sem credencial; a gravação segue e você vincula depois.
                     </p>
                   ) : null}
                 </>
@@ -1204,15 +1201,13 @@ export function ServiceFormDialog({
               {wizardState.loggedInHint ? (
                 <p className="flex items-start gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-800 dark:text-emerald-300">
                   <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  Parece que você entrou ✓ — ao chegar na área logada, clique em “Concluir
-                  gravação”.
+                  Entrou ✓ — na área logada, clique em “Concluir gravação”.
                 </p>
               ) : null}
               {wizardState.durationWarning ? (
                 <p className="flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
-                  <Timer className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />A gravação
-                  será encerrada em 5 min. O que foi capturado será salvo como rascunho — nada se
-                  perde.
+                  <Timer className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  Encerra em 5 min; o capturado fica salvo como rascunho.
                 </p>
               ) : null}
               {wizardState.warnings.length > 0 ? (
@@ -1225,7 +1220,7 @@ export function ServiceFormDialog({
               {wizardState.status === 'error' ? (
                 <p className="flex items-start gap-2 rounded-xl border border-[var(--pv-danger)]/40 bg-[var(--pv-danger)]/10 px-3 py-2 text-xs font-medium text-[var(--pv-danger)]">
                   <CircleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />A
-                  gravação não pôde ser compilada. Descarte e regrave — nada será salvo.
+                  gravação não pôde ser compilada; descarte e regrave.
                 </p>
               ) : null}
               {cancelConfirm ? (
@@ -1357,8 +1352,7 @@ export function ServiceFormDialog({
               (credentialsQuery.data ?? []).length === 0 ? (
                 <p className="flex items-start gap-1.5 text-xs leading-snug text-[var(--pv-warning)]">
                   <CircleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  Para testar, o acesso precisa de uma credencial — vincule uma em Editar →
-                  Credenciais e abra o acesso depois.
+                  Para testar, vincule uma credencial em Editar → Credenciais.
                 </p>
               ) : null}
             </div>

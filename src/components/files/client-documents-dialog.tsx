@@ -167,9 +167,8 @@ export function ClientDocumentsDialog({
         ) : partnerLink ? (
           <Alert variant="info" title="Sócio não tem pasta própria">
             {client?.name ?? 'Este cliente'} é sócio de {partnerLink.companyName}. Os documentos
-            dele ficam em DOCUMENTAÇÃO SOCIAL › sócios, dentro da pasta da empresa. Abra os
-            documentos pela empresa ou sincronize a estrutura em Configurações → Diretório e pastas
-            dos clientes.
+            ficam em DOCUMENTAÇÃO SOCIAL › sócios, na pasta da empresa. Abra pela empresa ou
+            sincronize a estrutura em Configurações → Diretório e pastas dos clientes.
           </Alert>
         ) : isLoading ? (
           <ScreenSkeleton variant="detail" />

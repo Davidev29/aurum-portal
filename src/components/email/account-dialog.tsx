@@ -884,9 +884,8 @@ export function AccountDialog({
                           <p className="mt-1.5 text-[10.5px] leading-snug text-[var(--pv-faint)]">
                             Se {oauthLabel} mostrar <strong>redirect_uri_mismatch</strong>,{' '}
                             <strong>unverified app</strong> ou{' '}
-                            <strong>admin_policy_enforced</strong>, revise o tipo de app (Desktop),
-                            os usuários de teste e a autorização do Client ID em Configurações de
-                            e-mail.
+                            <strong>admin_policy_enforced</strong>, revise o tipo de app (Desktop) e
+                            a autorização do Client ID.
                           </p>
                         </div>
                       ) : null}

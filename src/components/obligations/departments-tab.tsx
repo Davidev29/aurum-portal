@@ -249,9 +249,7 @@ export function DepartmentsTab() {
         <DialogContent className="max-w-lg">
           <DialogHeader>
             <DialogTitle>{form.id ? 'Editar departamento' : 'Novo departamento'}</DialogTitle>
-            <DialogDescription>
-              Agrupam obrigações por área.
-            </DialogDescription>
+            <DialogDescription>Agrupam obrigações por área.</DialogDescription>
           </DialogHeader>
           <div className="grid gap-4">
             <Field label="Nome" required>

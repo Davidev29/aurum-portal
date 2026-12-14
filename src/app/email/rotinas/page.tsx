@@ -84,7 +84,7 @@ export default function EmailSchedulesPage() {
             <EmptyState
               icon={<CalendarClock className="h-6 w-6" />}
               title="Nenhuma rotina agendada"
-              description="Crie uma rotina para disparar comunicados ou avisos de entrega automaticamente."
+              description="Dispare comunicados ou avisos de entrega automaticamente."
               action={
                 <Button onClick={openCreate}>
                   <Plus className="h-4 w-4" aria-hidden="true" />

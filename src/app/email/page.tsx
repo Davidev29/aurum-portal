@@ -187,7 +187,7 @@ export default function EmailPage() {
             </Link>
           }
         >
-          Reative o módulo nas configurações de e-mail para voltar a usar a caixa de entrada.
+          Reative o módulo nas configurações de e-mail.
         </Alert>
       ) : accountsQ.isLoading ? (
         <ScreenSkeleton variant="list" />
@@ -207,7 +207,7 @@ export default function EmailPage() {
         <EmptyState
           icon={<Mail className="h-6 w-6" />}
           title="Nenhuma conta de e-mail configurada"
-          description="Conecte uma conta para receber mensagens e enviar documentos aos clientes."
+          description="Conecte uma conta para receber e enviar documentos."
           action={<Button onClick={() => setSetupOpen(true)}>Configurar conta</Button>}
         />
       ) : (

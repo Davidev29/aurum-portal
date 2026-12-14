@@ -263,9 +263,7 @@ export function GroupsTab() {
         <DialogContent className="max-w-2xl">
           <DialogHeader>
             <DialogTitle>{form.id ? 'Editar grupo' : 'Novo grupo de obrigações'}</DialogTitle>
-            <DialogDescription>
-              A prévia abaixo mostra o resultado.
-            </DialogDescription>
+            <DialogDescription>A prévia abaixo mostra o resultado.</DialogDescription>
           </DialogHeader>
           <div className="grid gap-4">
             <div className="grid gap-4 sm:grid-cols-2">
@@ -309,7 +307,7 @@ export function GroupsTab() {
             <div className="max-h-64 overflow-y-auto rounded-xl border border-[var(--pv-border)] pv-scroll">
               {obligationsByDepartment.length === 0 ? (
                 <p className="px-4 py-6 text-center text-xs text-[var(--pv-muted)]">
-                  Nenhuma obrigação encontrada. Cadastre obrigações na aba “Obrigações”.
+                  Nenhuma obrigação encontrada.
                 </p>
               ) : (
                 obligationsByDepartment.map(([departmentName, items]) => (

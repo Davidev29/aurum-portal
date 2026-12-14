@@ -99,7 +99,7 @@ export default function EmailAccountsPage() {
     <AppShell>
       <PageHeader
         title="Contas de e-mail"
-        description="Conecte as caixas usadas pelo escritório para receber e enviar mensagens."
+        description="Caixas do escritório para receber e enviar mensagens."
         icon={<Mail className="h-5 w-5" />}
         actions={
           <>

@@ -200,8 +200,8 @@ export default function SessionsPage() {
         description={
           <>
             A janela de <strong>{closing?.clientName}</strong> em{' '}
-            <strong>{closing?.serviceName}</strong> será fechada e os cookies descartados; a auditoria
-            é preservada.
+            <strong>{closing?.serviceName}</strong> será fechada e os cookies descartados; a
+            auditoria é preservada.
           </>
         }
         confirmLabel="Encerrar sessão"

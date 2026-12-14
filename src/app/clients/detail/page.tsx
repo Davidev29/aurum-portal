@@ -321,7 +321,8 @@ export default function ClientDetailPage() {
 
       {client.status === 'archived' ? (
         <Alert variant="warning" className="mb-5" title="Cliente arquivado">
-          Novas sessões bloqueadas. Restaure o cliente para voltar a usar certificados e credenciais.
+          Novas sessões bloqueadas. Restaure o cliente para voltar a usar certificados e
+          credenciais.
         </Alert>
       ) : null}
 
@@ -775,8 +776,8 @@ export default function ClientDetailPage() {
         title="Excluir credencial?"
         description={
           <>
-            A credencial <strong>{deletingCredential?.label}</strong> será removida do cofre. Sessões
-            abertas seguem até serem fechadas.
+            A credencial <strong>{deletingCredential?.label}</strong> será removida do cofre.
+            Sessões abertas seguem até serem fechadas.
           </>
         }
         confirmLabel="Excluir"

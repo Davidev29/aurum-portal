@@ -104,7 +104,7 @@ export function ClientLinksDialog({
               </div>
             ) : sorted.length === 0 ? (
               <p className="px-4 py-8 text-center text-sm text-[var(--pv-muted)]">
-                Nenhum vínculo registrado. Use a matriz ou “Colar vínculos” para criar.
+                Nenhum vínculo registrado.
               </p>
             ) : (
               <table className="w-full text-sm">

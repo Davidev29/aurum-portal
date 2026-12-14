@@ -580,7 +580,7 @@ export function DfePdfPreviewDialog({
             Visualização do Documento Fiscal
           </DialogTitle>
           <DialogDescription className="text-xs">
-            Conferência do documento fiscal localizado e auditado no repositório local.
+            Conferência do documento fiscal.
           </DialogDescription>
         </DialogHeader>
 

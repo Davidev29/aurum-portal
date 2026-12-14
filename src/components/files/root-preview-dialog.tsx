@@ -78,8 +78,8 @@ export function RootPreviewDialog({
 
             {preview.collisions.length > 0 ? (
               <Alert variant="warning" title="Colisões detectadas">
-                {preview.collisions.length} cliente(s) apontam para a mesma pasta. O sistema vai
-                alocar um nome único com sufixo, sem tocar na pasta existente.
+                {preview.collisions.length} cliente(s) apontam para a mesma pasta; o sistema aloca
+                um nome único, sem tocar na pasta existente.
               </Alert>
             ) : null}
 
@@ -113,8 +113,8 @@ export function RootPreviewDialog({
 
             {preview.untracked.length > 0 ? (
               <Alert variant="warning" title="Pastas não mapeadas">
-                {preview.untracked.length} pasta(s) na raiz não correspondem a clientes: serão
-                preservadas, sem alteração.
+                {preview.untracked.length} pasta(s) na raiz não correspondem a clientes; serão
+                preservadas.
               </Alert>
             ) : null}
           </div>
