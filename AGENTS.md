@@ -40,3 +40,9 @@ O conhecimento durável deste repositório vive em `knowledge/` (projeto Basic M
 As notas são markdown versionado: revise como qualquer outro arquivo do repo. O plugin `.opencode/plugins/knowledge-graph.ts` reaplica este lembrete em toda requisição.
 
 <!-- END:knowledge-graph -->
+
+## Documentação
+
+Todo Markdown versionado segue `docs/ESTILO_DOCUMENTACAO.md`. Cada documento é classificado como **vivo**,
+**proposta**, **histórico** ou **substituído**: registros datados recebem aviso no topo e não são reescritos.
+Antes de commitar, rode `npm run format:check`.

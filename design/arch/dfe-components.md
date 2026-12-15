@@ -1,5 +1,10 @@
 # Architecture: DF-e tabs (NFe / NFCe / CTe / MDFe)
 
+> **Documento histórico.** Registra a proposta de 6 de dezembro de 2026. As abas DF-e
+> existem hoje em `src/components/dfe/`, dentro da Central em `/central-notas-fiscais`;
+> caminhos e modelos deste documento não são os atuais. Consulte
+> [Módulo DF-e](../../knowledge/modulo-dfe.md) para o presente.
+
 **Status:** Proposed (frontend-only, no implementation yet)
 **Data:** 06/dez/2026
 **Contexto:** `src/app/nfse/painel/page.tsx` (tab bar existente)

@@ -1,5 +1,10 @@
 # Plano de implementação — Fluidez total: pool multithread do sweep DF-e + framer-motion fora do shell
 
+> **Documento histórico.** Plano executado em 8 de dezembro de 2026; o §11 registra o
+> resultado e o [Relatório de performance, boot e Central](relatorio-performance-boot-central-notas-2026-12-08.md)
+> §§8–9 consolida as medições. Consulte [Módulo DF-e](../knowledge/modulo-dfe.md) para o
+> presente.
+
 Data: 2026-12-08 · Status: **executado em 2026-12-08** (Fases 0–2 entregues; Fase 3 avaliada e adiada com critério — ver §11)
 Prioridade: máxima — fluidez da ferramenta **sem** regressão visual (beleza = design system atual intacto) e **sem** mudança de comportamento funcional.
 

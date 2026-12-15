@@ -1,5 +1,8 @@
 # Checklist de release — Gravação Assistida (Fase 5)
 
+> **Documento histórico.** Registra o checklist de release de 13 de novembro de 2026.
+> Consulte [RECORDING_GUIDE.md](RECORDING_GUIDE.md) para o uso presente.
+
 Itens de release verificados nesta entrega (2026-11-13). Os itens marcados
 **operador** exigem acesso real/rede fora desta máquina.
 

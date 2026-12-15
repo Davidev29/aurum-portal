@@ -1,5 +1,10 @@
 # Estudo 01 — Atualizações e implantações da NFS-e nacional (foco em emissão)
 
+> **Documento histórico.** Estudo datado de 3 de dezembro de 2026. A emissão de NFS-e foi
+> descontinuada e removida do código ([ADR 0019](../../adr/0019-nfse-somente-coleta.md)); hoje o
+> módulo NFS-e faz somente coleta de documentos do ADN Contribuintes. Este texto não descreve o
+> escopo atual; consulte [Módulo NFS-e](../../../knowledge/nfse.md) para o presente.
+
 - **Data do estudo:** 2026-12-03
 - **Escopo:** conformidade para **emissão** de NFS-e no padrão nacional (SEFIN/ADN/DPS/eventos/validações/IBS-CBS/CNPJ alfanumérico/procuração/calculadora).
 - **Fonte primária:** página oficial “Atualizações e Implantações” da NFS-e nacional, consultada em 2026-12-03.

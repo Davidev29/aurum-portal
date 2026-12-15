@@ -1,6 +1,6 @@
 # ADR 0010 — Módulo de Comunicação, Triagem e Entrega ao Cliente
 
-- **Status:** Revisão 2.7 proposta (fechada para execução) — Q4/Q6/Q7/Q9 resolvidas; Q1/Q8 com defaults; Q2/Q3/Q5 postergadas
+- **Status:** Revisão 2.7 proposta (fechada para execução) — Q4/Q6/Q7/Q9 resolvidas; Q1/Q8 com defaults; Q2/Q3/Q5 postergadas; canal Telegram superado na prática pelo [plano v4](../comunicacao/PLANO_V4_WHATSAPP_OFICIAL.md) (WhatsApp oficial + e-mail)
 - **UX/UI:** [`docs/comunicacao/UX_PROPOSTA.md`](../comunicacao/UX_PROPOSTA.md) — incorporada ao plano v2.7
 - **Correções v2.5:** `messages.delivery_id` não-único (thanks + documento), `delivery_consents.channel_id` + regra do mesmo canal, `MAX_DOCUMENT_BYTES=48MB`, prioridade `review > attention`, parse sem `s` isolado com normalização NFD, `comms:templates:test`, purge nunca toca prova de entrega, Q9 no go/no-go, T49 (oferta única)
 - **Correções v2.7 (fechamento):** R20 WhatsApp cadastrável desde o MVP (só cadastra/quarentena até F4.1); R21 bot envia código de verificação; R22 `consent_at` na 1ª oferta; R23 Q9 criar slots (`comms:templates:create` + T51); Q7 emendada; Q6 90 dias confirmado

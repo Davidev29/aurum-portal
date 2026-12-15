@@ -1,6 +1,6 @@
 # ADR 0017 — Fail-closed e auditoria bloqueante; sem "modo livre" de certificado
 
-- **Status:** Aceito
+- **Status:** Aceita
 - **Data:** 02/dez/2026
 - **Decisores:** Equipe AurumBit Portal
 - **Relacionados:** ADR 0004/0005 (cofre), 0011

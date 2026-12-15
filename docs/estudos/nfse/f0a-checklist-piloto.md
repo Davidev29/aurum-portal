@@ -1,5 +1,10 @@
 # F0a — Checklist de qualificação do piloto (NFS-e Nacional)
 
+> **Documento histórico.** Estudo datado de 3 de dezembro de 2026. A emissão de NFS-e foi
+> descontinuada e removida do código ([ADR 0019](../../adr/0019-nfse-somente-coleta.md)); hoje o
+> módulo NFS-e faz somente coleta de documentos do ADN Contribuintes. Este texto não descreve o
+> escopo atual; consulte [Módulo NFS-e](../../../knowledge/nfse.md) para o presente.
+
 - **Data:** 2026-12-03
 - **Status:** Rascunho F0a. Usar como checklist operacional antes de F2 (primeira emissão real em Produção Restrita).
 - **Regra:** item só pode ser marcado como concluído com evidência (print/log/snapshot/hash/data/responsável).

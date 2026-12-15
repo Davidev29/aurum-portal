@@ -1,5 +1,9 @@
 # UX do Módulo de Comunicação — proposta para incorporar ao plano v2.7
 
+> **Substituído.** Proposta de UX datada de 30/11/2026 para o plano v2.7 (Telegram no MVP).
+> Superada pelo [PLANO_V4_WHATSAPP_OFICIAL.md](PLANO_V4_WHATSAPP_OFICIAL.md); mantida como
+> registro da decisão anterior.
+
 - **Data:** 30/nov/2026
 - **Status:** Proposta de UX/UI — insumo para `PLANO_IMPLEMENTACAO.md` v2.7 e ADR 0010 v2 (decisões do dono aplicadas: WhatsApp cadastrável no modal desde o MVP, bot envia código, consent_at na 1ª oferta, criar slots liberado)
 - **Premissas:** `communicationModuleEnabled=false` por padrão; Telegram no MVP; WhatsApp só redirecionamento (MVP) até F4.1; PDF direto após consentimento (Q4); nuvem/LLM/grupos/áudio fora de escopo.

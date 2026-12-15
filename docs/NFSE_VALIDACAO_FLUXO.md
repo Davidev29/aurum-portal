@@ -1,7 +1,14 @@
 # Validação do fluxo NFS-e — Fases 0–3 executadas + Fase 4 (roteiro do dono)
 
-> **Histórico:** a emissão de NFS-e foi descontinuada (ADR 0019). Para a coleta
-> vigente, ver `docs/NFSE_PADRAO_ATUAL.md` e `tests/e2e/nfse-coleta-visual.spec.ts`.
+> **Documento histórico.** Registro de 02/12/2026, na branch `nfse_emissor`. A
+> emissão de NFS-e foi descontinuada ([ADR 0019](adr/0019-nfse-somente-coleta.md))
+> e este relatório não descreve o produto atual. Para a coleta vigente, consulte
+> [NFSE_PADRAO_ATUAL.md](NFSE_PADRAO_ATUAL.md) e
+> [tests/e2e/nfse-coleta-visual.spec.ts](../tests/e2e/nfse-coleta-visual.spec.ts).
+>
+> **Links desatualizados:** `scripts/nfse/validate-real-connection.ts` e
+> `tests/e2e/nfse-emissor-visual.spec.ts` não existem mais no repositório; as
+> capturas em `docs/evidencias/nfse-fluxo/` permanecem.
 
 > Branch `nfse_emissor`. Escopo: validação executável da conexão real
 > (Fases 0–3 do plano em `docs/INTEGRACAO_PORTAL_NACIONAL.md` +

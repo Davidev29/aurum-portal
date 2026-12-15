@@ -1,5 +1,9 @@
 # Isolation Critic — DF-e tabs (NFe / NFCe / CTe / MDFe)
 
+> **Documento histórico.** Registra a revisão de 6 de dezembro de 2026. Não descreve
+> necessariamente o comportamento atual; consulte [Módulo DF-e](../../knowledge/modulo-dfe.md)
+> para o presente.
+
 **Reviewed document:** `design/arch/dfe-components.md`  
 **Reviewer:** isolation-critic (design review, no implementation)  
 **Date:** 06/dez/2026  

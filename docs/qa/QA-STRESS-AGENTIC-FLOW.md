@@ -1,5 +1,9 @@
 # Fluxo Agêntico de QA — Testes de Stress do AurumBit Portal
 
+> **Documento histórico.** Registra a metodologia de 12 de novembro de 2026. Não descreve
+> necessariamente o processo atual; consulte
+> [Testes e Qualidade](../../knowledge/testes-qualidade.md) para o presente.
+
 **Versão:** 1.0 · **Data:** 2026-11-12 · **Escopo:** validação de todos os fluxos da aplicação
 sob fluxo de trabalho pesado (carga local, Windows, aplicação desktop local-only).
 

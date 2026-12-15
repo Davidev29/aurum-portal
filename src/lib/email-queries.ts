@@ -218,6 +218,14 @@ export function useMicrosoftOAuthStart() {
   })
 }
 
+/** Encerra a espera do consentimento (o start em andamento rejeita). */
+export function useOAuthCancel() {
+  return useMutation({
+    mutationFn: (provider: 'google' | 'microsoft') =>
+      aurumBitPortal().email.oauth.cancel({ provider }),
+  })
+}
+
 export function useEmailAccountSetDefault() {
   const invalidate = useEmailInvalidate()
   return useMutation({

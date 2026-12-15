@@ -1,5 +1,9 @@
 # UX Critic Review — mover "Central de notas" para o menu raiz
 
+> **Documento histórico.** Registra a revisão de 6 de dezembro de 2026. Não descreve
+> necessariamente o comportamento atual; consulte [Módulo DF-e](../../knowledge/modulo-dfe.md)
+> e [Padrão atual do módulo NFS-e](../../docs/NFSE_PADRAO_ATUAL.md) para o presente.
+
 **Revisor:** UX Critic (subagente)
 **Data:** 06/dez/2026
 **Tipo:** revisão de design/UX — **sem código**

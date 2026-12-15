@@ -1,11 +1,18 @@
 # Padrão atual — Módulo NFS-e (somente coleta)
 
-> Documento canônico do padrão vigente do módulo NFS-e após o fim da emissão
-> (ADR 0019/0020). Atualizado em 09/12/2026.
-> Complementa: `docs/adr/0016-nfse-armazenamento-canonico.md`,
-> `docs/adr/0018-nfse-tomadas-entradas-saidas.md`,
-> `docs/adr/0020-nfse-coleta-worker-central.md`,
-> `design/ux/nfse-central-de-notas.md`.
+> **Status:** vivo · **Última revisão:** 15/12/2026 · **Fonte de verdade:**
+> `electron/main/nfse/`
+>
+> **Estado operacional:** coleta em homologação; não use em produção até a
+> validação do fluxo real.
+
+Padrão vigente do módulo NFS-e, que apenas coleta documentos do ADN Contribuintes.
+
+> **Nota:** complementa [ADR 0016](adr/0016-nfse-armazenamento-canonico.md),
+> [ADR 0018](adr/0018-nfse-tomadas-entradas-saidas.md),
+> [ADR 0019](adr/0019-nfse-somente-coleta.md),
+> [ADR 0020](adr/0020-nfse-coleta-worker-central.md) e
+> [design/ux/nfse-central-de-notas.md](../design/ux/nfse-central-de-notas.md).
 
 ---
 
@@ -174,7 +181,7 @@ existentes foram alinhados pela migração v42.
 | `electron/main/nfse/infrastructure/nfse-nsu-control.ts` | Cursor NSU |
 | `electron/main/nfse/domain/direcao-policy.ts` | Classificação de direção |
 | `electron/main/nfse/infrastructure/danfse-renderer.ts` (+ `danfse-nacional/**`) | DANFSe auxiliar (NT 008) |
-| `electron/main/nfse/handlers.ts` | Canais `nfse:coletas:*`, `nfse:status`, `nfse:taxSettings:*` |
+| `electron/main/nfse/handlers.ts` | Canais `nfse:coletas:*` e `nfse:status` |
 | `electron/main/db/repositories/nfse-collected-notes.ts` | Repositório do acervo |
 | `src/components/nfse/nfse-coletas-manage-panel.tsx` | Gestão das coletas |
 | `src/components/central/nfse-coletas-read-panel.tsx` | Aba NFS-e da Central (leitura) |

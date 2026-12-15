@@ -19,7 +19,7 @@ permalink: aurumbit-portal/adrs
 - [0007] Consulta externa de CNPJ somente com opt-in.
 - [0008] Módulo de assinatura de PDF (PAdES-B-T).
 - [0009] Arquivos e automação documental.
-- [0010] Comunicação e entrega de clientes (Telegram, opt-in).
+- [0010] Comunicação e entrega de clientes (revisão 2.7, opt-in; Telegram era o canal do MVP) - canal superado pelo plano v4 (WhatsApp oficial + e-mail).
 - [0011] NFS-e no main, local-only; renderer só via IPC.
 - [0012] Porta NfseGateway com adaptadores e leiaute versionado.
 - [0013] Fila persistente com lease, idempotência e consulta pré-retry.

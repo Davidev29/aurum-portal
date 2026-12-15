@@ -1,5 +1,9 @@
 # Relatório — Performance, boot congelado e Central de Notas Fiscais
 
+> **Documento histórico.** Registra as medições de 8 de dezembro de 2026. Não descreve
+> necessariamente o comportamento atual; consulte [Módulo DF-e](../knowledge/modulo-dfe.md)
+> para o presente.
+
 Data: 2026-12-08 · Escopo: avaliação completa de peso/lentidão + correção da
 Central de notas fiscais (documentos contados, mas nunca exibidos) + boot que
 congelava antes da janela abrir. Nenhuma funcionalidade básica foi removida.

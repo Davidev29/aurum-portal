@@ -1,4 +1,4 @@
-﻿# Estudo multiagente e plano â€” MÃ³dulo de EmissÃ£o de NFS-e (SNNFS-e)
+# Estudo multiagente e plano â€” MÃ³dulo de EmissÃ£o de NFS-e (SNNFS-e)
 
 **Data:** 02/dez/2026
 **Objeto:** viabilidade, arquitetura e plano de implementaÃ§Ã£o de um mÃ³dulo de emissÃ£o de

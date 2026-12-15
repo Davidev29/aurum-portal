@@ -160,6 +160,8 @@ export interface EmailContainer {
     clientSecret?: string
   }): EmailGoogleOAuthStatus
   startMicrosoftOAuth(input?: { accountId?: string; loginHint?: string }): Promise<EmailAccount>
+  /** Encerra a espera do consentimento (botão Cancelar/fechar o assistente). */
+  cancelOAuth(provider: 'google' | 'microsoft'): void
   listMessages(filter?: EmailMessageFilter): EmailMessageSummary[]
   getMessage(id: string): EmailMessageDetail
   sendMessage(input: SendEmailInput): EmailOutboxItem
@@ -876,6 +878,8 @@ export function createEmailContainer(input: EmailContainerInput): EmailContainer
     return oauthStatus(db, vault, getSettings, provider)
   }
 
+  const oauthAborts = new Map<OAuthMailProvider, AbortController>()
+
   /**
    * Login OAuth2 (Google/Microsoft) de ponta a ponta: consentimento no
    * navegador, tokens no cofre e conta criada/reconectada. Microsoft sempre
@@ -910,11 +914,14 @@ export function createEmailContainer(input: EmailContainerInput): EmailContainer
       hasLoginHint: Boolean(loginHint),
     })
     let tokens: Awaited<ReturnType<typeof runner>>
+    const controller = new AbortController()
+    oauthAborts.set(provider, controller)
     try {
       tokens = await runner({
         clientId: config.clientId,
         clientSecret: config.clientSecret,
         loginHint,
+        signal: controller.signal,
         onAuthorizationUrl: (url) => input.broadcast?.('email:oauthUrl', { url }),
       })
     } catch (error) {
@@ -923,6 +930,8 @@ export function createEmailContainer(input: EmailContainerInput): EmailContainer
         message: error instanceof Error ? error.message.slice(0, 200) : 'erro desconhecido',
       })
       throw error
+    } finally {
+      if (oauthAborts.get(provider) === controller) oauthAborts.delete(provider)
     }
     logger.info(`email.oauth_${provider}_consent_ok`, {
       hasRefreshToken: Boolean(tokens.refreshToken),
@@ -1180,6 +1189,9 @@ export function createEmailContainer(input: EmailContainerInput): EmailContainer
     },
     startMicrosoftOAuth(oauthInput) {
       return startOAuthFlow('microsoft', oauthInput)
+    },
+    cancelOAuth(provider) {
+      oauthAborts.get(provider)?.abort()
     },
     listMessages(filter = {}) {
       return listEmailMessages(db, filter).map((row) => toMessageSummary(row))

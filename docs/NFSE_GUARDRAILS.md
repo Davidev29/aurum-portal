@@ -1,8 +1,10 @@
 # Guardrails — Módulo NFS-e (somente coleta)
 
-> Documento de proteção do módulo após o fim da emissão (ADR 0019/0020).
-> Define as **invariantes da coleta** que não podem ser quebradas por futuras
-> alterações, e os **testes** que as protegem. Atualizado em 09/12/2026.
+> **Status:** vivo · **Última revisão:** 15/12/2026 · **Fonte de verdade:**
+> `electron/main/nfse/`
+
+Invariantes da coleta de NFS-e e os testes que as protegem, definidos após o fim
+da emissão ([ADR 0019](adr/0019-nfse-somente-coleta.md)).
 
 ## 1. Regras de ouro (não quebrar)
 
@@ -27,9 +29,9 @@
     chave de acesso; o documento do cliente (CNPJ/CPF) é que é normalizado para consulta.
 9. **Sem PII em log/auditoria:** chaves de acesso via hash; PFX/senha/PEM/XML cru nunca
     vazam para log, auditoria ou UI.
-9. **PDF oficial primeiro:** DANFSe do ADN quando disponível; auxiliar local (NT 008) como
+10. **PDF oficial primeiro:** DANFSe do ADN quando disponível; auxiliar local (NT 008) como
     fallback; `pdf_origem` registra a origem.
-10. **Dados tributários do prestador não fazem parte do produto:** `nfse_tax_settings` foi
+11. **Dados tributários do prestador não fazem parte do produto:** `nfse_tax_settings` foi
     removido (D3). A coleta nunca depende de dados fiscais do cadastro.
 
 ## 2. Arquivos protegidos (não alterar sem testes)

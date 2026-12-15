@@ -1,5 +1,9 @@
 # Quick Design Spec: Skeleton de carregamento nos menus
 
+> **Documento histórico.** Registra a especificação de 28 de novembro de 2026. Não
+> descreve necessariamente o comportamento atual; consulte [DESIGN.md](../../DESIGN.md)
+> para o sistema de design vigente.
+
 **Type**: Addition
 **System**: Shell / navegação + estados de carregamento das telas
 **GDD Reference**: `.preview/ux-spec.md` — “States & Variants” e “Transitions & Animations”

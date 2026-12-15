@@ -1,5 +1,9 @@
 # Avaliação — Documentação, ADRs e Cobertura de Testes (AurumBit Portal 0.1.0)
 
+> **Documento histórico.** Registra a avaliação de 12 de novembro de 2026. Não descreve
+> necessariamente o comportamento atual; consulte
+> [Testes e Qualidade](../../knowledge/testes-qualidade.md) para o presente.
+
 **Data:** 2026-11-12 · **Escopo:** revisão somente leitura de `docs/` (USER_GUIDE, SECURITY, PRIVACY, TERMS, SUPPORT, COLOR_SYSTEM, motion-system, `docs/adr/*`), `README.md`, `tests/`, `vitest.config.ts`, `.github/workflows/ci.yml` — cruzados com o código (`electron/`, `shared/`, `src/`, `scripts/`). Nenhum arquivo do repositório foi modificado; apenas este relatório foi criado.
 **Legenda:** S1 = bloqueador/exposição de release; S2 = significativo, corrigir antes de distribuir; S3 = corrigir em seguida; S4 = nit.
 

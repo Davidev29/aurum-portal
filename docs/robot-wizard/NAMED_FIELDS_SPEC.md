@@ -1,8 +1,8 @@
 # Gravação Assistida — Campos nomeados, ensino sem cliente e dois passes
 
-> Estado: **implementado (Fase 1 funcional)** — 2026-11-13 · acompanha (e aprofunda)
-> `ENGINEERING_PLAN.md`. Fonte única para o que "o robô aprende" e como os dados
-> fluem de ponta a ponta.
+> Estado: **implementado** · Última revisão: 15/12/2026 · Fonte de verdade:
+> `shared/recipe.ts` e `electron/main/recipes/`. Aprofunda o histórico
+> `ENGINEERING_PLAN.md`.
 
 ## 1. O princípio
 

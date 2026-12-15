@@ -1,5 +1,9 @@
 # Avaliação — Renderer/UI e Next.js 16 (AurumBit Portal 0.1.0)
 
+> **Documento histórico.** Registra a avaliação de 12 de novembro de 2026. Não descreve
+> necessariamente o comportamento atual; consulte
+> [Testes e Qualidade](../../knowledge/testes-qualidade.md) para o presente.
+
 Data: 2026-11-12 · Escopo: renderer Next.js 16.4.4 (Turbopack) + React 19.3.1 do AurumBit Portal — rotas em `src/app/*/page.tsx` (10 rotas reais + `layout.tsx` + shell), componentes em `src/components/*`, `src/lib/api.ts`, `src/lib/queries.ts`, `src/lib/obligations-queries.ts`, `src/lib/hooks.ts`, `src/app/globals.css`, `next.config.ts`. Contexto: UI desktop local dentro de Electron (sem SSR real; export estático servido via protocolo `app://aurumbit-portal`). SOMENTE LEITURA; nenhum arquivo do repositório foi modificado (este relatório é a única escrita).
 
 Escala de severidade: **S1** = bloqueia release / perda ou exposição de dados / exploit sem interação · **S2** = falha grave com pré-condição razoável, impacto real ao operador · **S3** = fraqueza relevante, mitigável · **S4** = higiene/dívida técnica/defesa em profundidade.

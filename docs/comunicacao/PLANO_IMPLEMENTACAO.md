@@ -1,5 +1,9 @@
 # Plano de Implementação — Módulo de Comunicação, Triagem e Entrega ao Cliente
 
+> **Substituído.** Superado por [PLANO_V4_WHATSAPP_OFICIAL.md](PLANO_V4_WHATSAPP_OFICIAL.md)
+> (v4.5); a v3.1 do WhatsApp Web também foi descartada e o Telegram saiu do produto. Mantido
+> como registro da decisão anterior.
+
 - **Data:** 30/nov/2026
 - **Status:** Proposto — aguardando decisão do dono
 - **Versão:** **2.7 (fechada para execução)** — Q7 assinada; Q6/Q9 decididas; verificação via bot, consentimento na 1ª oferta, WhatsApp cadastrável desde o MVP

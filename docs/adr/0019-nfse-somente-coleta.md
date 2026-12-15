@@ -1,6 +1,6 @@
 # ADR 0019 — NFS-e somente coleta; fim do módulo de emissão
 
-- **Status:** Aceito
+- **Status:** Aceita
 - **Data:** 09/dez/2026
 - **Decisores:** Equipe AurumBit Portal
 - **Relacionados:** 0011 (Main local-only), 0012 (gateway), 0013 (fila/lease), 0014 (tenant/perfil),

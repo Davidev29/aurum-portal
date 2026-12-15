@@ -1,5 +1,10 @@
 # UX Spec: Central de notas fiscais como item raiz (fora do módulo NFS-e)
 
+> **Documento histórico.** Registra a proposta de 6 de dezembro de 2026. A rota
+> `/central-notas-fiscais` foi criada, mas a aba NFS-e lê o acervo NFS-e (somente leitura)
+> além do Banco DF-e; o modelo de dados proposto aqui não foi adotado. Consulte
+> [Padrão atual do módulo NFS-e](../../docs/NFSE_PADRAO_ATUAL.md) para o presente.
+
 **Status:** Proposta de reorganização — somente design/UX, **sem código**
 **Data:** 06/dez/2026
 **Complementa:** `design/ux/nfse-central-de-notas.md`, `design/ux/dfe-central-tabs.md`,

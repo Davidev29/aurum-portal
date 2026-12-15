@@ -70,7 +70,7 @@ Links externos abrem no navegador padrão e deixam o ambiente isolado do Aplicat
 
 ## 7. Disponibilidade e atualizações
 
-O Aplicativo é fornecido “como está” e pode apresentar indisponibilidades, erros, mudanças de comportamento ou incompatibilidades com portais. Atualizações podem ser manuais ou automáticas, conforme configuração. A URL de atualização do repositório é um placeholder e deve ser substituída por um servidor confiável antes de uso em produção.
+O Aplicativo é fornecido “como está” e pode apresentar indisponibilidades, erros, mudanças de comportamento ou incompatibilidades com portais. Atualizações podem ser manuais ou automáticas, conforme configuração. Não há servidor de atualizações configurado no repositório; a organização deve definir um servidor confiável antes de usar atualização automática.
 
 O Usuário deve validar cada nova versão em ambiente de teste e manter uma cópia do instalador anterior.
 
@@ -87,6 +87,10 @@ Quando ativado, o módulo faz **OCR/extração local** de PDFs com texto selecio
 A renomeação/arquivamento de um arquivo **não é comprovante de entrega nem prova fiscal**. A prova de entrega é o recibo/protocolo emitido pelo portal, registrado na baixa da obrigação. Protocolar direto só ocorre com os guardrails do módulo: confiança ≥90, protocolo oficial, sem conflito, mandato **ativo em tabela** por par cliente/obligação e opt-in daquele par (com herança do padrão global). Na ausência de qualquer um, o documento permanece em "Atenção necessária" para decisão humana. A variável `AURUMBIT_FILES_MANDATE_ID` é apenas facilitador de desenvolvimento e não substitui o mandato registrado em build distribuído.
 
 Documentos são retidos por 90 dias e metadados por 1825 dias (5 anos), com purga diária/manual auditada; protocolos registrados são preservados até o fim da retenção de metadados. Esses prazos são implementação técnica padrão, não parecer jurídico: retenção definitiva, finalidade do mandato e valor probatório por portal continuam sujeitos à decisão do titular/controlador e à análise jurídica.
+
+## 8.2 E-mail
+
+O módulo de e-mail envia e recebe mensagens usando as contas e os provedores configurados pelo Usuário (SMTP/IMAP ou OAuth). O Usuário responde pelo conteúdo enviado, pelos destinatários e pelo cumprimento dos termos e das políticas antispam do provedor. O aplicativo não hospeda o serviço de e-mail: o servidor do provedor é a fonte da verdade e pode manter cópias mesmo após a exclusão local.
 
 ## 9. Limitação de responsabilidade
 

@@ -1,5 +1,10 @@
 # F1 — Gap Analysis: XSD / Builder / IBSCBS (Piloto Enxuto NFS-e Nacional)
 
+> **Documento histórico.** Estudo datado de 3 de dezembro de 2026. A emissão de NFS-e foi
+> descontinuada e removida do código ([ADR 0019](../../adr/0019-nfse-somente-coleta.md)); hoje o
+> módulo NFS-e faz somente coleta de documentos do ADN Contribuintes. Este texto não descreve o
+> escopo atual; consulte [Módulo NFS-e](../../../knowledge/nfse.md) para o presente.
+
 - **Data:** 2026-12-03
 - **Escopo:** análise técnica implementável para fechar gaps P0 de XSD, builder DPS e IBSCBS no piloto enxuto (SIGMA 53.795.990/0001-68, Fortaleza/2304400/CE, cenário inicial R$ 1,00, contabilidade, homologação primeiro).
 - **Status:** **NÃO APTO / NÃO CONFORME COMPROVADO**. Este documento não afirma conformidade oficial com Anexo I/VI, NT 009 ou qualquer XSD do Portal Nacional.

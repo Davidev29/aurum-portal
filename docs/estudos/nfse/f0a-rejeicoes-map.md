@@ -1,5 +1,10 @@
 # F0a — Mapa de rejeições e erros (NFS-e Nacional)
 
+> **Documento histórico.** Estudo datado de 3 de dezembro de 2026. A emissão de NFS-e foi
+> descontinuada e removida do código ([ADR 0019](../../adr/0019-nfse-somente-coleta.md)); hoje o
+> módulo NFS-e faz somente coleta de documentos do ADN Contribuintes. Este texto não descreve o
+> escopo atual; consulte [Módulo NFS-e](../../../knowledge/nfse.md) para o presente.
+
 - **Data:** 2026-12-03
 - **Status:** Rascunho F0a. **Causas, campos e ações oficiais devem ser confirmados no manual/Swagger/NT oficial e em evidência de Produção Restrita.**
 - **Fontes:** `docs/estudos/nfse/01-atualizacoes-e-implantacoes.md`, `08-plano-aptidao-producao.md`, `electron/main/nfse/application/emission-service.ts`, `electron/main/nfse/application/status-worker.ts`, `shared/nfse-emissao.ts`.

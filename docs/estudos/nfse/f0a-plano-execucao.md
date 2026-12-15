@@ -1,5 +1,10 @@
 # F0a — Plano de execução enxuto (F0a / F0b / F1)
 
+> **Documento histórico.** Estudo datado de 3 de dezembro de 2026. A emissão de NFS-e foi
+> descontinuada e removida do código ([ADR 0019](../../adr/0019-nfse-somente-coleta.md)); hoje o
+> módulo NFS-e faz somente coleta de documentos do ADN Contribuintes. Este texto não descreve o
+> escopo atual; consulte [Módulo NFS-e](../../../knowledge/nfse.md) para o presente.
+
 - **Data:** 2026-12-03
 - **Status:** Rascunho operacional F0a. Baseado no Plano v4 (`docs/estudos/nfse/08-plano-aptidao-producao.md`) e estudos 01-07.
 - **Objetivo:** preparar o piloto enxuto (1 empresa / 1 município) para emissão real em Produção Restrita, com gate formal antes de qualquer produção.

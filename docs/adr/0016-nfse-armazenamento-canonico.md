@@ -1,6 +1,6 @@
 # ADR 0016 — Caminho canônico `DEPARTAMENTOS/FISCAL/NFS-e/ANO/COMPETENCIA/NFS-E N° número`, PDF local NT 008, XML fiscal
 
-- **Status:** Aceito
+- **Status:** Aceita
 - **Data:** 02/dez/2026
 - **Decisores:** Equipe AurumBit Portal
 - **Relacionados:** ADR 0009 (storage), 0011

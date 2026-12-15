@@ -1,5 +1,9 @@
 # Verificação ponta a ponta — Módulo NFS-e (agente orquestrador)
 
+> **Documento histórico.** Registra o estado em 5 de dezembro de 2026. A emissão de NFS-e foi
+> descontinuada pelo [ADR 0019](adr/0019-nfse-somente-coleta.md); o módulo hoje faz somente
+> coleta. Consulte [Módulo NFS-e](../knowledge/nfse.md) para o presente.
+
 **Data:** 05/12/2026
 **Método:** 4 frentes de investigação em paralelo (emissão+perfil, captura de documentos, monitoramento diário, testes/conformidade), leitura de código e execução da suíte.
 **Resultado da suíte:** typecheck 0 erros · lint 0 erros (53 avisos) · vitest 108 arquivos / 1121 testes passando · playwright E2E 2/2 passando.

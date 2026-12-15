@@ -1,6 +1,6 @@
 # ADR 0018 — NFS-e Entradas × Saídas; bloco de tomadas com PDF+XML via API
 
-- **Status:** Aceito
+- **Status:** Aceita
 - **Data:** 03/dez/2026
 - **Decisores:** Equipe AurumBit Portal
 - **Relacionados:** ADR 0011 (Main local-only), 0012 (gateway), 0016 (acervo canônico), 0017 (fail-closed)

@@ -1,5 +1,11 @@
 # Captura do Swagger/OpenAPI da API de Parametrização Municipal
 
+> **Documento histórico.** Registro de apoio do estudo de parametrização municipal da NFS-e (sem
+> data registrada no texto). A emissão de NFS-e foi descontinuada e removida do código
+> ([ADR 0019](../../adr/0019-nfse-somente-coleta.md)); hoje o módulo NFS-e faz somente coleta de
+> documentos do ADN Contribuintes. Consulte [Módulo NFS-e](../../../knowledge/nfse.md) para o
+> presente.
+
 ## URLs do Swagger por ambiente
 
 | Ambiente | Swagger UI | Base da API |

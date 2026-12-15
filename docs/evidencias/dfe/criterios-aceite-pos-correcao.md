@@ -1,5 +1,9 @@
 # DF-e pós-correção — critérios de aceite e protocolo de prova (antes/depois)
 
+> **Documento histórico.** Registra critérios e protocolo propostos em 8 de dezembro de 2026;
+> nenhuma consulta à SEFAZ foi executada nesta fase. Consulte
+> [Módulo DF-e](../../../knowledge/modulo-dfe.md) para o presente.
+
 Frente C4 (EVIDÊNCIA REAL). Escopo desta frente: estender
 `scripts/verify-dfe-flow.ts` (sem mudar a CLI nem os campos legados) e definir
 o que conta como prova suficiente em ambiente real. Nenhuma consulta à SEFAZ

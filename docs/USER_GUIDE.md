@@ -1,71 +1,74 @@
-﻿# Guia do usu??rio
+# Guia do usuário
 
-Este guia cobre o uso di??rio do AurumBit Portal 0.1.x em Windows 10/11. Para instala????o, build e diagn??stico, consulte o [README](../README.md) e o [SPIKE_GO_NO_GO](SPIKE_GO_NO_GO.md).
+Este guia cobre o uso diário do AurumBit Portal 0.1.x em Windows 10/11. Para instalação, build e diagnóstico, consulte o [README](../README.md) e o [SPIKE_GO_NO_GO](SPIKE_GO_NO_GO.md).
 
-## 1. Antes de come??ar
+## 1. Antes de começar
 
 ### Requisitos
 
 - Windows 10 ou 11, x64.
 - Perfil Windows dedicado, com senha forte e bloqueio de tela.
-- Certificado digital **A1** em `.pfx` ou `.p12`, v??lido e com chave privada.
-- Autoriza????o do titular para tratar os dados e usar o certificado.
-- Acesso aos portais que ser??o abertos.
+- Certificado digital **A1** em `.pfx` ou `.p12`, válido e com chave privada.
+- Autorização do titular para tratar os dados e usar o certificado.
+- Acesso aos portais que serão abertos.
 
-### O que o aplicativo n??o faz
+### O que o aplicativo não faz
 
-- N??o suporta A3, token, smart card ou PIN.
-- N??o sincroniza dados com nuvem.
-- N??o faz backup autom??tico.
-- N??o gerencia certificados fora de `Cert:\CurrentUser\My`.
-- N??o substitui o site oficial do portal nem valida juridicamente um certificado.
+- Não suporta A3, token, smart card ou PIN.
+- Não sincroniza dados com nuvem.
+- Não faz backup automático.
+- Não gerencia certificados fora de `Cert:\CurrentUser\My`.
+- Não substitui o site oficial do portal nem valida juridicamente um certificado.
 
 ### Primeiro uso
 
 1. Abra o AurumBit Portal.
-2. Confira se o cofre abriu. Se o `safeStorage/DPAPI` estiver indispon??vel, o aplicativo encerra para proteger os dados.
-3. Abra **Configura????es** e revise os tempos de revela????o/c??pia, o limite de sess??es e o comportamento ao fechar.
+2. Confira se o cofre abriu. Se o `safeStorage/DPAPI` estiver indisponível, o aplicativo encerra para proteger os dados.
+3. Abra **Configurações** e revise os tempos de revelação/cópia, o limite de sessões e o comportamento ao fechar.
 4. Cadastre um cliente.
 5. Importe ou vincule um certificado A1.
 6. Cadastre uma credencial, se o portal usar senha.
-7. Abra o portal pela **Store**.
+7. Abra o portal em **Acessos**.
 
-## 2. Vis??o geral da interface
+## 2. Visão geral da interface
 
-| ??rea | Para que serve |
+| área | Para que serve |
 | --- | --- |
-| **Store** | Abre portais, mostra sess??es abertas e certificados a vencer. |
-| **Clientes** | Cadastro dos titulares, consentimento, tags, arquivamento e exporta????o CSV. |
-| **Obrigações** | Calendário do mês com baixa de entregas por cliente, catálogo de obrigações recorrentes, matriz cliente × obrigação, grupos reutilizáveis e avisos de vencimento. | 
-| **Certificados** | Importa????o PFX, leitura do Windows, v??nculo, teste, backup e remo????o. |
-| **Credenciais** | Usu??rios e senhas por cliente/servi??o, gera????o e c??pia. |
-| **Sess??es** | Lista, foco e encerramento das janelas abertas. |
-| **Auditoria** | Consulta e exporta????o dos eventos. |
-| **Configura????es** | Prefer??ncias locais, informa????es do sistema, logs e atualiza????o. |
+| **Acessos** | Catálogo de portais, abertura de sessões, sessões abertas e certificados a vencer. |
+| **Clientes** | Cadastro dos titulares, consentimento, tags, arquivamento, credenciais por cliente e exportação CSV. |
+| **Obrigações** | Calendário do mês com baixa de entregas por cliente, catálogo de obrigações recorrentes, matriz cliente × obrigação, grupos reutilizáveis e avisos de vencimento. |
+| **Certificados** | Importação PFX, leitura do Windows, vínculo, teste, backup e remoção. |
+| **Assinatura digital** | Assinatura PAdES-B-T de PDFs com certificado A1 do cofre. |
+| **E-mail** | Caixa de entrada, envio, contas, comunicados e rotinas. |
+| **Central de notas fiscais** | Consulta do acervo DF-e e NFS-e coletado (quando o módulo está ligado). |
+| **Sessões** | Lista, foco e encerramento das janelas abertas. |
+| **Auditoria** | Consulta e exportação dos eventos. |
+| **Configurações** | Preferências locais, informações do sistema, logs e atualização. |
+| **Arquivos** | Armazenamento por cliente e automação documental (aparece quando o módulo está ligado). |
 
-O rodap?? da barra lateral mostra **Bloquear e fechar sess??es**. Ele encerra todas as janelas de portal e registra o evento, mas n??o cria uma senha de desbloqueio: a prote????o continua sendo a conta do Windows.
+A interface atual não expõe um botão de bloqueio manual: a proteção continua sendo a conta do Windows. Para fechar as janelas de portal, use a tela **Sessões**.
 
 ## 3. Clientes
 
 ### Cadastrar
 
 1. Abra **Clientes** e clique em **Novo cliente**.
-2. Escolha **Pessoa jur??dica** ou **Pessoa f??sica**.
-3. Informe raz??o social/nome completo e CPF/CNPJ. O documento ?? validado localmente.
-4. Preencha e-mail, telefone, tags e observa????es, se necess??rio.
-5. Marque a declara????o de autoriza????o do titular (LGPD).
+2. Escolha **Pessoa jurídica** ou **Pessoa física**.
+3. Informe razão social/nome completo e CPF/CNPJ. O documento é validado localmente.
+4. Preencha e-mail, telefone, tags e observações, se necessário.
+5. Marque a declaração de autorização do titular (LGPD).
 6. Clique em **Cadastrar cliente**.
 
-O CPF/CNPJ ?? ??nico. Se precisar corrigir um documento, edite o cadastro; n??o crie duplicata.
+O CPF/CNPJ é único. Se precisar corrigir um documento, edite o cadastro; não crie duplicata.
 
 ### Editar, arquivar e exportar
 
 - **Editar:** abra o cliente e altere os campos.
-- **Arquivar:** remove o cliente das listas ativas e impede novas sess??es. O hist??rico permanece.
+- **Arquivar:** remove o cliente das listas ativas e impede novas sessões. O histórico permanece.
 - **Restaurar:** reativa um cliente arquivado.
-- **Exportar CSV:** dispon??vel na lista de clientes; o arquivo ?? gravado com BOM para abrir corretamente no Excel.
+- **Exportar CSV:** disponível na lista de clientes; o arquivo é gravado com BOM para abrir corretamente no Excel.
 
-Antes de arquivar, feche as sess??es e avalie se o certificado deve ser removido do Windows.
+Antes de arquivar, feche as sessões e avalie se o certificado deve ser removido do Windows.
 
 ### Sócios (PF dentro de uma empresa)
 
@@ -78,117 +81,117 @@ O CPF vinculado deixa de aparecer na listagem principal e passa a viver dentro d
 
 ## 4. Certificados A1
 
-### Formas de importa????o
+### Formas de importação
 
 | Origem | Quando usar | O que acontece |
 | --- | --- | --- |
-| **Importar PFX** | Voc?? tem o arquivo `.pfx`/`.p12` e a senha. | O PFX e a senha s??o cifrados no cofre; opcionalmente o certificado ?? instalado em `Cert:\CurrentUser\My`. |
-| **Importar do Windows** | O certificado j?? est?? instalado no perfil. | O aplicativo l?? os certificados com chave privada e cria o registro no cofre, sem copiar o PFX. |
+| **Importar PFX** | Você tem o arquivo `.pfx`/`.p12` e a senha. | O PFX e a senha são cifrados no cofre; opcionalmente o certificado é instalado em `Cert:\CurrentUser\My`. |
+| **Importar do Windows** | O certificado já está instalado no perfil. | O aplicativo lê os certificados com chave privada e cria o registro no cofre, sem copiar o PFX. |
 
 ### Importar PFX
 
 1. Abra **Certificados** e clique em **Importar PFX**.
-2. Selecione um ou mais arquivos `.pfx`/`.p12` (m??ximo de 20 MB por arquivo).
+2. Selecione um ou mais arquivos `.pfx`/`.p12` (máximo de 20 MB por arquivo).
 3. Informe a senha. Marque **Usar a mesma senha para todos os arquivos** se for o caso.
 4. Escolha um cliente ou deixe **Detectar automaticamente pelo documento**.
-5. Decida se deseja **instalar no reposit??rio do Windows** em `Cert:\CurrentUser\My`.
-6. Marque a confirma????o de autoriza????o do titular quando houver v??nculo com cliente.
+5. Decida se deseja **instalar no repositório do Windows** em `Cert:\CurrentUser\My`.
+6. Marque a confirmação de autorização do titular quando houver vínculo com cliente.
 7. Revise o resultado: sucesso, duplicado, vencido ou erro.
 
-Um arquivo inv??lido n??o interrompe os demais. Duplicatas s??o identificadas pelo thumbprint SHA-256 e podem atualizar o v??nculo com o cliente.
+Um arquivo inválido não interrompe os demais. Duplicatas são identificadas pelo thumbprint SHA-256 e podem atualizar o vínculo com o cliente.
 
-> **Aten????o:** o texto da interface menciona ???chave n??o export??vel???, mas a instala????o usa `Import-PfxCertificate` sem fixar essa propriedade. N??o trate a chave como necessariamente n??o export??vel. Proteja o PFX original e o perfil Windows.
+> **Atenção:** o texto da interface menciona “chave não exportável”, mas a instalação usa `Import-PfxCertificate` sem fixar essa propriedade. Não trate a chave como necessariamente não exportável. Proteja o PFX original e o perfil Windows.
 
 ### Importar do Windows
 
 1. Clique em **Importar do Windows**.
 2. Selecione um ou mais certificados com chave privada.
-3. Escolha o cliente e confirme a autoriza????o.
+3. Escolha o cliente e confirme a autorização.
 4. Clique em **Importar**.
 
-Certificados sem chave privada n??o aparecem. A lista mostra titular, emissor, validade e se o certificado j?? foi importado.
+Certificados sem chave privada não aparecem. A lista mostra titular, emissor, validade e se o certificado já foi importado.
 
 ### Vincular a um cliente
 
-Um certificado pode atender mais de um cliente, desde que haja autoriza????o para cada v??nculo.
+Um certificado pode atender mais de um cliente, desde que haja autorização para cada vínculo.
 
-1. Na lista de certificados, clique no ??cone de v??nculo.
+1. Na lista de certificados, clique no ícone de vínculo.
 2. Escolha o cliente.
-3. Confirme a autoriza????o.
+3. Confirme a autorização.
 4. Salve.
 
-Sem v??nculo, o certificado n??o pode ser usado em sess??es. O aplicativo n??o usa um ???cliente atual??? global.
+Sem vínculo, o certificado não pode ser usado em sessões. O aplicativo não usa um “cliente atual” global.
 
-### Testar a inje????o mTLS
+### Testar a injeção mTLS
 
-O teste sobe um servidor HTTPS ef??mero em `127.0.0.1` que exige certificado de cliente e verifica qual certificado o Windows apresentou.
+O teste sobe um servidor HTTPS efêmero em `127.0.0.1` que exige certificado de cliente e verifica qual certificado o Windows apresentou.
 
 1. Instale o certificado no Windows.
-2. Clique no ??cone de tubo de ensaio.
-3. Confira se o thumbprint apresentado ?? igual ao esperado.
+2. Clique no ícone de tubo de ensaio.
+3. Confira se o thumbprint apresentado é igual ao esperado.
 
-O teste valida a instala????o, a chave privada e a capacidade do Chromium/Windows de apresentar o certificado. Ele **n??o** valida a cadeia ICP-Brasil ativamente, **n??o** garante que um portal real aceite o certificado e **n??o** substitui um teste no ambiente oficial.
+O teste valida a instalação, a chave privada e a capacidade do Chromium/Windows de apresentar o certificado. Ele **não** valida a cadeia ICP-Brasil ativamente, **não** garante que um portal real aceite o certificado e **não** substitui um teste no ambiente oficial.
 
 ### Instalar, remover e fazer backup
 
-- **Instalar no Windows:** usa o PFX do cofre e instala em `Cert:\CurrentUser\My`; n??o exige administrador.
-- **Remover do Windows:** exige digitar `REMOVER` e falha se o certificado estiver em uso por uma sess??o aberta. Remove apenas a c??pia do reposit??rio do usu??rio; o registro no cofre permanece.
-- **Backup criptografado:** exporta o PFX protegido por frase-senha de pelo menos 12 caracteres. Guarde a frase separadamente. Sem ela, o backup ?? irrecuper??vel.
+- **Instalar no Windows:** usa o PFX do cofre e instala em `Cert:\CurrentUser\My`; não exige administrador.
+- **Remover do Windows:** exige digitar `REMOVER` e falha se o certificado estiver em uso por uma sessão aberta. Remove apenas a cópia do repositório do usuário; o registro no cofre permanece.
+- **Backup criptografado:** exporta o PFX protegido por frase-senha de pelo menos 12 caracteres. Guarde a frase separadamente. Sem ela, o backup é irrecuperável.
 
 ### Status exibidos
 
-| Status | Significado | A????o sugerida |
+| Status | Significado | Ação sugerida |
 | --- | --- | --- |
-| **V??lido** | Dentro da validade e instalado quando necess??rio. | Nenhuma. |
-| **A vencer** | Faltam 30 dias ou menos para o **vencimento efetivo**, ou seja, a data final do ??ltimo certificado v??lido da cadeia de renova????o (do mesmo CPF/CNPJ). | Planeje a renova????o. |
-| **Vencido** | A validade passou. | N??o autentica; importe o certificado renovado. |
-| **Somente no cofre** | PFX importado, mas n??o instalado no Windows. | Instale antes de abrir sess??o por certificado. |
-| **Ausente no Windows** | O certificado sumiu do reposit??rio. | Reinstale ou importe novamente. |
-| **Cadeia incompleta** | Status reservado no modelo e no filtro; a vers??o 0.1.x n??o calcula a cadeia automaticamente. | Se o portal recusar por cadeia, instale a cadeia ICP-Brasil no Windows e repita o teste. |
+| **Válido** | Dentro da validade e instalado quando necessário. | Nenhuma. |
+| **A vencer** | Faltam 30 dias ou menos para o **vencimento efetivo**, ou seja, a data final do último certificado válido da cadeia de renovação (do mesmo CPF/CNPJ). | Planeje a renovação. |
+| **Vencido** | A validade passou. | Não autentica; importe o certificado renovado. |
+| **Somente no cofre** | PFX importado, mas não instalado no Windows. | Instale antes de abrir sessão por certificado. |
+| **Ausente no Windows** | O certificado sumiu do repositório. | Reinstale ou importe novamente. |
+| **Cadeia incompleta** | Status reservado no modelo e no filtro; a versão 0.1.x não calcula a cadeia automaticamente. | Se o portal recusar por cadeia, instale a cadeia ICP-Brasil no Windows e repita o teste. |
 
 ## 5. Credenciais
 
 ### Cadastrar
 
-1. Abra **Credenciais** e clique em **Nova credencial**.
-2. Escolha cliente e servi??o.
-3. Informe um r??tulo (por exemplo, ???Matriz???, ???Filial SP???).
-4. Selecione o tipo de usu??rio: CPF, CNPJ, e-mail ou outro.
-5. Informe usu??rio e senha.
-6. Marque **Padr??o** se esta for a credencial preferida daquele cliente/servi??o.
+1. Abra **Clientes**, entre no cliente e, na aba **Credenciais**, clique em **Nova credencial**.
+2. Confirme o cliente e escolha o serviço.
+3. Informe um rótulo (por exemplo, “Matriz”, “Filial SP”).
+4. Selecione o tipo de usuário: CPF, CNPJ, e-mail ou outro.
+5. Informe a legenda e o valor de usuário e de senha. A legenda é o texto que aparece ao lado do campo no portal (por exemplo, “Usuário”, “Senha”).
+6. Marque **Padrão** se esta for a credencial preferida daquele cliente/serviço.
 7. Salve.
 
-A senha ?? cifrada com AES-256-GCM e n??o ?? gravada em texto claro no banco.
+A senha é cifrada com AES-256-GCM e não é gravada em texto claro no banco.
 
 ### Revelar e copiar
 
-- **Revelar** mostra a senha por tempo limitado (`passwordRevealSeconds`, padr??o 12 s). Ao expirar, a interface deve ocult??-la novamente.
-- **Copiar** grava a senha na ??rea de transfer??ncia e agenda a limpeza (`clipboardClearSeconds`, padr??o 30 s). A limpeza s?? ocorre se o conte??do ainda for o valor copiado.
-- C??pias feitas manualmente, por menu de contexto ou dentro de um formul??rio podem n??o seguir essa limpeza. Apague a ??rea de transfer??ncia ao terminar.
+- **Revelar** mostra a senha por tempo limitado (`passwordRevealSeconds`, padrão 12 s). Ao expirar, a interface deve ocultá-la novamente.
+- **Copiar** grava a senha na área de transferência e agenda a limpeza (`clipboardClearSeconds`, padrão 30 s). A limpeza só ocorre se o conteúdo ainda for o valor copiado.
+- Cópias feitas manualmente, por menu de contexto ou dentro de um formulário podem não seguir essa limpeza. Apague a área de transferência ao terminar.
 
-Revela????o e c??pia s??o registradas na auditoria sem o valor da senha.
+Revelação e cópia são registradas na auditoria sem o valor da senha.
 
 ### Gerar senha
 
-O bot??o de gera????o cria uma senha de 24 caracteres com mai??sculas, min??sculas, n??meros e s??mbolos. Voc?? pode editar antes de salvar. A for??a ?? exibida no formul??rio, mas n??o impede o salvamento.
+O botão de geração cria uma senha de 24 caracteres com maiúsculas, minúsculas, números e símbolos. Você pode editar antes de salvar. A força é exibida no formulário, mas não impede o salvamento.
 
-### Reutiliza????o
+### Reutilização
 
-O aplicativo calcula uma impress??o digital HMAC da senha para sinalizar reutiliza????o entre credenciais. O valor n??o permite recuperar a senha e n??o ?? um hash global.
+O aplicativo calcula uma impressão digital HMAC da senha para sinalizar reutilização entre credenciais. O valor não permite recuperar a senha e não é um hash global.
 
-## 6. Store (servi??os)
+## 6. Acessos (portais)
 
-A Store ?? a ??nica tela de servi??os: cat??logo, gest??o e abertura de portais acontecem nela ??? n??o h?? tela separada de "Servi??os".
+A tela **Acessos** é o catálogo de portais: cadastro, gestão e abertura de sessões acontecem nela.
 
-### Servi??os embutidos
+### Serviços embutidos
 
-| Servi??o | Categoria | M??todos |
+| Serviço | Categoria | Métodos |
 | --- | --- | --- |
 | gov.br | Governo Federal | Certificado e senha |
 | Redesim | Governo Federal | Certificado e senha |
 | e-CAC | Governo Federal | Certificado e senha |
 | JUcec-CE | Governo Estadual | Certificado e senha |
-| Pend??ncias CNPJ | Governo Federal | Certificado e senha |
+| Pendências CNPJ | Governo Federal | Certificado e senha |
 | FGTS Digital | Governo Federal | Certificado e senha |
 | eSocial | Governo Federal | Certificado e senha |
 | DTE Trabalhista | Governo Federal | Certificado e senha |
@@ -196,129 +199,117 @@ A Store ?? a ??nica tela de servi??os: cat??logo, gest??o e abertura de portais 
 | Simples Nacional | Governo Federal | Certificado e senha |
 | Registrato | Governo Federal | Certificado e senha |
 | DTE SEFAZ-CE | Governo Estadual | Certificado e senha |
+| Paracuru — SpeedGov (ISS/NFS-e) | Prefeituras | Senha |
 
-Os servi??os embutidos podem ser restaurados nas configura????es ou na Store ("Restaurar nativos"). As automa????es de login s??o assistidas: nos servi??os de senha gerados pelo cadastro, o aplicativo preenche usu??rio e senha e clica em Entrar por padr??o ("Entrar sozinho") — desligue no cadastro do servi??o para revisar o preenchimento antes de enviar.
+Os serviços embutidos podem ser restaurados na própria tela de Acessos (**Restaurar nativos**). As automações de login são assistidas: nos serviços de senha gerados pelo cadastro, o aplicativo preenche usuário e senha e clica em Entrar por padrão ("Entrar sozinho") — desligue no cadastro do serviço para revisar o preenchimento antes de enviar.
 
-### Criar servi??o personalizado ("Novo site")
+### Criar acesso personalizado
 
-O cadastro de um novo site pede apenas duas informa????es e uma escolha ??? nada t??cnico. A automa????o de login ?? configurada sozinha.
+O cadastro de um novo acesso pede apenas duas informações e uma escolha — nada técnico. A automação de login é configurada sozinha.
 
-1. Na Store, clique em **Novo site**.
-2. Informe o **nome do site** (como voc?? se refere a ele, por exemplo "SEFAZ da empresa").
-3. Informe o **endere??o do site** (por exemplo `portal.sefaz.gov.br` ??? o `https://` ?? adicionado automaticamente quando voc?? n??o digita).
-4. Escolha **Como voc?? entra nesse site?**:
-   - **Certificado digital** ??? A1 via Windows;
-   - **Login e senha** ??? o aplicativo preenche usu??rio e senha, voc?? clica em Entrar;
-   - **Os dois** ??? escolha na hora de abrir o portal.
-5. Clique em **Adicionar site**.
+1. Em **Acessos**, clique em **Novo acesso**.
+2. Informe o **nome do site** (como você se refere a ele, por exemplo "SEFAZ da empresa").
+3. Informe o **endereço do site** (por exemplo `portal.sefaz.gov.br` — o `https://` é adicionado automaticamente quando você não digita).
+4. Escolha **Como você entra nesse site?**:
+   - **Certificado digital** — A1 via Windows;
+   - **Login e senha** — o aplicativo preenche usuário e senha, você clica em Entrar;
+   - **Os dois** — escolha na hora de abrir o portal.
+5. Clique em **Salvar e continuar**. O assistente oferece em seguida ensinar o caminho de login ao robô (**Ensinar agora**) ou pular por enquanto.
 
 O que acontece por baixo dos panos:
 
-- o endere??o ?? validado (HTTPS) e o nome do site ganha um identificador interno autom??tico;
-- o endere??o sem protocolo recebe `https://` sozinho e **par??metros de sess??o vol??teis s??o removidos** (`cid`, `session_code`, `tab_id`, `authorization_id` etc. ??? c??digos que mudam a cada acesso e invalidariam o portal no dia seguinte);
-- a allowlist de dom??nios do servi??o ?? derivada do pr??prio endere??o (host, dom??nio pai e, para sites `.gov.br`, os dom??nios de identidade gov.br);
-- a logomarca ?? buscada do site automaticamente;
-- a **automa????o de login ?? gerada automaticamente**: 
-  - sites com bot??o de entrada (ex.: portais municipais como o ISS Fortaleza, com "Fazer login" ??? Keycloak/SSO) s??o conduzidos por um **fluxo ag??ntico**: o app observa a tela (o que existe, onde est??), decide a a????o certa (clicar em "Fazer login", preencher CPF, avan??ar, preencher senha e clicar em Entrar) e repete o ciclo at?? o portal autenticar ??? tudo local, sem IA externa, sem nunca enviar o conte??do da p??gina para fora;
-  - sites do governo com login ??nico gov.br seguem o fluxo certificado validado (interstitial ??? SSO);
-  - nenhum seletor precisa ser configurado: o preenchimento inspeciona o formul??rio da pr??pria p??gina no momento da abertura.
-- se quiser revisar antes de enviar, abra o servi??o ??? **Editar** ??? **Op????es avan??adas** ??? desligue **Entrar sozinho**;
-- na primeira abertura e nos logins seguintes, o aplicativo monitora a sess??o e marca a automa????o como ativa (ou com falha, se o site mudar);
-- durante a automa????o o portal fica oculto e a tela de sess??o exibe a anima????o de boot ("Entrando no ???") ??? se for preciso intervir (captcha/2FA) ou se algo falhar, o portal ?? revelado (ou voc?? clica em "Abrir o portal mesmo assim").
+- o endereço é validado (HTTPS) e o nome do site ganha um identificador interno automático;
+- o endereço sem protocolo recebe `https://` sozinho e **parâmetros de sessão voláteis são removidos** (`cid`, `session_code`, `tab_id`, `authorization_id` etc. — códigos que mudam a cada acesso e invalidariam o portal no dia seguinte);
+- a allowlist de domínios do serviço é derivada do próprio endereço (host, domínio pai e, para sites `.gov.br`, os domínios de identidade gov.br);
+- a logomarca é buscada do site automaticamente;
+- a **automação de login é gerada automaticamente**:
+  - sites com botão de entrada (ex.: portais municipais como o ISS Fortaleza, com "Fazer login" — Keycloak/SSO) são conduzidos por um **fluxo agêntico**: o app observa a tela (o que existe, onde está), decide a ação certa (clicar em "Fazer login", preencher CPF, avançar, preencher senha e clicar em Entrar) e repete o ciclo até o portal autenticar — tudo local, sem IA externa, sem nunca enviar o conteúdo da página para fora;
+  - sites do governo com login único gov.br seguem o fluxo certificado validado (interstitial — SSO);
+  - nenhum seletor precisa ser configurado: o preenchimento inspeciona o formulário da própria página no momento da abertura.
+- se quiser revisar antes de enviar, abra o serviço — **Editar** — **Opções avançadas** — desligue **Entrar sozinho**;
+- na primeira abertura e nos logins seguintes, o aplicativo monitora a sessão e marca a automação como ativa (ou com falha, se o site mudar);
+- durante a automação o portal fica oculto e a tela de sessão exibe a animação de boot ("Entrando no …") — se for preciso intervir (captcha/2FA) ou se algo falhar, o portal é revelado (ou você clica em "Abrir o portal mesmo assim").
 
-Se o site do governo tiver SSO em outro dom??nio, tudo continua autom??tico: a navega????o para qualquer `.gov.br` ?? aceita automaticamente.
+Se o site do governo tiver SSO em outro domínio, tudo continua automático: a navegação para qualquer `.gov.br` é aceita automaticamente.
 
-Ajustes finos (op????es t??cnicas ??? normalmente n??o s??o necess??rios):
+Ajustes finos (opções técnicas — normalmente não são necessários):
 
-1. Clique no servi??o ??? **Editar** ??? **Op????es avan??adas**.
-2. L?? ficam o identificador interno, a categoria, a allowlist, o m??todo padr??o, notas, ativo/favorito e a se????o **Automa????o deste servi??o**:
-   - **Testar lado do site** ??? confere se o site responde;
-   - **Regenerar automa????o** ??? recria a automa????o a partir do cadastro atual (??til se o site mudou);
-   - **Entrar sozinho** ??? o aplicativo clica em Entrar ap??s preencher CPF/senha (desligado, voc?? clica para finalizar, mais seguro);
-   - **Buscar logomarca** ??? carrega o favicon do dom??nio;
-   - **Editor de receita (JSON)** ??? edi????o t??cnica da receita de preenchimento (para quem conhece seletores);
-3. Duplicar um servi??o tamb??m copia a automa????o para a c??pia.
+1. Clique no serviço — **Editar** — **Opções avançadas**.
+2. Lá ficam o identificador interno, a categoria, a allowlist, o método padrão, notas, ativo/favorito e a seção **Automação deste serviço**:
+   - **Testar lado do site** — confere se o site responde;
+   - **Regenerar automação** — recria a automação a partir do cadastro atual (útil se o site mudou);
+   - **Entrar sozinho** — o aplicativo clica em Entrar após preencher CPF/senha (desligado, você clica para finalizar, mais seguro);
+   - **Buscar logomarca** — carrega o favicon do domínio;
+   - **Editor de receita (JSON)** — edição técnica da receita de preenchimento (para quem conhece seletores);
+3. Duplicar um serviço também copia a automação para a cópia.
 
 Regras importantes:
 
-- A allowlist aceita dom??nios exatos e curingas (`*.exemplo.com.br`).
-- Navega????es e redirecionamentos para fora da allowlist s??o bloqueados (hosts `.gov.br` s??o sempre aceitos).
-- Um dom??nio sem curinga cobre apenas o host exato; para subdom??nios, use `*.exemplo.com.br`.
-- O servi??o pode ser desabilitado, favoritado, duplicado ou exclu??do.
+- A allowlist aceita domínios exatos e curingas (`*.exemplo.com.br`).
+- Navegações e redirecionamentos para fora da allowlist são bloqueados (hosts `.gov.br` são sempre aceitos).
+- Um domínio sem curinga cobre apenas o host exato; para subdomínios, use `*.exemplo.com.br`.
+- O serviço pode ser desabilitado, favoritado, duplicado ou excluído.
 
-## 7. Abrir uma sess??o
+## 7. Abrir uma sessão
 
-### Por Acessos (certificado primeiro)
-
-1. Abra **Acessos** no menu.
-2. Selecione o certificado e clique em **Avan??ar para os portais**.
-3. Se o certificado atender mais de um cliente, escolha o cliente no topo da tela.
-4. Use **Entrar** no portal. Se houver janela aberta deste certificado, ela ?? focada.
-5. Se n??o houver, o portal abre reutilizando a **parti????o persistente por cliente e certificado**: se j?? houver cookies salvos, ele abre **j?? logado** (sujeito ?? expira????o da sess??o do portal).
-
-Na tela de portais, os cart??es nativos e adicionados mostram **J?? logado** quando a janela aberta daquele certificado j?? foi autenticada, **Dispon??vel** quando ainda n??o h?? sess??o, e o erro de login quando a ??ltima tentativa falhou. A inje????o mTLS usa somente o certificado selecionado, sem prompt, independentemente do portal.
-
-### Por certificado (Store)
-
-1. Na Store, clique em **Abrir** no servi??o.
-2. Escolha o m??todo **Certificado**.
-3. Selecione o cliente.
-4. Selecione o certificado vinculado.
-5. Marque **For??ar nova sess??o** apenas se quiser ignorar a sess??o existente.
-6. Clique em **Abrir portal**.
+1. Em **Acessos**, localize o portal e clique em **Abrir portal** no cartão.
+2. Se o portal aceitar os dois métodos, escolha **Certificado A1** ou **Login e senha**.
+3. Selecione o cliente e o certificado vinculado (ou a credencial).
+4. Marque **Abrir nova sessão mesmo que já exista uma igual** apenas se quiser ignorar a sessão existente.
+5. Confirme em **Abrir portal**.
 
 O aplicativo:
 
-- valida o v??nculo e o status do certificado;
-- instala o PFX no Windows se necess??rio;
-- cria uma parti????o isolada por cliente e certificado;
-- abre o portal em uma janela pr??pria;
-- no handshake TLS, apresenta somente o certificado daquela sess??o, e apenas para dom??nios permitidos.
+- valida o vínculo e o status do certificado;
+- instala o PFX no Windows se necessário;
+- cria uma partição isolada por cliente e certificado;
+- abre o portal em uma janela própria;
+- no handshake TLS, apresenta somente o certificado daquela sessão, e apenas para domínios permitidos.
 
-Se o portal n??o oferecer o certificado, a autentica????o ?? cancelada e o erro ?? auditado. Verifique instala????o, cadeia, validade e se o portal aceita A1.
+Se o portal não oferecer o certificado, a autenticação é cancelada e o erro é auditado. Verifique instalação, cadeia, validade e se o portal aceita A1.
 
-Se a sess??o exibir **???O portal tentou autenticar em um dominio fora da allowlist???**, o portal pediu o certificado em um endere??o que n??o ?? `.gov.br` e n??o est?? na allowlist do servi??o. Portais v??lidos do governo autenticam em subdom??nios de `.gov.br` (por exemplo, `certificado.sso.acesso.gov.br`) e s??o aceitos automaticamente. Se isso acontecer mesmo assim, anote o dom??nio exibido na auditoria (evento `certificate.not_offered`) e relate o problema. Para um portal pr??prio hospedado fora de `.gov.br`, edite o servi??o e inclua o dom??nio de SSO na allowlist (por exemplo, `*.empresa.com.br`).
+Se a sessão exibir **“O portal tentou autenticar em um dominio fora da allowlist”**, o portal pediu o certificado em um endereço que não é `.gov.br` e não está na allowlist do serviço. Portais válidos do governo autenticam em subdomínios de `.gov.br` (por exemplo, `certificado.sso.acesso.gov.br`) e são aceitos automaticamente. Se isso acontecer mesmo assim, anote o domínio exibido na auditoria (evento `certificate.not_offered`) e relate o problema. Para um portal próprio hospedado fora de `.gov.br`, edite o serviço e inclua o domínio de SSO na allowlist (por exemplo, `*.empresa.com.br`).
 
-Certificados de cliente nunca s??o enviados por conex??o sem criptografia (**HTTPS**); se a p??gina estiver em `http://`, o certificado n??o ?? apresentado.
+Certificados de cliente nunca são enviados por conexão sem criptografia (**HTTPS**); se a página estiver em `http://`, o certificado não é apresentado.
 
 ### Por senha
 
-1. Escolha o m??todo **Senha**.
+1. Escolha o método **Login e senha**.
 2. Selecione o cliente e a credencial.
 3. Abra o portal.
 
-A automa????o pode preencher usu??rio e senha. O envio ?? sempre manual; captcha, MFA e confirma????es continuam sob controle do usu??rio. Portais adicionados pelo "Novo site" recebem a automa????o automaticamente; se o site mudar, use **Regenerar automa????o** em Op????es avan??adas.
+A automação pode preencher usuário e senha. O envio é sempre manual; captcha, MFA e confirmações continuam sob controle do usuário. Portais adicionados em **Novo acesso** recebem a automação automaticamente; se o site mudar, use **Regenerar automação** em Opções avançadas.
 
-### Reutiliza????o de sess??o
+### Reutilização de sessão
 
-Uma sess??o existente ?? focada quando cliente, servi??o, m??todo e certificado/credencial coincidem. Para abrir outra, marque **For??ar nova sess??o**.
+Uma sessão existente é focada quando cliente, serviço, método e certificado/credencial coincidem. Para abrir outra, marque **Abrir nova sessão mesmo que já exista uma igual**.
 
-### Janela da sess??o
+### Janela da sessão
 
-- A barra superior identifica cliente, servi??o, m??todo e certificado.
-- H?? controles de navega????o, recarregar, parar, zoom e abrir no navegador externo.
-- O conte??do remoto roda em `WebContentsView` isolado, sem Node.js e sem acesso ao IPC da UI.
-- Popups de OAuth herdam a mesma parti????o e o contexto de certificado.
-- Downloads de execut??veis e scripts perigosos s??o cancelados. Outros downloads v??o para a pasta padr??o de Downloads.
-- Links externos saem da sess??o e abrem no navegador padr??o, com confirma????o quando configurado.
-- Fechar a janela encerra a sess??o, mas **n??o apaga** cookies e storage da parti????o persistente.
+- A barra superior identifica cliente, serviço, método e certificado.
+- Há controles de navegação, recarregar, parar, zoom e abrir no navegador externo.
+- O conteúdo remoto roda em `WebContentsView` isolado, sem Node.js e sem acesso ao IPC da UI.
+- Popups de OAuth herdam a mesma partição e o contexto de certificado.
+- Downloads de executáveis e scripts perigosos são cancelados. Outros downloads vão para a pasta padrão de Downloads.
+- Links externos saem da sessão e abrem no navegador padrão, com confirmação quando configurado.
+- Fechar a janela encerra a sessão, mas **não apaga** cookies e storage da partição persistente.
 
-### Limite de sess??es
+### Limite de sessões
 
-O padr??o ?? 20 sess??es simult??neas, configur??vel entre 2 e 40. Ao atingir o limite, feche uma sess??o ou aumente o valor em Configura????es.
+O padrão é 20 sessões simultâneas, configurável entre 2 e 40. Ao atingir o limite, feche uma sessão ou aumente o valor em Configurações.
 
-## 8. Sess??es abertas
+## 8. Sessões abertas
 
-A tela **Sess??es** mostra cliente, servi??o, m??todo, certificado, URL, status e tempo. Use:
+A tela **Sessões** mostra cliente, serviço, método, certificado, URL, status e tempo. Use:
 
 - **Focar** para trazer a janela para frente;
-- **Encerrar** para fechar a sess??o e registrar o evento.
+- **Encerrar** para fechar a sessão e registrar o evento.
 
-Encerrar n??o limpa a parti????o. Para remover cookies/storage, ?? necess??rio limpar a pasta de dados ou a parti????o correspondente fora do aplicativo; n??o h?? bot??o de limpeza por sess??o nesta vers??o.
+Encerrar não limpa a partição. Para remover cookies/storage, é necessário limpar a pasta de dados ou a partição correspondente fora do aplicativo; não há botão de limpeza por sessão nesta versão.
 
 ## 9. Auditoria
 
-A tela **Auditoria** permite filtrar por tipo, entidade e per??odo. Cada evento mostra data, tipo, entidade, id e metadados redigidos.
+A tela **Auditoria** permite filtrar por tipo, entidade e período. Cada evento mostra data, tipo, entidade, id e metadados redigidos.
 
 Eventos comuns:
 
@@ -329,9 +320,9 @@ Eventos comuns:
 - `session.opened`, `session.closed`, `session.auth_detected`;
 - `settings.updated`, `audit.exported`, `app.locked`.
 
-Exporte em CSV ou JSON. O arquivo ?? gravado no local escolhido e o evento de exporta????o tamb??m ?? auditado.
+Exporte em CSV ou JSON. O arquivo é gravado no local escolhido e o evento de exportação também é auditado.
 
-> A configura????o `retainAuditDays` existe, mas a vers??o 0.1.x **n??o purga** eventos automaticamente. A reten????o efetiva depende de interven????o manual ou remo????o da pasta de dados.
+> A configuração `retainAuditDays` existe, mas a versão 0.1.x **não purga** eventos automaticamente. A retenção efetiva depende de intervenção manual ou remoção da pasta de dados.
 
 ### Arquivos gerados
 
@@ -339,24 +330,22 @@ A aba **Arquivos gerados** rastreia todas as saídas do aplicativo: relatórios 
 
 Use a barra de pesquisa para localizar pelo código completo ou por trecho dele, pelo título ou pelo nome do arquivo. Filtre também por tipo (PDF/CSV/JSON) e período. O ícone de pasta abre o local do arquivo no Explorador; a linha mostra o hash SHA-256 e a origem da exportação. O quadro do título dos PDFs não repete mais o código, que permanece no barcode e no rodapé.
 
-## 10. Configura????es
+## 10. Configurações
 
-| Op????o | Padr??o | Efeito |
+| Opção | Padrão | Efeito |
 | --- | --- | --- |
-| Tema | Seguir o Windows | Apar??ncia clara, escura ou do sistema. |
-| Mascarar senhas | Ativado | Exibe bullets at?? revela????o expl??cita. |
-| Ocultar senha revelada em | 12 s | Tempo de exibi????o da senha. |
-| Limpar ??rea de transfer??ncia em | 30 s | Tempo de limpeza ap??s c??pia. |
-| Confirmar abertura de link externo | Ativado | Pede confirma????o antes de sair para o navegador. |
-| Limite de sess??es simult??neas | 20 | Entre 2 e 40. |
-| Bloquear ap??s inatividade | 0 (desativado) | Prefer??ncia armazenada; **n??o h?? bloqueio autom??tico implementado** nesta vers??o. |
-| Ao fechar a ??ltima janela | Perguntar | Pergunta ou encerra direto. |
-| Reten????o da auditoria | 365 dias | Prefer??ncia armazenada; **n??o h?? purga autom??tica**. |
-| Verificar atualiza????es automaticamente | Desativado | Depende de servidor de updates configurado. |
-| Canal de atualiza????o | Est??vel | Est??vel ou beta, quando o servidor existir. |
-| Consultar dados publicos de CNPJ | Desativado | Se ativado, importa certificados CNPJ consultando brasilapi.com.br para preencher a raz??o social; do contr??rio, usa o nome do titular do certificado. |
+| Tema | Seguir o Windows | Aparência clara, escura ou do sistema. |
+| Mascarar senhas | Ativado | Exibe bullets até revelação explícita. |
+| Ocultar senha revelada em | 12 s | Tempo de exibição da senha. |
+| Limpar área de transferência em | 30 s | Tempo de limpeza após cópia. |
+| Confirmar abertura de link externo | Ativado | Pede confirmação antes de sair para o navegador. |
+| Limite de sessões simultâneas | 20 | Entre 2 e 40. |
+| Bloquear após inatividade | 0 (desativado) | Preferência armazenada; **não há bloqueio automático implementado** nesta versão. |
+| Ao fechar a última janela | Perguntar | Pergunta ou encerra direto. |
+| Retenção da auditoria | 365 dias | Preferência armazenada; **não há purga automática**. |
+| Consultar dados publicos de CNPJ | Desativado | Se ativado, importa certificados CNPJ consultando brasilapi.com.br para preencher a razão social; do contrário, usa o nome do titular do certificado. |
 
-A tela **Sobre e diagn??stico** mostra vers??o, Electron, Chromium, Node, plataforma, caminho do banco, tamanho, pasta de logs, contagem de auditoria e disponibilidade do `safeStorage/DPAPI`.
+A tela **Sobre e diagnóstico** mostra versão, Electron, Chromium, Node, plataforma, caminho do banco, tamanho, pasta de logs, contagem de auditoria e disponibilidade do `safeStorage/DPAPI`.
 
 ## 11. Obrigações
 
@@ -428,94 +417,115 @@ No painel **Documentos** de cada par cliente/obligação, a seção **Mandato pa
 
 Em **Configurações → Arquivos e retenção** ajuste **Retenção de documentos** (padrão 90 dias) e **Retenção de metadados** (padrão 1825 dias = 5 anos). **Prévia da purga** mostra apenas quantidades e motivos — nenhum nome de arquivo. **Executar purga** pede confirmação e registra `file.purged`. Documentos com protocolo registrado são preservados até completar 5 anos. O aplicativo também executa a purga diariamente e encerra o agendador ao fechar; nenhuma tarefa fica pendente no `before-quit`.
 
-## 12. Backup e migra????o
+## 12. E-mail
+
+O módulo **E-mail** concentra a comunicação do escritório. O menu fica em **Trabalho → E-mail**.
+
+- **Caixa de entrada** (`/email`): mensagens por conta (ou todas), leitura em texto seguro e busca. A aba **Fila** mostra os envios pendentes, e **Novo e-mail** abre a composição.
+- **Contas** (`/email/contas`): cadastro e teste de conexão das caixas, definição da conta padrão e remoção. O assistente pede provedor, conta, remetente e servidores; a senha fica no cofre.
+- **Comunicados** (`/email/comunicados`): envio em massa por e-mail, com prévia de público, aprovação e acompanhamento por lotes.
+- **Rotinas** (`/email/rotinas`): agendamento recorrente de comunicados e avisos de entrega. As rotinas rodam enquanto o aplicativo estiver aberto, inclusive minimizado na bandeja.
+- **Configurações de e-mail** (`/email/configuracao`): liga/desliga o módulo, intervalo de sincronização, retenção, limite de anexo e credenciais OAuth de Google e Microsoft.
+
+O recebimento usa IMAP e o envio usa SMTP; Google e Microsoft conectam por OAuth2. Anexos recebidos suspeitos vão para quarentena. O canal de comunicação implementado é o e-mail.
+
+## 13. Central de notas fiscais
+
+A **Central de notas fiscais** consulta o acervo fiscal do escritório, com abas por tipo de documento e filtro por empresa (quando o módulo correspondente está ligado).
+
+- **DF-e**: NF-e (55), NFC-e (65), CT-e (57), CT-e OS (67), MDF-e (58) e eventos coletados do webservice nacional, além de notas emitidas importadas do portal SEFAZ/DT-e. A tela permite sincronizar, recuperar notas por período ou chave e abrir os XMLs/PDFs.
+- **NFS-e**: documentos coletados do ADN Contribuintes (XML e PDF), em modo somente leitura, de todas as empresas. A gestão (buscar no ADN, importar, remover do índice e regenerar PDF) fica em `/nfse/coletas`.
+
+A coleta de NFS-e ainda está em homologação: não use em produção.
+
+## 14. Backup e migração
 
 ### Backup de certificado
 
 1. Abra **Certificados**.
-2. Clique no ??cone de backup do certificado com PFX no cofre.
+2. Clique no ícone de backup do certificado com PFX no cofre.
 3. Defina uma frase-senha com pelo menos 12 caracteres.
 4. Salve o arquivo `.pvbackup` cifrado em local seguro.
 
-O backup cont??m o PFX cifrado com Argon2id + AES-256-GCM. Ele n??o cont??m a chave-mestra do cofre. Guarde a frase-senha separadamente. A vers??o 0.1.x apenas exporta esse envelope; n??o h?? importa????o/restaura????o de `.pvbackup` na interface.
+O backup contém o PFX cifrado com Argon2id + AES-256-GCM. Ele não contém a chave-mestra do cofre. Guarde a frase-senha separadamente. A versão 0.1.x apenas exporta esse envelope; não há importação/restauração de `.pvbackup` na interface.
 
 ### Backup dos demais dados
 
-N??o h?? backup autom??tico do banco. Para preservar cadastros, credenciais e auditoria:
+Não há backup automático do banco. Para preservar cadastros, credenciais e auditoria:
 
 1. Feche o aplicativo.
 2. Copie `%APPDATA%\AurumBit Portal\aurumbit-portal.db` e, se existir, `aurumbit-portal.db-wal`.
-3. Proteja a c??pia com criptografia de disco e controle de acesso.
+3. Proteja a cópia com criptografia de disco e controle de acesso.
 
-A c??pia do banco n??o ?? suficiente para abrir o cofre em outra m??quina: a chave `vault.key` est?? vinculada ao DPAPI do perfil. Para migrar, exporte os PFX individualmente e recadastre as credenciais, ou planeje a migra????o com o suporte.
+A cópia do banco não é suficiente para abrir o cofre em outra máquina: a chave `vault.key` está vinculada ao DPAPI do perfil. Para migrar, exporte os PFX individualmente e recadastre as credenciais, ou planeje a migração com o suporte.
 
-### Restaura????o
+### Restauração
 
-- **Certificado:** a vers??o 0.1.x n??o restaura `.pvbackup` pela interface. Mantenha o PFX original para reimportar; o envelope cifrado s?? ?? ??til com decifra????o t??cnica externa usando a frase-senha.
+- **Certificado:** a versão 0.1.x não restaura `.pvbackup` pela interface. Mantenha o PFX original para reimportar; o envelope cifrado só é útil com decifração técnica externa usando a frase-senha.
 - **Dados:** restaure o banco com o aplicativo fechado e mantenha o mesmo perfil Windows/chave.
-- **Teste:** ap??s restaurar, execute o teste de inje????o e abra uma sess??o de teste.
+- **Teste:** após restaurar, execute o teste de injeção e abra uma sessão de teste.
 
-## 13. Seguran??a no dia a dia
+## 15. Segurança no dia a dia
 
 - Use um perfil Windows exclusivo e bloqueie a tela ao se afastar.
 - Ative BitLocker.
-- N??o use certificados de produ????o em spike, VM ou m??quina de terceiros.
+- Não use certificados de produção em spike, VM ou máquina de terceiros.
 - Confira o titular e o thumbprint antes de autenticar.
-- N??o compartilhe senhas por chat, e-mail ou planilha.
-- Limpe a ??rea de transfer??ncia ap??s copiar segredos.
-- Feche sess??es que n??o est??o em uso.
+- Não compartilhe senhas por chat, e-mail ou planilha.
+- Limpe a área de transferência após copiar segredos.
+- Feche sessões que não estão em uso.
 - Revogue certificados comprometidos na AC e troque as senhas.
 - Exporte a auditoria periodicamente e proteja os arquivos.
-- Antes de descartar a esta????o, remova certificados e a pasta `%APPDATA%\AurumBit Portal`.
+- Antes de descartar a estação, remova certificados e a pasta `%APPDATA%\AurumBit Portal`.
 
-## 14. Perguntas frequentes
+## 16. Perguntas frequentes
 
 **O AurumBit Portal guarda minhas senhas na nuvem?**
-N??o. Tudo fica na esta????o. N??o h?? backend nem telemetria.
+Não. Tudo fica na estação. Não há backend nem telemetria.
 
 **Posso usar certificado A3?**
-N??o. A3, token, smart card e PIN n??o s??o suportados nesta vers??o.
+Não. A3, token, smart card e PIN não são suportados nesta versão.
 
-**Por que o portal n??o aceita meu certificado?**
-Verifique validade, chave privada, cadeia ICP-Brasil, v??nculo com o cliente, instala????o em `CurrentUser\My` e se o portal aceita A1. Rode o teste de inje????o.
+**Por que o portal não aceita meu certificado?**
+Verifique validade, chave privada, cadeia ICP-Brasil, vínculo com o cliente, instalação em `CurrentUser\My` e se o portal aceita A1. Rode o teste de injeção.
 
-**Fechar a sess??o apaga os cookies?**
-N??o. A parti????o ?? persistente. O aplicativo n??o limpa cookies/storage ao fechar a janela.
+**Fechar a sessão apaga os cookies?**
+Não. A partição é persistente. O aplicativo não limpa cookies/storage ao fechar a janela.
 
 **O bloqueio por inatividade funciona?**
-A op????o ?? armazenada, mas o bloqueio autom??tico n??o est?? implementado na vers??o 0.1.x. Use o bloqueio do Windows.
+A opção é armazenada, mas o bloqueio automático não está implementado na versão 0.1.x. Use o bloqueio do Windows.
 
-**A auditoria ?? apagada ap??s o prazo configurado?**
-N??o automaticamente. A purga precisa ser feita manualmente.
+**A auditoria é apagada após o prazo configurado?**
+Não automaticamente. A purga precisa ser feita manualmente.
 
 **O que acontece se eu perder o `vault.key`?**
-O cofre n??o abre. Restaure um backup ou recadastre os dados. N??o h?? recupera????o pela equipe do AurumBit Portal.
+O cofre não abre. Restaure um backup ou recadastre os dados. Não há recuperação pela equipe do AurumBit Portal.
 
 **Posso abrir dois clientes no mesmo portal ao mesmo tempo?**
-Sim, em janelas e parti????es separadas, desde que cada um tenha certificado/credencial e limite dispon??vel.
+Sim, em janelas e partições separadas, desde que cada um tenha certificado/credencial e limite disponível.
 
 **O aplicativo funciona offline?**
 Cadastro, consulta e auditoria sim. Os portais exigem rede.
 
-**O link externo ?? seguro?**
-Ele sai do isolamento e abre no navegador padr??o. Confirme a URL e mantenha a op????o de confirma????o ativada.
+**O link externo é seguro?**
+Ele sai do isolamento e abre no navegador padrão. Confirme a URL e mantenha a opção de confirmação ativada.
 
 Para problemas, consulte [SUPPORT.md](SUPPORT.md).
 
 
-## 15. Assinaturas digitais (PAdES-B-T)
+## 17. Assinaturas digitais (PAdES-B-T)
 
-Assine PDFs com certificado ICP-Brasil A1 do cofre. O documento original nunca e sobrescrito: e gerado <nome>-assinado.pdf ao lado dele. A assinatura e PAdES-B-T (com carimbo de tempo RFC 3161) e pode ser verificada em https://validar.iti.gov.br e no Adobe Acrobat/Reader (com raizes ICP-Brasil instaladas).
+Assine PDFs com certificado ICP-Brasil A1 do cofre. O documento original nunca é sobrescrito: é gerado `<nome>-assinado.pdf` ao lado dele. A assinatura é PAdES-B-T (com carimbo de tempo RFC 3161) e pode ser verificada em https://validar.iti.gov.br e no Adobe Acrobat/Reader (com raízes ICP-Brasil instaladas).
 
-O carimbo visual e premium: cabe??alho azul-marinho com t??tulo "ASSINADO DIGITALMENTE", selo do ITI, filete dourado e QR para o validador do ITI. Exibe nome, documento, emissor do certificado (AC) e data ??? sem localiza????o. Os textos quebram/encolhem automaticamente para nunca estourarem o quadro; o bloco adota exatamente o tamanho desenhado (piso absoluto de 40 x 16 pt); abaixo do tamanho natural (140 x 104 pt) o conteudo encolhe proporcionalmente para caber, como o Adobe Reader escala a aparencia do carimbo. A pr??via tem zoom (50%???400%) e a posi????o do carimbo acompanha o zoom na mesma propor????o do documento.
+O carimbo visual é premium: cabeçalho azul-marinho com título "ASSINADO DIGITALMENTE", selo do ITI, filete dourado e QR para o validador do ITI. Exibe nome, documento, emissor do certificado (AC) e data — sem localização. Os textos quebram/encolhem automaticamente para nunca estourarem o quadro; o bloco adota exatamente o tamanho desenhado (piso absoluto de 40 x 16 pt); abaixo do tamanho natural (140 x 104 pt) o conteúdo encolhe proporcionalmente para caber, como o Adobe Reader escala a aparência do carimbo. A prévia tem zoom (50%–400%) e a posição do carimbo acompanha o zoom na mesma proporção do documento.
 
 Passos:
 1. Abra Assinaturas no menu.
-2. Escolha um certificado A1 com PFX no cofre (nao vencido).
-3. Clique em Escolher PDF e selecione um arquivo (ate 50 MB). O original nao sera alterado.
-4. Posicione o carimbo arrastando-o sobre a pagina e ajuste o tamanho (o tamanho do bloco desenhado e o tamanho do carimbo; conteudo encolhe proporcionalmente para caber). Use o zoom na barra inferior para ampliar e assinar onde desejar.
+2. Escolha um certificado A1 com PFX no cofre (não vencido).
+3. Clique em Escolher PDF e selecione um arquivo (até 50 MB). O original não será alterado.
+4. Posicione o carimbo arrastando-o sobre a página e ajuste o tamanho (o tamanho do bloco desenhado é o tamanho do carimbo; o conteúdo encolhe proporcionalmente para caber). Use o zoom na barra inferior para ampliar e assinar onde desejar.
 5. Revise e clique em Assinar PDF. Aguarde o carimbo de tempo.
 
-A assinatura usa o PFX do cofre e nao depende do repositorio do Windows. Apenas o hash SHA-256 do valor da assinatura e enviado a TSA configurada (padrao DigiCert publica); o documento nunca sai da estacao. A TSA pode ser trocada em Configuracoes (com botao Testar TSA).
+A assinatura usa o PFX do cofre e não depende do repositório do Windows. Apenas o hash SHA-256 do valor da assinatura é enviado à TSA configurada (padrão DigiCert pública); o documento nunca sai da estação. A TSA pode ser trocada em Configurações (com botão Testar TSA).
 
 Para problemas, consulte SUPPORT.md.

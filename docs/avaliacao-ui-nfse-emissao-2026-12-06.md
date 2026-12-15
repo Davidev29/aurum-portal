@@ -1,5 +1,9 @@
 # Avaliação de UI — Módulo de Emissão de NFS-e
 
+> **Documento histórico.** Registra o estado em 6 de dezembro de 2026. A emissão de NFS-e foi
+> descontinuada pelo [ADR 0019](adr/0019-nfse-somente-coleta.md); o módulo hoje faz somente
+> coleta. Consulte [Módulo NFS-e](../knowledge/nfse.md) para o presente.
+
 **Data:** 06/dez/2026
 **Alvo:** `src/app/nfse/emitir/page.tsx` (Emissão rápida) + spec `design/ux/nfse-emissao.md`
 **Solicitante:** dono do produto

@@ -1,5 +1,9 @@
 # Relatório — O que hoje impede a emissão da NFS-e
 
+> **Documento histórico.** Registra o estado em 5 de dezembro de 2026. A emissão de NFS-e foi
+> descontinuada pelo [ADR 0019](adr/0019-nfse-somente-coleta.md); o módulo hoje faz somente
+> coleta. Consulte [Módulo NFS-e](../knowledge/nfse.md) para o presente.
+
 **Data:** 05/12/2026
 **O que foi examinado:** todo o módulo de NFS-e do aplicativo (cadastro da empresa, configurações fiscais, tela de emissão, envio ao governo, conferência do documento, certificado, autorização, coleta de notas e acervo de arquivos).
 **Como foi apurado:** leitura do programa como ele está hoje (versão `e1034b7`) e execução dos testes locais. Os testes de emissão, de conformidade, de conferência do documento e de coleta passaram — ou seja, as peças isoladas funcionam. O problema está nas ligações entre elas e nas condições exigidas antes do envio.

@@ -137,4 +137,3 @@ Confirmação/Desconhecimento/Operação não realizada são manuais via UI.
 
 Suporta A1 (.pfx) via cofre. Senha nunca em log. Certificado inválido marca
 company como DFE_CERT_ERROR e pula o CNPJ sem travar os demais.
-"""

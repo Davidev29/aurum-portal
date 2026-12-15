@@ -1,5 +1,10 @@
 # AurumBit Portal — Plano de Implementação: Módulo de Arquivos e Automação Documental
 
+> **Documento histórico.** Plano de 28/11/2026; o módulo de Arquivos e Automação Documental está
+> implementado no produto. Este texto não descreve necessariamente o comportamento atual;
+> consulte [Protocolo e Substituição de Documentos](../../knowledge/protocolo-substituicao-documentos.md)
+> para o presente.
+
 > **Status:** PLANO COMPLETO — nada implementado por este documento. Data: 28/nov/2026.
 > **Revisão 2 (28/nov/2026):** aprofundamento do editor de âncoras (tamanho totalmente livre, interação fluida) e da tela de obrigações (painel "Prontos para protocolar" × "Atenção necessária", com protocolar direto ou conferir). Nova decisão de produto: **protocolar direto é permitido quando o documento é reconhecido de imediato**, com os guardrails de D16.
 > **Base:** [`docs/ESTUDO_MODULO_ARQUIVOS_AUTOMACAO.md`](../ESTUDO_MODULO_ARQUIVOS_AUTOMACAO.md) (sete avaliações independentes) e [`docs/adr/0009-arquivos-automacao-documental.md`](../adr/0009-arquivos-automacao-documental.md) (decisão proposta).

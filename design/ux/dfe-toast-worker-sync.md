@@ -1,5 +1,10 @@
 # UX Spec: Sistema de Toast Padronizado e Central DF-e (Worker + Pipeline de Consulta por CNPJ)
 
+> **Documento histórico.** Registra a especificação aprovada em 7 de dezembro de 2026.
+> Parte do descrito foi implementada; os nomes de componentes podem diferir do código
+> atual (a barra do Worker vive em `dfe-bot-center.tsx`). Consulte
+> [Módulo DF-e](../../knowledge/modulo-dfe.md) para o presente.
+
 > **Template**: UX Spec
 > **Status**: Approved
 > **Author**: Time de Design (`ux-design` + `ux-review`)

@@ -8,6 +8,7 @@ import {
   emailGoogleOAuthStartSchema,
   emailMicrosoftOAuthSetConfigSchema,
   emailMicrosoftOAuthStartSchema,
+  emailOAuthCancelSchema,
   emailAccountUpdateSchema,
   emailBroadcastIdSchema,
   emailBroadcastInputSchema,
@@ -177,6 +178,13 @@ export function registerEmailHandlers(input: RegisterEmailHandlersInput): void {
       return account
     },
   )
+
+  handle(IPC.email.oauth.cancel, emailOAuthCancelSchema, ({ provider }) => {
+    guard()
+    container.cancelOAuth(provider)
+    input.audit('email.oauth_cancelled', 'email_account', null, { provider })
+    return { cancelled: true }
+  })
 
   handle(IPC.email.accounts.setDefault, emailAccountIdSchema, ({ id }) => {
     guard()

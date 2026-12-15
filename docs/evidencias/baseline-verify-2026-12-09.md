@@ -1,5 +1,9 @@
 # Baseline `npm run verify` — 09/12/2026
 
+> **Documento histórico.** Evidência de 9 de dezembro de 2026, anterior à F1 do plano de
+> coleta. Não descreve necessariamente o estado atual; consulte
+> [Testes e Qualidade](../../knowledge/testes-qualidade.md) para o presente.
+
 Executado em `main` limpo (sem alterações de código), antes da F1 do
 `docs/plano-nfse-coleta-central-2026-12-09.md`.
 

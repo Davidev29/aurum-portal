@@ -196,8 +196,8 @@ O aplicativo cancela extensões perigosas: `.exe`, `.msi`, `.bat`, `.cmd`, `.ps1
 ### Atualização indisponível
 
 - Em desenvolvimento, a verificação é desabilitada.
-- A URL de updates do repositório é `https://updates.aurumbit.invalid/stable`, um placeholder.
-- Configure um servidor válido, assine o instalador e teste em ambiente controlado.
+- Não há servidor de atualizações configurado no repositório.
+- A organização deve configurar um servidor válido, assinar o instalador e testar em ambiente controlado.
 - Nunca aceite atualização de origem desconhecida.
 
 ### Alto uso de memória ou várias partições
@@ -231,6 +231,29 @@ Cada sessão abre um Chromium/`WebContentsView`. Feche sessões não usadas. Par
 | `AUTO_PROTOCOL_DISABLED` | Opt-in desligado para o par cliente/obligação | Habilite o auto-protocol para aquele par ou confirme manualmente. |
 
 Ao reportar, anexe o `run_id` do laudo e os códigos acima — **não** envie o PDF, o diretório raiz, CPF/CNPJ ou capturas com dados do titular.
+
+## Módulo de E-mail
+
+### A conta de e-mail não conecta
+
+**Sintomas:** o teste de conexão falha, mensagens não chegam ou não saem.
+
+**Verifique:**
+
+- se o módulo está ligado em Configurações de e-mail;
+- se o provedor exige senha de app (Google e Zoho com 2FA);
+- no Microsoft 365/Outlook, se o administrador desativou a autenticação SMTP básica — nesse caso use o login OAuth da Microsoft;
+- servidor e porta (587 com STARTTLS ou 465 com SSL) e, na Zoho, o datacenter correto (`.com`, `.eu`, `.in`, `.com.au`);
+- se Client ID e segredo OAuth de Google/Microsoft estão configurados em Configurações de e-mail.
+
+O assistente de conta exibe a resposta do servidor no erro; use **Copiar diagnóstico** (sem senha) ao abrir o chamado. Nunca anexe senha, token ou o conteúdo de mensagens.
+
+### Mensagens não aparecem ou anexos não abrem
+
+- Confirme o filtro de conta na caixa de entrada e o intervalo de sincronização configurado.
+- Anexos recebidos suspeitos ficam em quarentena; extensões perigosas são bloqueadas por decisão.
+- Mensagens antigas podem ter sido removidas pela retenção configurada (padrão de 365 dias).
+- O servidor do provedor é a fonte da verdade: uma mensagem excluída localmente continua no provedor.
 
 ## Coleta segura de evidências
 
@@ -286,4 +309,4 @@ Anexos (sem segredos):
 
 Canal interno configurado no projeto: `suporte@aurumbit.local`. Substitua pelo endereço oficial, pelo canal de segurança e pelo encarregado de dados antes de distribuir o aplicativo.
 
-**Última atualização:** 4 de novembro de 2026.
+**Última atualização:** 15 de dezembro de 2026.

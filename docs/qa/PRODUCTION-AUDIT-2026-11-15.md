@@ -1,5 +1,9 @@
 # Auditoria de Ponta a Ponta — AurumBit Portal (pré-produção)
 
+> **Documento histórico.** Registra a auditoria de 15 de novembro de 2026. Não descreve
+> necessariamente o comportamento atual; consulte
+> [Testes e Qualidade](../../knowledge/testes-qualidade.md) para o presente.
+
 **Data:** 2026-11-15 · **Base:** working tree pós-auditoria · **Escopo:** remoção dos portais de prefeitura, fluxo de certificados A1, auditoria em 4 trilhas (processo principal, renderer, dados/cofre, build/CI), correções aplicadas.
 
 > **Veredito:** o app está substancialmente mais próximo de um instalador interno estável.

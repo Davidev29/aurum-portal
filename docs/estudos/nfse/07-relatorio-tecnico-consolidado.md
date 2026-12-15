@@ -1,5 +1,10 @@
 # Relatório Técnico Consolidado — NFS-e Nacional (Aptidão para Emissão em Produção)
 
+> **Documento histórico.** Estudo datado de 3 de dezembro de 2026. A emissão de NFS-e foi
+> descontinuada e removida do código ([ADR 0019](../../adr/0019-nfse-somente-coleta.md)); hoje o
+> módulo NFS-e faz somente coleta de documentos do ADN Contribuintes. Este texto não descreve o
+> escopo atual; consulte [Módulo NFS-e](../../../knowledge/nfse.md) para o presente.
+
 - **Data:** 2026-12-03
 - **Repositório:** `C:\Users\david\OneDrive\Documentos\MULTI-GOV`
 - **Escopo:** estudo multiagente da documentação técnica oficial do Portal Nacional NFS-e (`gov.br/nfse`) e comparação com o módulo emissor NFS-e do sistema.

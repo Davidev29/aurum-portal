@@ -1,5 +1,9 @@
 # Spike Windows A1 — plano e decisão go/no-go
 
+> **Documento histórico.** Registra o spike executado em 4 de novembro de 2026, com decisão
+> `GO CONDICIONAL`. Não descreve necessariamente o estado atual; consulte
+> [Segurança e Cofre](../knowledge/seguranca-e-cofre.md) para o presente.
+
 **Versão avaliada:** AurumBit Portal 0.1.0  
 **Sistema-alvo:** Windows 10/11 x64  
 **Objetivo:** decidir se o fluxo de certificado A1 e o isolamento de sessões estão aptos a avançar para piloto controlado.

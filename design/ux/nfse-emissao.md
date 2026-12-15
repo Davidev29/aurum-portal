@@ -1,5 +1,10 @@
 # UX Spec: Módulo de Emissão de NFS-e (fluxo completo)
 
+> **Documento histórico.** Registra a especificação de 2 de dezembro de 2026, quando a
+> emissão de NFS-e ainda existia. A emissão foi removida do produto (ADR 0019) e o módulo
+> hoje apenas coleta documentos. Consulte
+> [Padrão atual do módulo NFS-e](../../docs/NFSE_PADRAO_ATUAL.md) para o presente.
+
 > **Status**: In Design → em revisão pelo ux-review
 > **Author**: Time de Design (ux-design) + dono do produto
 > **Last Updated**: 02/dez/2026

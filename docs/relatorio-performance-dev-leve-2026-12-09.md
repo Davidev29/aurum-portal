@@ -1,5 +1,9 @@
 # Relatório — Dev leve e estável: causas do travamento do `npm run dev` e correções definitivas
 
+> **Documento histórico.** Registra as medições de 9 de dezembro de 2026. Não descreve
+> necessariamente o ambiente atual; consulte
+> [Desenvolvimento e Comandos](../knowledge/desenvolvimento.md) para o presente.
+
 Data: 2026-12-09 · Escopo: peso e estabilidade do ambiente de desenvolvimento
 (Next 16 + Turbopack + Electron 45 + tsup watch), fluidez de navegação e
 proteção contra regressão. Nenhum fluxo funcional (coleta de documentos

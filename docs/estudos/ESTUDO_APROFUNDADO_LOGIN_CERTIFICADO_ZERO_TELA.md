@@ -1,5 +1,9 @@
 # Estudo Aprofundado — Login por Certificado Digital com Entrega de Sessão Já Logada
 
+> **Documento histórico.** Estudo datado de 10 de novembro de 2026. Não descreve necessariamente
+> o comportamento atual; consulte [Renderer e Telas](../../knowledge/renderer-telas.md) e
+> [Segurança e Cofre](../../knowledge/seguranca-e-cofre.md) para o presente.
+
 **Aplicação:** AurumBit Portal ("AurumBit Portal") — *Cofre de acessos gov.br*  
 **Problema:** A janela de sessão abria a URL do portal (ex.: e-CAC) sem nenhum mascaramento. O usuário via a tela intermediária de "Entrar com gov.br" antes do robô clicar e injetar o certificado.  
 **Objetivo:** Entregar a janela do portal **já logada**, com um overlay de loading com micro interações cobrindo a transição, para que o usuário nunca veja tela de login.  

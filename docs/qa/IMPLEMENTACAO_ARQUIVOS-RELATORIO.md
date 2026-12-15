@@ -1,5 +1,9 @@
 # Relatório de QA — Implantação do Módulo de Arquivos e Automação Documental
 
+> **Documento histórico.** Registra a avaliação de 28 de novembro de 2026. Não descreve
+> necessariamente o comportamento atual; consulte
+> [Testes e Qualidade](../../knowledge/testes-qualidade.md) para o presente.
+
 **Data:** 28/nov/2026 · **Agente:** A5 (QA final, fixtures, stress/E2E e documentação) · **Projeto:** AurumBit Portal 0.1.0
 
 > Escopo respeitado: A5 não editou `shared/**`, `electron/**` ou `src/**`. As decisões do dono (mandato em tabela, retenção 90d/5a, módulo ligado por padrão, auto-protocol por par) foram implementadas por A1/A3/A4; A5 apenas validou, corrigiu specs/configuração de teste e documentou. Nenhuma alteração de produção foi feita para esconder falha.

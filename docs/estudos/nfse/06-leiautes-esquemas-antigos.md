@@ -1,5 +1,10 @@
 # 06 — Leiautes e esquemas antigos da NFS-e Nacional
 
+> **Documento histórico.** Estudo datado de 3 de dezembro de 2026. A emissão de NFS-e foi
+> descontinuada e removida do código ([ADR 0019](../../adr/0019-nfse-somente-coleta.md)); hoje o
+> módulo NFS-e faz somente coleta de documentos do ADN Contribuintes. Este texto não descreve o
+> escopo atual; consulte [Módulo NFS-e](../../../knowledge/nfse.md) para o presente.
+
 - **Data:** 2026-12-03
 - **Escopo:** página oficial "Leiaute e esquemas antigos (julho de 2022 a 28/09/2025)" e contraste com a documentação atual de produção; avaliação do repositório `C:\Users\david\OneDrive\Documentos\MULTI-GOV`.
 - **Método:** leitura da página oficial legada e da página "Documentação Atual (Produção)" via `webfetch`; inspeção de código (`electron/main/nfse/infrastructure/dps-builder.ts`, `electron/main/nfse/domain/emitir-schema.ts`, `electron/main/nfse/application/emission-service.ts`, `electron/main/nfse/handlers.ts`), manifesto de catálogos (`shared/catalogos/catalog-manifest.json`) e auditoria interna (`docs/relatorio-auditoria-nfse-2026-12-02.md`).

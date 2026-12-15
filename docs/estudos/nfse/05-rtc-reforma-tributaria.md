@@ -1,5 +1,10 @@
 # 05 — NFS-e: RTC / Reforma Tributária do Consumo (IBS/CBS)
 
+> **Documento histórico.** Estudo datado de 3 de dezembro de 2026. A emissão de NFS-e foi
+> descontinuada e removida do código ([ADR 0019](../../adr/0019-nfse-somente-coleta.md)); hoje o
+> módulo NFS-e faz somente coleta de documentos do ADN Contribuintes. Este texto não descreve o
+> escopo atual; consulte [Módulo NFS-e](../../../knowledge/nfse.md) para o presente.
+
 - **Data da análise:** 2026-12-03
 - **Escopo:** página RTC do Portal NFS-e Nacional e artefatos listados (NT 001–010, Anexos VI/VII/VIII e correlatos), confrontados com a implementação local.
 - **Método:** leitura da página RTC, Documentação Atual (Produção) e Produção Restrita no gov.br; inspeção do código local (`electron/main/nfse/*`, `shared/*nfse*`). PDFs/XLSX não foram extraídos textualmente pelo ambiente (webfetch retornou `application/pdf` não suportado); conclusões sobre conteúdo interno de PDF/XLSX são limitadas ao que está exposto nas páginas do portal, nomes/versões dos arquivos e implementação local. Onde houver inferência, está marcado.

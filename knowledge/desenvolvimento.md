@@ -15,7 +15,7 @@ permalink: aurumbit-portal/desenvolvimento
 - [diagnóstico] `npm run dev:doctor`; `npm run dev:measure` (orçamentos: boot <= 20 s, RAM <= 1800 MB, CPU média <= 45%); `npm run dev:clean`.
 - [porta] Renderer dev na porta 3002.
 - [gates] `npm run verify` = typecheck + lint + format:check + testes unitários - portão único antes de PR.
-- [testes] `npm test` (Vitest, ~1000 testes), `npm run test:stress`, `npm run test:e2e` (Playwright + Electron), `npm run test:coverage`.
+- [testes] `npm test` (Vitest, ≈1.474 testes em dez/2026), `npm run test:stress`, `npm run test:e2e` (Playwright + Electron), `npm run test:coverage`.
 - [build] `npm run build` (renderer + main), `npm start`, `npm run dist` (NSIS), `npm run dist:dir`.
 - [push] Hook .githooks/pre-push roda format:check -> lint -> typecheck -> testes; AURUMBIT_PUSH_STRESS=1 / AURUMBIT_PUSH_FULL=1 incluem stress/build; bypass emergencial AURUMBIT_SKIP_PUSH_GATES=1.
 - [ci] GitHub Actions: Validate (gates + stress + build) e Package (electron-builder --dir + verify-release).

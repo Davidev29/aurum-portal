@@ -1,5 +1,10 @@
 # Robô de portais — Auditoria multiagente e plano completo de correção
 
+> **Documento histórico.** Registra a auditoria e o plano de 14 de novembro de 2026. A
+> camada de inteligência descrita foi removida e o documento permanece como referência
+> para reativação futura; consulte [RECORDING_GUIDE.md](RECORDING_GUIDE.md) para o uso
+> presente.
+
 **Data:** 2026-11-14 · **Status ATUAL: camada de inteligência REMOVIDA POR COMPLETO (2026-11-14). Fluxos de acesso idênticos ao estado validado pelo dono do produto** · **Responsável:** Orquestrador + time de engenharia de acessos robotizados
 
 > ## ⚠️ Decisão do dono do produto (2026-11-14)

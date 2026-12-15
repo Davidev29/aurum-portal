@@ -34,6 +34,8 @@ export interface RunLoopbackAuthInput {
   clientSecret?: string
   loginHint?: string
   timeoutMs?: number
+  /** Cancela a espera pelo retorno do navegador (botão Cancelar / fechar). */
+  signal?: AbortSignal
   /** Como abrir o navegador; padrão importa `shell` do Electron tardiamente. */
   openExternal?: (url: string) => Promise<void>
   /** Recebe a URL de consentimento assim que o servidor local estiver pronto. */
@@ -138,7 +140,7 @@ async function fetchUserInfoEmail(
 
 /** Login OAuth2 completo: navegador → loopback → troca do code → identidade. */
 export async function runLoopbackAuth(input: RunLoopbackAuthInput): Promise<LoopbackAuthResult> {
-  const timeoutMs = input.timeoutMs ?? 180_000
+  const timeoutMs = input.timeoutMs ?? 120_000
   const fetchImpl = input.fetchImpl ?? fetch
   const endpoints = input.endpoints ?? defaultOAuthEndpoints(input.provider)
   const { verifier, challenge } = createPkcePair()
@@ -195,6 +197,7 @@ export async function runLoopbackAuth(input: RunLoopbackAuthInput): Promise<Loop
         if (settled) return
         settled = true
         clearTimeout(timer)
+        input.signal?.removeEventListener('abort', onAbort)
         const address = server.address()
         const port = address && typeof address === 'object' ? address.port : 0
         server.close()
@@ -206,6 +209,13 @@ export async function runLoopbackAuth(input: RunLoopbackAuthInput): Promise<Loop
             close: () => undefined,
           })
       }
+
+      const onAbort = () => finish(new OAuthError('oauth_cancelled', 499, 'Login cancelado'))
+      if (input.signal?.aborted) {
+        finish(new OAuthError('oauth_cancelled', 499, 'Login cancelado'))
+        return
+      }
+      input.signal?.addEventListener('abort', onAbort, { once: true })
 
       server.on('error', (error) => finish(new OAuthError('loopback_failed', 500, error.message)))
       server.listen(0, '127.0.0.1', () => {

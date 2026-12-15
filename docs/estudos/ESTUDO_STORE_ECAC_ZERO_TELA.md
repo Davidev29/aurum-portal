@@ -1,5 +1,9 @@
 # Estudo Multiagente — Store → e-CAC: Zero Tela de Login, Entrega Só na Tela de Trabalho
 
+> **Documento histórico.** Estudo datado de 11 de novembro de 2026. Não descreve necessariamente
+> o comportamento atual; consulte [Renderer e Telas](../../knowledge/renderer-telas.md) e
+> [Segurança e Cofre](../../knowledge/seguranca-e-cofre.md) para o presente.
+
 **Aplicação:** AurumBit Portal ("AurumBit Portal") — cofre de acessos gov.br · Electron 45.2.1 + Next.js 16.4.4
 **Módulo de entrada:** Store de serviços (`src/app/page.tsx`) → `LaunchDialog` (`src/components/sessions/launch-dialog.tsx`) → `aurumBitPortal().sessions.open({ authMethod: 'certificate' })` → janela de sessão no Electron
 **Objetivo:** ao abrir o e-CAC pelo Store, o usuário **nunca** vê (T1) a tela intermediária "Acesso GovBR" do e-CAC nem (T2) a tela "Identifique-se no gov.br". Deve ver apenas um **loading** e receber a janela **já autenticada na tela de trabalho**.

@@ -1,5 +1,10 @@
 # Plano do Subsistema de E-mail v2.1
 
+> **Documento histórico.** Plano do subsistema de e-mail (v2.1, 12/12/2026), hoje implementado
+> no app. Não descreve necessariamente o estado atual; consulte
+> [Comunicação WhatsApp Business oficial + E-mail](../../knowledge/comunicacao-whatsapp-web.md)
+> para o presente.
+
 - **Data:** 12/dez/2026
 - **Status:** Proposto
 - **Mãe:** `PLANO_V4_WHATSAPP_OFICIAL.md` v4.5

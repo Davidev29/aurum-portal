@@ -1,5 +1,10 @@
 # Plano completo — NFS-e: fim da emissão e coleta na Central de notas
 
+> **Documento histórico.** Plano executado em 9 de dezembro de 2026; o §16 registra o status
+> por fase (a F2.5, de validação real em Produção Restrita, segue pendente). A emissão de
+> NFS-e foi descontinuada pelo [ADR 0019](adr/0019-nfse-somente-coleta.md); o módulo hoje faz
+> somente coleta. Consulte [Módulo NFS-e](../knowledge/nfse.md) para o presente.
+
 - **Status:** Proposta para aprovação (nenhum código de produção alterado)
 - **Data:** 09/dez/2026
 - **Base:** mapeamento do código em 09/12/2026 + documentação oficial do Portal Nacional da NFS-e

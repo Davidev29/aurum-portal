@@ -1,5 +1,9 @@
 # Avaliação ponta a ponta — autenticação robótica no FGTS Digital
 
+> **Documento histórico.** Registra a avaliação de 28 de novembro de 2026. Não descreve
+> necessariamente o comportamento atual; consulte [RECORDING_GUIDE.md](RECORDING_GUIDE.md)
+> para o uso presente.
+
 **Data:** 28/nov/2026 · **Método:** 3 especialistas em paralelo (orquestração de fluxo,
 identificação de campos, zero-tela/revelação) + inspeção ao vivo do portal real no
 browser + leitura dos bundles Angular públicos.

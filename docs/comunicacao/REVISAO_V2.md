@@ -1,5 +1,9 @@
 # Revisão crítica — Plano v2.0 (Módulo de Comunicação, Triagem e Entrega)
 
+> **Documento histórico.** Revisão datada de 30/11/2026 do plano v2.0; a versão corrigida (v2.1)
+> foi depois superada pela v3.1 e pela v4. Consulte
+> [PLANO_V4_WHATSAPP_OFICIAL.md](PLANO_V4_WHATSAPP_OFICIAL.md) para o plano vigente.
+
 - **Data:** 30/nov/2026
 - **Resultado:** 18 achados — 6 altos, 9 médios, 3 baixos. **Plano aprovado com correções**; a versão corrigida é [`PLANO_IMPLEMENTACAO.md`](PLANO_IMPLEMENTACAO.md) **v2.1**.
 - **Método:** confrontei o plano entregue com o código real (`vault/service.ts`, `vault/key-store.ts`, `files/audit.ts`, `db/repositories/audit.ts`, `shared/settings.ts`, `db/schema.ts`, `migrations.ts`, `index.ts`).

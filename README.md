@@ -13,7 +13,7 @@ Clientes, senhas, certificados A1 e sessões isoladas — tudo no mesmo lugar, t
 [![Plataforma](https://img.shields.io/badge/Windows%2010%2F11%20x64-1a1a1a?style=flat-square&logo=windows)](#requisitos)
 [![Stack](https://img.shields.io/badge/Electron%20%C2%B7%20Next.js%20%C2%B7%20React-1a1a1a?style=flat-square)](#como-é-feito-por-dentro)
 
-[Começar agora](#comece-em-5-minutos) · [O que ele resolve](#por-que-ele-existe) · [Recursos](#o-que-você-encontra-aqui-dentro) · [NFS-e](#nfs-e--emissor-nacional) · [Segurança](#segurança-sem-juridiquês) · [Testes](#testes-e-qualidade) · [Documentação](#onde-ler-mais)
+[Começar agora](#comece-em-5-minutos) · [O que ele resolve](#por-que-ele-existe) · [Recursos](#o-que-você-encontra-aqui-dentro) · [NFS-e](#nfs-e--coleta-de-documentos-fiscais) · [Segurança](#segurança-sem-juridiquês) · [Testes](#testes-e-qualidade) · [Documentação](#onde-ler-mais)
 
 </div>
 
@@ -119,7 +119,7 @@ O app é organizado em três grupos na barra lateral — **Operação**, **Traba
 
 **Configurações.** Preferências locais (tempos de revelação, limite de sessões, tema claro/escuro, comportamento ao fechar), informações do sistema, logs e atualização. É aqui também que ficam os interruptores dos módulos opcionais.
 
-**Comunicação e entrega (desligado por padrão).** Módulo opt-in para conversar com clientes via Telegram (MVP) e entregar PDFs **somente com consentimento explícito** — sem link público, sem nuvem, sem storage externo. Com o interruptor desligado, ele não altera nenhum fluxo existente. Detalhes em `docs/adr/0010-*`.
+**E-mail.** O canal de comunicação do produto hoje: contas por SMTP/IMAP ou login com Google/Microsoft (OAuth2), caixa de entrada, envio, sincronização, rotinas e comunicados em massa para clientes. Tokens e segredos ficam no cofre; o módulo pode ser desligado em Configurações. WhatsApp é a próxima etapa planejada (API oficial da Meta) e ainda não está disponível. Detalhes em `docs/adr/0010-*` e no plano `docs/comunicacao/PLANO_V4_WHATSAPP_OFICIAL.md`.
 
 ---
 
@@ -171,13 +171,13 @@ Prefeituras (ISS/NFS-e) **não** vêm embutidas — cada município tem URL e do
 └──────────────────────────────────────────────────────┘
 ```
 
-O renderer **nunca** encosta em segredo nem fala com portal diretamente: tudo passa pelo preload e pelo IPC validado. Segredos e PFX ficam cifrados com **AES-256-GCM** e a chave-mestra protegida pelo **DPAPI** do Windows. Decisões estruturantes em `docs/adr/` (0001 local-only, 0003 isolamento de sessão, 0004 cofre, 0008 PAdES, 0009 arquivos, 0010 comunicação, 0011–0018 NFS-e).
+O renderer **nunca** encosta em segredo nem fala com portal diretamente: tudo passa pelo preload e pelo IPC validado. Segredos e PFX ficam cifrados com **AES-256-GCM** e a chave-mestra protegida pelo **DPAPI** do Windows. Decisões estruturantes em `docs/adr/` (0001 local-only, 0003 isolamento de sessão, 0004 cofre, 0008 PAdES, 0009 arquivos, 0010 comunicação, 0011–0022 NFS-e, obrigações e DF-e).
 
 ---
 
 ## Segurança sem juridiquês
 
-- **Nada sai da máquina.** Sem telemetria, sem nuvem. A única rede opcional é a verificação de atualizações (desligada por padrão) e, se você ligar, o Telegram do módulo de comunicação.
+- **Nada sai da máquina.** Sem telemetria, sem nuvem. A única rede opcional é a verificação de atualizações (desligada por padrão) e, se você configurar, os provedores do módulo de e-mail.
 - **Segredos cifrados, não "escondidos".** AES-256-GCM no cofre, chave-mestra no DPAPI do usuário do Windows. O banco não é todo criptografado — só os campos sensíveis.
 - **Janela isolada de verdade.** `contextIsolation`, `sandbox`, sem Node no renderer, CSP restritiva, protocolo interno `app://`, downloads executáveis bloqueados, câmera/mic/geolocalização negados.
 - **A3/PIN nunca são pedidos nem guardados.** Só A1.
@@ -199,7 +199,7 @@ Antes de usar em produção, leia `docs/SECURITY.md`, `docs/PRIVACY.md` e `docs/
 | `npm run build` / `npm start` | Compila tudo e abre o artefato. |
 | `npm run typecheck` / `lint` / `format` | Os três gates de código. |
 | `npm run verify` | O portão único: typecheck + lint + format + testes. Rode antes de abrir PR. |
-| `npm test` | Testes unitários (Vitest, ~1.000 testes). |
+| `npm test` | Testes unitários (Vitest, ≈1.474 testes em 175 arquivos). |
 | `npm run test:stress` | Carga pesada: 500 clientes, matriz de obrigações, PAdES em lote, auditoria com redaction. |
 | `npm run test:e2e` | Compila e roda Playwright + Electron de verdade. |
 | `npm run test:coverage` | Cobertura. |
@@ -232,7 +232,7 @@ No GitHub, cada push na `main` roda **Validate** (gates + stress + build) e depo
 
 ```powershell
 npm run verify          # o portão: typecheck + lint + format + unitários
-npm test                # unitários (Vitest) — ~1.000 testes, 90+ arquivos
+npm test                # unitários (Vitest) — ≈1.474 testes, 175 arquivos
 npm run test:stress     # carga: clientes, credenciais, obrigações, PAdES, auditoria
 npm run test:e2e        # ponta a ponta com Electron + Playwright
 ```
@@ -249,12 +249,13 @@ Evidências e vereditos em `docs/qa/QA-STRESS-REPORT.md` (**APPROVED**), `docs/q
 | --- | --- |
 | `docs/USER_GUIDE.md` | O guia de uso, tela a tela. |
 | `docs/INTEGRACAO_PORTAL_NACIONAL.md` | Como a NFS-e fala (e até onde fala) com o SEFIN. |
-| `docs/ESTUDO_MODULO_NFSE_EMISSAO.md` | Regras fiscais e plano do módulo NFS-e. |
+| `docs/NFSE_PADRAO_ATUAL.md` · `NFSE_GUARDRAILS.md` · `NFSE_TOMADAS_ENTRADAS_SAIDAS.md` | O padrão vigente da coleta NFS-e, seus limites e a classificação entradas × saídas. |
 | `docs/relatorio-auditoria-nfse-2026-12-02.md` | Auditoria do módulo NFS-e: o que falta para produção. |
 | `docs/ARQUITETURA_PASTAS_CLIENTES.md` | A árvore de pastas por cliente e seus gatilhos. |
 | `docs/SECURITY.md` · `PRIVACY.md` · `TERMS.md` · `SUPPORT.md` | Modelo de ameaça, LGPD, termos e suporte. |
 | `docs/SPIKE_GO_NO_GO.md` | A decisão técnica do certificado A1. |
-| `docs/adr/` | As 18 decisões de arquitetura, do local-only à NFS-e. |
+| `docs/adr/` | As 22 decisões de arquitetura, do local-only à NFS-e e às obrigações. |
+| `docs/ESTILO_DOCUMENTACAO.md` | Como a documentação é classificada, escrita e mantida. |
 | `DESIGN.md` | O design system (tokens, temas, componentes, motion). |
 | `media/README.md` | O vídeo promocional 9:16 de 90 s. |
 

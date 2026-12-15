@@ -317,8 +317,8 @@ Tela inicial ("Acessos", rota `/`). Mercury adaptado (ver ¬ß2). Regras do card:
 
 ### Central DF-e ‚Äî Worker, pipeline de consulta e menu de contexto (2026-12-07)
 - **Worker Bot no header (2026-12-09):** a barra `dfe-worker-status-bar.tsx` foi removida
-  da Central de notas; a telemetria e a aÁ„o "verificar integridade" agora vivem no popup
-  do Bot no header (ß11). A Central mantÈm apenas o painel de pipeline por CNPJ.
+  da Central de notas; a telemetria e a a√ß√£o "verificar integridade" agora vivem no popup
+  do Bot no header (¬ß11). A Central mant√©m apenas o painel de pipeline por CNPJ.
 - **Pipeline de consulta por CNPJ** (`dfe-sync-progress-panel.tsx`): painel substituindo
   o contador fict√≠cio `10‚Ä¶ 20‚Ä¶ 40‚Ä¶`. Cabe√ßalho com m√©tricas tabulares (empresas X/Y,
   localizadas, XMLs salvos), barra fluida (`width 300ms --pv-ease-out-expo` + `pv-step-wave`),
@@ -501,51 +501,40 @@ Ao estender o sistema:
 
 ---
 
-*Vers√£o do sistema: 1.6.0 ‚Äî revisado em 2026-11-28 (skeleton de tela unificado
-`ScreenSkeleton` em todas as rotas de menu; shimmer reaproveitado; `role=status`/
-`aria-busy`; cache quente preservado). Anteriores: 1.5.0 em 2026-11-13 (canvas: dark elevado
-`#17171F` + ladder re-medida; textura mesh+grain nos dois temas; l√≠quido
-"liquid glass" iOS 26 em repouso ‚Äî v√©u + especular de 1px; `.pv-glass`
-(backdrop-blur) na sidebar/header/sess√£o/barra fixa; paleta clara intacta;
-`ThemeToggle` no header, ao lado do sininho; troca de tema com dissolu√ß√£o
-via View Transitions, sem flash de tema no boot).*
-*Refer√™ncias de linguagem: Linear (awesome-design-md) + Mercury (awesome-design-md, s√≥ a tela Acessos). Sem afilia√ß√£o a marcas.*
+## 10. Padr√µes de intera√ß√£o e sobreposi√ß√£o (padroniza√ß√£o)
 
-
-## 10. Padrıes de interaÁ„o e sobreposiÁ„o (padronizaÁ„o)
-
-### 10.1 Camadas (z-index) ó tokens em src/app/globals.css
+### 10.1 Camadas (z-index) ¬∑ tokens em src/app/globals.css
 | Token | Valor | Uso |
 |---|---|---|
-| --pv-z-base | 0 | conte˙do |
+| --pv-z-base | 0 | conte√∫do |
 | --pv-z-shell | 10 | sidebar/header .pv-glass |
-| --pv-z-skip | 20 | link Pular para o conte˙do (sÛ com foco) |
+| --pv-z-skip | 20 | link Pular para o conte√∫do (s√≥ com foco) |
 | --pv-z-notification | 30 | painel da central de avisos (popover, sem backdrop) |
 | --pv-z-dialog-overlay | 40 | overlay de modal |
-| --pv-z-dialog | 50 | superfÌcie do modal |
+| --pv-z-dialog | 50 | superf√≠cie do modal |
 | --pv-z-floating | 60 | dropdown/popover/select/tooltip (acima do modal, por design) |
-| --pv-z-busy | 70 | overlay de operaÁ„o crÌtica |
+| --pv-z-busy | 70 | overlay de opera√ß√£o cr√≠tica |
 | --pv-z-toast | 80 | toasts Sonner |
 
 Regra: nenhum componente usa z-[9999] ou z-50 literal. Todo position: fixed que precise escapar do header (.pv-glass tem backdrop-filter) deve ser portado via createPortal(..., document.body).
 
-### 10.2 Sombra de sobreposiÁ„o
+### 10.2 Sombra de sobreposi√ß√£o
 - Modais e popovers usam --pv-shadow-float (3 camadas) + ring-1 ring-[var(--pv-border-strong)].
-- Cards/superfÌcies usam --pv-shadow / --pv-shadow-md; hover apenas troca sombra, nunca desloca.
+- Cards/superf√≠cies usam --pv-shadow / --pv-shadow-md; hover apenas troca sombra, nunca desloca.
 
 ### 10.3 Motion
 - Entradas de rota: 200ms (pv-page-in). Modais: 340ms (--pv-dur-modal). Toasts: 380ms (--pv-dur-slow). Press: 120ms (--pv-dur-micro).
-- prefers-reduced-motion: reduce zera duraÁıes (CSS globals.css + MotionConfig reducedMotion=user).
-- Framer Motion sÛ em pontos de mount/desmontagem e microinteraÁıes; CSS mantÈm press/ripple/hover para n„o duplicar animaÁ„o.
-- whileHover nunca desloca (sÛ cor/borda/sombra).
+- prefers-reduced-motion: reduce zera dura√ß√µes (CSS globals.css + MotionConfig reducedMotion=user).
+- Framer Motion s√≥ em pontos de mount/desmontagem e microintera√ß√µes; CSS mant√©m press/ripple/hover para n√£o duplicar anima√ß√£o.
+- whileHover nunca desloca (s√≥ cor/borda/sombra).
 
-### 10.4 Modais de confirmaÁ„o
-- Sempre usar ConfirmDialog (src/components/confirm-dialog.tsx) com AlertDialog por baixo ó nunca window.confirm/alert/prompt.
-- variant=destructive para aÁıes irreversÌveis; busy para aÁıes assÌncronas com label ProcessandoÖ.
-- Fechamento de janela com alteraÁıes n„o salvas: prevenir beforeunload (sem returnValue) e mostrar ConfirmDialog in-app; confirmar com allowCloseRef + window.close().
+### 10.4 Modais de confirma√ß√£o
+- Sempre usar ConfirmDialog (src/components/confirm-dialog.tsx) com AlertDialog por baixo ‚Äî nunca window.confirm/alert/prompt.
+- variant=destructive para a√ß√µes irrevers√≠veis; busy para a√ß√µes ass√≠ncronas com label Processando‚Ä¶.
+- Fechamento de janela com altera√ß√µes n√£o salvas: prevenir beforeunload (sem returnValue) e mostrar ConfirmDialog in-app; confirmar com allowCloseRef + window.close().
 
-### 10.5 Acessibilidade mÌnima
-- Alvos de toque >= 40px (preferir h-10 w-10 em Ìcones de header).
+### 10.5 Acessibilidade m√≠nima
+- Alvos de toque >= 40px (preferir h-10 w-10 em √≠cones de header).
 - Textos auxiliares >= 11px; validar contraste 4.5:1.
 - :focus-visible nunca removido; anel --pv-ring.
 - Escape em cascata: modal > floating > painel de avisos.
@@ -553,25 +542,25 @@ Regra: nenhum componente usa z-[9999] ou z-50 literal. Todo position: fixed que 
 ## 11. Bot DF-e no header + popup de busca em segundo plano (2026-12-09)
 
 - **Bot Center** (`src/components/dfe/dfe-bot-center.tsx`): o Bot saiu da barra do worker
-  e passou a viver no header do `app-shell.tsx` (antes do toggle de tema), visÌvel apenas
-  com o mÛdulo DF-e habilitado. … o ˙nico ponto de identidade do worker no chrome do app. O rosto tem 22 px dentro do bot„o de 36 px (o alvo de toque n„o cresce).
-- **Rosto** (`src/components/dfe/dfe-bot-face.tsx`, SVG prÛprio): quatro humores com
-  microexpressıes sÛ em CSS puro (sem biblioteca de animaÁ„o) - `working` (olhos varrem,
-  antena pulsa, boca processa), `tired` (p·lpebras caem, balanÁo lento), `excited`
-  (quique com overshoot contido, olhos e brilho pulsando), `curious` (cabeÁa inclina,
+  e passou a viver no header do `app-shell.tsx` (antes do toggle de tema), vis√≠vel apenas
+  com o m√≥dulo DF-e habilitado. √â o √∫nico ponto de identidade do worker no chrome do app. O rosto tem 22 px dentro do bot√£o de 36 px (o alvo de toque n√£o cresce).
+- **Rosto** (`src/components/dfe/dfe-bot-face.tsx`, SVG pr√≥prio): quatro humores com
+  microexpress√µes s√≥ em CSS puro (sem biblioteca de anima√ß√£o) - `working` (olhos varrem,
+  antena pulsa, boca processa), `tired` (p√°lpebras caem, balan√ßo lento), `excited`
+  (quique com overshoot contido, olhos e brilho pulsando), `curious` (cabe√ßa inclina,
   olhar lateral e pisca).
-- **Ciclo ocioso** de 6 s por humor; estado real tem precedÍncia: `running` ->
-  trabalhando, `throttled`/backoff anti-656 -> cansado; varredura concluÌda -> animado por
+- **Ciclo ocioso** de 6 s por humor; estado real tem preced√™ncia: `running` ->
+  trabalhando, `throttled`/backoff anti-656 -> cansado; varredura conclu√≠da -> animado por
   4,5 s. `prefers-reduced-motion` congela no humor `curious` (sem troca).
-- **Popup**: Popover Radix ancorado no Ìcone (`align=end`, 410 px m·x.), sem vÈu nem blur de tela inteira,
-  apenas a sombra local do popup. Conte˙do em `--pv-z-floating`;
-  superfÌcie `--pv-panel`, hairline `--pv-border`, sombra `--pv-shadow-float`,
-  halo accent-soft atr·s do rosto e telemetria label/valor em `pv-num` (acervo, SHA-256,
-  ˙ltima consulta SEFAZ, prÛxima janela com countdown, anti-656, XMLs pendentes, saÌdas).
-  RodapÈ: verificar integridade + abrir Central.
-- **Worker bar removida (2026-12-09):** a barra da Central foi excluÌda (componente
-  `dfe-worker-status-bar.tsx` removido); telemetria e aÁ„o de varredura vivem no popup do
-  Bot. Os formatadores e a aÁ„o compartilhada ficam em `dfe-worker-shared.ts`.
+- **Popup**: Popover Radix ancorado no √≠cone (`align=end`, 410 px m√°x.), sem v√©u nem blur de tela inteira,
+  apenas a sombra local do popup. Conte√∫do em `--pv-z-floating`;
+  superf√≠cie `--pv-panel`, hairline `--pv-border`, sombra `--pv-shadow-float`,
+  halo accent-soft atr√°s do rosto e telemetria label/valor em `pv-num` (acervo, SHA-256,
+  √∫ltima consulta SEFAZ, pr√≥xima janela com countdown, anti-656, XMLs pendentes, sa√≠das).
+  Rodap√©: verificar integridade + abrir Central.
+- **Worker bar removida (2026-12-09):** a barra da Central foi exclu√≠da (componente
+  `dfe-worker-status-bar.tsx` removido); telemetria e a√ß√£o de varredura vivem no popup do
+  Bot. Os formatadores e a a√ß√£o compartilhada ficam em `dfe-worker-shared.ts`.
 ## 12. E-mail ‚Äî assistente de conex√£o (2026-12-13)
 
 - **Wizard em 4 passos** (`components/email/account-dialog.tsx`, substitui o formul√°rio √∫nico): Provedor (cards selecion√°veis dos presets) ‚Üí Sua conta (e-mail, autentica√ß√£o, senha com mostrar/ocultar) ‚Üí Remetente (r√≥tulo sugerido do e-mail, nome de exibi√ß√£o, padr√£o, servidores SMTP/IMAP em resumo + "Ajustar servidores" recolh√≠vel) ‚Üí Conectar. Transi√ß√£o direcional `pv-anim-slide-left/right` ‚â§ 220ms; stepper com check nos conclu√≠dos (clic√°veis para voltar) e linha de progresso; valida√ß√£o por passo. Na cria√ß√£o, nada √© salvo antes do teste passar (canal `email:accounts:testDraft`, rascunho); escape expl√≠cito "Salvar mesmo assim" s√≥ no erro. Na edi√ß√£o, o passo de teste salva e testa a conta existente.
@@ -589,24 +578,44 @@ Regra: nenhum componente usa z-[9999] ou z-50 literal. Todo position: fixed que 
 
 ### E-mail ‚Äî "Entrar com o Google": abertura do navegador (2026-12-13)
 - O clique no login Google sempre tem efeito: a URL de consentimento √© publicada por evento (`email:oauthUrl`) assim que o servidor loopback sobe e aparece no painel com **Copiar** enquanto se aguarda; `shell.openExternal` abre o navegador padr√£o do usu√°rio. Se o navegador n√£o abrir, o link continua copi√°vel e o erro traz a URL.
-- Sem Client ID/segredo configurados, o clique leva a **Configura√ß√µes de e-mail ‚Üí Login com Google** com um toast, em vez de um bot√£o desabilitado parecer inerte. Falhas de login aparecem em Alert (topo do passo) + toast, e o Main registra `email.oauth_google_start`/`email.oauth_google_failed` no log.
+- Sem Client ID configurado, o clique n√£o sai do assistente: o pr√≥prio di√°logo abre um painel inline (Client ID, segredo opcional e **Salvar e conectar**) e, ao salvar, j√° dispara o consentimento. **Ver instru√ß√µes completas** continua levando a Configura√ß√µes de e-mail. Falhas de login aparecem em Alert (topo do passo) + toast, e o Main registra `email.oauth_google_start`/`email.oauth_google_failed` no log.
 - Ao trocar de provedor no passo 1, o tipo de autentica√ß√£o √© reaplicado ao preferido do provedor (Google ‚Üí OAuth2), garantindo que o painel "Entrar com o Google" apare√ßa.
 
-### E-mail - correÁıes da auditoria agentica (2026-12-13)
+### E-mail ‚Äî corre√ß√µes da auditoria ag√™ntica (2026-12-13)
 
-- **Cliente Desktop/PKCE:** `configured` passa a exigir apenas o Client ID (`container.ts`); o segredo È opcional e continua cifrado no cofre. Trocar o Client ID envia `clientSecret: ''`, que apaga o segredo antigo (o Google mostra o segredo uma ˙nica vez). Antes, sÛ Client ID preenchido fazia o bot„o "Entrar com Google" fechar o di·logo e navegar para ConfiguraÁıes, parecendo inerte.
-- **E-mail verificado:** `id_token` (claims assinados) tem prioridade sobre o userinfo; e-mail com `email_verified` falso/ausente È recusado antes de criar/vincular a conta. Escopo `https://mail.google.com/` ausente no consentimento vira `oauth_scope_missing`; falta de refresh token È registrada em log.
-- **Callback loopback:** valida o cabeÁalho `Host` (sÛ `127.0.0.1:<porta>`, RFC 8252 ß8.3), traduz `access_denied`/`admin_policy_enforced` e a UI de espera orienta sobre `redirect_uri_mismatch`/`unverified app`.
-- **DiagnÛstico por provedor:** o `provider` do rascunho chega ao classificador; `535 5.7.14` vira `google_less_secure_blocked` (a saÌda È OAuth2, n„o senha de app) e Zoho com 535 vira `zoho_region_mismatch`. O `535` sÛ casa como n˙mero inteiro. "Corrigir dados" leva Google a OAuth2 em vez de senha de app.
+- **Cliente Desktop/PKCE:** `configured` passa a exigir apenas o Client ID (`container.ts`); o segredo √© opcional e continua cifrado no cofre. Trocar o Client ID envia `clientSecret: ''`, que apaga o segredo antigo (o Google mostra o segredo uma √∫nica vez). Antes, s√≥ Client ID preenchido fazia o bot√£o "Entrar com Google" fechar o di√°logo e navegar para Configura√ß√µes, parecendo inerte.
+- **E-mail verificado:** `id_token` (claims assinados) tem prioridade sobre o userinfo; e-mail com `email_verified` falso/ausente √© recusado antes de criar/vincular a conta. Escopo `https://mail.google.com/` ausente no consentimento vira `oauth_scope_missing`; falta de refresh token √© registrada em log.
+- **Callback loopback:** valida o cabe√ßalho `Host` (s√≥ `127.0.0.1:<porta>`, RFC 8252 ¬ß8.3), traduz `access_denied`/`admin_policy_enforced` e a UI de espera orienta sobre `redirect_uri_mismatch`/`unverified app`.
+- **Diagn√≥stico por provedor:** o `provider` do rascunho chega ao classificador; `535 5.7.14` vira `google_less_secure_blocked` (a sa√≠da √© OAuth2, n√£o senha de app) e Zoho com 535 vira `zoho_region_mismatch`. O `535` s√≥ casa como n√∫mero inteiro. "Corrigir dados" leva Google a OAuth2 em vez de senha de app.
 - **Zoho regional:** seletor de datacenter (`.com/.eu/.in/.com.au/.jp`) no passo de servidores, reescrevendo SMTP/IMAP e gravando `region`.
-- **SeguranÁa:** IMAP com `doSTARTTLS` obrigatÛrio quando `secure:false`; `invalid_grant` apaga os tokens locais e marca `auth_error`; outbox trata erros de credencial como terminais; o cursor `deltaLink` do Graph n„o È apagado por um sync IMAP; "Copiar diagnÛstico" mascara o usu·rio.
-- **Pendente (prÛximo passo):** ligar o Microsoft Graph de ponta a ponta (teste, envio, sync e OAuth prÛprio na UI) para Microsoft 365/Outlook; hoje o preset SMTP/IMAP existe, mas o SMTP AUTH desativado pela Microsoft n„o tem saÌda funcional.
+- **Seguran√ßa:** IMAP com `doSTARTTLS` obrigat√≥rio quando `secure:false`; `invalid_grant` apaga os tokens locais e marca `auth_error`; outbox trata erros de credencial como terminais; o cursor `deltaLink` do Graph n√£o √© apagado por um sync IMAP; "Copiar diagn√≥stico" mascara o usu√°rio.
+- **Pendente (atualizado em 15/12/2026):** o relay e o webhook de entrada do WhatsApp oficial, al√©m do fluxo OAuth da Meta na interface. O Microsoft Graph est√° implementado de ponta a ponta (ver abaixo).
 
-### E-mail - multi-provedor e Microsoft Graph (2026-12-13)
+### E-mail ‚Äî espera do consentimento: cancelar em vez de travar (14/12/2026)
 
-- **Pesquisa por provedor (fontes oficiais, dez/2026):** Google removeu "apps menos seguros" (mar/2025) - senha comum nunca autentica no SMTP; senha de app exige 2FA; OAuth2 com `https://mail.google.com/` È o caminho oficial. Microsoft 365 mantÈm SMTP AUTH b·sico atÈ dez/2026 e depois o desabilita por padr„o; OAuth/Graph È o mÈtodo suportado. Outlook.com desabilita SMTP AUTH em muitos mailboxes novos. Zoho exige senha de app com 2FA e datacenter regional. GenÈrico segue SMTP/IMAP com senha.
-- **OAuth generalizado:** `runLoopbackAuth` (Google e Microsoft; `runGoogleLoopbackAuth` preservado). id_token OIDC È a fonte prim·ria de identidade; Google exige `email_verified`, Microsoft usa `preferred_username`/UPN, userinfo/`/me` como fallback.
-- **Microsoft configur·vel:** Client ID em `emailMicrosoftOAuthClientId`, segredo selado em `email:oauth:microsoft`, env `AURUMBIT_MICROSOFT_CLIENT_ID/SECRET`, canais `email:oauth:microsoftStatus|setMicrosoftConfig|startMicrosoft`, escopos `openid profile email offline_access Mail.Send Mail.Read`.
-- **Graph de ponta a ponta:** conta Microsoft/Outlook nasce com `transport='microsoft_graph'`; teste chama `/me/messages/delta`, envio usa `sendMail` (anexos inline atÈ 3 MB), sincronizaÁ„o usa delta com cursor em `email_sync_state.delta_link` (`graph-sync.ts`; corpo cifrado no cofre, anexos apenas sinalizados).
-- **Wizard:** OAuth2 sem login no passo Conectar dispara o consentimento ("Entrar com Google/Microsoft") em vez de falhar com `oauth_not_configured`; Microsoft 365/Outlook abrem em OAuth2 por padr„o.
-- **Gate:** `npm run verify` verde - 175 arquivos, 1473 testes, 0 falhas.
+- Durante a espera do consentimento, o di√°logo permanecia n√£o fech√°vel por at√© 180 s e n√£o havia como desistir. Agora o bot√£o **Cancelar** e o fechamento do assistente abortam a espera pelo canal `email:oauth:cancel` (`{ provider }`), que encerra o `AbortController` no Main e fecha o servidor loopback.
+- `runLoopbackAuth` aceita um `AbortSignal` e rejeita com `oauth_cancelled`; o timeout padr√£o caiu para **120 s**. Cancelamento exibe toast neutro, n√£o erro.
+- O popover ‚ìò ao lado do login traz o passo a passo para obter o Client ID (Google e Microsoft) e lembra a alternativa de senha de app do Google, que exige 2FA.
+- **Gate:** `npm run verify` verde - 175 arquivos, ‚âà1.474 testes, 0 falhas.
+
+### E-mail ‚Äî multiprovedor e Microsoft Graph (13/12/2026)
+
+- **Pesquisa por provedor (fontes oficiais, dez/2026):** Google removeu "apps menos seguros" (mar/2025) - senha comum nunca autentica no SMTP; senha de app exige 2FA; OAuth2 com `https://mail.google.com/` √© o caminho oficial. Microsoft 365 mant√©m SMTP AUTH b√°sico at√© dez/2026 e depois o desabilita por padr√£o; OAuth/Graph √© o m√©todo suportado. Outlook.com desabilita SMTP AUTH em muitos mailboxes novos. Zoho exige senha de app com 2FA e datacenter regional. Gen√©rico segue SMTP/IMAP com senha.
+- **OAuth generalizado:** `runLoopbackAuth` (Google e Microsoft; `runGoogleLoopbackAuth` preservado). id_token OIDC √© a fonte prim√°ria de identidade; Google exige `email_verified`, Microsoft usa `preferred_username`/UPN, userinfo/`/me` como fallback.
+- **Microsoft configur√°vel:** Client ID em `emailMicrosoftOAuthClientId`, segredo selado em `email:oauth:microsoft`, env `AURUMBIT_MICROSOFT_CLIENT_ID/SECRET`, canais `email:oauth:microsoftStatus|setMicrosoftConfig|startMicrosoft`, escopos `openid profile email offline_access Mail.Send Mail.Read`.
+- **Graph de ponta a ponta:** conta Microsoft/Outlook nasce com `transport='microsoft_graph'`; teste chama `/me/messages/delta`, envio usa `sendMail` (anexos inline at√© 3 MB), sincroniza√ß√£o usa delta com cursor em `email_sync_state.delta_link` (`graph-sync.ts`; corpo cifrado no cofre, anexos apenas sinalizados).
+- **Wizard:** OAuth2 sem login no passo Conectar dispara o consentimento ("Entrar com Google/Microsoft") em vez de falhar com `oauth_not_configured`; Microsoft 365/Outlook abrem em OAuth2 por padr√£o.
+- **Gate:** `npm run verify` verde - 175 arquivos, ‚âà1.474 testes, 0 falhas (dez/2026).
+
+---
+
+*Vers√£o do design system: 1.7.0 ‚Äî revisado em 15/12/2026 (e-mail: espera do consentimento cancel√°vel,
+timeout de 120 s, configura√ß√£o OAuth inline e popover de instru√ß√µes; encoding das ¬ß¬ß 10‚Äì12
+reparado). Anteriores: 1.6.0 em 28/11/2026 (skeleton de tela unificado `ScreenSkeleton` em todas
+as rotas de menu; shimmer reaproveitado; `role=status`/`aria-busy`; cache quente preservado);
+1.5.0 em 13/11/2026 (canvas escuro elevado `#17171F` + ladder re-medida; textura mesh+grain nos
+dois temas; "liquid glass" iOS 26 em repouso; `.pv-glass` na sidebar/header/sess√£o/barra fixa;
+`ThemeToggle` no header; troca de tema com dissolu√ß√£o via View Transitions, sem flash no boot).*
+
+*Refer√™ncias de linguagem: Linear (awesome-design-md) + Mercury (awesome-design-md, s√≥ a tela
+Acessos). Sem afilia√ß√£o a marcas.*

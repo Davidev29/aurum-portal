@@ -1,5 +1,9 @@
 # Relatório de Avaliação — Módulo de Emissão de NFS-e (Portal Nacional)
 
+> **Documento histórico.** Registra o estado em 4 de dezembro de 2026. A emissão de NFS-e foi
+> descontinuada pelo [ADR 0019](adr/0019-nfse-somente-coleta.md); o módulo hoje faz somente
+> coleta. Consulte [Módulo NFS-e](../knowledge/nfse.md) para o presente.
+
 - **Data:** 04/12/2026
 - **Alvo:** `electron/main/nfse/*`, `electron/main/db/repositories/nfse-*`, `src/lib/nfse-*`, `src/components/nfse/*`, `shared/nfse-*`, `shared/catalogos/*`
 - **Fontes oficiais consultadas na internet (04/12/2026):** portal gov.br/nfse (Documentação Atual, Produção Restrita, APIs, Atualizações e Implantações, Cronograma das Releases da NT 009), manuais oficiais (Emissor Público v1.2, ADN v2.1, Painel Municipal v1.4), XSD Produção Restrita 24/11/2026, Anexo I/II Produção Restrita v1.01.
@@ -283,6 +287,6 @@ Adicional (implementado em código nesta rodada):
 - Procuração/alternância de perfis, manifestação do adquirente (NT 010).
 - Comércio exterior completo, operações condominiais 99.02–99.05.
 
-## 10. Conclusão
+## 12. Conclusão
 
 O módulo deixou de ser um stub e agora tem **infraestrutura real de transporte e assinatura**, **fluxo de emissão completo** e **fail-closed** em produção. Porém, para **habilitar de fato a emissão no portal nacional**, ainda faltam: (1) validação XSD real, (2) adequação ao leiaute Release 2/3 (07/12/2026), (3) homologação com certificado real, (4) resolução de certificado nos eventos/status worker, (5) substituição completa, (6) parametrização municipal real, (7) DANFSe conforme NT 008, (8) validações (DV, endereço, 17.05, comércio exterior, condomínios), (9) procuração/alternância, (10) manifestação do adquirente, (11) versionamento de catálogos, (12) auditoria hash-chain. Sem esses itens, o sistema **não emitiria uma NFS-e válida** se ligado no SEFIN real.

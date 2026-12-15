@@ -1,8 +1,10 @@
 # Integração com o Portal Nacional da NFS-e (SEFIN)
 
-> **Histórico:** a emissão de NFS-e foi descontinuada (ADR 0019). Este documento
-> registra o estado da época e não descreve o produto atual. Para a coleta vigente,
-> ver `docs/NFSE_PADRAO_ATUAL.md`.
+> **Documento histórico.** Registra o estado do código em `nfse_emissor@c33168c`,
+> em 02/12/2026. A emissão de NFS-e foi descontinuada
+> ([ADR 0019](adr/0019-nfse-somente-coleta.md)); este documento não descreve o
+> produto atual. Para a coleta vigente, consulte
+> [NFSE_PADRAO_ATUAL.md](NFSE_PADRAO_ATUAL.md).
 
 > Documento técnico: como o sistema se conecta (e **até onde** se conecta hoje)
 > ao Portal Nacional da NFS-e. Estado do código em `nfse_emissor@c33168c`.

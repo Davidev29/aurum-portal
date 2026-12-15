@@ -1,5 +1,11 @@
 # Architecture: migração da Central de notas para rota raiz (`/central`)
 
+> **Documento histórico.** Registra o plano de 6 de dezembro de 2026. A Central foi
+> implementada como rota de primeiro nível em `/central-notas-fiscais` (não em
+> `/central`), com escopo diferente do proposto aqui. Não descreve necessariamente o
+> comportamento atual; consulte [Padrão atual do módulo NFS-e](../../docs/NFSE_PADRAO_ATUAL.md)
+> e [Módulo DF-e](../../knowledge/modulo-dfe.md) para o presente.
+
 **Status:** Proposta (planejamento; sem código neste documento)
 **Data:** 06/dez/2026
 **Origem:** `src/app/nfse/painel/page.tsx` (aba `coletas`, linhas ~720–943 + diálogo de prévia ~1210–1254)

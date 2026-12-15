@@ -1,6 +1,6 @@
 # ADR 0013 — Fila persistente com lease, idempotência e consulta pré-retry
 
-- **Status:** Aceito
+- **Status:** Aceita; arquitetura de emissão superada em parte pelo [ADR 0019](0019-nfse-somente-coleta.md) (coleta)
 - **Data:** 02/dez/2026
 - **Decisores:** Equipe AurumBit Portal
 - **Relacionados:** ADR 0009 (fila document_jobs), 0011

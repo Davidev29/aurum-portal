@@ -1,5 +1,10 @@
 # Estudo 03 — Produção Restrita / Homologação NFS-e Nacional
 
+> **Documento histórico.** Estudo datado de 3 de dezembro de 2026. A emissão de NFS-e foi
+> descontinuada e removida do código ([ADR 0019](../../adr/0019-nfse-somente-coleta.md)); hoje o
+> módulo NFS-e faz somente coleta de documentos do ADN Contribuintes. Este texto não descreve o
+> escopo atual; consulte [Módulo NFS-e](../../../knowledge/nfse.md) para o presente.
+
 - **Data:** 2026-12-03
 - **Escopo:** documentação oficial de Produção Restrita (homologação/testes) do Portal Nacional NFS-e e comparação com o suporte atual do repositório `C:\Users\david\OneDrive\Documentos\MULTI-GOV`.
 - **Método:** leitura das páginas oficiais gov.br capturadas em 2026-12-03; inspeção estática do código NFS-e no repositório. Não houve execução contra endpoint real nesta análise.

@@ -1,5 +1,9 @@
 # Relatório de Correções — Módulo Central de Documentos Fiscais (DF-e)
 
+> **Documento histórico.** Registra o estado em 7 de dezembro de 2026. Não descreve
+> necessariamente o comportamento atual; consulte [Módulo DF-e](../knowledge/modulo-dfe.md)
+> para o presente.
+
 **Data:** 2026-12-07
 **Escopo:** `electron/main/dfe/**`, `electron/main/index.ts`, `src/app/central-notas-fiscais/page.tsx`, `src/lib/dfe-api.ts`
 **Verificação final:** `npm run typecheck` (0 erros) · `npx vitest run` (123 arquivos / 1206 testes, 100% aprovados, 0 falhas) · `scripts/verify-dfe-flow.ts` (simulado) coleta 1 documento, grava XML em disco, hash SHA-256 confere.

@@ -11,6 +11,7 @@ import {
   Copy,
   Eye,
   EyeOff,
+  Info,
   Loader2,
   PlugZap,
   SlidersHorizontal,
@@ -36,8 +37,11 @@ import {
   useEmailAccountUpdate,
   useGoogleOAuthStart,
   useGoogleOAuthStatus,
+  useGoogleOAuthSetConfig,
   useMicrosoftOAuthStart,
   useMicrosoftOAuthStatus,
+  useMicrosoftOAuthSetConfig,
+  useOAuthCancel,
   type EmailAccountInput,
 } from '@/lib/email-queries'
 import { Alert } from '@/components/ui/alert'
@@ -50,6 +54,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Field, Input, Label } from '@/components/ui/input'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Select } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { ConnectionAnimation, type ConnectionTestState } from './connection-animation'
@@ -113,6 +118,86 @@ function zohoHostsForRegion(region: string | null): { smtpHost: string; imapHost
   return { smtpHost: `smtp.zoho.${suffix}`, imapHost: `imap.zoho.${suffix}` }
 }
 
+/**
+ * Passo a passo do que fazer FORA do sistema para obter o Client ID.
+ * Texto simples e curto: o popup é consultado durante a configuração.
+ */
+function OAuthSetupHelp({ provider }: { provider: 'google' | 'microsoft' }) {
+  const google = provider === 'google'
+  return (
+    <div className="space-y-2 text-xs leading-snug">
+      <p className="font-medium text-[var(--pv-text)]">
+        {google ? 'Onde pegar o Client ID do Google' : 'Onde pegar o Client ID da Microsoft'}
+      </p>
+      <ol className="list-decimal space-y-1.5 pl-4 text-[var(--pv-muted)]">
+        {google ? (
+          <>
+            <li>
+              Abra <code className="font-mono">console.cloud.google.com</code> e crie (ou selecione)
+              um projeto.
+            </li>
+            <li>
+              Em <strong>APIs e serviços → Biblioteca</strong>, ative a <strong>Gmail API</strong>.
+            </li>
+            <li>
+              Em <strong>Tela de consentimento OAuth</strong>, escolha <strong>Externo</strong>, dê
+              um nome ao app, adicione seu e-mail em <strong>Usuários de teste</strong> e o escopo{' '}
+              <code className="font-mono">https://mail.google.com/</code>.
+            </li>
+            <li>
+              Em <strong>Credenciais → Criar credenciais → ID do cliente OAuth</strong>, escolha{' '}
+              <strong>App para computador</strong>.
+            </li>
+            <li>
+              Copie o <strong>Client ID</strong> (termina em{' '}
+              <code className="font-mono">.apps.googleusercontent.com</code>) e cole no campo ao
+              lado. O segredo é opcional.
+            </li>
+          </>
+        ) : (
+          <>
+            <li>
+              Abra <code className="font-mono">portal.azure.com</code> →{' '}
+              <strong>Microsoft Entra ID</strong> → <strong>Registros de aplicativo</strong> →{' '}
+              <strong>Novo registro</strong>.
+            </li>
+            <li>
+              Em tipos de conta, escolha{' '}
+              <strong>qualquer diretório organizacional e contas pessoais</strong>.
+            </li>
+            <li>
+              Em <strong>Autenticação → Adicionar plataforma → Aplicativo móvel e desktop</strong>,
+              marque <code className="font-mono">http://127.0.0.1</code>.
+            </li>
+            <li>
+              Em <strong>Permissões de API → Microsoft Graph → Permissões delegadas</strong>,
+              adicione <code className="font-mono">Mail.Read</code> e{' '}
+              <code className="font-mono">Mail.Send</code>.
+            </li>
+            <li>
+              Copie o <strong>Application (client) ID</strong> e cole no campo ao lado.
+            </li>
+          </>
+        )}
+        <li>
+          Clique em <strong>Salvar e conectar</strong> e conclua o login no navegador.
+        </li>
+      </ol>
+      <p className="text-[11px] text-[var(--pv-faint)]">
+        Isso é feito uma vez por escritório; depois é só clicar em Entrar com{' '}
+        {google ? 'Google' : 'Microsoft'}.
+      </p>
+      {google ? (
+        <p className="text-[11px] text-[var(--pv-faint)]">
+          Alternativa mais simples, se a conta tiver verificação em duas etapas: gere uma senha de
+          app em <code className="font-mono">myaccount.google.com/apppasswords</code> e escolha
+          &quot;Senha de app&quot; em vez do OAuth.
+        </p>
+      ) : null}
+    </div>
+  )
+}
+
 function portError(value: string): string | undefined {
   if (!value) return undefined
   const parsed = Number(value)
@@ -160,6 +245,11 @@ export function AccountDialog({
   const testDraft = useEmailAccountTestDraft()
   const googleOAuth = useGoogleOAuthStart()
   const microsoftOAuth = useMicrosoftOAuthStart()
+  const setGoogleConfig = useGoogleOAuthSetConfig()
+  const setMicrosoftConfig = useMicrosoftOAuthSetConfig()
+  const cancelOAuth = useOAuthCancel()
+  const [oauthClientId, setOauthClientId] = React.useState('')
+  const [oauthClientSecret, setOauthClientSecret] = React.useState('')
   // Conta criada pelo login Google no meio do wizard (passa a valer como edição).
   const [createdAccount, setCreatedAccount] = React.useState<EmailAccount | null>(null)
   const [oauthError, setOauthError] = React.useState<string | null>(null)
@@ -207,6 +297,8 @@ export function AccountDialog({
       setCreatedAccount(null)
       setOauthError(null)
       setOauthUrl(null)
+      setOauthClientId('')
+      setOauthClientSecret('')
       setTestState('idle')
       setTestErrorCode(undefined)
       setTestErrorMessage(null)
@@ -516,18 +608,17 @@ export function AccountDialog({
    * loopback local e o Main guarda os tokens no cofre (criando a conta, se for
    * a 1ª vez). Depois o wizard segue para remetente/teste como uma edição.
    */
-  const runOAuth = async () => {
+  const runOAuth = async (options?: { configSaved?: boolean }) => {
     if (!oauthProvider) return
     setOauthError(null)
     setOauthUrl(null)
-    // Sem o app OAuth configurado o provedor nem abriria o consentimento:
-    // o clique leva à configuração em vez de "não fazer nada".
-    if (oauthStatusQ.data && !oauthStatusQ.data.clientIdConfigured) {
+    // Sem o Client ID o provedor nem abriria o consentimento: orienta a
+    // preencher o painel inline em vez de tirar o usuário do assistente.
+    if (!options?.configSaved && oauthStatusQ.data && !oauthStatusQ.data.clientIdConfigured) {
       toast.error(`Login com ${oauthLabel}`, {
-        description: `Configure o Client ID do app ${oauthLabel} antes de entrar.`,
+        description: `Cole o Client ID do app ${oauthLabel} no campo abaixo e clique em "Salvar e conectar".`,
       })
-      onOpenChange(false)
-      router.push('/email/configuracao')
+      document.getElementById('oauth-client-id')?.focus()
       return
     }
     try {
@@ -546,13 +637,37 @@ export function AccountDialog({
       setDirection(1)
       setStep(2)
     } catch (error) {
-      setOauthError(errorMessage(error))
+      const message = errorMessage(error)
+      // Cancelamento é uma ação do usuário, não uma falha.
+      if (/oauth_cancelled|cancelad/i.test(message)) {
+        setOauthError(null)
+        toast.info('Login cancelado.')
+        return
+      }
+      setOauthError(message)
       // O Alert do OAuth vive no passo da conta: voltar garante que o erro
       // não fique escondido atrás da animação de conexão.
       setDirection(-1)
       setStep(1)
       // Toast além do Alert: a falha nunca passa despercebida.
-      toast.error('Login com o Google', { description: errorMessage(error) })
+      toast.error(`Login com ${oauthLabel}`, { description: message })
+    }
+  }
+
+  /** Salva Client ID/segredo inline e já abre o consentimento. */
+  const saveOAuthConfigAndConnect = async () => {
+    if (!oauthProvider || !oauthClientId.trim()) return
+    try {
+      const mutation = oauthProvider === 'microsoft' ? setMicrosoftConfig : setGoogleConfig
+      await mutation.mutateAsync({
+        clientId: oauthClientId.trim(),
+        clientSecret: oauthClientSecret.trim() || undefined,
+      })
+      setOauthClientSecret('')
+      await runOAuth({ configSaved: true })
+    } catch (error) {
+      setOauthError(errorMessage(error))
+      toast.error(`Configuração do ${oauthLabel}`, { description: errorMessage(error) })
     }
   }
 
@@ -627,6 +742,12 @@ export function AccountDialog({
     <Dialog
       open={open}
       onOpenChange={(next) => {
+        // Fechar durante o OAuth cancela a espera em vez de prendê-la por 3 min.
+        if (!next && oauthMutation.isPending) {
+          if (oauthProvider) void cancelOAuth.mutateAsync(oauthProvider)
+          onOpenChange(false)
+          return
+        }
         if (!next && busy) return
         onOpenChange(next)
       }}
@@ -811,7 +932,25 @@ export function AccountDialog({
                   </Field>
                   {oauthMode ? (
                     <div className="grid content-start gap-1.5">
-                      <Label>Login com {oauthLabel}</Label>
+                      <div className="flex items-center gap-1">
+                        <Label>Login com {oauthLabel}</Label>
+                        <Popover>
+                          <PopoverTrigger asChild>
+                            <button
+                              type="button"
+                              aria-label={`Como configurar o login com ${oauthLabel}`}
+                              className="rounded-full text-[var(--pv-faint)] transition-colors hover:text-[var(--pv-text)] focus-visible:ring-2 focus-visible:ring-[var(--pv-focus-ring)] focus-visible:outline-none"
+                            >
+                              <Info className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          </PopoverTrigger>
+                          <PopoverContent align="start" className="w-[340px] p-3">
+                            <OAuthSetupHelp
+                              provider={oauthProvider === 'microsoft' ? 'microsoft' : 'google'}
+                            />
+                          </PopoverContent>
+                        </Popover>
+                      </div>
                       <Button
                         type="button"
                         variant="secondary"
@@ -833,22 +972,65 @@ export function AccountDialog({
                             : `Entrar com ${oauthLabel}`}
                       </Button>
                       {oauthStatusQ.data && !oauthStatusQ.data.clientIdConfigured ? (
-                        <div className="space-y-1.5 text-xs leading-snug text-[var(--pv-warning)]">
-                          <p>
-                            O login com {oauthLabel} ainda não está configurado (Client ID do app).
+                        <div className="space-y-1.5 rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)]/40 p-2.5 text-xs leading-snug text-[var(--pv-muted)]">
+                          <p className="font-medium text-[var(--pv-text)]">
+                            Conecte o {oauthLabel} uma vez
                           </p>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            className="h-7 px-2"
-                            onClick={() => {
-                              onOpenChange(false)
-                              router.push('/email/configuracao')
-                            }}
-                          >
-                            Abrir configurações de e-mail
-                          </Button>
+                          <p>
+                            {oauthProvider === 'microsoft'
+                              ? 'Cole o Application (client) ID do app no Entra ID.'
+                              : 'Cole o Client ID do app no Google Cloud Console.'}{' '}
+                            O segredo é opcional em app Desktop (PKCE).
+                          </p>
+                          <Input
+                            id="oauth-client-id"
+                            value={oauthClientId}
+                            onChange={(event) => setOauthClientId(event.target.value)}
+                            placeholder={
+                              oauthProvider === 'microsoft'
+                                ? '00000000-0000-0000-0000-000000000000'
+                                : '123456789012-abc…apps.googleusercontent.com'
+                            }
+                            autoComplete="off"
+                            aria-label="Client ID"
+                          />
+                          <Input
+                            type="password"
+                            value={oauthClientSecret}
+                            onChange={(event) => setOauthClientSecret(event.target.value)}
+                            placeholder="Client secret (opcional)"
+                            autoComplete="new-password"
+                            aria-label="Client secret"
+                          />
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={() => void saveOAuthConfigAndConnect()}
+                              disabled={
+                                !oauthClientId.trim() ||
+                                setGoogleConfig.isPending ||
+                                setMicrosoftConfig.isPending
+                              }
+                            >
+                              {setGoogleConfig.isPending || setMicrosoftConfig.isPending ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                              ) : null}
+                              Salvar e conectar
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              className="h-7 px-2"
+                              onClick={() => {
+                                onOpenChange(false)
+                                router.push('/email/configuracao')
+                              }}
+                            >
+                              Ver instruções completas
+                            </Button>
+                          </div>
                         </div>
                       ) : (
                         <p className="text-xs leading-snug text-[var(--pv-muted)]">
@@ -879,6 +1061,17 @@ export function AccountDialog({
                             >
                               <Copy className="h-3 w-3" aria-hidden="true" />
                               Copiar
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              className="h-6 px-1.5 text-[11px]"
+                              onClick={() => {
+                                if (oauthProvider) void cancelOAuth.mutateAsync(oauthProvider)
+                              }}
+                            >
+                              Cancelar
                             </Button>
                           </div>
                           <p className="mt-1.5 text-[10.5px] leading-snug text-[var(--pv-faint)]">

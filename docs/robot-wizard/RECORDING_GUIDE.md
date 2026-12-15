@@ -1,6 +1,8 @@
 # Guia de suporte — Gravação Assistida do robô de login
 
-Este documento é para quem dá suporte ao operadores do AurumBit Portal. O fluxo de
+> **Status:** vivo · **Última revisão:** 15/12/2026 · **Público:** suporte e operadores.
+
+Este documento é para quem dá suporte aos operadores do AurumBit Portal. O fluxo de
 produto está descrito em `docs/robot-wizard/ENGINEERING_PLAN.md` (o plano técnico).
 
 ## O que é
@@ -14,7 +16,7 @@ inteligente automático.
 
 - O site não funciona bem com a automação automática (botão de entrada raro, formulário
   em etapas, portal próprio de prefeitura...).
-- O usuário quer maior acertividade no login de um portal específico.
+- O usuário quer maior precisão no login de um portal específico.
 
 ## Passo a passo (o que a tela mostra)
 
@@ -27,7 +29,7 @@ inteligente automático.
    - **Nunca pinte o portal com cliques do app** — a gravação é passiva.
    - Ao chegar na área logada, o app mostra **"Parece que você entrou ✓"** — é só um
      aviso; quem conclui é o usuário, clicando **Concluir gravação**.
-   - Captcha/2FA: o usuário resolve na mão. O robô não driblar desafios.
+   - Captcha/2FA: o usuário resolve na mão. O robô não dribla desafios.
    - Teto de **15 minutos** de gravação (aviso aos 10): ao fim, o que foi capturado vira
      rascunho — nada se perde. Limite de **60 etapas** por gravação.
    - **Cancelar e descartar** não salva nada.

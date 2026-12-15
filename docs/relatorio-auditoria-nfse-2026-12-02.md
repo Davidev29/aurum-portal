@@ -1,5 +1,9 @@
 # Auditoria multiagente — Módulo NFS-e (Emissão Nacional + RTC IBS/CBS)
 
+> **Documento histórico.** Registra o estado em 2 de dezembro de 2026. A emissão de NFS-e foi
+> descontinuada pelo [ADR 0019](adr/0019-nfse-somente-coleta.md); o módulo hoje faz somente
+> coleta. Consulte [Módulo NFS-e](../knowledge/nfse.md) para o presente.
+
 - **Data:** 02/12/2026
 - **Alvo:** `electron/main/nfse/*`, `electron/main/db/repositories/nfse-*`, `src/lib/nfse-*`, `src/components/nfse/*`, `shared/nfse-catalogo.ts`, `shared/catalogos/*`
 - **Base oficial consultada:** https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica (acesso em 02/12/2026)

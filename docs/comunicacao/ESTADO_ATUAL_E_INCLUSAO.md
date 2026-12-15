@@ -1,5 +1,9 @@
 # Estado Atual → Estado Futuro: inclusão do Módulo de Comunicação sem quebrar os fluxos existentes
 
+> **Documento histórico.** Análise datada de 30/11/2026, escrita para o plano v2.x (Telegram no
+> MVP). O plano vigente é o [PLANO_V4_WHATSAPP_OFICIAL.md](PLANO_V4_WHATSAPP_OFICIAL.md); este
+> texto não descreve necessariamente o estado atual.
+
 - **Data:** 30/nov/2026
 - **Status:** Proposto para revisão do dono — acompanha [`PLANO_IMPLEMENTACAO.md`](PLANO_IMPLEMENTACAO.md), a [ADR 0010](../adr/0010-comunicacao-e-entrega-clientes.md) e a [proposta de UX/UI](UX_PROPOSTA.md)
 - **Premissa:** o módulo é **aditivo e desligado por padrão**. Nenhum fluxo existente é reescrito; o único toque no caminho atual é um decorator em um seam que já existe.

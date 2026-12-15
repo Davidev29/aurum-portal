@@ -1,5 +1,9 @@
 # Proposta de reunião — Time de Design · Animação líquida dos steps (NFS-e)
 
+> **Documento histórico.** Registra a proposta de 6 de dezembro de 2026 para o stepper de
+> emissão, que não existe mais. Consulte
+> [Padrão atual do módulo NFS-e](../../docs/NFSE_PADRAO_ATUAL.md) para o presente.
+
 **Status:** Proposta enviada ao Time de Design para apreciação
 **Data:** 06/dez/2026
 **Alvo:** `src/app/nfse/emitir/page.tsx` (stepper do wizard) + `src/app/globals.css`

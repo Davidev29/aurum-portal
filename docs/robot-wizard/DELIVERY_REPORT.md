@@ -1,5 +1,9 @@
 # Entrega — Gravação Assistida do Robô de Login
 
+> **Documento histórico.** Registra a entrega de 13 de novembro de 2026. Não descreve
+> necessariamente o comportamento atual; consulte [RECORDING_GUIDE.md](RECORDING_GUIDE.md)
+> para o uso presente.
+
 > Data: 2026-11-13 · Branch: `main` (aurum-portal) · Escopo: todas as fases do
 > plano `docs/robot-wizard/ENGINEERING_PLAN.md` (revisão aprovada do dono do
 > produto), itens previamente replicados e os pendentes apontados nas

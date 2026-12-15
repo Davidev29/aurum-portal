@@ -1,5 +1,9 @@
 # Avaliação completa da proposta do sistema — AurumBit Portal 0.1.x
 
+> **Documento histórico.** Registra a avaliação de 28 de novembro de 2026. Não descreve
+> necessariamente o estado atual; consulte
+> [AurumBit Portal — Visão Geral](../knowledge/aurumbit-portal-visao-geral.md) para o presente.
+
 **Data:** 28/nov/2026
 **Objeto:** proposta técnica e estado de implementação do AurumBit Portal — cofre de
 acessos e sessões isoladas para portais públicos brasileiros — com foco especial na

@@ -1,5 +1,9 @@
 # Evidência — consulta real ao NFeDistribuicaoDFe (produção)
 
+> **Documento histórico.** Evidência da consulta real de 7 de dezembro de 2026. Não descreve
+> necessariamente o comportamento atual; consulte
+> [Módulo DF-e](../../../knowledge/modulo-dfe.md) para o presente.
+
 Data: 2026-12-07 (execução local, horário UTC)
 
 Certificado: A1 PJ vinculado ao CNPJ 20426311000124, exportado temporariamente do repositório

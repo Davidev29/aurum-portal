@@ -1,5 +1,9 @@
 # Avaliação — Segurança e Arquitetura (AurumBit Portal 0.1.0)
 
+> **Documento histórico.** Registra a avaliação de 12 de novembro de 2026. Não descreve
+> necessariamente o comportamento atual; consulte
+> [Testes e Qualidade](../../knowledge/testes-qualidade.md) para o presente.
+
 Data: 2026-11-12 · Escopo: auditoria estática de segurança e arquitetura do processo principal, contexto de sessões remotas, cofre criptográfico, IPC, preload, empacotamento, dependências de produção e superfície de ataque web. SOMENTE LEITURA; nenhum arquivo de código foi modificado (este relatório é a única escrita).
 
 Escala de severidade: S1 = exploitável remotamente/sem interação, compromete o host ou o cofre · S2 = falha grave com pré-condição razoável (ex.: operador engana-se uma vez, renderer comprometido) · S3 = fraqueza de hardening relevante, dependência vulnerável ou dado sensível mal protegido · S4 = higiene, dívida técnica ou defesa em profundidade.

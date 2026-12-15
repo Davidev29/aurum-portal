@@ -1,5 +1,9 @@
 # Evidência F1 — NFS-e como modelo da Central (somente leitura) + gestão separada
 
+> **Documento histórico.** Evidência da fase F1, executada em 9 de dezembro de 2026. Não
+> descreve necessariamente o estado atual; consulte [Módulo NFS-e](../../knowledge/nfse.md)
+> para o presente.
+
 Data: 09/12/2026 · Plano: `docs/plano-nfse-coleta-central-2026-12-09.md` (F1)
 
 ## Entregue

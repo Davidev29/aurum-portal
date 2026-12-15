@@ -1,5 +1,9 @@
 # Plano de fluidez definitiva — `npm run dev` e transição de menus
 
+> **Documento histórico.** Plano executado em 10 de dezembro de 2026; o §5 registra o
+> resultado por fase. Consulte [Desenvolvimento e Comandos](../knowledge/desenvolvimento.md)
+> para o presente.
+
 Data: 2026-12-10 · Escopo: causa raiz da lentidão extrema do `npm run dev` (que chega a travar processos do Windows) e da troca de menus lenta/travada.
 
 **Promessa central:** nenhuma ferramenta será desativada. Coletas DF-e/NFS-e, sessões, assinatura, arquivos, auditoria e cofre continuam com **a mesma semântica, os mesmos contadores e a mesma interface**. O que muda é **onde e quando** o trabalho acontece, e **quantas vezes** a interface é reconstruída.

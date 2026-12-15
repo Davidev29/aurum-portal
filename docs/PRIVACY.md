@@ -22,6 +22,7 @@ O usuário do Windows que opera o aplicativo é responsável por:
 | Credenciais | Rótulo, usuário, senha, notas, indicador de senha padrão | SQLite local | Senha cifrada com AES-256-GCM; nota e usuário em claro |
 | Certificados | Titular, documento, DN, emissor, série, thumbprints, validade, status | SQLite local | Metadados em claro; PFX e senha do PFX cifrados |
 | Sessões | Cliente, serviço, método, partição, status, URLs, erros, horários | SQLite local + partições | Metadados em claro; cookies/storage no perfil Chromium |
+| E-mail | Conta, endereço, remetente/destinatário, assunto, corpo, anexos, estado de sincronização | SQLite local + servidor do provedor | Senhas e tokens cifrados no cofre; corpos cifrados; anexos em quarentena; retenção padrão de 365 dias |
 | Auditoria | Eventos de acesso, alteração, cópia, revelação, seleção de certificado | SQLite local | Metadados redigidos; sem senhas |
 | Logs | Versão, caminhos, hostnames, erros, eventos técnicos | Arquivo local | Redaction de segredos e parâmetros sensíveis |
 | Preferências | Tema, limites, tempos de revelação/cópia, retenção | SQLite local | Sem dados sensíveis por natureza |
@@ -48,10 +49,11 @@ O operador deve avaliar a base legal antes de inserir dados de terceiros e não 
 
 O aplicativo **não vende, não aluga e não compartilha** dados com a equipe do AurumBit Portal. Não há telemetria, analytics, crash reporting remoto nem sincronização em nuvem.
 
-Há dois fluxos externos que o operador deve conhecer:
+Há fluxos externos que o operador deve conhecer:
 
 1. **Portais acessados.** Ao abrir um portal, o Chromium envia a requisição diretamente ao site, incluindo cookies, user agent e, quando aplicável, o certificado cliente no handshake TLS. O tratamento pelo portal segue a política do próprio portal.
-2. **Verificação de atualizações.** Quando habilitada no aplicativo empacotado, o `electron-updater` consulta o servidor configurado e pode enviar versão, plataforma e identificadores técnicos padrão. No repositório, a URL é um placeholder (`updates.aurumbit.invalid`) e a verificação automática vem desativada por padrão.
+2. **Verificação de atualizações.** Quando a organização configura um servidor de atualizações e a verificação é habilitada, o `electron-updater` consulta esse servidor e pode enviar versão, plataforma e identificadores técnicos padrão. No repositório não há servidor configurado e a verificação automática vem desativada por padrão.
+3. **Provedores de e-mail.** Ao configurar uma conta, o aplicativo se conecta ao servidor SMTP/IMAP ou ao Microsoft Graph do provedor escolhido (Zoho, Google, Microsoft, Outlook ou servidor genérico). O provedor trata as mensagens conforme a política dele; o aplicativo mantém uma cópia local em cache. Google e Microsoft exigem consentimento OAuth no navegador.
 
 Links externos abrem no navegador padrão, fora do cofre e das partições isoladas, e estão sujeitos à política do navegador e do site.
 
@@ -70,6 +72,7 @@ Fora do módulo de arquivos não há prazo automático imposto pelo produto. A o
 - **Clientes e credenciais:** permanecem até exclusão, arquivamento ou remoção da pasta de dados.
 - **Certificados:** metadados permanecem no banco; o PFX pode ser removido do cofre e do Windows. A remoção do Windows não apaga automaticamente o registro histórico.
 - **Sessões:** registros históricos permanecem; partições persistentes acumulam cookies e storage até limpeza manual.
+- **E-mail:** mensagens e anexos ficam retidos por 365 dias por padrão (`emailRetentionDays`, ajustável em Configurações de e-mail) e são removidos pela rotina de retenção. O servidor do provedor mantém a própria cópia, fora do controle do aplicativo.
 - **Auditoria:** permanece no banco. A configuração `retainAuditDays` existe, mas **não há purga automática na versão 0.1.x**. A exclusão exige intervenção no banco ou remoção da pasta de dados.
 - **Logs:** rotativos em 10 MB; a política de retenção é do sistema operacional ou do operador.
 - **Backups:** a retenção é definida pelo operador. Backups de certificado são cifrados com a frase-senha escolhida; sem ela, não há recuperação. A versão 0.1.x exporta `.pvbackup`, mas não restaura esse envelope pela interface.

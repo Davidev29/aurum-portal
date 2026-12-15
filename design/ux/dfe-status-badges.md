@@ -1,5 +1,9 @@
 # UX Spec: Status badges e cores — DF-e
 
+> **Proposta.** Especificação de 6 de dezembro de 2026 ainda não implementada: não existe
+> `DfeState` nem `DfeStateBadge` em `src/`. O estado atual do módulo está em
+> [Módulo DF-e](../../knowledge/modulo-dfe.md).
+
 **Status:** Proposta de design (Time de Design)
 **Data:** 06/dez/2026
 **Escopo:** badges de estado para documentos fiscais distribuídos (DF-e) e ações de manifestação do destinatário

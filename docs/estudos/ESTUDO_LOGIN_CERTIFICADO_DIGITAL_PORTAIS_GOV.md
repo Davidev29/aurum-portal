@@ -1,5 +1,9 @@
 # Estudo — Login via Certificado Digital nos Portais Gov
 
+> **Documento histórico.** Estudo datado de 10 de novembro de 2026. Não descreve necessariamente
+> o comportamento atual; consulte [Renderer e Telas](../../knowledge/renderer-telas.md) e
+> [Segurança e Cofre](../../knowledge/seguranca-e-cofre.md) para o presente.
+
 **Aplicação:** AurumBit Portal ("AurumBit Portal") — *Cofre de acessos gov.br*  
 **Tecnologia:** Electron + Next.js (renderer isolado, sandbox, contextIsolation, webSecurity)  
 **Objetivo:** Entregar o portal já aberto e o usuário já logado, via certificado digital ICP-Brasil (A1), sem tela de login e sem digitação de senha.  

@@ -1,5 +1,10 @@
 # 04 — APIs NFS-e Nacional: Produção, Produção Restrita e Cobertura do Sistema
 
+> **Documento histórico.** Estudo datado de 3 de dezembro de 2026. A emissão de NFS-e foi
+> descontinuada e removida do código ([ADR 0019](../../adr/0019-nfse-somente-coleta.md)); hoje o
+> módulo NFS-e faz somente coleta de documentos do ADN Contribuintes. Este texto não descreve o
+> escopo atual; consulte [Módulo NFS-e](../../../knowledge/nfse.md) para o presente.
+
 - **Data:** 2026-12-03
 - **Escopo:** mapear APIs oficiais da NFS-e Nacional (CNC, ADN, Parâmetros Municipais, DANFSe, SEFIN Nacional, Painel Administrativo Municipal), ambientes, rotas relevantes para emissão/pós-emissão, autenticação e comparação com o gateway atual do repositório.
 - **Método:** leitura da página oficial de APIs do gov.br; leitura de documentação técnica/manuals públicos referenciados pelo portal (ADN Contribuintes v1.1, Manual Municípios API ADN v2.1, Manual Municípios Emissor Público/API v1.2, FAQ/perguntas frequentes); inspeção do código em `electron/main/nfse/**`; consulta web complementar para confirmar rotas publicadas em manuais/Swagger. **Limitação:** as páginas Swagger interativas (`/docs/index` e `/swagger.json`) retornaram 403/erro de transporte nesta execução, portanto rotas abaixo marcadas como “conforme manual/Swagger publicado” devem ser reconfirmadas no Swagger oficial antes de implementação.

@@ -1,5 +1,10 @@
 # Spike F0 — Transporte mTLS real da NFS-e (SEFIN)
 
+> **Documento histórico.** Registra o estado em 2 de dezembro de 2026. A emissão de NFS-e foi
+> descontinuada pelo [ADR 0019](adr/0019-nfse-somente-coleta.md); o transporte mTLS segue em
+> uso na coleta NFS-e e no módulo DF-e. Consulte [Módulo NFS-e](../knowledge/nfse.md) para o
+> presente.
+
 > Fase 0+2 do plano de integração (`docs/INTEGRACAO_PORTAL_NACIONAL.md` §0).
 > Prova de handshake TLS mútuo + fiação do transporte real atrás de flag.
 > Estado: homologação simulada continua o default; nada muda sem opt-in.

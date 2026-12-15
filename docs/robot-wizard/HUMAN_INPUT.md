@@ -1,5 +1,8 @@
 # Entrada "humana" do robô — por que o hCaptcha abriu e como corrigimos
 
+> **Status:** vivo · **Última revisão:** 15/12/2026 · **Fonte de verdade:**
+> `electron/main/recipes/human-input.ts`.
+
 > **Atualização (2026-11-13/14):** o fluxo de login por **login e senha** dispara
 > hCaptcha/invisible no Simples Nacional — mesmo sem captcha visível. Causa raiz
 > confirmada: o usuário sinaliza automação por **eventos sintéticos** (`input`/`click`

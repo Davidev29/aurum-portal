@@ -1,5 +1,9 @@
 # Avaliação crítica — Módulo NFS-e (emissão, homologação e Entradas)
 
+> **Documento histórico.** Registra o estado em 6 de dezembro de 2026. A emissão de NFS-e foi
+> descontinuada pelo [ADR 0019](adr/0019-nfse-somente-coleta.md); o módulo hoje faz somente
+> coleta. Consulte [Módulo NFS-e](../knowledge/nfse.md) para o presente.
+
 **Data:** 06/12/2026
 **Escopo:** emissão de NFS-e, gate de homologação, coleta de notas tomadas (Entradas) e pré-requisitos de habilitação.
 **Método:** leitura do código em execução, correlação com os relatórios anteriores (`relatorio-causas-raiz-nfse-2026-12-05.md`, `relatorio-triagem-agentica-nfse-2026-12-05.md`), execução de typecheck/lint/suite completa e testes de regressão escritos para cada causa.

@@ -1,5 +1,11 @@
 # Plano de Implementação v4.0 — Comunicação WhatsApp Business (API oficial) + E-mail
 
+> **Proposta.** Plano de 12/12/2026 (v4.5), ainda não implementado na parte de WhatsApp. Já
+> existem o e-mail (SMTP/IMAP, OAuth2 Google/Microsoft, outbox, comunicados e rotinas); seguem
+> pendentes o provider oficial da Meta, o relay/webhook de respostas, os templates aprovados, a
+> coexistência do número e a emenda da ADR 0010. O estado atual está em
+> [Comunicação WhatsApp Business oficial + E-mail](../../knowledge/comunicacao-whatsapp-web.md).
+
 - **Data:** 12/dez/2026
 - **Status:** Proposto — aguardando revisão do dono
 - **Versão:** **4.5** (subsistema de e-mail detalhado em [`PLANO_EMAIL.md`](PLANO_EMAIL.md))

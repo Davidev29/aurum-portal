@@ -1,5 +1,10 @@
 # UX Spec: Central DF-e — abas NF-e / NFC-e / CT-e / MDF-e
 
+> **Documento histórico.** Registra a proposta de 6 de dezembro de 2026. A Central atual
+> vive em `/central-notas-fiscais` e usa o parâmetro `tipo`, não a aba `coletas` do painel
+> NFS-e nem o parâmetro `subview`. Consulte [Módulo DF-e](../../knowledge/modulo-dfe.md) e
+> [Padrão atual do módulo NFS-e](../../docs/NFSE_PADRAO_ATUAL.md) para o presente.
+
 **Status:** Proposta de extensão (avaliação do Time de Design)
 **Data:** 06/dez/2026
 **Complementa:** `design/ux/nfse-central-de-notas.md`, `design/ux/nfse-empresas-dashboard.md`

@@ -430,6 +430,7 @@ export const IPC = {
       microsoftStatus: 'email:oauth:microsoftStatus',
       setMicrosoftConfig: 'email:oauth:setMicrosoftConfig',
       startMicrosoft: 'email:oauth:startMicrosoft',
+      cancel: 'email:oauth:cancel',
     },
     messages: {
       list: 'email:messages:list',
@@ -2144,6 +2145,11 @@ export const emailGoogleOAuthStartSchema = z.object({
 /** Inicia (ou reconecta) o login Microsoft; com accountId, atualiza tokens dela. */
 export const emailMicrosoftOAuthStartSchema = emailGoogleOAuthStartSchema
 
+/** Cancela a espera do consentimento OAuth em andamento. */
+export const emailOAuthCancelSchema = z.object({
+  provider: z.enum(['google', 'microsoft']),
+})
+
 /** Estado de configuração do OAuth do Google — só booleanos, nunca o segredo. */
 export interface EmailGoogleOAuthStatus {
   configured: boolean
@@ -2843,6 +2849,7 @@ export interface AurumBitPortalApi {
         input: z.input<typeof emailMicrosoftOAuthSetConfigSchema>,
       ): Promise<EmailGoogleOAuthStatus>
       startMicrosoft(input?: z.input<typeof emailMicrosoftOAuthStartSchema>): Promise<EmailAccount>
+      cancel(input: z.input<typeof emailOAuthCancelSchema>): Promise<{ cancelled: boolean }>
     }
     messages: {
       list(input?: z.input<typeof emailMessageListSchema>): Promise<EmailMessageSummary[]>

@@ -1,7 +1,9 @@
 # Conferência de implementação — Módulo NFS-e (AurumBit Portal)
 
-> **Histórico:** a emissão de NFS-e foi descontinuada (ADR 0019). Para a coleta
-> vigente, ver `docs/NFSE_PADRAO_ATUAL.md`.
+> **Documento histórico.** Conferência de 02/12/2026, na branch `nfse_emissor`.
+> A emissão de NFS-e foi descontinuada ([ADR 0019](adr/0019-nfse-somente-coleta.md))
+> e este relatório não descreve o produto atual. Para a coleta vigente, consulte
+> [NFSE_PADRAO_ATUAL.md](NFSE_PADRAO_ATUAL.md).
 
 **Data:** 02/dez/2026
 **Branch:** `nfse_emissor`
@@ -12,11 +14,11 @@
 
 | Gate | Resultado |
 | --- | --- |
-| `npm run typecheck` (tsconfig + tsconfig.electron) | ✅ 0 erros |
-| `npm run lint` (eslint) | ✅ 0 erros (155 warnings, preexistentes) |
-| `npm run format:check` (prettier) | ✅ todos os arquivos conformes |
-| `npm test` (vitest) | ✅ 92 arquivos, 1013 testes passando |
-| Pre-push (format+lint+typecheck+unit) | ✅ (mesmo padrão do main) |
+| `npm run typecheck` (tsconfig + tsconfig.electron) | OK 0 erros |
+| `npm run lint` (eslint) | OK 0 erros (155 warnings, preexistentes) |
+| `npm run format:check` (prettier) | OK todos os arquivos conformes |
+| `npm test` (vitest) | OK 92 arquivos, 1013 testes passando |
+| Pre-push (format+lint+typecheck+unit) | OK (mesmo padrão do main) |
 
 ## 2. Veredito
 
@@ -77,28 +79,28 @@ Além disso, itens jurídicos/operacionais (parecer AC, certificado de homologa�
 
 ## 5. Segurança / LGPD
 
-- ✅ Fail-closed em handlers e emission-service.
-- ✅ Sem PFX/senha/token em logs (auditoria redigida; chave de acesso hasheada).
-- ✅ Caminho absoluto não retorna ao renderer (apenas relativePath/sha256).
-- ✅ `nfseModuleEnabled` default `true` (decisão do dono, consistente com filesModuleEnabled).
-- ⚠ Retenção/LGPD depende de parecer jurídico (P0-8).
-- ⚠ HSM/PSC não implementado (P1).
+- OK Fail-closed em handlers e emission-service.
+- OK Sem PFX/senha/token em logs (auditoria redigida; chave de acesso hasheada).
+- OK Caminho absoluto não retorna ao renderer (apenas relativePath/sha256).
+- OK `nfseModuleEnabled` default `true` (decisão do dono, consistente com filesModuleEnabled).
+- Atenção Retenção/LGPD depende de parecer jurídico (P0-8).
+- Atenção HSM/PSC não implementado (P1).
 
 ## 6. Acessibilidade
 
-- ✅ Componentes com `role="combobox"`, `aria-expanded`, `aria-controls`, `aria-live`, foco visível, alvos ≥ 44 px (conforme spec).
-- ⚠ Validação final com `axe`/Playwright no app real ainda pendente (UI ainda consome stubs de backend).
+- OK Componentes com `role="combobox"`, `aria-expanded`, `aria-controls`, `aria-live`, foco visível, alvos ≥ 44 px (conforme spec).
+- Atenção Validação final com `axe`/Playwright no app real ainda pendente (UI ainda consome stubs de backend).
 
 ## 7. Normativa
 
-- ✅ DPS (não RPS), série 00001–49999.
-- ✅ mTLS + XMLDSig assumido (sem OAuth/Bearer no desenho).
-- ✅ CNPJ alfanumérico aceito em `ValidationPolicy` e campo.
-- ✅ IBS/CBS condicional por competência (policy + UI).
-- ✅ Competência governa pasta e versão de perfil.
-- ✅ Storage path conforme exigência do dono.
-- ⚠ Algoritmo de assinatura SHA-256 a confirmar na homologação (P0-2).
-- ⚠ DV do CNPJ alfanumérico não implementado (apenas formato) — aguarda doc RFB.
+- OK DPS (não RPS), série 00001–49999.
+- OK mTLS + XMLDSig assumido (sem OAuth/Bearer no desenho).
+- OK CNPJ alfanumérico aceito em `ValidationPolicy` e campo.
+- OK IBS/CBS condicional por competência (policy + UI).
+- OK Competência governa pasta e versão de perfil.
+- OK Storage path conforme exigência do dono.
+- Atenção Algoritmo de assinatura SHA-256 a confirmar na homologação (P0-2).
+- Atenção DV do CNPJ alfanumérico não implementado (apenas formato) — aguarda doc RFB.
 
 ## 8. Próximos passos recomendados
 

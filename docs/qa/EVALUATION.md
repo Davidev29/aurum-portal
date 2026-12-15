@@ -1,5 +1,9 @@
 # Avaliação Completa — AurumBit Portal 0.1.0
 
+> **Documento histórico.** Registra a avaliação de 12 de novembro de 2026. Não descreve
+> necessariamente o comportamento atual; consulte
+> [Testes e Qualidade](../../knowledge/testes-qualidade.md) para o presente.
+
 **Data:** 2026-11-12 · **Escopo:** aplicação inteira (main process, renderer Next.js 16, build/empacotamento/CI, documentação, testes) + QA de stress pré-existente ([docs/qa/QA-STRESS-REPORT.md](QA-STRESS-REPORT.md), APPROVED).
 **Método:** quatro revisões independentes somente-leitura por agentes especializados, cruzadas com o working tree de 2026-11-12 (build local presente em `out/`/`dist-electron/`). Branch `main`; `origin = github.com/Davidev29/aurum-portal` (**repositório público**, 3 commits).
 

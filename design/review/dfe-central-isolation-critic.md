@@ -1,5 +1,9 @@
 # Isolation Critic — DF-e Central relocation ("mover a central")
 
+> **Documento histórico.** Registra a revisão de 6 de dezembro de 2026. Não descreve
+> necessariamente o comportamento atual; consulte [Módulo DF-e](../../knowledge/modulo-dfe.md)
+> e [Padrão atual do módulo NFS-e](../../docs/NFSE_PADRAO_ATUAL.md) para o presente.
+
 **Reviewed plan:** relocation of the "Central de notas" surface (today the `coletas` tab of
 `src/app/nfse/painel/page.tsx`, also reachable from the NFS-e emitter shell) into a dedicated
 Central surface that hosts the NFS-e tab plus the DF-e tabs (NF-e / NFC-e / CT-e / MDF-e).

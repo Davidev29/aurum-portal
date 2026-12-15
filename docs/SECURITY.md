@@ -89,14 +89,21 @@ Se houver vazamento de credenciais ou certificado, a prioridade é **revogar o c
 - Links externos abrem no navegador padrão somente após confirmação quando `confirmOpenExternal` está ativo.
 - User agent compatível com Chrome é usado para reduzir bloqueios de portais; isso não altera a validação TLS.
 
+### Módulos fiscais (DF-e e NFS-e)
+
+- DF-e e NFS-e usam o certificado A1 do cofre em mTLS contra os webservices nacionais; o certificado é selecionado explicitamente no handshake.
+- A NFS-e é somente coletada do ADN Contribuintes; a emissão foi descontinuada ([ADR 0019](adr/0019-nfse-somente-coleta.md)).
+- XML cru de nota não cruza o IPC; a auditoria registra chaves de acesso por hash e o worker preserva documentos não aplicáveis em quarentena.
+
 ### Comunicação com terceiros
 
-O aplicativo só fala com a rede em três situações:
+O aplicativo só fala com a rede nas seguintes situações:
 
 1. **Portais abertos pelo usuário**, nas janelas de sessão (SSO gov.br, e-CAC etc.).
-2. **Servidor de atualizações** (`updates.aurumbit.invalid` nesta versão, placeholder desabilitado; ver limitações) — somente se `autoCheckUpdates` for ativado ou o operador clicar em verificar.
+2. **Servidor de atualizações** — não há servidor configurado nesta versão; a consulta só acontece se a organização definir um e o operador clicar em verificar.
 3. **brasilapi.com.br** — somente para preencher a razão social ao importar um certificado CNPJ, e **somente** com a opção "Consultar dados publicos de CNPJ" ativada (`externalCnpjLookup`, padrão `false`; ver ADR 0007). A consulta é auditada (`external.cnpj_lookup`, CNPJ mascarado) e a resposta é limitada a 64 KB.
 4. **TSA (carimbo de tempo, módulo de assinatura de PDF)** — ao assinar, o aplicativo envia **apenas o hash SHA-256 do valor da assinatura** (nunca o documento) à TSA configurada (`signTsaUrl`, padrão DigiCert pública; configurável em Configurações). Sem TSA válida, a assinatura é bloqueada (fail-closed). Evento `pdf.signed` registra o host da TSA.
+5. **Servidores de e-mail do escritório** (SMTP, IMAP e Microsoft Graph) e os endpoints de OAuth de Google/Microsoft, somente quando o módulo de e-mail está configurado e em uso. As credenciais ficam no cofre; o conteúdo das mensagens trafega por TLS.
 
 Log, auditoria e diagnóstico não enviam dados para fora da estação.
 
@@ -114,6 +121,15 @@ Log, auditoria e diagnóstico não enviam dados para fora da estação.
 - Metadados passam por `redactRecord` antes de serem gravados.
 - Logs em `%APPDATA%\AurumBit Portal\logs\aurumbit-portal.log`, rotação em 10 MB.
 - URLs logadas têm parâmetros sensíveis redigidos; PEM e blobs grandes são substituídos.
+
+### E-mail
+
+- Credenciais SMTP/IMAP e tokens OAuth ficam no cofre, com AAD por conta e tipo; senhas nunca são gravadas em texto claro.
+- O SMTP exige TLS (`requireTLS`) e o IMAP usa STARTTLS antes de autenticar.
+- Google e Microsoft conectam por OAuth2 com PKCE e servidor loopback em `127.0.0.1` (RFC 8252); o consentimento abre no navegador do sistema, nunca em webview embutida.
+- O HTML recebido é entregue como texto sanitizado; nenhum HTML cru de e-mail é renderizado.
+- Anexos recebidos vão para quarentena com hash, extensões perigosas bloqueadas e retenção configurável.
+- A fila de saída (outbox) é persistente, com claim atômico e tratamento de estado incerto.
 
 ## Gravação Assistida do robô de login
 
@@ -170,7 +186,7 @@ O módulo está **ligado por padrão** (`filesModuleEnabled: true`) por decisão
 ## Limitações conhecidas de segurança
 
 - A3, token, smart card e PIN não são suportados.
-- O bloqueio manual encerra sessões, mas não exige autenticação para reabrir o aplicativo. `idleLockMinutes` não é aplicado automaticamente nesta versão.
+- A interface atual não expõe bloqueio manual e `idleLockMinutes` não é aplicado automaticamente nesta versão; a proteção de acesso é a conta do Windows.
 - `retainAuditDays` é uma preferência armazenada; não há purga automática da **auditoria geral**. O módulo de arquivos tem purga própria (90 dias de documentos / 5 anos de metadados), auditada em `file.purged`.
 - Partições persistentes mantêm cookies/storage após o fechamento da janela.
 - O banco SQLite não é integralmente cifrado.
@@ -180,7 +196,7 @@ O módulo está **ligado por padrão** (`filesModuleEnabled: true`) por decisão
 - O backup `.pvbackup` é somente exportação; não há restauração pela interface nesta versão.
 - A interface menciona “chave não exportável” na importação, mas o fluxo usa `Import-PfxCertificate` sem fixar essa propriedade. Não trate a chave como necessariamente não exportável; proteja o PFX e o perfil Windows.
 - Não há assinatura de código configurada no repositório; o instalador deve ser assinado antes de distribuição externa.
-- A URL de atualização é um placeholder inseguro para produção (`updates.aurumbit.invalid`).
+- Não há servidor de atualizações configurado no repositório; a organização precisa definir um antes de usar auto-update.
 - O teste de injeção valida o handshake local, não a aceitação por um portal real.
 
 ## Resposta a incidentes

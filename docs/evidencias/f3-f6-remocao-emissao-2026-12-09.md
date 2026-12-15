@@ -1,5 +1,10 @@
 # Evidência F3–F6 — Remoção da emissão e migração destrutiva
 
+> **Documento histórico.** Evidência das fases F3–F6, executadas em 9 de dezembro de 2026. A
+> emissão de NFS-e foi descontinuada pelo [ADR 0019](../adr/0019-nfse-somente-coleta.md); o
+> módulo hoje faz somente coleta. Consulte [Módulo NFS-e](../../knowledge/nfse.md) para o
+> presente.
+
 Data: 09/12/2026 · Plano: `docs/plano-nfse-coleta-central-2026-12-09.md`
 
 ## F3/F4/F5 — Remoção

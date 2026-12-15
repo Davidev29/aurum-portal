@@ -1,5 +1,10 @@
 # UX Spec: Central de notas (NFS-e)
 
+> **Documento histórico.** Registra a proposta de 6 de dezembro de 2026. A Central de notas
+> fiscais hoje é rota de primeiro nível (`/central-notas-fiscais`) e a gestão de coletas
+> fica em `/nfse/coletas`. Consulte
+> [Padrão atual do módulo NFS-e](../../docs/NFSE_PADRAO_ATUAL.md) para o presente.
+
 **Status:** Proposta de reorganização (avaliação do Time de Design)
 **Data:** 06/dez/2026
 **Complementa:** `design/ux/nfse-empresas-dashboard.md`, `docs/NFSE_TOMADAS_ENTRADAS_SAIDAS.md`

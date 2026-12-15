@@ -1,6 +1,6 @@
 # ADR 0011 — Módulo NFS-e no Main, local-only; renderer só IPC
 
-- **Status:** Aceito
+- **Status:** Aceita
 - **Data:** 02/dez/2026
 - **Decisores:** Equipe AurumBit Portal
 - **Relacionados:** ADR 0001 (local-only), 0002 (export estático), 0004/0005 (cofre)

@@ -1,6 +1,6 @@
 # ADR 0020 — Coleta NFS-e no Worker DF-e e na Central de notas
 
-- **Status:** Aceito
+- **Status:** Aceita
 - **Data:** 09/dez/2026
 - **Decisores:** Equipe AurumBit Portal
 - **Relacionados:** 0011, 0016, 0017, 0018, 0019

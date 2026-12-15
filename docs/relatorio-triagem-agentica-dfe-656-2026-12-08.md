@@ -1,5 +1,9 @@
 # Triagem agêntica DF-e — 656 recorrente, saída zerada e “notas do dia”
 
+> **Documento histórico.** Registra o estado em 8 de dezembro de 2026. Não descreve
+> necessariamente o comportamento atual; consulte [Módulo DF-e](../knowledge/modulo-dfe.md)
+> para o presente.
+
 **Data:** 08/12/2026
 **Método:** orquestração de 4 frentes em paralelo (mapa do módulo, worker/isolação, protocolo/certificado, direção/cronologia) + leitura somente-leitura do banco real de produção local + correção iterativa + suíte completa.
 **Resultado:** 4 causas sistêmicas confirmadas, 11 pontos corrigidos, `typecheck` limpo, ESLint limpo nos arquivos tocados, **1316/1317 testes passando** (o único insucesso é intermitente, em teste não relacionado — passa isolado), `npm run build` OK. `npm run verify` para no `format:check` por 14 arquivos **pré-existentes** fora do escopo desta entrega (não foram tocados). `next-env.d.ts` foi regenerado automaticamente pelo `next build`.

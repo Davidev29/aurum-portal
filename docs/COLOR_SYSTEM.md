@@ -1,5 +1,9 @@
 # AurumBit Portal — Sistema de cor (light / dark)
 
+> **Substituído.** Os tokens atuais estão em [DESIGN.md](../DESIGN.md) §2: canvas
+> escuro `#17171F`, acento `#5e6ad2` e claro `#f6f6f8`. Este estudo de colorimetria
+> registra uma versão anterior e não descreve a interface atual.
+
 Estudo de colorimetria aplicado a `src/app/globals.css` e aos primitivos em `src/components/ui/*`.
 
 ## Princípios

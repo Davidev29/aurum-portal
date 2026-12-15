@@ -357,6 +357,7 @@ const api: Omit<AurumBitPortalApi, 'dfe'> & { dfe: DfeWithObservability } = {
       microsoftStatus: () => call('email:oauth:microsoftStatus'),
       setMicrosoftConfig: (input) => call('email:oauth:setMicrosoftConfig', input),
       startMicrosoft: (input) => call('email:oauth:startMicrosoft', input),
+      cancel: (input) => call('email:oauth:cancel', input),
     },
     messages: {
       list: (input) => call('email:messages:list', input),

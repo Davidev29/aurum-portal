@@ -1,5 +1,9 @@
 # AurumBit Portal — Plano de Engenharia: Gravação Assistida do Robô de Login
 
+> **Documento histórico.** Registra o plano de 13 de novembro de 2026. A funcionalidade
+> foi entregue; consulte [RECORDING_GUIDE.md](RECORDING_GUIDE.md) e
+> [NAMED_FIELDS_SPEC.md](NAMED_FIELDS_SPEC.md) para o presente.
+
 > **Status:** PLANO REVISADO 2026-11-13 (nada implementado). Nenhum arquivo de código foi alterado por este documento.
 > **Revisão do dono do produto (2026-11-13):** arquitetura **aprovada** (D1–D14) com **8 correções bloqueantes** (C1–C8), **4 ajustes de escopo** (E1–E4) e **4 adições obrigatórias** (N1–N4) — todos aplicados neste documento nesta data. §14 foi **fechada** com os defaults do produto (A–F). Fora de escopo e critérios de aceitação: §10 e Anexo B.
 > **Ordem de execução aprovada:** (1) aplicar C1–C8 neste documento; (2) fechar §14; (3) **hotfix `healCustomServiceRecipes` (D10) ANTES de qualquer código de produção** — o dano é silencioso e contínuo se ignorado; (4) Fase 1 — MVP defensável, sem readiness e sem shadow DOM, `expectedAfter` simples; (5) coleta de telemetria (E2) e só então readiness (Fase 2); (6) reRecord + verificação ritual + e2e completo (Fase 3); (7) shadow DOM/`pierce:` somente se E3 confirmar (Fase 4); (8) polimento + portais reais + OWASP (Fase 5).

@@ -1,5 +1,9 @@
 # Plano de Implementação v3.1 — Comunicação WhatsApp Web (automação) + E-mail
 
+> **Substituído.** Superado por [PLANO_V4_WHATSAPP_OFICIAL.md](PLANO_V4_WHATSAPP_OFICIAL.md)
+> (v4.5). A automação do WhatsApp Web foi descartada em favor da API oficial da Meta; mantido
+> como registro da decisão anterior.
+
 - **Data:** 12/dez/2026
 - **Status:** **Superado** por `PLANO_V4_WHATSAPP_OFICIAL.md` (decisão do dono: API oficial + e-mail)
 - **Versão:** **3.1** (emenda de automação sobre a v3.0)

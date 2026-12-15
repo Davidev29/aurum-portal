@@ -1,5 +1,10 @@
 # QA / Compliance — NFS-e: Parametrização Municipal, Tax Settings Dinâmicos, Backward Compat, Auditoria e Validação
 
+> **Documento histórico.** Registra uma proposta de QA de 5 de dezembro de 2026, não executada
+> (todas as linhas da matriz estão como "Pendente"). A emissão de NFS-e foi descontinuada pelo
+> [ADR 0019](../adr/0019-nfse-somente-coleta.md); o módulo hoje faz somente coleta. Consulte
+> [Módulo NFS-e](../../knowledge/nfse.md) para o presente.
+
 > Documento de proposta (sem implementação). Gerado pelo especialista de QA/Compliance.
 > Escopo: testes e critérios de aceitação para parametrização municipal sem campos desnecessários + automação, tax settings dinâmicos por regime, compatibilidade retroativa (schema/handlers), auditoria e validação. Entrega: matriz de testes + checklist go/no-go.
 

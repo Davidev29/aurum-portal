@@ -1,5 +1,9 @@
 # UX Critic Review — DF-e Central (abas + status badges)
 
+> **Documento histórico.** Registra a revisão de 6 de dezembro de 2026. Não descreve
+> necessariamente o comportamento atual; consulte [Módulo DF-e](../../knowledge/modulo-dfe.md)
+> para o presente.
+
 **Revisor:** UX Critic (subagente)
 **Data:** 06/dez/2026
 **Documentos revisados:**

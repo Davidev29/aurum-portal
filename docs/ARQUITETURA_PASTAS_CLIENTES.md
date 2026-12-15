@@ -1,10 +1,15 @@
 # Arquitetura padrão de pastas por cliente
 
+> **Status:** vivo · **Última revisão:** 15/12/2026 · **Fonte de verdade:**
+> `electron/main/files/client-folders.ts`
+
 O módulo **Arquivos** semeia, no diretório raiz escolhido pelo operador, uma
 árvore idêntica para cada cliente cadastrado. A razão social é o `name` do
-cadastro — é ele que a Brasil API preenche para pessoa jurídica.
+cadastro; quando a consulta opt-in de CNPJ está ativada, ela vem da Brasil API.
 
-## Estrutura
+---
+
+## 1. Estrutura
 
 ```text
 <NOME DO CLIENTE [RAZÃO SOCIAL]>\
@@ -27,7 +32,7 @@ com `fs.mkdir(..., { recursive: true })` após validação de contenção e
 recebem sufixo `(2)`, `(3)`… e o resultado é persistido na tabela
 `client_folders` para garantir estabilidade entre chamadas.
 
-## Gatilhos (sincronização idempotente)
+## 2. Gatilhos (sincronização idempotente)
 
 | Evento | Efeito |
 | --- | --- |
@@ -68,7 +73,7 @@ Regras de segurança:
 - A falha de semeadura nunca desfaz o cadastro do cliente nem a raiz salva — é
   auditada (`files.folders_seed_failed`) e repetida na próxima sincronização.
 
-## Anexo manual
+## 3. Anexo manual
 
 Na tela do cliente, o botão **Documentos** abre um modal com a árvore semeada.
 O operador escolhe a pasta de destino (padrão: primeira da árvore) e anexa um
@@ -85,7 +90,7 @@ arquivo. O canal `files:attach`:
 - registra `file.attached` na auditoria com hash SHA-256 e resource HMAC, sem
   caminho absoluto nem dados sensíveis.
 
-## Troca de diretório: conferência antes de gravar
+## 4. Troca de diretório: conferência antes de gravar
 
 `files:pickRoot` e `files:rootPreview` **somente inspecionam** o candidato: validam
 que é um diretório local, leem a raiz (sem seguir junções) e cruzam com
@@ -100,7 +105,7 @@ atualiza o mapeamento para o nome real encontrado e só então a semeadura cria 
 que falta. Nada é sobrescrito, nenhuma pasta é duplicada e nenhuma pasta de
 sócio é apagada.
 
-## Explorador de arquivos (único, tela cheia)
+## 5. Explorador de arquivos (único, tela cheia)
 
 A página **Meus Arquivos** mostra só o explorador, sem scroll de página —
 apenas a área das pastas rola internamente (`AppShell fullHeight` + coluna flex
@@ -135,7 +140,7 @@ Todas as operações passam por Zod, usam `resolveVerified` +
 `assertNoReparsePoints`, revalidam o destino antes de cada escrita e registram
 eventos opacos (`files:<rootId>:<hmac16>`).
 
-## Salvamento canônico pós-protocolo
+## 6. Salvamento canônico pós-protocolo
 
 Ao protocolar (`register|replace`), o Main move o arquivo para:
 
@@ -145,7 +150,7 @@ Sanitizado, com sufixo `(2)` em colisão, atômico via `rename`, idempotente
 (já-canônico = noop), melhor-esforço (nunca falha o protocolo). Auditoria
 `file.canonical_saved`.
 
-## Acervo fiscal DF-e (Central de Notas Fiscais)
+## 7. Acervo fiscal DF-e (Central de Notas Fiscais)
 
 XMLs e PDFs de NF-e/NFC-e, CT-e/CT-e OS, MDF-e e GTV-e são arquivados em:
 
@@ -158,7 +163,7 @@ XMLs e PDFs de NF-e/NFC-e, CT-e/CT-e OS, MDF-e e GTV-e são arquivados em:
   direção), mantém a leitura do legado (mesmo com `xmlPath` nulo) e só remove a
   cópia antiga depois de persistir o novo caminho no banco.
 
-## Robô de leitura (Obrigações › Robô)
+## 8. Robô de leitura (Obrigações › Robô)
 
 - Área dedicada: escolher cliente + obrigação + competência opcional, arrastar/
   colar PDFs (até 100/lote), concorrência configurável
@@ -169,7 +174,7 @@ XMLs e PDFs de NF-e/NFC-e, CT-e/CT-e OS, MDF-e e GTV-e são arquivados em:
   `sha256+obrigação+competência`).
 - Baixa automática só com mandato + auto-protocolo; senão vai para conferência.
 
-## Duplicidade e bolinhas
+## 9. Duplicidade e bolinhas
 
 - Chave: `sha256 + obligationId + competence (+ departmentId via obrigação)`.
   Modo configurável (`filesDuplicateMode`: `strict` padrão).
@@ -179,7 +184,7 @@ XMLs e PDFs de NF-e/NFC-e, CT-e/CT-e OS, MDF-e e GTV-e são arquivados em:
   e status, com **Sobrescrever** (antigo → `superseded` + quarentena),
   **Complementar** (2º protocolo linkado) e **Cancelar**.
 
-## Contratos
+## 10. Contratos
 
 `shared/client-folders.ts` expõe a árvore canônica e os tipos de view/relatório;
 `shared/contracts.ts` registra os canais `files:clientFolders`,

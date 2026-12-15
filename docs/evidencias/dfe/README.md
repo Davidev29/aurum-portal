@@ -1,5 +1,9 @@
 # Evidências do módulo DF-e
 
+> **Documento histórico.** Índice de evidências registradas em 7 e 8 de dezembro de 2026. Não
+> descreve necessariamente o comportamento atual; consulte
+> [Módulo DF-e](../../../knowledge/modulo-dfe.md) para o presente.
+
 ## 1. Coleta real contra a SEFAZ
 
 Arquivo: `consulta-real-sefaz.md`

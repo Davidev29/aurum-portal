@@ -162,6 +162,21 @@ describe('e-mail — fluxo OAuth Google (loopback)', () => {
     })
   })
 
+  it('cancela a espera do navegador quando o signal é abortado', async () => {
+    const controller = new AbortController()
+    await expect(
+      runGoogleLoopbackAuth({
+        clientId: 'client-id-teste',
+        timeoutMs: 10_000,
+        fetchImpl: fakeFetch({}),
+        signal: controller.signal,
+        openExternal: async () => {
+          controller.abort()
+        },
+      }),
+    ).rejects.toMatchObject({ name: 'OAuthError', code: 'oauth_cancelled' })
+  })
+
   it('monta a URL da Microsoft com escopos Graph e sem access_type do Google', async () => {
     let authUrl = ''
     await runLoopbackAuth({

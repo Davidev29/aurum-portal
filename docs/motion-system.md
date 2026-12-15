@@ -1,6 +1,12 @@
 # AurumBit Portal — Sistema de movimento (micro-interações sutis)
 
-## Objetivo
+> **Status:** vivo · **Última revisão:** 15/12/2026 · **Aplica-se a:**
+> `src/app/globals.css` e `src/components/ui/*`
+
+Tokens e padrões de animação usados pela interface do AurumBit Portal.
+
+## 1. Objetivo
+
 Dar à aplicação um efeito **elástico contido**: toda transição — menu, modal,
 botão, página, toast — responde com um **overshoot mínimo** (~2%), sem nunca
 "pular". O movimento comunica estado (hover, pressionado, aberto, ativo) sem
@@ -17,7 +23,7 @@ Princípios:
   sempre com curvas de overshoot baixo; nunca como resposta a clique (clique =
   compressão seca + ripple).
 
-## Curvas e durações (tokens)
+## 2. Curvas e durações (tokens)
 ```css
 --pv-ease-spring:      cubic-bezier(0.33, 1.24, 0.40, 1)  /* overshoot contido (~2%) */
 --pv-ease-spring-soft: cubic-bezier(0.25, 1.10, 0.35, 1)  /* entradas grandes */
@@ -32,7 +38,7 @@ Princípios:
 Tempo ideal: 120–380 ms. Acima de 400 ms o app parece lento; abaixo de 100 ms
 não se percebe o easing.
 
-## Feedback táctil (pressionar)
+## 3. Feedback táctil (pressionar)
 | Elemento | Press |
 |---|---|
 | Qualquer `button` / `[role='button']` | `scale: 0.96` em 120 ms |
@@ -46,7 +52,7 @@ não se percebe o easing.
 Troca de tema nunca anima o press; `prefers-reduced-motion: reduce` zera
 durações de animação e transição globalmente.
 
-## Padrões aplicados em todas as telas
+## 4. Padrões aplicados em todas as telas
 
 ### 1. Botões (`src/components/ui/button.tsx` + `.pv-btn`)
 - Base: `position:relative; overflow:hidden; isolation:isolate`.
@@ -113,7 +119,7 @@ Entrada `pv-toast-in` (380 ms `spring-soft`), press `scale .98`, saída
 Estrela usa `.pv-anim-heart-pop` (pico 1.15 + rotate −6°). Badges e checks
 usam `.pv-anim-check-pop` (pico 1.12).
 
-## Utilitários rápidos (globals.css)
+## 5. Utilitários rápidos (globals.css)
 | Classe | Uso |
 |---|---|
 | `.pv-page-transition` | container da página (tempo de rota) |
@@ -128,7 +134,7 @@ usam `.pv-anim-check-pop` (pico 1.12).
 
 Helpers TS em `src/lib/motion.ts`: `motion` (tokens) + `attachRipple()`.
 
-## Acessibilidade e performance
+## 6. Acessibilidade e performance
 - `prefers-reduced-motion: reduce` zera durações (regra já existente).
 - Apenas `transform/opacity/box-shadow/scale` são animados — sem reflow.
 - Foco visível (`:focus-visible`) mantém anel — nunca removido.

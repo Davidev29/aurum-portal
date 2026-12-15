@@ -1,6 +1,6 @@
 # Catálogo fiscal NFS-e
 
-Arquivos de dados usados pelo módulo de emissão de NFS-e. São **dados estáticos
+Arquivos de dados do módulo NFS-e (catálogo fiscal e de localidades). São **dados estáticos
 versionados no repositório**, não baixados em runtime.
 
 ## Arquivos
@@ -47,7 +47,7 @@ versionados no repositório**, não baixados em runtime.
 ## Regra de formação do cTribNac
 
 `cTribNac` = **item (2) + subitem (2) + desdobro nacional (2)**. Exemplo:
-`01.01.01` = item 1, subitem 1.01, desdobro 01. No XML da DPS vai sem pontos
+`01.01.01` = item 1, subitem 1.01, desdobro 01. No payload fiscal vai sem pontos
 (`010101`). A interface aceita e auto-formata no padrão `00.00.00`.
 
 Os itens `07.xx` são de **construção civil** e habilitam os campos dinâmicos de
@@ -55,5 +55,6 @@ obra (CNO/CEI, inscrição imobiliária e endereço completo da obra).
 
 ## Atualização
 
-Ao atualizar o catálogo, preserve o formato e rode os testes. O arquivo é
-importado por `shared/nfse-catalogo.ts` e usado nos comboboxes de sugestão.
+Ao atualizar o catálogo, preserve o formato e rode os testes. Os arquivos são
+importados por `shared/nfse-catalogo.ts` e consumidos pelo módulo NFS-e e pela
+consulta de municípios.

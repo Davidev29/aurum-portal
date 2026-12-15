@@ -1,5 +1,10 @@
 # OWASP — Revisão do diff da Gravação Assistida (2026-11-13)
 
+> **Documento histórico.** Registra a revisão de segurança de 13 de novembro de 2026.
+> Permanece como referência das mitigações da superfície de gravação, mas não é um
+> retrato do código atual; consulte [SECURITY.md](../SECURITY.md) para as diretrizes
+> vigentes.
+
 Revisão objetiva do diff completo da Gravação Assistida (recorder, wizard, IPC,
 vault, runner) contra o baseline OWASP Top 10 + ameaças do §8.4 do plano
 (`ENGINEERING_PLAN.md`). Cada item: **onde está no código** e **status**. "✅
