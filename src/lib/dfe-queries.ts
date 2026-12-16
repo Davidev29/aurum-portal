@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tansta
 import * as dfeApi from './dfe-api'
 import { aurumBitPortal } from './api'
 import { createThrottledTask } from './throttle'
+import { dfeQueryKeyDeveAtualizarEmSegundoPlano } from './dfe-background-invalidation'
 
 export const dfeQueryKeys = {
   all: ['dfe'] as const,
@@ -109,6 +110,12 @@ export function useDfeDocumentXml(id: string | null, enabled = true) {
     queryKey: dfeQueryKeys.documentXml(id ?? ''),
     queryFn: () => dfeApi.dfeDocumentXml(id as string),
     enabled: enabled && Boolean(id),
+    // XML de uma nota é imutável: cache longo, sem refetch por foco/reconexão
+    // e fora das invalidações do segundo plano (ver predicado do bridge).
+    staleTime: 5 * 60_000,
+    gcTime: 10 * 60_000,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   })
 }
 
@@ -117,6 +124,10 @@ export function useDfeDocumentPdf(id: string | null, enabled = true) {
     queryKey: dfeQueryKeys.documentPdf(id ?? ''),
     queryFn: () => dfeApi.dfeDocumentPdf(id as string),
     enabled: enabled && Boolean(id),
+    staleTime: 5 * 60_000,
+    gcTime: 10 * 60_000,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   })
 }
 
@@ -126,6 +137,9 @@ export function useDfeDocumentEvents(id: string | null, enabled = true) {
     queryFn: () => dfeApi.dfeDocumentEvents(id as string),
     enabled: enabled && Boolean(id),
     staleTime: 30_000,
+    gcTime: 10 * 60_000,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   })
 }
 
@@ -364,6 +378,9 @@ export function useDfeQuarantine(companyId?: string | null, enabled = true, limi
   })
 }
 
+// Predicado do bridge (módulo puro, sem React/IPC): ver dfe-background-invalidation.ts.
+export { dfeQueryKeyDeveAtualizarEmSegundoPlano } from './dfe-background-invalidation'
+
 /**
  * Inscreve a Central de Notas Fiscais nos eventos `onDfeChanged` e `onDfeProgress`
  * para atualizar a tabela em tempo real conforme os documentos são salvos no disco.
@@ -382,7 +399,9 @@ export function useDfeRealtimeBridge(onProgress?: (ev: dfeApi.DfeProgressEvent) 
     // rajada. Com debounce, cada evento resetava o timer e a lista/contadores
     // só atualizavam quando a coleta pausava — a UI parecia congelada.
     const invalidate = createThrottledTask(() => {
-      void qc.invalidateQueries({ queryKey: ['dfe'] })
+      void qc.invalidateQueries({
+        predicate: (query) => dfeQueryKeyDeveAtualizarEmSegundoPlano(query.queryKey),
+      })
     }, 750)
     const unsubscribe = dfeApi.subscribeDfeEvents({
       onChanged: () => {

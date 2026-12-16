@@ -3,6 +3,7 @@
 import * as React from 'react'
 import {
   Check,
+  ChevronDown,
   Copy,
   Download,
   Eye,
@@ -26,6 +27,7 @@ import {
 } from '@/components/ui/dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { PreviewLoadingAnimation } from '@/components/ui/preview-loading-animation'
 import { useDfeDocumentEvents, useDfeDocumentPdf, useDfeDocumentXml } from '@/lib/dfe-queries'
 import type { DfeDocumentItem } from '@/lib/dfe-api'
 import { dfeEventoLabel, dfeEventoStatusDisplay, formatCnpjFull } from '@/lib/dfe-format'
@@ -394,20 +396,44 @@ function buildDanfeHtmlDocument(doc: DfeResolvedRow, xmlContent?: string | null)
 </html>`
 }
 
+/**
+ * Tempo mínimo da animação orgânica: a nota só aparece quando está de fato
+ * visível (iframe carregado) — e nunca num piscar curto demais para perceber.
+ */
+const PREVIEW_MIN_MS = 1100
+
 export function DfePdfPreviewDialog({
   open,
   onOpenChange,
-  document: doc,
+  document: docProp,
 }: DfePdfPreviewDialogProps) {
-  const [activeMode, setActiveMode] = React.useState<'pdf' | 'xml' | 'eventos'>('pdf')
+  const [activeMode, setActiveMode] = React.useState<'pdf' | 'xml'>('pdf')
   const [copiedKey, setCopiedKey] = React.useState(false)
   const [zoom, setZoom] = React.useState(100)
   const [fitWidth, setFitWidth] = React.useState(false)
   const [canvasWidth, setCanvasWidth] = React.useState(0)
+  const [eventosAberto, setEventosAberto] = React.useState(true)
+  // Snapshot congelado na abertura: a tabela pode estar atualizando ao fundo
+  // (coleta/worker), mas ESTE modal continua mostrando exatamente a nota que
+  // o usuário abriu — sem piscar, sem trocar srcDoc e sem perder o scroll.
+  const [snapshotDoc, setSnapshotDoc] = React.useState<DfeResolvedRow | null>(null)
   const iframeRef = React.useRef<HTMLIFrameElement | null>(null)
   const canvasRef = React.useRef<HTMLDivElement | null>(null)
 
-  const docId = doc?.id ?? null
+  React.useEffect(() => {
+    if (!open) {
+      setSnapshotDoc(null)
+      return
+    }
+    if (docProp && snapshotDoc?.id !== docProp.id) setSnapshotDoc(docProp)
+    // Captura só na abertura/troca de nota: atualizações da linha ao fundo
+    // são ignoradas de propósito enquanto o modal estiver aberto.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, docProp?.id])
+
+  const doc =
+    open && docProp && snapshotDoc && snapshotDoc.id === docProp.id ? snapshotDoc : docProp
+  const docId = docProp?.id ?? null
   const { data: pdfData, isLoading: pdfLoading } = useDfeDocumentPdf(docId, open && Boolean(docId))
   const { data: xmlData, isLoading: xmlLoading } = useDfeDocumentXml(docId, open && Boolean(docId))
   const { data: eventosData, isLoading: eventosLoading } = useDfeDocumentEvents(
@@ -421,6 +447,7 @@ export function DfePdfPreviewDialog({
       setCopiedKey(false)
       setZoom(100)
       setFitWidth(false)
+      setEventosAberto(true)
     }
   }, [open, docId])
 
@@ -472,6 +499,26 @@ export function DfePdfPreviewDialog({
     if (!doc) return ''
     return buildDanfeHtmlDocument(doc, xmlData?.xml ?? pdfData?.xml)
   }, [doc, xmlData?.xml, pdfData?.xml])
+
+  // A animação só sai quando a nota está VISÍVEL: iframe do PDF disparou
+  // load (conteúdo pintado) E o tempo mínimo orgânico foi cumprido. Antes
+  // disso, o iframe fica invisível por baixo da animação — nada de tela em
+  // branco entre o fim do carregamento e a DANFE aparecer.
+  const [iframeProntoKey, setIframeProntoKey] = React.useState<string | null>(null)
+  const [tempoPdfKey, setTempoPdfKey] = React.useState<string | null>(null)
+  const [tempoXmlKey, setTempoXmlKey] = React.useState<string | null>(null)
+  const chaveVisualPdf = `${docId ?? ''}:pdf`
+  const chaveVisualXml = `${docId ?? ''}:xml`
+  React.useEffect(() => {
+    const t = window.setTimeout(() => setTempoPdfKey(chaveVisualPdf), PREVIEW_MIN_MS)
+    return () => window.clearTimeout(t)
+  }, [chaveVisualPdf])
+  React.useEffect(() => {
+    const t = window.setTimeout(() => setTempoXmlKey(chaveVisualXml), PREVIEW_MIN_MS)
+    return () => window.clearTimeout(t)
+  }, [chaveVisualXml])
+  const pdfVisivel = iframeProntoKey === chaveVisualPdf && tempoPdfKey === chaveVisualPdf
+  const xmlVisivel = tempoXmlKey === chaveVisualXml
 
   if (!doc) return null
 
@@ -615,16 +662,6 @@ export function DfePdfPreviewDialog({
                   <FileCode2 className="h-3.5 w-3.5" />
                   XML
                 </Button>
-                <Button
-                  size="sm"
-                  variant={activeMode === 'eventos' ? 'default' : 'secondary'}
-                  className="h-7 px-2 text-[11px]"
-                  onClick={() => setActiveMode('eventos')}
-                  title="Eventos da nota: cancelamento, carta de correção, manifestações"
-                >
-                  <History className="h-3.5 w-3.5" />
-                  Eventos{eventosData?.length ? ` (${eventosData.length})` : ''}
-                </Button>
                 {showingPdfFallback ? (
                   <span className="hidden truncate text-[10px] text-[var(--pv-muted)] sm:inline">
                     PDF indisponível — resumo DANFE
@@ -691,116 +728,57 @@ export function DfePdfPreviewDialog({
 
             <div
               ref={canvasRef}
-              className="pv-scroll min-h-0 flex-1 overflow-auto overscroll-contain bg-[var(--pv-inset)] p-3"
+              className="pv-scroll relative min-h-0 flex-1 overflow-auto overscroll-contain bg-[var(--pv-inset)] p-3"
             >
               {activeMode === 'pdf' ? (
                 pdfLoading ? (
-                  <div
-                    className="flex h-full min-h-[240px] items-center justify-center text-sm text-[var(--pv-muted)]"
-                    role="status"
-                    aria-busy="true"
-                  >
-                    Carregando visualização DANFE…
-                  </div>
-                ) : pdfBlobUrl ? (
-                  <iframe
-                    ref={iframeRef}
-                    src={pdfBlobUrl}
-                    title={`DANFE ${doc.chaveAcesso}`}
-                    style={{ zoom: zoom / 100 }}
-                    className="h-full min-h-[320px] w-full border-0 bg-white"
+                  <PreviewLoadingAnimation
+                    label="Gerando pré-visualização da DANFE…"
+                    className="h-full"
                   />
                 ) : (
-                  <iframe
-                    ref={iframeRef}
-                    srcDoc={danfeSrcDoc}
-                    title={`DANFE ${doc.chaveAcesso}`}
-                    style={{ zoom: zoom / 100 }}
-                    className="h-full min-h-[320px] w-full border-0 bg-white"
-                  />
+                  <>
+                    {pdfBlobUrl ? (
+                      <iframe
+                        ref={iframeRef}
+                        src={pdfBlobUrl}
+                        title={`DANFE ${doc.chaveAcesso}`}
+                        onLoad={() => setIframeProntoKey(chaveVisualPdf)}
+                        style={{ zoom: zoom / 100 }}
+                        className={`h-full min-h-[320px] w-full border-0 bg-white transition-opacity duration-150 ${pdfVisivel ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
+                      />
+                    ) : (
+                      <iframe
+                        ref={iframeRef}
+                        srcDoc={danfeSrcDoc}
+                        title={`DANFE ${doc.chaveAcesso}`}
+                        onLoad={() => setIframeProntoKey(chaveVisualPdf)}
+                        style={{ zoom: zoom / 100 }}
+                        className={`h-full min-h-[320px] w-full border-0 bg-white transition-opacity duration-150 ${pdfVisivel ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
+                      />
+                    )}
+                    {!pdfVisivel ? (
+                      <div className="absolute inset-0 z-10 p-3">
+                        <PreviewLoadingAnimation
+                          label="Gerando pré-visualização da DANFE…"
+                          className="h-full"
+                        />
+                      </div>
+                    ) : null}
+                  </>
                 )
-              ) : activeMode === 'xml' ? (
-                xmlLoading ? (
-                  <div
-                    className="flex h-full min-h-[240px] items-center justify-center text-sm text-[var(--pv-muted)]"
-                    role="status"
-                    aria-busy="true"
-                  >
-                    Carregando estrutura XML do disco…
-                  </div>
-                ) : (
-                  <pre
-                    className="min-h-[240px] overflow-auto rounded-lg bg-[var(--pv-panel)] p-4 font-mono leading-relaxed text-[var(--pv-text)]"
-                    style={{ fontSize: `${(12 * zoom) / 100}px` }}
-                  >
-                    {xmlData?.xml || 'XML não localizado para este registro.'}
-                  </pre>
-                )
-              ) : eventosLoading ? (
-                <div
-                  className="flex h-full min-h-[240px] items-center justify-center text-sm text-[var(--pv-muted)]"
-                  role="status"
-                  aria-busy="true"
-                >
-                  Carregando eventos da nota…
-                </div>
-              ) : eventosData && eventosData.length > 0 ? (
-                <ol
-                  aria-label="Eventos da nota fiscal"
-                  className="mx-auto flex max-w-3xl flex-col gap-2"
-                >
-                  {eventosData.map((evento) => {
-                    const statusEvento = dfeEventoStatusDisplay(evento.status)
-                    return (
-                      <li
-                        key={evento.id}
-                        className="rounded-lg border border-[var(--pv-border)] bg-[var(--pv-panel)] p-3"
-                      >
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-sm font-semibold text-[var(--pv-text)]">
-                            {dfeEventoLabel(evento.tpEvento, evento.descricaoEvento)}
-                          </span>
-                          <Badge variant={statusEvento.variant}>{statusEvento.label}</Badge>
-                          {evento.efeito === 'cancelado' ? (
-                            <Badge variant="danger">Cancelou a nota</Badge>
-                          ) : null}
-                        </div>
-                        <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] text-[var(--pv-muted)] sm:grid-cols-4">
-                          <div>
-                            <dt className="font-semibold uppercase tracking-wide">Data</dt>
-                            <dd>{formatDfeEmission(evento.dataEvento)}</dd>
-                          </div>
-                          <div>
-                            <dt className="font-semibold uppercase tracking-wide">Sequência</dt>
-                            <dd>{evento.nSeqEvento ?? '—'}</dd>
-                          </div>
-                          <div>
-                            <dt className="font-semibold uppercase tracking-wide">NSU</dt>
-                            <dd>{evento.nsu ?? '—'}</dd>
-                          </div>
-                          <div>
-                            <dt className="font-semibold uppercase tracking-wide">Registrado</dt>
-                            <dd>{formatDfeEmission(evento.createdAt)}</dd>
-                          </div>
-                        </dl>
-                        {evento.descricaoEvento ? (
-                          <p className="mt-1.5 text-xs text-[var(--pv-text)]">
-                            {evento.descricaoEvento}
-                          </p>
-                        ) : null}
-                        {evento.temXml ? (
-                          <p className="mt-1 text-[10px] text-[var(--pv-muted)]">
-                            XML do evento preservado no acervo.
-                          </p>
-                        ) : null}
-                      </li>
-                    )
-                  })}
-                </ol>
+              ) : xmlLoading || !xmlVisivel ? (
+                <PreviewLoadingAnimation
+                  label="Gerando pré-visualização do XML…"
+                  className="h-full"
+                />
               ) : (
-                <div className="flex h-full min-h-[240px] items-center justify-center text-sm text-[var(--pv-muted)]">
-                  Nenhum evento registrado para esta nota.
-                </div>
+                <pre
+                  className="min-h-[240px] overflow-auto rounded-lg bg-[var(--pv-panel)] p-4 font-mono leading-relaxed text-[var(--pv-text)]"
+                  style={{ fontSize: `${(12 * zoom) / 100}px` }}
+                >
+                  {xmlData?.xml || 'XML não localizado para este registro.'}
+                </pre>
               )}
             </div>
           </section>
@@ -901,6 +879,82 @@ export function DfePdfPreviewDialog({
                   cnpj={doc.resolvedTomadorCnpj}
                 />
               </dl>
+            </div>
+
+            <div className="mt-3 border-t border-[var(--pv-border-subtle)] pt-3">
+              <button
+                type="button"
+                onClick={() => setEventosAberto((v) => !v)}
+                aria-expanded={eventosAberto}
+                aria-controls="dfe-eventos-lista"
+                className="flex w-full items-center justify-between gap-2 rounded-md px-1 py-1 text-left hover:bg-[var(--pv-panel-2)] focus-visible:ring-2 focus-visible:ring-brand-500"
+                title={eventosAberto ? 'Recolher eventos da nota' : 'Mostrar eventos da nota'}
+              >
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <History className="h-3.5 w-3.5 shrink-0 text-[var(--pv-accent)]" />
+                  <span className="truncate text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--pv-faint)]">
+                    Eventos da nota
+                  </span>
+                  {eventosData?.length ? (
+                    <Badge variant="secondary">{eventosData.length}</Badge>
+                  ) : null}
+                </span>
+                <ChevronDown
+                  className={`h-4 w-4 shrink-0 text-[var(--pv-muted)] transition-transform ${eventosAberto ? 'rotate-180' : ''}`}
+                  aria-hidden
+                />
+              </button>
+              {eventosAberto ? (
+                eventosLoading ? (
+                  <p className="mt-2 px-1 text-xs text-[var(--pv-muted)]" role="status">
+                    Carregando eventos…
+                  </p>
+                ) : eventosData && eventosData.length > 0 ? (
+                  <ol
+                    id="dfe-eventos-lista"
+                    aria-label="Eventos da nota fiscal"
+                    className="mt-2 space-y-2"
+                  >
+                    {eventosData.map((evento) => {
+                      const statusEvento = dfeEventoStatusDisplay(evento.status)
+                      return (
+                        <li
+                          key={evento.id}
+                          className="rounded-md border border-[var(--pv-border)] bg-[var(--pv-panel-2)] p-2"
+                        >
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-xs font-semibold text-[var(--pv-text)]">
+                              {dfeEventoLabel(evento.tpEvento, evento.descricaoEvento)}
+                            </span>
+                            <Badge variant={statusEvento.variant}>{statusEvento.label}</Badge>
+                            {evento.efeito === 'cancelado' ? (
+                              <Badge variant="danger">Cancelou a nota</Badge>
+                            ) : null}
+                          </div>
+                          <p className="mt-1 text-[10px] text-[var(--pv-muted)]">
+                            {formatDfeEmission(evento.dataEvento)} · Seq. {evento.nSeqEvento ?? '—'}
+                            {evento.nsu ? ` · NSU ${evento.nsu}` : ''}
+                          </p>
+                          {evento.descricaoEvento ? (
+                            <p className="mt-1 text-[11px] text-[var(--pv-text)]">
+                              {evento.descricaoEvento}
+                            </p>
+                          ) : null}
+                          {evento.temXml ? (
+                            <p className="mt-0.5 text-[10px] text-[var(--pv-muted)]">
+                              XML do evento preservado no acervo.
+                            </p>
+                          ) : null}
+                        </li>
+                      )
+                    })}
+                  </ol>
+                ) : (
+                  <p id="dfe-eventos-lista" className="mt-2 px-1 text-xs text-[var(--pv-muted)]">
+                    Nenhum evento registrado para esta nota.
+                  </p>
+                )
+              ) : null}
             </div>
 
             <div className="mt-3 border-t border-[var(--pv-border-subtle)] pt-3">

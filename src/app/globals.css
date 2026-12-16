@@ -2365,3 +2365,130 @@ body::after {
     animation: none !important;
   }
 }
+
+/* ==========================================================================
+   Pré-visualização orgânica — painéis de quadrinhos preenchendo a tela com
+   varredura aurora e sparkles, no espírito da geração de imagem (Nano
+   Banana/Gemini). Usada enquanto PDF/XML é gerado/carregado nos modais de
+   DF-e e NFS-e. Só transform/opacity/posição de fundo (GPU), sem layout.
+   ========================================================================== */
+@keyframes pv-comic-fill {
+  0% {
+    opacity: 0.22;
+    transform: translateY(34%) scale(0.94);
+  }
+  45% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  85% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  100% {
+    opacity: 0.22;
+    transform: translateY(34%) scale(0.94);
+  }
+}
+
+@keyframes pv-comic-sweep {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+@keyframes pv-comic-sparkle {
+  0%,
+  100% {
+    opacity: 0.15;
+    transform: scale(0.7) rotate(0deg);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15) rotate(22deg);
+  }
+}
+
+@keyframes pv-comic-drift {
+  0% {
+    transform: translate3d(-4%, -2%, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(4%, 3%, 0) scale(1.12);
+  }
+  100% {
+    transform: translate3d(-4%, -2%, 0) scale(1);
+  }
+}
+
+.pv-comic-panel {
+  position: relative;
+  overflow: hidden;
+  border: 1.5px solid var(--pv-border);
+  border-radius: 10px;
+  background:
+    radial-gradient(circle at 18% 22%, rgba(255, 255, 255, 0.14) 1.2px, transparent 1.6px) 0 0 /
+      14px 14px,
+    var(--pv-panel-2);
+}
+
+.pv-comic-fill {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    120deg,
+    rgba(59, 130, 246, 0.55),
+    rgba(139, 92, 246, 0.5),
+    rgba(236, 72, 153, 0.45),
+    rgba(20, 184, 166, 0.5),
+    rgba(59, 130, 246, 0.55)
+  );
+  background-size: 280% 280%;
+  animation:
+    pv-comic-fill 1.9s var(--pv-ease-in-out) infinite,
+    pv-comic-sweep 3.4s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.pv-comic-sparkle {
+  animation: pv-comic-sparkle 1.7s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.pv-comic-aurora {
+  animation: pv-comic-drift 5s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pv-comic-label {
+  background: linear-gradient(100deg, var(--pv-muted) 30%, var(--pv-text) 50%, var(--pv-muted) 70%);
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: pv-comic-sweep 2.2s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pv-comic-fill,
+  .pv-comic-sparkle,
+  .pv-comic-aurora,
+  .pv-comic-label {
+    animation: none !important;
+    animation-delay: 0ms !important;
+  }
+  .pv-comic-fill {
+    opacity: 0.55;
+    transform: none;
+  }
+  .pv-comic-label {
+    color: var(--pv-muted);
+    -webkit-text-fill-color: var(--pv-muted);
+  }
+}

@@ -12,7 +12,7 @@ import {
 } from '@/lib/nfse-queries'
 import { nfseApi } from '@/lib/nfse-api'
 import { errorMessage } from '@/lib/api'
-import { baixarArquivoRelativo, lerArquivoRelativo } from '@/lib/coletas-files'
+import { baixarArquivoRelativo } from '@/lib/coletas-files'
 import { setSearchParams } from '@/lib/hooks'
 import { useClients } from '@/lib/queries'
 import { Button } from '@/components/ui/button'
@@ -53,6 +53,7 @@ export function NfseColetasManagePanel({ clientId }: { clientId?: string }) {
   const [coletaFiltro, setColetaFiltro] = React.useState<ColetaFiltro>('todas')
   const [previewColeta, setPreviewColeta] = React.useState<ColetaRow | null>(null)
   const [previewData, setPreviewData] = React.useState<ColetaPreviewData | null>(null)
+  const [previewFormato, setPreviewFormato] = React.useState<'pdf' | 'xml'>('pdf')
 
   const todasColetas = (coletas ?? []) as ColetaRow[]
   const coletaRows = filtrarColetas(todasColetas, coletaFiltro)
@@ -164,55 +165,39 @@ export function NfseColetasManagePanel({ clientId }: { clientId?: string }) {
     }
   }
 
-  /** Visualização interna (auditada) do PDF/XML da nota coletada. */
+  /**
+   * Visualização interna (auditada) do PDF/XML da nota coletada.
+   * Abre o modal na hora (animação orgânica durante a busca); o diálogo busca
+   * o arquivo por conta própria. Só a regeneração do DANFSe volta como seed.
+   */
   const visualizarColeta = async (coleta: ColetaRow, formato: 'pdf' | 'xml') => {
-    if (formato === 'pdf') {
-      // PDFs auxiliares antigos (versão "em branco") são regenerados com o
-      // renderer atual (NT 008). PDFs oficiais do ADN são exibidos como estão.
-      const precisaRegenerar = !coleta.pdfRelativePath || coleta.pdfOrigem !== 'oficial'
-      if (precisaRegenerar) {
-        try {
-          const result = await nfseApi().coletas.regenerarPdf(coleta.id)
-          setPreviewColeta(coleta)
-          setPreviewData({
-            mime: result.mime,
-            bytesBase64: result.bytesBase64,
-            truncated: false,
-            name: result.name,
-          })
-          coleta.pdfRelativePath = result.relativePath
-          coleta.pdfOrigem = 'auxiliar'
-          return
-        } catch (caught) {
-          toast.error(errorMessage(caught))
-          return
-        }
-      }
-      const relativePath = coleta.pdfRelativePath
-      if (!relativePath) {
-        toast.info('PDF ainda não disponível para esta nota.')
-        return
-      }
-      try {
-        const result = await lerArquivoRelativo(relativePath)
-        setPreviewColeta(coleta)
-        setPreviewData(result)
-      } catch (caught) {
-        toast.error(errorMessage(caught))
-      }
-      return
-    }
-    const relativePath = coleta.xmlRelativePath
-    if (!relativePath) {
+    if (formato === 'xml' && !coleta.xmlRelativePath) {
       toast.info('XML ainda não disponível para esta nota.')
       return
     }
+    setPreviewColeta(coleta)
+    setPreviewData(null)
+    setPreviewFormato(formato)
+    if (formato !== 'pdf') return
+    // PDFs auxiliares antigos (versão "em branco") são regenerados com o
+    // renderer atual (NT 008). PDFs oficiais do ADN são exibidos como estão
+    // (o diálogo os lê do acervo por conta própria).
+    const precisaRegenerar = !coleta.pdfRelativePath || coleta.pdfOrigem !== 'oficial'
+    if (!precisaRegenerar) return
     try {
-      const result = await lerArquivoRelativo(relativePath)
-      setPreviewColeta(coleta)
-      setPreviewData(result)
+      const result = await nfseApi().coletas.regenerarPdf(coleta.id)
+      coleta.pdfRelativePath = result.relativePath
+      coleta.pdfOrigem = 'auxiliar'
+      setPreviewData({
+        mime: result.mime,
+        bytesBase64: result.bytesBase64,
+        truncated: false,
+        name: result.name,
+      })
     } catch (caught) {
       toast.error(errorMessage(caught))
+      setPreviewColeta(null)
+      setPreviewData(null)
     }
   }
 
@@ -365,6 +350,7 @@ export function NfseColetasManagePanel({ clientId }: { clientId?: string }) {
       <ColetasPreviewDialog
         coleta={previewColeta}
         data={previewData}
+        formato={previewFormato}
         onClose={() => {
           setPreviewColeta(null)
           setPreviewData(null)

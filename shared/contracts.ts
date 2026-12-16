@@ -338,6 +338,8 @@ export const IPC = {
       health: 'nfse:coletas:health',
       /** Contadores por direção (Todas/Entradas/Saídas/Indefinidas) da aba NFS-e. */
       counts: 'nfse:coletas:counts',
+      /** Eventos absorvidos (cancelamento/substituição/manifestações) da nota. */
+      events: 'nfse:coletas:events',
     },
     status: 'nfse:status',
   },
@@ -2665,6 +2667,20 @@ export interface AurumBitPortalApi {
         saida: number
         indefinida: number
       }>
+      events(id: string): Promise<
+        Array<{
+          id: string
+          tpEvento: string
+          descricaoEvento: string | null
+          nSeqEvento: string | null
+          dataEvento: string | null
+          status: string
+          efeito: string | null
+          nsu: string | null
+          temXml: boolean
+          createdAt: string
+        }>
+      >
     }
   }
   dfe?: {

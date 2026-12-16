@@ -693,7 +693,7 @@ export default function CentralNotasFiscaisPage() {
         description="O módulo NFS-e não está disponível no preload deste aplicativo."
       />
     ) : (
-      <ErrorBoundary>
+      <ErrorBoundary key={`nfse-${clientId || 'all'}`}>
         <AbaNfse clientId={clientId || 'all'} />
       </ErrorBoundary>
     )
@@ -722,7 +722,9 @@ export default function CentralNotasFiscaisPage() {
     )
   } else {
     body = (
-      <ErrorBoundary>
+      // Key por aba/empresa: trocar de aba remonta o boundary (recupera de um
+      // erro de chunk sem precisar recarregar a página inteira).
+      <ErrorBoundary key={`${tipo}-${clientId || 'all'}`}>
         {ActiveTabComponent ? (
           <ActiveTabComponent
             key={`${tipo}-${clientId || 'all'}`}

@@ -1,7 +1,12 @@
 import { existsSync, mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+
+vi.mock('electron', () => ({
+  dialog: { showOpenDialog: vi.fn() },
+}))
+
 import { createDatabase } from '../../electron/main/db/database'
 import { createClient } from '../../electron/main/db/repositories/clients'
 import * as coletasRepo from '../../electron/main/db/repositories/nfse-collected-notes'
@@ -16,6 +21,9 @@ import {
   type NfseEventoConsultado,
   type TomadaConsultada,
 } from '../../electron/main/nfse/infrastructure/sefin-adapter'
+import { IPC } from '../../shared/contracts'
+import { registerNfseHandlers } from '../../electron/main/nfse/handlers'
+import { absorverEventoNfse } from '../../electron/main/nfse/application/eventos-nfse'
 
 const CNPJ_CLIENTE = '11222333000181'
 const CNPJ_PRESTADOR = '99888777000166'
@@ -356,6 +364,55 @@ describe('NFS-e — eventos nunca viram nota', () => {
       expect(lista[0]?.tipoDocumento).toBe('nfse')
       // Evento legado também entra na tabela própria de eventos.
       expect(eventosRepo.listByChave(db, client.id, CHAVE)).toHaveLength(1)
+    } finally {
+      close()
+    }
+  })
+
+  it('handler nfse:coletas:events devolve a linha do tempo sanitizada da nota', async () => {
+    const { db, close, client, root } = setup()
+    try {
+      const coleta = coletasRepo.upsert(db, {
+        clientId: client.id,
+        chaveAcesso: CHAVE,
+        numero: '15',
+        competencia: '2026-11',
+        direcao: 'entrada',
+        tipoDocumento: 'nfse',
+      })
+      await absorverEventoNfse(db, {
+        clientId: client.id,
+        clientFolder: client.name,
+        evento: eventoConsultado({
+          xmlBase64: Buffer.from(eventoXml(), 'utf8').toString('base64'),
+        }),
+        xml: Buffer.from(eventoXml(), 'utf8'),
+        root,
+        competenciaFallback: '2026-11',
+      })
+
+      const fns = new Map<string, (input: never) => Promise<unknown>>()
+      registerNfseHandlers({
+        handle: ((channel: string, _schema: unknown, fn: never) => fns.set(channel, fn)) as never,
+        db,
+        getSettings: () => ({ nfseModuleEnabled: true }) as never,
+        isVaultUnlocked: () => true,
+        audit: () => undefined,
+      } as never)
+      const eventsFn = fns.get(IPC.nfse.coletas.events)!
+      const eventos = (await eventsFn({ id: coleta.id } as never)) as Array<Record<string, unknown>>
+      expect(eventos).toHaveLength(1)
+      expect(eventos[0]).toMatchObject({
+        tpEvento: '101101',
+        status: 'aplicado',
+        efeito: 'cancelada',
+        temXml: true,
+      })
+      // Sem XML cru nem caminho de disco no payload.
+      expect(JSON.stringify(eventos)).not.toContain('EVENTOS')
+      expect(eventos[0]).not.toHaveProperty('xmlRelativePath')
+      const nota = coletasRepo.getByChave(db, client.id, CHAVE)
+      expect(nota?.situacao).toBe('cancelada')
     } finally {
       close()
     }

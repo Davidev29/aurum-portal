@@ -296,6 +296,7 @@ const api: Omit<AurumBitPortalApi, 'dfe'> & { dfe: DfeWithObservability } = {
       regenerarPdf: (id) => call('nfse:coletas:regenerarPdf', { id }),
       health: () => call('nfse:coletas:health'),
       counts: (clientId) => call('nfse:coletas:counts', clientId ? { clientId } : {}),
+      events: (id) => call('nfse:coletas:events', { id }),
     },
   },
   dfe: {

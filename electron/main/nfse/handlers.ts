@@ -9,6 +9,7 @@ import * as tomadasService from './application/tomadas-service'
 import { runNfseColetaRound } from './application/coleta-worker'
 import { coletaKey, withColeta } from './application/coleta-lock'
 import * as coletasRepo from '../db/repositories/nfse-collected-notes'
+import * as eventosRepo from '../db/repositories/nfse-events'
 import * as nsuControlRepo from './infrastructure/nfse-nsu-control'
 import { getClient } from '../db/repositories/clients'
 import { dialog } from 'electron'
@@ -226,6 +227,26 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
       return coletasRepo.countByDirecao(db, input?.clientId ?? null)
     },
   )
+
+  // Linha do tempo de eventos da nota (cancelamento/substituição/manifestações):
+  // só metadados de negócio; XML cru e caminhos de disco nunca cruzam o IPC.
+  handle(IPC.nfse.coletas.events, z.object({ id: z.string().min(1) }), async (input) => {
+    assertEnabled(deps)
+    const coleta = coletasRepo.getById(db, input.id)
+    if (!coleta) throw new AppError('NOT_FOUND', 'Nota coletada nao encontrada')
+    return eventosRepo.listByChave(db, coleta.clientId, coleta.chaveAcesso).map((evento) => ({
+      id: evento.id,
+      tpEvento: evento.tipoEvento ?? '',
+      descricaoEvento: evento.descricao,
+      nSeqEvento: evento.nSeqEvento,
+      dataEvento: evento.dataEvento,
+      status: evento.status,
+      efeito: evento.efeito,
+      nsu: evento.nsu,
+      temXml: Boolean(evento.xmlRelativePath),
+      createdAt: evento.createdAt,
+    }))
+  })
 
   // Ronda de coleta de TODAS as empresas sob demanda (botão "Buscar novas
   // notas"): mesmo serviço do Worker, com cooldown zerado e sem teto de

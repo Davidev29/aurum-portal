@@ -18,11 +18,7 @@ import {
   type ColetaPreviewData,
   type ColetaRow,
 } from '@/lib/coletas-types'
-import {
-  baixarDocumentoColeta,
-  lerDocumentoColeta,
-  useCentralNfseColetas,
-} from '@/lib/central/nfse-coletas-read'
+import { baixarDocumentoColeta, useCentralNfseColetas } from '@/lib/central/nfse-coletas-read'
 
 /**
  * Aba NFS-e da Central de notas: consulta e conferência somente leitura das
@@ -37,6 +33,7 @@ export function NfseColetasReadPanel({ clientId }: { clientId: string }) {
   const [coletaFiltro, setColetaFiltro] = React.useState<ColetaFiltro>('todas')
   const [previewColeta, setPreviewColeta] = React.useState<ColetaRow | null>(null)
   const [previewData, setPreviewData] = React.useState<ColetaPreviewData | null>(null)
+  const [previewFormato, setPreviewFormato] = React.useState<'pdf' | 'xml'>('pdf')
 
   const todasColetas = (data ?? []) as ColetaRow[]
   const coletaRows = filtrarColetas(todasColetas, coletaFiltro)
@@ -57,7 +54,7 @@ export function NfseColetasReadPanel({ clientId }: { clientId: string }) {
     }
   }
 
-  const visualizar = async (coleta: ColetaRow, formato: 'pdf' | 'xml') => {
+  const visualizar = (coleta: ColetaRow, formato: 'pdf' | 'xml') => {
     const relativePath = formato === 'pdf' ? coleta.pdfRelativePath : coleta.xmlRelativePath
     if (!relativePath) {
       toast.info(
@@ -67,13 +64,11 @@ export function NfseColetasReadPanel({ clientId }: { clientId: string }) {
       )
       return
     }
-    try {
-      const result = await lerDocumentoColeta(relativePath)
-      setPreviewColeta(coleta)
-      setPreviewData(result)
-    } catch (caught) {
-      toast.error(errorMessage(caught))
-    }
+    // Abre na hora: o diálogo mostra a animação orgânica enquanto busca o
+    // arquivo (sem esperar o IPC para só então montar a tela).
+    setPreviewColeta(coleta)
+    setPreviewData(null)
+    setPreviewFormato(formato)
   }
 
   if (isLoading) {
@@ -110,7 +105,7 @@ export function NfseColetasReadPanel({ clientId }: { clientId: string }) {
           onFilterChange={setColetaFiltro}
           counts={contagens}
           showCompany={!empresaFiltro}
-          onPreview={(coleta, formato) => void visualizar(coleta, formato)}
+          onPreview={(coleta, formato) => visualizar(coleta, formato)}
           onDownloadXml={(coleta) => void baixar(coleta.xmlRelativePath, 'XML')}
           onDownloadPdf={(coleta) => void baixar(coleta.pdfRelativePath, 'PDF')}
           toolbar={
@@ -127,6 +122,7 @@ export function NfseColetasReadPanel({ clientId }: { clientId: string }) {
       <ColetasPreviewDialog
         coleta={previewColeta}
         data={previewData}
+        formato={previewFormato}
         onClose={() => {
           setPreviewColeta(null)
           setPreviewData(null)

@@ -24,6 +24,8 @@ export interface ColetaRow {
   origem: string
   xmlRelativePath: string | null
   pdfRelativePath: string | null
+  xmlSha256?: string | null
+  pdfSha256?: string | null
   direcao?: NfseDirecao
   pdfOrigem?: 'oficial' | 'auxiliar' | null
   /** Tipo do documento no acervo; null = linha legada (assume NFS-e). */
@@ -87,6 +89,75 @@ export const DIRECAO_LABEL: Record<NfseDirecao, string> = {
   // "Sem direção" = é NFS-e, mas a participação do cliente não foi provada.
   // Nunca significa "documento desconhecido" (evento/DPS não é nota).
   indefinida: 'Sem direção',
+}
+
+/** Evento absorvido de uma NFS-e (cancelamento, substituição, manifestação…). */
+export interface NfseEventItem {
+  id: string
+  tpEvento: string
+  descricaoEvento: string | null
+  nSeqEvento: string | null
+  dataEvento: string | null
+  /** pendente (sem nota-pai) | aplicado | ignorado (sem efeito fiscal). */
+  status: string
+  /** Efeito comprovado: cancelada/substituida ou nulo. */
+  efeito: string | null
+  nsu: string | null
+  temXml: boolean
+  createdAt: string
+}
+
+/** Rótulo de negócio do evento NFS-e (tpEvento), com fallback para a descrição. */
+export function nfseEventoLabel(
+  tpEvento: string | null | undefined,
+  descricao?: string | null,
+): string {
+  const mapa: Record<string, string> = {
+    '101101': 'Cancelamento',
+    '101103': 'Análise Fiscal de Cancelamento',
+    '105102': 'Cancelamento por Substituição',
+    '105104': 'Cancelamento Deferido',
+    '105105': 'Cancelamento Indeferido',
+    '202201': 'Confirmação do Prestador',
+    '202205': 'Rejeição do Prestador',
+    '203202': 'Confirmação do Tomador',
+    '203206': 'Rejeição do Tomador',
+    '204203': 'Confirmação do Intermediário',
+    '204207': 'Rejeição do Intermediário',
+    '205204': 'Confirmação Tácita',
+    '205208': 'Anulação da Rejeição',
+    '305101': 'Cancelamento por Ofício',
+    '305102': 'Bloqueio por Ofício',
+    '305103': 'Desbloqueio por Ofício',
+  }
+  const tp = String(tpEvento ?? '').trim()
+  return mapa[tp] ?? descricao?.trim() ?? (tp ? `Evento ${tp}` : 'Evento')
+}
+
+/** Status de absorção do evento NFS-e na linguagem da tela (nunca só a cor). */
+export function nfseEventoStatusDisplay(status: string | null | undefined): {
+  label: string
+  variant: 'success' | 'warning' | 'secondary' | 'outline'
+} {
+  switch ((status ?? '').trim().toLowerCase()) {
+    case 'aplicado':
+      return { label: 'Aplicado à nota', variant: 'success' }
+    case 'pendente':
+      return { label: 'Aguardando nota', variant: 'warning' }
+    case 'ignorado':
+      return { label: 'Informativo', variant: 'secondary' }
+    default:
+      return { label: status?.trim() || 'Registrado', variant: 'outline' }
+  }
+}
+
+/** Valor da NFS-e em centavos -> "R$ 1.234,56"; ausente vira "—" (nunca R$ 0,00). */
+export function formatValorNfseCentavos(centavos: number | null | undefined): string {
+  if (centavos === null || centavos === undefined || !Number.isFinite(centavos)) return '—'
+  return (centavos / 100).toLocaleString('pt-BR', {
+    style: 'currency',
+    currency: 'BRL',
+  })
 }
 
 export const FILTRO_VAZIO_LABEL: Record<ColetaFiltro, string> = {
