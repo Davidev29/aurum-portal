@@ -48,13 +48,20 @@ export interface BuscaNotasState {
   executando: boolean
   iniciadoEm: number | null
   finalizadoEm: number | null
+  /** Escopo legível da execução ("todas as empresas" ou o nome da empresa). */
+  escopo: string | null
   passos: BuscaPasso[]
   ordem: string[]
   empresas: Record<string, BuscaEmpresa>
   totalNotas: number
   erros: number
-  iniciar: (passos: Array<{ id: BuscaPassoId; label: string }>) => void
+  iniciar: (
+    passos: Array<{ id: BuscaPassoId; label: string }>,
+    opcoes?: { escopo?: string | null },
+  ) => void
   iniciarPasso: (id: BuscaPassoId) => void
+  /** Atualiza o passo em andamento sem concluí-lo (contadores ao vivo). */
+  atualizarPasso: (id: BuscaPassoId, input: { notas?: number; mensagem?: string }) => void
   concluirPasso: (
     id: BuscaPassoId,
     input: { notas?: number; ok?: boolean; mensagem?: string },
@@ -141,19 +148,21 @@ export const useBuscaNotasStore = create<BuscaNotasState>((set) => ({
   executando: false,
   iniciadoEm: null,
   finalizadoEm: null,
+  escopo: null,
   passos: [],
   ordem: [],
   empresas: {},
   totalNotas: 0,
   erros: 0,
 
-  iniciar: (passos) => {
+  iniciar: (passos, opcoes) => {
     descartarPendentes()
     set({
       visivel: true,
       executando: true,
       iniciadoEm: Date.now(),
       finalizadoEm: null,
+      escopo: opcoes?.escopo ?? null,
       passos: passos.map((p) => ({ ...p, status: 'pendente', notas: 0 })),
       ordem: [],
       empresas: {},
@@ -166,6 +175,19 @@ export const useBuscaNotasStore = create<BuscaNotasState>((set) => ({
     set((state) => ({
       passos: state.passos.map((p) =>
         p.id === id ? { ...p, status: 'rodando', mensagem: undefined } : p,
+      ),
+    })),
+
+  atualizarPasso: (id, input) =>
+    set((state) => ({
+      passos: state.passos.map((p) =>
+        p.id === id
+          ? {
+              ...p,
+              notas: input.notas ?? p.notas,
+              mensagem: input.mensagem ?? p.mensagem,
+            }
+          : p,
       ),
     })),
 
@@ -215,6 +237,7 @@ export const useBuscaNotasStore = create<BuscaNotasState>((set) => ({
     descartarPendentes()
     set({
       visivel: false,
+      escopo: null,
       empresas: {},
       ordem: [],
       passos: [],

@@ -351,6 +351,8 @@ export const IPC = {
       get: 'dfe:documents:get',
       xml: 'dfe:documents:xml',
       pdf: 'dfe:documents:pdf',
+      /** Eventos absorvidos (cancelamento, CC-e, manifestações) da nota. */
+      events: 'dfe:documents:events',
     },
     manifestar: 'dfe:documents:manifestar',
     sync: 'dfe:sync:run',
@@ -383,6 +385,13 @@ export const IPC = {
       runNow: 'dfe:chaves:runNow',
       retry: 'dfe:chaves:retry',
       cancel: 'dfe:chaves:cancel',
+    },
+    // Fila dedicada de download por chave no portal SEFAZ-CE (SIGA/641).
+    portal: {
+      counts: 'dfe:portal:counts',
+      enqueue: 'dfe:portal:enqueue',
+      cancel: 'dfe:portal:cancel',
+      runNow: 'dfe:portal:runNow',
     },
   },
   jobs: {
@@ -2694,6 +2703,20 @@ export interface AurumBitPortalApi {
         mime: string
         bytesBase64: string
       }>
+      events(id: string): Promise<
+        Array<{
+          id: string
+          tpEvento: string
+          descricaoEvento: string | null
+          nSeqEvento: string | null
+          dataEvento: string | null
+          status: string
+          efeito: string | null
+          nsu: string | null
+          temXml: boolean
+          createdAt: string
+        }>
+      >
     }
     manifestar(input: {
       documentId: string
@@ -2823,6 +2846,15 @@ export interface AurumBitPortalApi {
       runNow(input?: { maxPerRun?: number }): Promise<unknown>
       retry(id: string): Promise<unknown>
       cancel(id: string): Promise<unknown>
+    }
+    portal?: {
+      counts(): Promise<Record<string, number>>
+      enqueue(input: {
+        companyId: string
+        chaveAcesso: string
+      }): Promise<{ id: string; inserted: boolean }>
+      cancel(id: string): Promise<boolean>
+      runNow(input?: { maxPerTick?: number }): Promise<unknown>
     }
   }
   email: {

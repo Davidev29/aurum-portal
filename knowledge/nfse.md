@@ -12,10 +12,15 @@ permalink: aurumbit-portal/nfse
 
 - [escopo] NFS-e é SOMENTE coleta (XML+PDF) do ADN Contribuintes; a emissão foi descontinuada (ADR 0019).
 - [coleta] Por NSU com cursor persistido e mTLS ICP-Brasil com o A1 do cliente; o Worker DF-e agenda e o botão manual compartilha o mesmo lock (nunca duas consultas ao ADN para a mesma empresa/ambiente).
-- [classificação] Cada documento é entrada (tomada), saída (prestada) ou indefinida pela participação da empresa no XML - nunca por suposição.
+- [classificação] Cada documento é entrada (tomada), saída (prestada) ou indefinida ("Sem direção") pela participação da empresa no XML - nunca por suposição.
+- [tipo-documento] `domain/documento-nfse.ts` classifica a raiz do XML: só `NFSe`/`CompNfse` com `infNFSe` é nota; `evento`/`procEventoNFSe`/`pedRegEvento` é evento; `DPS`/`pedidoRegistro` é declaração; resto é desconhecido. Chave da nota = `infNFSe/@Id` (NFS + 50 alfanuméricos), com `chNFSe`/envelope apenas em conferência. `tipo_documento` fica em `nfse_collected_notes` (v47).
+- [eventos] Evento nunca é nota nem entra na listagem/contadores: o Id registrado é `EVT` + chave + `tpEvento` + sequência e o efeito é allowlist (101101/105104/305101 cancelam, 105102 substitui; 101103 e 105105 NÃO cancelam apesar do texto). Fica na tabela própria `nfse_events` (v48) com XML em `.../{ENTRADA|SAIDA}/EVENTOS/`, status pendente/aplicado/ignorado e dedupe pelo Id do evento. Sem nota-pai fica PENDENTE e é reaplicado quando a nota chega/é re-coletada (reconciliação no início da ronda e ao fim de cada coleta); `cancelada` é terminal e nunca regride na re-coleta.
+- [listagem] `listByClient`/`listAll`/`countByDirecao` escondem `tipo_documento` evento/outro; legado NULL e indeterminado continuam visíveis. Normalização limitada (50/rodada) lê o XML do disco, grava o tipo e aplica eventos legados; roda no início da ronda do Worker e ao fim de cada coleta.
+- [previa] `danfse-renderer.ts` é fail-closed: sem fallback que desenhe XML cru como "DANFSe"; evento/DPS/XML ilegível lançam erro e nunca são arquivados como PDF.
 - [armazenamento] Caminho canônico DEPARTAMENTOS/FISCAL/NFS-e/AAAA/MM.AAAA/{ENTRADA|SAIDA}/ sem nunca sobrescrever arquivo.
 - [pdf] PDF oficial do ADN quando disponível; senão DANFSe auxiliar no padrão nacional NT 008.
 - [central] Central de notas exibe a NFS-e coletada como modelo somente leitura; importar/remover/regenerar PDF ficam em /nfse/coletas.
+- [busca] A busca da Central aceita empresa, período (competencia/periodoInicio/periodoFim repassados ao ADN) e página; a coleta manual por empresa emite nfse:changed como a ronda do Worker, então os contadores das abas reagem sem reabrir a tela.
 - [produção] Fail-closed: exige transporte mTLS real e flags de produção. Homologação simulada - não usar em produção ainda.
 - [docs] NFSE_PADRAO_ATUAL.md, NFSE_GUARDRAILS.md, INTEGRACAO_PORTAL_NACIONAL.md; ADRs 0011-0020.
 

@@ -1,4 +1,5 @@
 import type { TomadaConsultada } from '../infrastructure/sefin-adapter'
+import { classificarDocumentoNfseXml } from './documento-nfse'
 
 /** Direção fiscal de uma NFS-e recebida pela distribuição nacional (ADN). */
 export type NfseDirecaoFiscal = 'entrada' | 'saida' | 'indefinida'
@@ -51,6 +52,10 @@ export function classificarDirecao(
     xml = ''
   }
 
+  // Evento/DPS/resumo não é NFS-e: não há participação fiscal a inferir.
+  // Sem esta guarda o heurístico de CNPJ poderia carimbar direção num evento.
+  if (xml && classificarDocumentoNfseXml(xml).tipo !== 'nfse') return 'indefinida'
+
   const prest = bloco(xml, ['prest', 'prestador', 'emit', 'emitente'])
   const toma = bloco(xml, ['toma', 'tomador', 'tomaServico'])
   const prestDoc = somenteDigitos(tag(prest, ['CNPJ', 'CPF']))
@@ -76,6 +81,6 @@ export function classificarDirecao(
 /** Rótulo exibido na interface. */
 export const DIRECAO_LABEL: Record<NfseDirecaoFiscal, string> = {
   entrada: 'Entrada (tomada)',
-  saida: 'Saída (emitida)',
-  indefinida: 'Indefinida',
+  saida: 'Saída (prestada)',
+  indefinida: 'Sem direção',
 }

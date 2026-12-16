@@ -1244,6 +1244,12 @@ export const nfseCollectedNotes = sqliteTable(
     /** `oficial` = DANFSe do ADN; `auxiliar` = PDF gerado localmente. */
     pdfOrigem: text('pdf_origem'),
     origem: text('origem').notNull().default('import'),
+    /**
+     * Tipo do documento arquivado: `nfse` (documento fiscal), `evento`
+     * (cancelamento/substituição — nunca é nota), `outro` (DPS/resumo XML) ou
+     * `indeterminado` (XML ilegível). NULL = linha legada ainda não classificada.
+     */
+    tipoDocumento: text('tipo_documento'),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },
@@ -1251,6 +1257,45 @@ export const nfseCollectedNotes = sqliteTable(
     uniqueIndex('nfse_collected_notes_client_chave_unique').on(table.clientId, table.chaveAcesso),
     index('nfse_collected_notes_client_idx').on(table.clientId),
     index('nfse_collected_notes_competencia_idx').on(table.competencia),
+    index('nfse_collected_notes_tipo_idx').on(table.tipoDocumento),
+  ],
+)
+
+/**
+ * Eventos da NFS-e (cancelamento/substituição/manifestação) como documentos
+ * próprios — nunca colidem com a nota em `nfse_collected_notes` e são
+ * reaplicados à nota-pai quando ela chega/é atualizada (v48).
+ */
+export const nfseEvents = sqliteTable(
+  'nfse_events',
+  {
+    id: text('id').primaryKey(),
+    clientId: text('client_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    /** Chave NFS-e referenciada (50 posições alfanuméricas). */
+    chaveNfse: text('chave_nfse').notNull(),
+    /** Identidade idempotente: Id do evento (EVT...) ou chave+tipo+sequência. */
+    dedupeKey: text('dedupe_key').notNull(),
+    idEvento: text('id_evento'),
+    tipoEvento: text('tipo_evento'),
+    nSeqEvento: text('n_seq_evento'),
+    descricao: text('descricao'),
+    dataEvento: text('data_evento'),
+    /** Situação comprovada pelo evento: cancelada/substituida; null = informativo. */
+    efeito: text('efeito'),
+    /** pendente (sem nota-pai) | aplicado | ignorado (sem efeito). */
+    status: text('status').notNull().default('pendente'),
+    nsu: text('nsu'),
+    xmlRelativePath: text('xml_relative_path'),
+    xmlSha256: text('xml_sha256'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('nfse_events_client_dedupe_unique').on(table.clientId, table.dedupeKey),
+    index('nfse_events_client_chave_idx').on(table.clientId, table.chaveNfse),
+    index('nfse_events_status_idx').on(table.status),
   ],
 )
 
@@ -1438,6 +1483,67 @@ export const dfeChaveJobs = sqliteTable(
   ],
 )
 
+/**
+ * Fila DEDICADA de download pelo portal da SEFAZ-CE (migração v46). Separada
+ * de `dfe_chave_jobs` para não misturar a distribuição nacional com o portal:
+ * o lease (locked_at/locked_until) garante um único download por chave e o
+ * retry é agendado em next_retry_at. `source_ref` aponta para a origem
+ * (pedido/lote do SIGA); `document_id` para o documento já importado.
+ */
+export const dfePortalJobs = sqliteTable(
+  'dfe_portal_jobs',
+  {
+    id: text('id').primaryKey(),
+    companyId: text('company_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    cnpj: text('cnpj').notNull(),
+    chaveAcesso: text('chave_acesso').notNull(),
+    /** siga | siget | manual */
+    origem: text('origem').notNull().default('siga'),
+    /** pendente | baixando | importado | ja_arquivado | erro | captcha | cancelado */
+    status: text('status').notNull().default('pendente'),
+    attempts: integer('attempts').notNull().default(0),
+    nextRetryAt: text('next_retry_at'),
+    lastError: text('last_error'),
+    httpStatus: integer('http_status'),
+    documentId: text('document_id'),
+    sourceRef: text('source_ref'),
+    lockedAt: text('locked_at'),
+    lockedUntil: text('locked_until'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('dfe_portal_jobs_company_chave_unique').on(table.companyId, table.chaveAcesso),
+    index('dfe_portal_jobs_status_idx').on(table.status, table.nextRetryAt),
+    index('dfe_portal_jobs_company_idx').on(table.companyId, table.status),
+  ],
+)
+
+/**
+ * Cursor da varredura do portal (SIGA) por empresa (migração v46): uma linha
+ * por cliente com o último cursor lido, o resultado da última varredura e o
+ * próximo horário permitido. `status`: aguardando | executando | erro.
+ */
+export const dfePortalScans = sqliteTable(
+  'dfe_portal_scans',
+  {
+    companyId: text('company_id')
+      .primaryKey()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    cnpj: text('cnpj'),
+    status: text('status').notNull().default('aguardando'),
+    cursor: text('cursor'),
+    lastScanAt: text('last_scan_at'),
+    nextScanAt: text('next_scan_at'),
+    attempts: integer('attempts').notNull().default(0),
+    lastError: text('last_error'),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [index('dfe_portal_scans_status_idx').on(table.status, table.nextScanAt)],
+)
+
 export const dfeDocuments = sqliteTable(
   'dfe_documents',
   {
@@ -1507,11 +1613,22 @@ export const dfeEvents = sqliteTable(
     nsu: text('nsu'),
     xmlPath: text('xml_path'),
     dataEvento: text('data_evento'),
+    /** Sequencial do evento para o mesmo tipo (dedupe). */
+    nSeqEvento: text('n_seq_evento'),
+    /** `pendente` (sem nota-pai) | `aplicado` | `ignorado` (sem efeito fiscal). */
+    status: text('status').notNull().default('pendente'),
+    /** Efeito comprovado pelo código: cancelado ou nulo (informativo). */
+    efeito: text('efeito'),
+    /** Identidade idempotente: chave|tipo|sequência (ou NSU/manual). */
+    dedupeKey: text('dedupe_key'),
     createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at'),
   },
   (table) => [
     index('dfe_events_chave_idx').on(table.chaveAcesso),
     index('dfe_events_doc_idx').on(table.dfeDocumentId),
+    index('dfe_events_dedupe_idx').on(table.dedupeKey),
+    index('dfe_events_status_idx').on(table.status),
   ],
 )
 
@@ -1707,6 +1824,8 @@ export type NewDfeServiceNsuControlRow = typeof dfeServiceNsuControl.$inferInser
 
 export type NfseNsuControlRow = typeof nfseNsuControl.$inferSelect
 export type NewNfseNsuControlRow = typeof nfseNsuControl.$inferInsert
+export type NfseEventRow = typeof nfseEvents.$inferSelect
+export type NewNfseEventRow = typeof nfseEvents.$inferInsert
 export type DfeDocumentRow = typeof dfeDocuments.$inferSelect
 export type NewDfeDocumentRow = typeof dfeDocuments.$inferInsert
 export type DfeEventRow = typeof dfeEvents.$inferSelect
@@ -1723,5 +1842,9 @@ export type NewDfeSaidaRunRow = typeof dfeSaidaRuns.$inferInsert
 export type NewDfeSaidaCoverageRow = typeof dfeSaidaCoverage.$inferInsert
 export type DfeChaveJobRow = typeof dfeChaveJobs.$inferSelect
 export type NewDfeChaveJobRow = typeof dfeChaveJobs.$inferInsert
+export type DfePortalJobRow = typeof dfePortalJobs.$inferSelect
+export type NewDfePortalJobRow = typeof dfePortalJobs.$inferInsert
+export type DfePortalScanRow = typeof dfePortalScans.$inferSelect
+export type NewDfePortalScanRow = typeof dfePortalScans.$inferInsert
 export type DfeJobRow = typeof dfeJobs.$inferSelect
 export type NewDfeJobRow = typeof dfeJobs.$inferInsert

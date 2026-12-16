@@ -311,6 +311,7 @@ const api: Omit<AurumBitPortalApi, 'dfe'> & { dfe: DfeWithObservability } = {
       get: (id) => call('dfe:documents:get', { id }),
       xml: (id) => call('dfe:documents:xml', { id }),
       pdf: (id) => call('dfe:documents:pdf', { id }),
+      events: (id) => call('dfe:documents:events', { id }),
     },
     manifestar: (input) => call('dfe:documents:manifestar', input),
     sync: (input) => call('dfe:sync:run', input),
@@ -337,6 +338,12 @@ const api: Omit<AurumBitPortalApi, 'dfe'> & { dfe: DfeWithObservability } = {
       runNow: (input) => call('dfe:chaves:runNow', input),
       retry: (id) => call('dfe:chaves:retry', { id }),
       cancel: (id) => call('dfe:chaves:cancel', { id }),
+    },
+    portal: {
+      counts: () => call('dfe:portal:counts'),
+      enqueue: (input) => call('dfe:portal:enqueue', input),
+      cancel: (id) => call('dfe:portal:cancel', { id }),
+      runNow: (input) => call('dfe:portal:runNow', input),
     },
   },
   email: {

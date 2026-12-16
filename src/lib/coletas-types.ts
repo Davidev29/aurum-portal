@@ -7,6 +7,7 @@
  */
 
 export type NfseDirecao = 'entrada' | 'saida' | 'indefinida'
+export type ColetaTipoDocumento = 'nfse' | 'evento' | 'outro' | 'indeterminado'
 
 export interface ColetaRow {
   id: string
@@ -25,6 +26,8 @@ export interface ColetaRow {
   pdfRelativePath: string | null
   direcao?: NfseDirecao
   pdfOrigem?: 'oficial' | 'auxiliar' | null
+  /** Tipo do documento no acervo; null = linha legada (assume NFS-e). */
+  tipoDocumento?: ColetaTipoDocumento | null
   createdAt: string
 }
 
@@ -49,26 +52,46 @@ export function direcaoDaColeta(coleta: Pick<ColetaRow, 'direcao'>): NfseDirecao
   return coleta.direcao ?? 'indefinida'
 }
 
+/**
+ * Só NFS-e é nota. Evento (cancelamento/substituição) e outros XML nunca
+ * aparecem na Central, mesmo que uma linha antiga chegue ao renderer.
+ * Linha legada (null) e indeterminada continuam visíveis.
+ */
+export function ehNotaFiscal(coleta: Pick<ColetaRow, 'tipoDocumento'>): boolean {
+  return (
+    coleta.tipoDocumento == null ||
+    coleta.tipoDocumento === 'nfse' ||
+    coleta.tipoDocumento === 'indeterminado'
+  )
+}
+
 export function filtrarColetas(rows: ColetaRow[], filtro: ColetaFiltro): ColetaRow[] {
-  if (filtro === 'todas') return rows
-  return rows.filter((row) => direcaoDaColeta(row) === filtro)
+  const notas = rows.filter(ehNotaFiscal)
+  if (filtro === 'todas') return notas
+  return notas.filter((row) => direcaoDaColeta(row) === filtro)
 }
 
 export function contarColetas(rows: ColetaRow[]): ColetaContagens {
-  const contagens: ColetaContagens = { todas: rows.length, entrada: 0, saida: 0, indefinida: 0 }
-  for (const row of rows) contagens[direcaoDaColeta(row)] += 1
+  const contagens: ColetaContagens = { todas: 0, entrada: 0, saida: 0, indefinida: 0 }
+  for (const row of rows) {
+    if (!ehNotaFiscal(row)) continue
+    contagens.todas += 1
+    contagens[direcaoDaColeta(row)] += 1
+  }
   return contagens
 }
 
 export const DIRECAO_LABEL: Record<NfseDirecao, string> = {
   entrada: 'Entrada (tomada)',
-  saida: 'Saída (emitida)',
-  indefinida: 'Indefinida',
+  saida: 'Saída (prestada)',
+  // "Sem direção" = é NFS-e, mas a participação do cliente não foi provada.
+  // Nunca significa "documento desconhecido" (evento/DPS não é nota).
+  indefinida: 'Sem direção',
 }
 
 export const FILTRO_VAZIO_LABEL: Record<ColetaFiltro, string> = {
   todas: 'Nenhuma nota na central',
   entrada: 'Nenhuma nota de entrada neste filtro',
   saida: 'Nenhuma nota de saída neste filtro',
-  indefinida: 'Nenhuma nota indefinida neste filtro',
+  indefinida: 'Nenhuma nota sem direção neste filtro',
 }

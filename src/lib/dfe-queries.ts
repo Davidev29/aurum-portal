@@ -2,6 +2,7 @@ import * as React from 'react'
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query'
 import * as dfeApi from './dfe-api'
 import { aurumBitPortal } from './api'
+import { createThrottledTask } from './throttle'
 
 export const dfeQueryKeys = {
   all: ['dfe'] as const,
@@ -10,6 +11,7 @@ export const dfeQueryKeys = {
   document: (id: string) => ['dfe', 'document', id] as const,
   documentXml: (id: string) => ['dfe', 'documentXml', id] as const,
   documentPdf: (id: string) => ['dfe', 'documentPdf', id] as const,
+  documentEvents: (id: string) => ['dfe', 'documentEvents', id] as const,
   nsu: (companyId: string, cnpj: string) => ['dfe', 'nsu', companyId, cnpj] as const,
   workerStatus: ['dfe', 'workerStatus'] as const,
 }
@@ -115,6 +117,15 @@ export function useDfeDocumentPdf(id: string | null, enabled = true) {
     queryKey: dfeQueryKeys.documentPdf(id ?? ''),
     queryFn: () => dfeApi.dfeDocumentPdf(id as string),
     enabled: enabled && Boolean(id),
+  })
+}
+
+export function useDfeDocumentEvents(id: string | null, enabled = true) {
+  return useQuery({
+    queryKey: dfeQueryKeys.documentEvents(id ?? ''),
+    queryFn: () => dfeApi.dfeDocumentEvents(id as string),
+    enabled: enabled && Boolean(id),
+    staleTime: 30_000,
   })
 }
 
@@ -360,7 +371,6 @@ export function useDfeQuarantine(companyId?: string | null, enabled = true, limi
 export function useDfeRealtimeBridge(onProgress?: (ev: dfeApi.DfeProgressEvent) => void) {
   const qc = useQueryClient()
   const progressCallbackRef = React.useRef(onProgress)
-  const invalidateTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
 
   React.useEffect(() => {
     progressCallbackRef.current = onProgress
@@ -368,17 +378,15 @@ export function useDfeRealtimeBridge(onProgress?: (ev: dfeApi.DfeProgressEvent) 
 
   React.useEffect(() => {
     // Em backfills com milhares de documentos, os eventos chegam em rajada:
-    // coalesce as invalidações em ~750ms em vez de refazer a lista por nota.
-    const scheduleInvalidate = (queryKey: Array<string>) => {
-      if (invalidateTimerRef.current) clearTimeout(invalidateTimerRef.current)
-      invalidateTimerRef.current = setTimeout(() => {
-        invalidateTimerRef.current = null
-        void qc.invalidateQueries({ queryKey })
-      }, 750)
-    }
+    // uma invalidação THROTTLED (nunca debounce) roda a cada ~750ms durante a
+    // rajada. Com debounce, cada evento resetava o timer e a lista/contadores
+    // só atualizavam quando a coleta pausava — a UI parecia congelada.
+    const invalidate = createThrottledTask(() => {
+      void qc.invalidateQueries({ queryKey: ['dfe'] })
+    }, 750)
     const unsubscribe = dfeApi.subscribeDfeEvents({
       onChanged: () => {
-        scheduleInvalidate(['dfe'])
+        invalidate.schedule()
       },
       onProgress: (ev) => {
         const normalized: dfeApi.DfeProgressEvent = {
@@ -390,14 +398,15 @@ export function useDfeRealtimeBridge(onProgress?: (ev: dfeApi.DfeProgressEvent) 
           currentCompanyIndex: ev.currentCompanyIndex ?? ev.processedCompanies,
         }
         progressCallbackRef.current?.(normalized)
+        // `saving` move contadores e listas; invalida a árvore DF-e inteira
+        // (abas, tabela, saúde) no mesmo throttle.
         if (normalized.stage === 'saving' || normalized.stage === 'completed') {
-          scheduleInvalidate(['dfe', 'documents'])
+          invalidate.schedule()
         }
       },
     })
     return () => {
-      if (invalidateTimerRef.current) clearTimeout(invalidateTimerRef.current)
-      invalidateTimerRef.current = null
+      invalidate.cancel()
       unsubscribe()
     }
   }, [qc])

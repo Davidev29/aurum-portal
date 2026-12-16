@@ -1,3 +1,5 @@
+import os from 'node:os'
+import path from 'node:path'
 import { sql } from 'drizzle-orm'
 import { IPC } from '../../../shared/contracts'
 import type { AppSettings } from '../../../shared/types'
@@ -19,7 +21,15 @@ import {
   getPendingSaidaCollection,
   type SaidaPortalSessionsDep,
 } from './dfe-saida-portal'
-import { companySaidaCnpjSet, emitentePertenceAEmpresa } from './dfe-saida-ingest'
+import {
+  companySaidaCnpjSet,
+  emitentePertenceAEmpresa,
+  ingestEmittedBatch,
+} from './dfe-saida-ingest'
+import type {
+  ExecuteSaidaPortalNativeResult,
+  SaidaPortalNativeDownload,
+} from './dfe-saida-portal-native'
 import { sanitizeDfePortalError } from './dfe-error-sanitize'
 import { listDfeLinkedCertificateCandidates, resolveDfeAnchorCnpj } from './dfe-transport'
 import { runChaveRecoveryTick, type DfeChaveRecoveryResult } from './dfe-chave-recovery'
@@ -50,6 +60,15 @@ export interface DfeSaidaWorkerDeps {
     metadata?: Record<string, unknown>,
   ) => void
   sessions?: SaidaPortalSessionsDep
+  /**
+   * Coleta nativa por HTTP (DT-e/SIGET), sem navegador. Quando presente, é o
+   * caminho preferido; `certificado-indisponivel` cai no caminho de sessões.
+   */
+  nativePortal?: (input: {
+    companyId: string
+    competencia: string
+    etapa: 'solicitar' | 'baixar'
+  }) => Promise<ExecuteSaidaPortalNativeResult>
   /** Cofre para resolver o mTLS da recuperação por chave no mesmo tick. */
   vault?: unknown
   now?: () => number
@@ -382,6 +401,71 @@ async function closeBackgroundSession(
   }
 }
 
+/**
+ * Ingesta os arquivos baixados pelo caminho nativo (ZIP/XML do SIGET) no
+ * mesmo acervo do caminho de navegador. Falha de ingestão nunca derruba o tick.
+ */
+async function ingestNativeDownloads(
+  deps: DfeSaidaWorkerDeps,
+  companyId: string,
+  cnpj: string,
+  competencia: string,
+  files: SaidaPortalNativeDownload[],
+): Promise<number> {
+  if (files.length === 0) return 0
+  const rootPath =
+    deps.getSettings().filesRoot?.path ?? path.join(os.homedir(), 'AurumBit', 'dfe-storage')
+  try {
+    const result = await ingestEmittedBatch(deps.db, rootPath, companyId, files, {
+      consultaCnpj: cnpj,
+    })
+    const total = result.importados + result.atualizados
+    try {
+      saidaRunsRepo.recordDfeSaidaRun(deps.db, {
+        companyId,
+        cnpj,
+        competencia,
+        action: 'download_capture',
+        origin: 'download',
+        status: total > 0 ? 'ok' : result.rejeitados.length > 0 ? 'erro' : 'skipped',
+        reasonCode:
+          total > 0
+            ? 'capturado_importado'
+            : result.rejeitados.length > 0
+              ? 'capturado_rejeitado'
+              : 'capturado_sem_novidade',
+        detail: `nativo importados=${result.importados} atualizados=${result.atualizados} rejeitados=${result.rejeitados.length}`,
+        docsImported: result.importados,
+        docsUpdated: result.atualizados,
+        docsRejected: result.rejeitados.length,
+      })
+    } catch {
+      /* rastreabilidade nunca bloqueia a coleta */
+    }
+    deps.broadcast?.(IPC.events.dfeProgress, {
+      stage: 'completed',
+      message: `Notas emitidas (${competencia}): ${total} XML(s) importados do SIGET.`,
+    })
+    return total
+  } catch (err) {
+    try {
+      saidaRunsRepo.recordDfeSaidaRun(deps.db, {
+        companyId,
+        cnpj,
+        competencia,
+        action: 'download_capture',
+        origin: 'download',
+        status: 'erro',
+        reasonCode: 'falha_processar_download',
+        detail: (err instanceof Error ? err.message : String(err)).slice(0, 300),
+      })
+    } catch {
+      /* ignore */
+    }
+    return 0
+  }
+}
+
 async function executePortalDecision(
   deps: DfeSaidaWorkerDeps,
   decision: SaidaDecision,
@@ -465,7 +549,7 @@ async function executePortalDecision(
     return true
   }
 
-  if (!deps.sessions) {
+  if (!deps.sessions && !deps.nativePortal) {
     outcomes.push({ companyId, cnpj, competencia, kind, detail: 'sessoes-de-portal-indisponiveis' })
     return false
   }
@@ -477,14 +561,39 @@ async function executePortalDecision(
   } catch {
     certificateId = ''
   }
-  if (!certificateId) {
+  if (!deps.sessions && !deps.nativePortal && !certificateId) {
     return mediateFailure('nenhum e-CNPJ válido vinculado à empresa', true)
   }
 
-  let stepResult: Awaited<ReturnType<typeof executeSaidaPortalStep>>
+  interface StepResult {
+    ok: boolean
+    stage: 'solicitado' | 'baixando' | 'manual' | 'erro' | 'ocupado'
+    detail: string
+    message: string
+    sessionId: string
+  }
+
   let openedSessionId = ''
-  try {
-    stepResult = await executeSaidaPortalStep({
+  const rodarNavegador = async (): Promise<StepResult> => {
+    if (!deps.sessions) {
+      return {
+        ok: false,
+        stage: 'manual',
+        detail: 'sessoes-de-portal-indisponiveis',
+        message: 'Sessões de portal indisponíveis.',
+        sessionId: '',
+      }
+    }
+    if (!certificateId) {
+      return {
+        ok: false,
+        stage: 'manual',
+        detail: 'nenhum e-CNPJ válido vinculado à empresa',
+        message: 'Nenhum e-CNPJ válido vinculado à empresa.',
+        sessionId: '',
+      }
+    }
+    return executeSaidaPortalStep({
       sessions: deps.sessions,
       companyId,
       certificateId,
@@ -505,20 +614,49 @@ async function executePortalDecision(
         beginSaidaPortalCollection({ companyId, cnpj, competencia, sessionId, etapa: kind })
       },
     })
+  }
+
+  let stepResult: StepResult
+  let downloadsNativos: SaidaPortalNativeDownload[] = []
+  try {
+    const nativo = deps.nativePortal
+      ? await deps.nativePortal({ companyId, competencia, etapa: kind })
+      : null
+    // Sem material no cofre, o caminho de sessões (certificado instalado no
+    // Windows) ainda pode autenticar: só nesse caso caímos para ele.
+    if (nativo && (nativo.detail !== 'certificado-indisponivel' || !deps.sessions)) {
+      stepResult = {
+        ok: nativo.ok,
+        stage: nativo.stage,
+        detail: nativo.detail,
+        message: nativo.message,
+        sessionId: '',
+      }
+      downloadsNativos = nativo.downloaded
+    } else {
+      stepResult = await rodarNavegador()
+    }
   } catch (err) {
     // Falhou depois de abrir: fecha a sessão do worker antes de sair.
     if (openedSessionId) await closeBackgroundSession(deps, openedSessionId, false)
     return mediateFailure(err instanceof Error ? err.message : String(err), false)
   }
 
+  const importadosNativos =
+    downloadsNativos.length > 0
+      ? await ingestNativeDownloads(deps, companyId, cnpj, competencia, downloadsNativos)
+      : 0
+
   // Sessão do worker é headless: ninguém a fecharia na tela. Aguarda o
   // download (quando há um) e encerra para não vazar sessões a cada tick.
   // Sessão reutilizada que o operador abriu (background=false) nunca é fechada.
-  const current = deps.sessions.list().find((item) => item.id === stepResult.sessionId)
-  if (current?.background === true) {
-    await closeBackgroundSession(deps, stepResult.sessionId, stepResult.ok && kind === 'baixar')
-  } else {
-    clearSaidaPortalCollectionFor(stepResult.sessionId)
+  if (stepResult.sessionId) {
+    const current = deps.sessions?.list().find((item) => item.id === stepResult.sessionId)
+    if (current?.background === true) {
+      await closeBackgroundSession(deps, stepResult.sessionId, stepResult.ok && kind === 'baixar')
+    } else {
+      clearSaidaPortalCollectionFor(stepResult.sessionId)
+    }
   }
 
   if (!stepResult.ok) {
@@ -526,6 +664,20 @@ async function executePortalDecision(
     // tentativa nem aplica backoff.
     if (stepResult.stage === 'ocupado') return false
     return mediateFailure(stepResult.detail, stepResult.stage === 'manual')
+  }
+
+  // Mês sem documentos: nada a pedir/baixar; encerra a competência sem
+  // consumir tentativas nem reabrir portal.
+  if (stepResult.detail === 'sem-documentos') {
+    coverageRepo.upsert(db, companyId, cnpj, competencia, {
+      status: 'sem-movimento',
+      nextRetryAt: null,
+      lastStep: kind,
+      lastOutcome: 'sem-documentos',
+      lastError: null,
+    })
+    outcomes.push({ companyId, cnpj, competencia, kind, detail: 'sem-documentos' })
+    return true
   }
 
   const attempts = attemptsBefore + 1
@@ -538,6 +690,18 @@ async function executePortalDecision(
       lastError: null,
       lastStep: 'solicitar',
       lastOutcome: 'ok',
+    })
+  } else if (importadosNativos > 0) {
+    // Caminho nativo: o ZIP já foi ingerido nesta execução.
+    coverageRepo.upsert(db, companyId, cnpj, competencia, {
+      status: 'baixado',
+      docsCount: importadosNativos,
+      downloadedAt: new Date(nowMs).toISOString(),
+      attempts,
+      nextRetryAt: null,
+      lastStep: 'baixar',
+      lastOutcome: 'ok',
+      lastError: null,
     })
   } else {
     // Download disparado: o watcher reconcilia para "baixado" ao ingerir;
@@ -568,9 +732,15 @@ async function executePortalDecision(
       action: kind,
       origin: 'worker',
       status: 'ok',
-      reasonCode: kind === 'solicitar' ? 'solicitado' : 'download_iniciado',
+      reasonCode:
+        kind === 'solicitar'
+          ? 'solicitado'
+          : importadosNativos > 0
+            ? 'baixado_nativo'
+            : 'download_iniciado',
       detail: stepResult.detail,
-      sessionId: stepResult.sessionId,
+      sessionId: stepResult.sessionId || null,
+      docsImported: importadosNativos,
     })
   } catch {
     /* ignore */

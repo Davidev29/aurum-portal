@@ -209,6 +209,22 @@ export interface DfePartyOptionResult {
   document: string | null
 }
 
+/** Evento absorvido de uma nota (cancelamento, CC-e, manifestação…). */
+export interface DfeEventItem {
+  id: string
+  tpEvento: string
+  descricaoEvento: string | null
+  nSeqEvento: string | null
+  dataEvento: string | null
+  /** pendente (sem nota-pai) | aplicado | ignorado (sem efeito fiscal). */
+  status: string
+  /** Efeito comprovado: cancelado ou nulo. */
+  efeito: string | null
+  nsu: string | null
+  temXml: boolean
+  createdAt: string
+}
+
 type ExtendedDfeApi = BaseDfeApi & {
   documents: BaseDfeApi['documents'] & {
     xml?: (id: string) => Promise<unknown>
@@ -222,6 +238,7 @@ type ExtendedDfeApi = BaseDfeApi & {
       selectedId?: string | null
       limit?: number
     }) => Promise<unknown>
+    events?: (id: string) => Promise<DfeEventItem[]>
   }
   syncAll?: (input?: { ambiente?: 'producao' | 'homologacao' }) => Promise<unknown>
   workerStatus?: () => Promise<unknown>
@@ -611,6 +628,14 @@ export const dfeDocumentGet = async (id: string): Promise<DfeDocumentItem | null
   return doc ? enrichDfeDocument(doc) : null
 }
 
+/** Eventos absorvidos da nota; preload antigo sem o canal devolve lista vazia. */
+export async function dfeDocumentEvents(id: string): Promise<DfeEventItem[]> {
+  const api = dfeApi()
+  if (typeof api.documents.events !== 'function') return []
+  const res = await api.documents.events(id)
+  return Array.isArray(res) ? res : []
+}
+
 export const dfeManifestar = (input: {
   documentId: string
   tipo: 'CIENCIA' | 'CONFIRMACAO' | 'DESCONHECIMENTO' | 'OPERACAO_NAO_REALIZADA'
@@ -766,6 +791,8 @@ export async function dfeDocumentPdf(id: string): Promise<DfeDocumentPdfResult> 
 
 export async function dfeSyncAll(input?: {
   ambiente?: 'producao' | 'homologacao'
+  /** Restringe a sincronização a UMA empresa (id do cliente). */
+  companyId?: string
   companies?: Array<{ id: string; name: string; document: string }>
   onProgress?: (ev: DfeProgressEvent) => void
 }): Promise<DfeSyncAllResult> {
@@ -790,7 +817,10 @@ export async function dfeSyncAll(input?: {
 
   try {
     if (typeof api.syncAll === 'function') {
-      const rawResult = await api.syncAll({ ambiente })
+      const rawResult = await api.syncAll({
+        ambiente,
+        ...(input?.companyId ? { companyId: input.companyId } : {}),
+      })
       if (rawResult && typeof rawResult === 'object') {
         const obj = rawResult as Record<string, unknown>
         const resultsArr = Array.isArray(obj.results) ? obj.results : []

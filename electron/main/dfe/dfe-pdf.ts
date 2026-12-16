@@ -2,6 +2,7 @@ import { DOMParser } from '@xmldom/xmldom'
 import { PDFDocument, StandardFonts, rgb, type PDFPage, type PDFFont } from 'pdf-lib'
 import type { DfeDocument } from './repositories/dfe-documents'
 import { isCompleteDfeXml } from './dfe-storage'
+import { assertSafeXml } from './dfe-xml-security'
 
 /**
  * Layout oficial do DANFE (MOC Anexo II) + NT 2026.010 (Reforma Tributária):
@@ -438,6 +439,8 @@ function parseFiscalDetails(doc: DfeDocument, xml: string): ParsedFiscalDetails 
   }
 
   try {
+    // DOCTYPE/ENTITY nunca chegam ao parser (billion laughs).
+    if (!assertSafeXml(xml).ok) return empty
     const dom = new DOMParser().parseFromString(xml, 'text/xml')
     if (!dom || !dom.documentElement) return empty
 

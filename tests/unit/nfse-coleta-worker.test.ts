@@ -21,7 +21,8 @@ const CNPJ = '11222333000181'
 const NOW = new Date('2026-12-09T12:00:00.000Z').getTime()
 
 function chave(i: number): string {
-  return String(i).padStart(44, '0')
+  // Chave NFS-e nacional: 50 posições alfanuméricas.
+  return String(i).padStart(50, '0')
 }
 
 function addCertificate(db: ReturnType<typeof createDatabase>['db'], clientId: string): void {
@@ -62,7 +63,7 @@ function setup(overrides: Record<string, unknown> = {}) {
       if (Number(filtro.nsu ?? 0) > 0) {
         return { status: 200, tomadas: [], raw: { simulado: false, semDados: true } }
       }
-      const xml = `<NFS><chNFSe>${chave(1)}</chNFSe><dCompet>2026-11-01</dCompet><vServ>10.00</vServ></NFS>`
+      const xml = `<NFSe><infNFSe><chNFSe>${chave(1)}</chNFSe><dCompet>2026-11-01</dCompet><vServ>10.00</vServ></infNFSe></NFSe>`
       const tomadas: TomadaConsultada[] = [
         {
           chaveAcesso: chave(1),

@@ -2058,6 +2058,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       isVaultUnlocked: vaultUnlockedNow,
       audit: (type, entity, entityId, metadata) => audit(type, entity, entityId, metadata),
       vault,
+      broadcast,
     })
     // M��dulo DF-e (isolado): handlers registrados sempre; guard por flag/cofre.
     {

@@ -1,4 +1,5 @@
 import { DOMParser } from '@xmldom/xmldom'
+import { assertSafeXml } from './dfe-xml-security'
 
 export interface DfeResumo {
   chaveAcesso: string
@@ -88,6 +89,8 @@ export function emitenteCnpjFromChave(chave: string): string | null {
 }
 
 function parseDoc(xml: string): Document | null {
+  // DOCTYPE/ENTITY nunca chegam ao parser (billion laughs).
+  if (!assertSafeXml(xml).ok) return null
   try {
     const doc = new DOMParser().parseFromString(xml, 'text/xml')
     if (!doc || !doc.documentElement) return null
@@ -509,17 +512,27 @@ export function parseProcMDFe(xml: string): DfeResumo | null {
   return parseProcNFe(xml)
 }
 
-export function parseEvento(
-  xml: string,
-): { chaveAcesso: string; tpEvento: string; descricao: string | null } | null {
+export interface DfeEventoParseado {
+  chaveAcesso: string
+  tpEvento: string
+  descricao: string | null
+  /** Sequencial do evento para o mesmo tipo (dedupe preciso). */
+  nSeqEvento: string | null
+  /** dhEvento/dhRegEvento/dhProc: ordena eventos do mesmo documento. */
+  dataEvento: string | null
+}
+
+export function parseEvento(xml: string): DfeEventoParseado | null {
   try {
     const doc = parseDoc(xml)
     if (!doc) return null
     const ch = extractChave(doc)
-    const tpEvento = getText(doc, ['tpEvento'])
+    const tpEvento = getText(doc, ['tpEvento'])?.trim()
     if (!ch || !tpEvento) return null
     const desc = getText(doc, ['descEvento', 'xEvento', 'xJust', 'motivo', 'xMotivo', 'desc'])
-    return { chaveAcesso: ch, tpEvento, descricao: desc }
+    const nSeqEvento = getText(doc, ['nSeqEvento'])?.trim() ?? null
+    const dataEvento = getText(doc, ['dhEvento', 'dhRegEvento', 'dhProc'])?.trim() ?? null
+    return { chaveAcesso: ch, tpEvento, descricao: desc, nSeqEvento, dataEvento }
   } catch {
     return null
   }

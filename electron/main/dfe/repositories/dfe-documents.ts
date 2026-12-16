@@ -4,6 +4,7 @@ import type { AppDatabase } from '../../db/database'
 import { clients, dfeDocuments } from '../../db/schema'
 import type { DfeDocumentRow, NewDfeDocumentRow } from '../../db/schema'
 import { loadDfeCompanyOwnership } from '../dfe-ownership'
+import { resolverStatusPersistido } from '../dfe-status-policy'
 import {
   emitenteCnpjFromChave,
   modeloFromChave,
@@ -1153,10 +1154,9 @@ export function upsert(
       modelo: input.modelo,
       tipo: input.tipo,
       nsu: input.nsu ?? existing?.nsu ?? null,
-      status:
-        existing?.status === 'COMPLETO' && input.status === 'RESUMO'
-          ? 'COMPLETO'
-          : (input.status ?? existing?.status ?? 'RESUMO'),
+      // Terminal (CANCELADO/DENEGADO) nunca regride e RESUMO nunca rebaixa
+      // um documento já completo/manifestado (re-coleta não “descancela”).
+      status: resolverStatusPersistido(existing?.status, input.status),
       emitenteCnpj: input.emitenteCnpj ?? existing?.emitenteCnpj ?? null,
       emitenteNome: input.emitenteNome ?? existing?.emitenteNome ?? null,
       destinatarioCnpj: input.destinatarioCnpj ?? existing?.destinatarioCnpj ?? null,

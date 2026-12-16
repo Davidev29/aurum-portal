@@ -15,12 +15,20 @@ import {
   type NfseDirecao,
 } from '../infrastructure/canonical-file-store'
 import { classificarDirecao, type NfseDirecaoFiscal } from '../domain/direcao-policy'
+import { classificarDocumentoNfseXml } from '../domain/documento-nfse'
 import { resolveVerified } from '../../files/storage'
 import { sha256Hex } from '../../files/storage'
 import { renderDanfsePdf } from '../infrastructure/danfse-renderer'
+import { normalizarTiposDocumentoNfse } from './acervo-normalizacao'
+import {
+  absorverEventoNfse,
+  reaplicarEventosDaNota,
+  reconciliarEventosPendentes,
+} from './eventos-nfse'
 import {
   createGateway,
   resolveRealTransportFetch,
+  type NfseEventoConsultado,
   type SefinAmbiente,
   type TomadaConsultada,
   type TomadasFiltro,
@@ -51,9 +59,12 @@ export interface TomadasDeps {
   vault?: unknown
   /** Injeção para testes/spikes (default: `createGateway` com mTLS do cofre). */
   gatewayFactory?: (ambiente: SefinAmbiente) => {
-    consultarTomadas(
-      f: TomadasFiltro,
-    ): Promise<{ status: number; tomadas: TomadaConsultada[]; raw?: unknown }>
+    consultarTomadas(f: TomadasFiltro): Promise<{
+      status: number
+      tomadas: TomadaConsultada[]
+      eventos?: NfseEventoConsultado[]
+      raw?: unknown
+    }>
     /** DANFSe oficial do ADN (padrão nacional). Ausente em testes/spikes. */
     obterDocumento?(
       chave: string,
@@ -105,6 +116,14 @@ export interface BuscarTomadasResult {
    * rebuscado para sempre só por vir sem XML.
    */
   ignoradosSemXml: number
+  /** XML recebido que não é NFS-e (DPS/resumo/desconhecido) e foi descartado. */
+  ignoradosNaoNfse: number
+  /** Eventos (cancelamento/substituição) aplicados a uma nota-pai existente. */
+  eventosAplicados: number
+  /** Eventos guardados aguardando a nota-pai aparecer no acervo. */
+  eventosPendentes: number
+  /** Eventos sem efeito conhecido (manifestação, análise fiscal) — nunca viram nota. */
+  eventosIgnorados: number
   /** true quando o portal respondeu em modo simulado (sem transporte real). */
   simulado: boolean
   /** Certificado usado no mTLS (resolvido automaticamente quando não informado). */
@@ -180,6 +199,18 @@ function decodeBase64(input: string | null | undefined): Buffer | null {
   } catch {
     return null
   }
+}
+
+interface ContagemEventos {
+  aplicados: number
+  pendentes: number
+  ignorados: number
+}
+
+/** Estados terminais (vindos de evento) nunca regridem por re-coleta da nota. */
+function situacaoFinal(nova: string | null | undefined, atual: string | null | undefined): string {
+  if (atual === 'cancelada' || atual === 'substituida') return atual
+  return nova ?? atual ?? 'coletada'
 }
 
 async function arquivarDocumento(
@@ -318,8 +349,32 @@ export async function buscarTomadas(
   let simulado = false
   let encontradas = 0
   let ignoradosSemXml = 0
+  let ignoradosNaoNfse = 0
+  const eventos: ContagemEventos = { aplicados: 0, pendentes: 0, ignorados: 0 }
   let nsuFinal = nsuInicial
   let hasMore = false
+
+  // A mesma página pode ser reprocessada quando o cursor não avança (página
+  // só de eventos/sem XML): absorve cada evento uma única vez por assinatura.
+  const eventosVistos = new Set<string>()
+  const consumirEventos = async (lista: NfseEventoConsultado[]): Promise<void> => {
+    for (const evento of lista) {
+      const assinatura = `${evento.nsu ?? ''}|${evento.idEvento ?? ''}|${evento.chaveNfse ?? ''}|${evento.tpEvento ?? ''}|${evento.sequencia ?? ''}`
+      if (eventosVistos.has(assinatura)) continue
+      eventosVistos.add(assinatura)
+      const absorvido = await absorverEventoNfse(db, {
+        clientId: input.clientId,
+        clientFolder: client.name,
+        evento,
+        xml: decodeBase64(evento.xmlBase64),
+        root: root ?? null,
+        competenciaFallback: input.competencia ?? competenciaCorrente(),
+      })
+      if (absorvido.aplicado) eventos.aplicados += 1
+      else if (absorvido.pendente) eventos.pendentes += 1
+      else eventos.ignorados += 1
+    }
+  }
 
   // Persiste UMA página do lote. Itens sem ArquivoXml são ignorados para
   // persistência de documento (não criam linha fantasma sem par fiscal),
@@ -327,49 +382,85 @@ export async function buscarTomadas(
   // cursor também por eles.
   const persistirPagina = async (
     itens: TomadaConsultada[],
-  ): Promise<{ ignoradosSemXml: number }> => {
+  ): Promise<{ ignoradosSemXml: number; ignoradosNaoNfse: number }> => {
     let ignoradosSemXmlPagina = 0
+    let ignoradosNaoNfsePagina = 0
     for (const tomada of itens) {
       // Espelha o adapter real (que já filtra sem-xml e só expõe a contagem):
       // sem ArquivoXml decodificável não há persistência de documento, mas o
       // NSU é consumido — a contagem volta para o retorno e o cursor avança.
-      if (!decodeBase64(tomada.xmlBase64)) {
+      const xmlBytes = decodeBase64(tomada.xmlBase64)
+      if (!xmlBytes) {
         ignoradosSemXmlPagina += 1
         continue
       }
-      if (!tomada.chaveAcesso || tomada.chaveAcesso.length < 20) continue
+      // Defesa em profundidade (não confia só no adapter/gateway): evento é
+      // aplicado à nota-pai e NUNCA persistido como nota; qualquer outro XML
+      // que não seja NFS-e é descartado e contado.
+      const documento = classificarDocumentoNfseXml(xmlBytes)
+      if (documento.tipo === 'evento') {
+        const detalhe = documento.evento ?? {
+          idEvento: null,
+          chaveNfse: null,
+          tpEvento: null,
+          sequencia: null,
+          descricao: null,
+          dataEvento: null,
+          situacao: null,
+        }
+        await consumirEventos([{ ...detalhe, nsu: tomada.nsu ?? null }])
+        continue
+      }
+      if (documento.tipo !== 'nfse') {
+        ignoradosNaoNfsePagina += 1
+        continue
+      }
+      if (!tomada.chaveAcesso) continue
       const competencia = sanitizeCompetencia(
         tomada.competencia,
         input.competencia ?? competenciaCorrente(),
       )
       const numeroArquivo = numeroParaArquivo(tomada)
       const existente = coletasRepo.getByChave(db, input.clientId, tomada.chaveAcesso)
+      // Linha de evento/outro com a MESMA chave (colisão legada) não é a nota:
+      // para o acervo/par ela conta como inexistente (o upsert reaproveita o
+      // id e o tipo volta a 'nfse'). Nunca herdar o XML do evento como se
+      // fosse o documento fiscal.
+      const anterior =
+        existente &&
+        (existente.tipoDocumento === null ||
+          existente.tipoDocumento === 'nfse' ||
+          existente.tipoDocumento === 'indeterminado')
+          ? existente
+          : null
 
       const direcao: NfseDirecaoFiscal = classificarDirecao(client.document, tomada)
       direcoes[direcao] += 1
       const direcaoDestino: NfseDirecao = direcao === 'saida' ? 'saidas' : 'entradas'
-      const caminhoAtual = existente?.xmlRelativePath ?? existente?.pdfRelativePath ?? null
+      const caminhoAtual = anterior?.xmlRelativePath ?? anterior?.pdfRelativePath ?? null
       // Notas coletadas antes da classificação ficaram todas em Entradas.
       // Quando a direção correta é outra, regrava o par no segmento adequado.
       const precisaRealocar =
-        Boolean(existente) &&
+        Boolean(anterior) &&
         parseNfseDirecaoFromPath(caminhoAtual) !== null &&
         parseNfseDirecaoFromPath(caminhoAtual) !== direcaoDestino
-      const xmlBytes = decodeBase64(tomada.xmlBase64)
       let pdfBytes = decodeBase64(tomada.pdfBase64)
+      // Lote só entrega DANFSe se for PDF de verdade (mesma checagem do
+      // download); qualquer outro conteúdo é ignorado.
+      if (pdfBytes && pdfBytes.slice(0, 4).toString('ascii') !== '%PDF') pdfBytes = null
       let pdfOrigem: 'oficial' | 'auxiliar' | null = pdfBytes
         ? 'oficial'
-        : (existente?.pdfOrigem ?? null)
+        : (anterior?.pdfOrigem ?? null)
 
-      let xmlPath = existente?.xmlRelativePath ?? null
-      let pdfPath = existente?.pdfRelativePath ?? null
-      let xmlHash = existente?.xmlSha256 ?? null
-      let pdfHash = existente?.pdfSha256 ?? null
+      let xmlPath = anterior?.xmlRelativePath ?? null
+      let pdfPath = anterior?.pdfRelativePath ?? null
+      let xmlHash = anterior?.xmlSha256 ?? null
+      let pdfHash = anterior?.pdfSha256 ?? null
 
       // PDF padrão nacional: o DANFSe oficial do ADN, não o auxiliar gerado
       // localmente. Busca quando o lote não trouxe o PDF ou quando o acervo só
       // tem o auxiliar. Falha de rede não inventa documento: cai para o auxiliar.
-      if (!pdfBytes || (pdfOrigem === 'oficial' && existente?.pdfOrigem !== 'oficial')) {
+      if (!pdfBytes || (pdfOrigem === 'oficial' && anterior?.pdfOrigem !== 'oficial')) {
         if (typeof gateway.obterDocumento === 'function') {
           try {
             const doc = await gateway.obterDocumento(tomada.chaveAcesso, 'pdf')
@@ -407,7 +498,7 @@ export async function buscarTomadas(
         pdfBytes &&
         (!pdfPath ||
           precisaRealocar ||
-          (pdfOrigem === 'oficial' && existente?.pdfOrigem !== 'oficial'))
+          (pdfOrigem === 'oficial' && anterior?.pdfOrigem !== 'oficial'))
       ) {
         const saved = await arquivarDocumento(
           root,
@@ -429,7 +520,7 @@ export async function buscarTomadas(
       if (
         xmlBytes &&
         !pdfBytes &&
-        (!pdfPath || precisaRealocar || existente?.pdfOrigem === 'auxiliar')
+        (!pdfPath || precisaRealocar || anterior?.pdfOrigem === 'auxiliar')
       ) {
         try {
           const pdfBuf = await renderDanfsePdf({
@@ -458,19 +549,23 @@ export async function buscarTomadas(
       const payload = {
         clientId: input.clientId,
         chaveAcesso: tomada.chaveAcesso,
-        numero: tomada.numero ?? existente?.numero ?? numeroArquivo,
+        numero: tomada.numero ?? anterior?.numero ?? numeroArquivo,
         competencia,
-        emitenteNome: tomada.emitenteNome ?? existente?.emitenteNome ?? null,
-        emitenteDocumento: tomada.emitenteDocumento ?? existente?.emitenteDocumento ?? null,
-        valorCentavos: tomada.valorCentavos ?? existente?.valorCentavos ?? null,
-        situacao: tomada.situacao ?? existente?.situacao ?? 'coletada',
+        emitenteNome: tomada.emitenteNome ?? anterior?.emitenteNome ?? null,
+        emitenteDocumento: tomada.emitenteDocumento ?? anterior?.emitenteDocumento ?? null,
+        valorCentavos: tomada.valorCentavos ?? anterior?.valorCentavos ?? null,
+        // Cancelada/substituída é terminal: re-coleta da nota nunca regride.
+        situacao: situacaoFinal(tomada.situacao, anterior?.situacao),
         xmlRelativePath: xmlPath,
         pdfRelativePath: pdfPath,
         xmlSha256: xmlHash,
         pdfSha256: pdfHash,
         direcao,
         pdfOrigem,
-        origem: existente?.origem ?? 'api',
+        origem: anterior?.origem ?? 'api',
+        // Documento persistido é NFS-e por construção (evento/DPS saem
+        // antes); grava o tipo para a listagem e para a normalização.
+        tipoDocumento: 'nfse' as const,
       }
       if (existente) {
         coletasRepo.upsert(db, payload)
@@ -480,7 +575,7 @@ export async function buscarTomadas(
         novas += 1
       }
     }
-    return { ignoradosSemXml: ignoradosSemXmlPagina }
+    return { ignoradosSemXml: ignoradosSemXmlPagina, ignoradosNaoNfse: ignoradosNaoNfsePagina }
   }
 
   // Paginação do lote ADN a partir do cursor `nsuAtual`: busca UMA página,
@@ -549,6 +644,9 @@ export async function buscarTomadas(
     const consumidos = truncada ? itensPagina.slice(0, restantes) : itensPagina
 
     const persistida = await persistirPagina(consumidos)
+    // Eventos da página são aplicados à nota-pai (idempotente: um evento já
+    // aplicado não duplica nada). Nunca entram no acervo de notas.
+    await consumirEventos(resposta.eventos ?? [])
     encontradas += consumidos.length
     restantes -= consumidos.length
     // Sem-xml vindo filtrado pelo adapter real chega só na contagem do raw
@@ -560,6 +658,13 @@ export async function buscarTomadas(
         ? Math.max(0, Math.floor(Number(raw.ignoradosSemXml)))
         : 0
     ignoradosSemXml += ignoradosRaw + persistida.ignoradosSemXml
+    const ignoradosNaoNfseRaw =
+      !truncada &&
+      Number.isFinite(Number(raw.ignoradosNaoNfse)) &&
+      raw.ignoradosNaoNfse !== undefined
+        ? Math.max(0, Math.floor(Number(raw.ignoradosNaoNfse)))
+        : 0
+    ignoradosNaoNfse += ignoradosNaoNfseRaw + persistida.ignoradosNaoNfse
 
     const maiorItemPagina = consumidos.reduce<number | null>((maior, t) => {
       const n = parseNsu(t.nsu)
@@ -589,7 +694,11 @@ export async function buscarTomadas(
       if (
         candidatoPagina !== null &&
         candidatoPagina > nsuAtual &&
-        (ignoradosRaw > 0 || persistida.ignoradosSemXml > 0)
+        (ignoradosRaw > 0 ||
+          persistida.ignoradosSemXml > 0 ||
+          ignoradosNaoNfseRaw > 0 ||
+          persistida.ignoradosNaoNfse > 0 ||
+          (resposta.eventos?.length ?? 0) > 0)
       ) {
         nsuAtual = candidatoPagina
         continue
@@ -605,6 +714,22 @@ export async function buscarTomadas(
     if (pagina === MAX_PAGINAS - 1) hasMore = true
   }
 
+  // Eventos que chegaram antes da nota (ou ficaram pendentes de outra rodada):
+  // agora que as notas desta coleta existem, aplica e converge o status.
+  const reconciliacao = reconciliarEventosPendentes(db, 200, input.clientId)
+
+  // Normalização do acervo legado: classifica linhas antigas lendo o XML
+  // arquivado (evento/DPS deixam de aparecer como nota). Best-effort: falha
+  // aqui nunca derruba a coleta.
+  let normalizacao: Awaited<ReturnType<typeof normalizarTiposDocumentoNfse>> | null = null
+  if (root) {
+    try {
+      normalizacao = await normalizarTiposDocumentoNfse(db, root, 50)
+    } catch {
+      /* a listagem protege o que já foi classificado; o resto tenta na próxima */
+    }
+  }
+
   const tomadas = coletasRepo.listByClient(db, input.clientId)
   deps.audit('nfse.tomadas_buscadas', 'client', input.clientId, {
     encontradas,
@@ -616,6 +741,12 @@ export async function buscarTomadas(
     nsuFinal,
     hasMore,
     ignoradosSemXml,
+    ignoradosNaoNfse,
+    eventosAplicados: eventos.aplicados,
+    eventosPendentes: eventos.pendentes,
+    eventosIgnorados: eventos.ignorados,
+    reconciliacaoEventos: reconciliacao,
+    normalizacaoAcervo: normalizacao,
     limite,
     cursorPersistidoAnterior: Boolean(cursorAnterior),
     certificateId,
@@ -630,6 +761,10 @@ export async function buscarTomadas(
     nsuFinal,
     hasMore,
     ignoradosSemXml,
+    ignoradosNaoNfse,
+    eventosAplicados: eventos.aplicados,
+    eventosPendentes: eventos.pendentes,
+    eventosIgnorados: eventos.ignorados,
     simulado,
     certificateId,
     certificateLabel,
@@ -659,7 +794,16 @@ export async function regenerarPdfColeta(
   if (!client) throw new AppError('NOT_FOUND', 'Cliente não encontrado')
   const absolute = await resolveVerified(root, coleta.xmlRelativePath)
   const xml = await fs.readFile(absolute, 'utf8')
-  const pdfBuf = await renderDanfsePdf({ chaveAcesso: coleta.chaveAcesso, xml })
+  // Evento/DPS/XML desconhecido não tem DANFSe: nunca fabricar um PDF de nota.
+  const documento = classificarDocumentoNfseXml(xml)
+  if (documento.tipo !== 'nfse') {
+    throw new AppError(
+      'VALIDATION',
+      `XML arquivado não é uma NFS-e (${documento.raiz || documento.tipo}): não há DANFSe a regenerar.`,
+    )
+  }
+  // `note` leva a situação para o DANFSe sair com marca d'água se cancelada.
+  const pdfBuf = await renderDanfsePdf({ chaveAcesso: coleta.chaveAcesso, xml, note: coleta })
   const numero = coleta.numero ?? coleta.chaveAcesso.slice(-12)
   const competencia = coleta.competencia ?? competenciaCorrente()
   const direcao: NfseDirecao = coleta.direcao === 'saida' ? 'saidas' : 'entradas'
@@ -708,12 +852,18 @@ export interface ImportarTomadaArquivoInput {
   bytes: Buffer
 }
 
-function extrairChave(texto: string): string | null {
-  const m =
-    texto.match(/chave[^0-9]*(\d{44})/i) ??
-    texto.match(/Id[^0-9A-Z]*([0-9]{44})/) ??
-    texto.match(/(\d{44})/)
-  return m?.[1] ?? null
+/**
+ * Chave da NFS-e nacional: 50 posições ALFANUMÉRICAS (guardrail: nunca aplicar
+ * `\D`). Lê o Id do infNFSe (NFS + 50) ou o campo chNFSe.
+ */
+function extrairChaveNfse(texto: string): string | null {
+  const doId = /<(?:\w+:)?infNFSe\b[^>]*\bId\s*=\s*"NFS([0-9A-Za-z]{50})"/i.exec(texto)?.[1]
+  if (doId) return doId
+  const bloco = /<(?:\w+:)?chNFSe\b[^>]*>([^<]+)</i.exec(texto)?.[1]?.trim()
+  if (bloco && /^[0-9A-Za-z]{50}$/.test(bloco)) return bloco
+  const idSemPrefixo =
+    /<(?:\w+:)?infNFSe\b[^>]*\bId\s*=\s*"([0-9A-Za-z]{50})"/i.exec(texto)?.[1] ?? null
+  return idSemPrefixo
 }
 
 function extrairCompetenciaXml(texto: string): string | null {
@@ -749,7 +899,70 @@ export async function importarArquivo(
   }
   const hash = sha256Hex(input.bytes)
   const texto = ext === 'xml' ? input.bytes.toString('utf8') : ''
-  const chaveReal = ext === 'xml' ? extrairChave(texto) : null
+
+  // XML de evento (cancelamento/substituição) não é nota: aplica na nota-pai
+  // quando ela existe e nunca cria linha no acervo. DPS/resumo/XML
+  // desconhecido também não entra: o acervo NFS-e só aceita documento fiscal.
+  if (ext === 'xml') {
+    const documento = classificarDocumentoNfseXml(texto)
+    if (documento.tipo === 'evento') {
+      const chavePai = documento.evento?.chaveNfse
+      if (!chavePai) {
+        throw new AppError(
+          'VALIDATION',
+          'Evento de NFS-e sem a chave da nota referenciada: nada foi importado.',
+        )
+      }
+      const pai = coletasRepo.getByChave(db, input.clientId, chavePai)
+      if (!pai || pai.tipoDocumento === 'evento') {
+        throw new AppError(
+          'VALIDATION',
+          'Evento de NFS-e não é nota fiscal e a NFS-e referenciada não está no acervo deste cliente.',
+        )
+      }
+      const absorvido = await absorverEventoNfse(db, {
+        clientId: input.clientId,
+        clientFolder: client.name,
+        evento: {
+          ...(documento.evento ?? {
+            idEvento: null,
+            chaveNfse: chavePai,
+            tpEvento: null,
+            sequencia: null,
+            descricao: null,
+            dataEvento: null,
+            situacao: null,
+          }),
+          xmlBase64: input.bytes.toString('base64'),
+        },
+        xml: input.bytes,
+        root: deps.getSettings().filesRoot?.path ?? null,
+        competenciaFallback: pai.competencia ?? competenciaCorrente(),
+      })
+      deps.audit('nfse.coleta_evento_importado', 'nfse_collected_note', pai.id, {
+        clientId: input.clientId,
+        tpEvento: documento.evento?.tpEvento ?? null,
+        situacao: documento.evento?.situacao ?? null,
+        aplicado: absorvido.aplicado,
+        xmlArquivado: absorvido.xmlArquivado,
+      })
+      return coletasRepo.getByChave(db, input.clientId, chavePai)!
+    }
+    if (documento.tipo !== 'nfse') {
+      throw new AppError(
+        'VALIDATION',
+        `XML não é uma NFS-e (${documento.raiz || documento.tipo}): importe o documento fiscal, não evento/DPS/resumo.`,
+      )
+    }
+  }
+
+  const chaveReal = ext === 'xml' ? extrairChaveNfse(texto) : null
+  if (ext === 'xml' && !chaveReal) {
+    throw new AppError(
+      'VALIDATION',
+      'XML de NFS-e sem chave de acesso legível (50 posições): nada foi importado.',
+    )
+  }
   const situacao = chaveReal ? 'coletada' : 'rascunho_nao_fiscal'
   const competencia = sanitizeCompetencia(
     ext === 'xml' ? extrairCompetenciaXml(texto) : null,
@@ -840,7 +1053,10 @@ export async function importarArquivo(
     direcao,
     pdfOrigem: ext === 'xml' && pdfPath ? 'auxiliar' : null,
     origem: existente?.origem ?? 'import',
+    tipoDocumento: ext === 'xml' ? ('nfse' as const) : null,
   })
+  // Evento que chegou antes da nota/importação: reaplica agora (idempotente).
+  reaplicarEventosDaNota(db, input.clientId, chave)
   deps.audit('nfse.coleta_imported', 'nfse_collected_note', created.id, {
     clientId: input.clientId,
     kind: ext,
@@ -848,5 +1064,5 @@ export async function importarArquivo(
     direcao,
     parCompleto: Boolean(xmlPath && pdfPath),
   })
-  return created
+  return coletasRepo.getById(db, created.id) ?? created
 }

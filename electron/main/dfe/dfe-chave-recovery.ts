@@ -15,6 +15,7 @@ import {
   type DfeChaveJob,
 } from './repositories/dfe-chave-jobs'
 import * as coverageRepo from './repositories/dfe-saida-coverage'
+import * as portalJobsRepo from './repositories/dfe-portal-jobs'
 import { sanitizeDfePortalError } from './dfe-error-sanitize'
 
 /**
@@ -271,8 +272,19 @@ async function processarJob(
 
   if (res.cStat === '641') {
     // Nota emitida pela própria empresa: a distribuição não entrega ao
-    // emitente. Encaminha a competência da chave para o portal DT-e.
+    // emitente. Encaminha a competência da chave para o portal DT-e e a chave
+    // para a fila dedicada do portal (download por chave com o certificado).
     const competencia = competenciaFromChave(job.chaveAcesso)
+    try {
+      portalJobsRepo.enqueue(db, {
+        companyId: job.companyId,
+        cnpj: transport.cnpj,
+        chaveAcesso: job.chaveAcesso,
+        origem: 'distribuicao-641',
+      })
+    } catch {
+      /* fila do portal nunca bloqueia a distribuição */
+    }
     let coverage = 'sem-competencia'
     if (competencia && deps.autoCoverage !== false) {
       try {

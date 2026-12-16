@@ -2,10 +2,20 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { DOMParser } from '@xmldom/xmldom'
+import { assertSafeXml } from './dfe-xml-security'
 
 export interface StoredXml {
   relativePath: string
   hash: string
+}
+
+/** Deriva o caminho do PDF a partir do caminho estruturado do XML. */
+export function derivePdfRelativePath(xmlRelativePath: string): string {
+  const segments = xmlRelativePath.split(/[\\/]+/).filter(Boolean)
+  const file = (segments.pop() ?? 'documento.xml').replace(/\.xml$/i, '.pdf')
+  const xmlIdx = segments.lastIndexOf('XML')
+  if (xmlIdx >= 0) segments[xmlIdx] = 'PDF'
+  return path.join(...segments, file)
 }
 
 /**
@@ -32,6 +42,8 @@ export function isSyntheticDfeXml(xml: string | null | undefined): boolean {
 export function isCompleteDfeXml(xml: string): boolean {
   if (!xml || typeof xml !== 'string' || xml.trim().length === 0) return false
   if (isSyntheticDfeXml(xml)) return false
+  // DOCTYPE/ENTITY nunca chegam ao parser (billion laughs).
+  if (!assertSafeXml(xml).ok) return false
   try {
     const dom = new DOMParser().parseFromString(xml, 'text/xml')
     if (!dom || !dom.documentElement) return false

@@ -18,7 +18,7 @@ Toda NFS-e do acervo canônico carrega uma **direção**:
 |---|---|---|---|
 | `saidas` | NFS-e **prestada** pelo cliente | prestador | `.../NFS-e/<AAAA>/<COMP>/SAIDA/` |
 | `entradas` | NFS-e **tomada/recebida** | tomador | `.../NFS-e/<AAAA>/<COMP>/ENTRADA/` |
-| `indefinida` | participação não determinável | — | `.../ENTRADA/` (conservador) |
+| `indefinida` | participação não determinável ("Sem direção") | — | `.../ENTRADA/` (conservador) |
 
 `saidas` não significa "emitida pelo sistema": a emissão foi descontinuada
 (ADR 0019); significa "prestada pelo cliente", venha do ADN ou de importação.
@@ -49,14 +49,15 @@ Centraliza a busca e a importação de NFS-e do acervo:
 | Função | Origem | O que faz |
 |---|---|---|
 | `buscarTomadas(db, deps, { clientId, competencia?, periodoInicio?, periodoFim?, limite?, certificateId?, nsu?, ambiente? })` | ADN Contribuintes via `NfseGateway.consultarTomadas` | Busca por NSU com cursor persistido; classifica a direção pela participação do cliente no XML, arquiva o par XML+PDF e faz `upsert` em `nfse_collected_notes` (`origem='api'`) |
-| `importarArquivo(db, deps, { clientId, fileName, bytes })` | Arquivo avulso (diálogo do painel) | Importa XML/PDF para o acervo (`origem='import'`); XML com chave válida vira `coletada`, sem chave vira `rascunho_nao_fiscal` |
+| `importarArquivo(db, deps, { clientId, fileName, bytes })` | Arquivo avulso (diálogo do painel) | Importa XML/PDF para o acervo (`origem='import'`); XML só entra se for NFS-e com chave de 50 posições (`coletada`). Evento aplica na nota-pai existente ou é recusado; DPS/resumo/XML desconhecido é recusado. PDF avulso vira `rascunho_nao_fiscal` |
 
 **Par PDF+XML:**
 
 - XML do portal/importação é o documento fiscal (imutável, nunca fabricado).
 - Quando só o XML existe, o DANFSe auxiliar é renderizado localmente
   (`renderDanfsePdf`, NT 008) para fechar o par; `pdf_origem` registra
-  `oficial` ou `auxiliar`.
+  `oficial` ou `auxiliar`. O renderer é **fail-closed**: XML que não é NFS-e
+  (evento, DPS, ilegível) nunca gera PDF de prévia.
 - PDF avulso sem XML é arquivado sozinho — o XML nunca é inventado.
 - `deps.gatewayFactory` opcional permite injetar gateway em testes.
 
@@ -72,6 +73,11 @@ nunca chave fictícia.
   (real, com mTLS) ou lista vazia simulada.
 - `obterDocumento(chave, 'xml' | 'pdf')`
   → documento do ADN (real) ou 404 simulado.
+- O `LoteDFe` mistura NFS-e, eventos e DPS. O XML é classificado por
+  `domain/documento-nfse.ts`: só NFS-e vira tomada; eventos vão para
+  `eventos[]` (persistidos em `nfse_events`, XML em `EVENTOS/` e aplicados à
+  nota-pai; sem nota-pai ficam pendentes) e DPS/resumo são contados em
+  `ignoradosNaoNfse`.
 - O endpoint antigo `/SefinNacional/tomadas` não existe mais na documentação
   oficial e foi substituído pelo ADN Contribuintes.
 

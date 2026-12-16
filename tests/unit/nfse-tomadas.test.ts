@@ -15,7 +15,13 @@ import {
 } from '../../electron/main/nfse/application/tomadas-service'
 
 const CNPJ_CLIENTE = '11222333000181'
-const CHAVE_OK = '12345678901234567890123456789012345678901234'
+// Chave NFS-e nacional: 50 posições alfanuméricas (nunca normalizar com \D).
+const CHAVE_OK = '23044002204839345000194000000000152612700001234567'
+
+/** NFS-e nacional mínima que o DANFSe (NT 008) consegue renderizar. */
+function nfseCompleta(chave: string): string {
+  return `<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse"><infNFSe Id="NFS${chave}"><DPS><infDPS><tpAmb>2</tpAmb><dhEmi>2026-11-01T10:00:00-03:00</dhEmi><dCompet>2026-11-01</dCompet><prest><CNPJ>99888777000166</CNPJ></prest><toma><CNPJ>${CNPJ_CLIENTE}</CNPJ></toma><serv><cServ><cTribNac>010101</cTribNac><xDescServ>Servico teste</xDescServ></cServ></serv><valores><vServPrest><vServ>10.00</vServ></vServPrest></valores></infDPS></DPS><nNFSe>15</nNFSe></infNFSe></NFSe>`
+}
 
 function deps(filesRoot?: string) {
   return {
@@ -86,7 +92,7 @@ describe('Bloco de tomadas — buscar + PDF/XML nas Entradas', () => {
     const { db, close } = createDatabase(':memory:')
     try {
       const cli = createClient(db, { type: 'PJ', name: 'Tomadora API', document: CNPJ_CLIENTE })
-      const xml = `<DPS><chave>${CHAVE_OK}</chave><dCompet>2026-11-01</dCompet></DPS>`
+      const xml = nfseCompleta(CHAVE_OK)
       const fakeGateway = () => ({
         consultarTomadas: async () => ({
           status: 200,
@@ -130,7 +136,7 @@ describe('Bloco de tomadas — buscar + PDF/XML nas Entradas', () => {
     const { db, close } = createDatabase(':memory:')
     try {
       const cli = createClient(db, { type: 'PJ', name: 'Tomadora Import', document: CNPJ_CLIENTE })
-      const xml = `<DPS><chave>${CHAVE_OK}</chave><dCompet>2026-11-01</dCompet></DPS>`
+      const xml = nfseCompleta(CHAVE_OK)
       const created = await importarArquivo(db, deps(root), {
         clientId: cli.id,
         fileName: 'nota-tomada.xml',

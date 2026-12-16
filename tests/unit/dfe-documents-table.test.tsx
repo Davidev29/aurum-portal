@@ -63,6 +63,7 @@ vi.mock('../../src/lib/dfe-queries', () => ({
   useDfePartyOptions: () => ({ data: undefined }),
   useDfeDocumentPdf: () => ({ data: undefined }),
   useDfeDocumentXml: () => ({ data: undefined }),
+  useDfeDocumentEvents: () => ({ data: undefined }),
 }))
 
 import { DfeDocumentsTable, getIsoDateOffset } from '../../src/components/dfe/dfe-documents-table'

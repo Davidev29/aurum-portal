@@ -43,6 +43,15 @@ XML (§3).
   não erro.
 - Itens sem `ArquivoXml` decodificável são ignorados para persistência, mas **contam**
   (`ignoradosSemXml`) e o cursor avança por eles.
+- O lote mistura **NFS-e, eventos e DPS/resumos**. Só a NFS-e vira nota:
+  `electron/main/nfse/domain/documento-nfse.ts` classifica pela raiz do XML
+  (`NFSe`/`CompNfse` + `infNFSe` = nota; `evento`/`procEventoNFSe` = evento;
+  `DPS`/`pedRegEvento` = declaração; resto = desconhecido). Eventos são aplicados à
+  nota-pai (situação `cancelada`/`substituida`), DPS/resumos são descartados e
+  contados (`ignoradosNaoNfse`); nenhum deles entra em `nfse_collected_notes`.
+- Chave da nota: exclusivamente `infNFSe/@Id` (`NFS` + 50 posições alfanuméricas);
+  `chNFSe` e `ChaveAcesso` do envelope só entram como conferência/fallback.
+  Divergência entre eles descarta o item (`ignoradosSemChave`).
 - PDF oficial: `obterDocumento(chave, 'pdf')` quando disponível. A API oficial de DANFSe do
   ADN foi desativada em 10/08/2026; o renderer local (NT 008) fecha o par quando o PDF
   oficial não existe.
@@ -70,7 +79,7 @@ XML (§3).
 |---|---|---|---|
 | `entrada` | NFS-e tomada/recebida | tomador | `.../ENTRADA/` |
 | `saida` | NFS-e prestada (cliente é o prestador) | prestador | `.../SAIDA/` |
-| `indefinida` | participação não determinável | — | `.../ENTRADA/` (conservador) |
+| `indefinida` | participação não determinável ("Sem direção") | — | `.../ENTRADA/` (conservador) |
 
 - Classificação por `electron/main/nfse/domain/direcao-policy.ts`, comparando
   `<prest>`/`<toma>` do XML com o documento do cliente. **Só afirma com evidência.**
@@ -99,7 +108,8 @@ XML (§3).
 
 | Tabela | Papel |
 |---|---|
-| `nfse_collected_notes` | Acervo indexado: chave, número, competência, emitente, valor, situação, XML/PDF relativos + hashes, direção, origem (`api`/`import`), `pdf_origem` |
+| `nfse_collected_notes` | Acervo indexado: chave, número, competência, emitente, valor, situação, XML/PDF relativos + hashes, direção, origem (`api`/`import`), `pdf_origem`, `tipo_documento` (`nfse`/`evento`/`outro`/`indeterminado`; NULL = legado não classificado) |
+| `nfse_events` | Eventos da NFS-e (v48): chave referenciada, Id do evento, tipo, sequência, descrição, data, efeito (`cancelada`/`substituida`/NULL), status (`pendente`/`aplicado`/`ignorado`), NSU, XML relativo + hash. Dedupe por `(cliente, dedupe_key)` |
 | `nfse_nsu_control` | Cursor NSU + backoff por (cliente, ambiente, CNPJ consultado) |
 
 As tabelas de emissão e os dados tributários do prestador foram removidos nas
@@ -124,7 +134,30 @@ emissor de `clients`; a v41 removeu `nfse_tax_settings` (D3).
 - Cooldown de 60 min por empresa; backoff de 1 h → 6 h → 24 h em falha; teto de 500
   documentos por empresa/ronda.
 - Falha de uma empresa nunca derruba as outras nem a ronda DF-e.
-- Auditoria `nfse.tomadas_buscadas` (sem PII, chaves via hash).
+- No início da ronda e ao fim de cada coleta, a normalização do acervo legado
+  (`acervo-normalizacao.ts`) lê até 50 XMLs pendentes e grava `tipo_documento`:
+  eventos saem da listagem/contadores, são indexados em `nfse_events` e aplicam a
+  situação na nota-pai quando ela existe; XML ilegível fica `indeterminado`
+  (visível, nunca escondido).
+- Eventos pendentes são reconciliados no início da ronda e ao fim de cada coleta
+  (`eventos-nfse.ts`): evento que chegou antes da nota atualiza o status assim que
+  a nota aparece, sem depender de nova consulta ao ADN.
+- Auditoria `nfse.tomadas_buscadas` (sem PII, chaves via hash) com contadores de
+  eventos aplicados/pendentes/ignorados, não-NFS-e descartados e normalização do
+  acervo.
+
+### 7.1 Eventos e situação da nota
+
+- O evento é um documento próprio: `EVT` + chave + `tpEvento` + sequência no Id,
+  `chNFSe` no pedido. Ele **nunca** é gravado como nota.
+- Efeito por allowlist: `101101`, `105104` e `305101` → `cancelada`;
+  `105102` → `substituida`; manifestações, análise fiscal (`101103`) e
+  indeferimento (`105105`) são informativos e não mudam a situação.
+- `cancelada` é terminal: nenhum evento posterior nem re-coleta regride o
+  estado. `substituida` cede lugar a `cancelada`.
+- Sem nota-pai, o evento fica `pendente` em `nfse_events` (XML arquivado em
+  `.../{ENTRADA|SAIDA}/EVENTOS/`) e é reaplicado quando a nota chegar, for
+  re-coletada ou reimportada. Status visível na Central pelo selo da nota.
 
 ---
 
@@ -132,7 +165,7 @@ emissor de `clients`; a v41 removeu `nfse_tax_settings` (D3).
 
 | Superfície | Papel |
 |---|---|
-| `/central-notas-fiscais?tipo=nfse` | Consulta **somente leitura** de TODAS as empresas (sem seleção obrigatória): tabela, contadores Todas/Entradas/Saídas/Indefinidas, prévia, download XML/PDF |
+| `/central-notas-fiscais?tipo=nfse` | Consulta **somente leitura** de TODAS as empresas (sem seleção obrigatória): tabela, contadores Todas/Entradas/Saídas/Sem direção, prévia, download XML/PDF. Eventos e outros documentos não aparecem |
 | `/nfse` | Redireciona para a Central (aba NFS-e) — a tela de cards de empresas foi removida em 09/dez/2026 |
 | `/nfse/coletas` | Gestão: seletor de empresa embutido, buscar no ADN, importar, remover do índice, regenerar PDF, saúde do cursor |
 | `/nfse/integracao` | Flags: módulo, transporte real, produção (kill-switches) |
@@ -165,6 +198,9 @@ existentes foram alinhados pela migração v42.
 - `tests/unit/nfse-coleta-worker.test.ts` — passo do Worker (flags, lock, backoff, cooldown).
 - `tests/unit/nfse-canonical-acervo-guardrail.test.ts` — acervo canônico.
 - `tests/unit/nfse-legado-migration.test.ts` — migração v40.
+- `tests/unit/nfse-documento-nfse.test.ts` — classificador de documento (nota x evento x DPS).
+- `tests/unit/nfse-eventos-coleta.test.ts` — eventos não viram nota, colisão legada e normalização.
+- `tests/unit/fiscal-coletas.test.ts` — helpers da listagem (não-notas fora de contadores/filtros).
 - `npm run verify` (typecheck + lint + format + suíte completa) é o gate.
 
 ---

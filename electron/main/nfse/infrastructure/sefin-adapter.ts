@@ -2,6 +2,7 @@ import { gunzipSync } from 'node:zlib'
 import type { AppDatabase } from '../../db/database'
 import type { VaultService } from '../../vault/service'
 import { getCertificateRow } from '../../db/repositories/certificates'
+import { classificarDocumentoNfseXml, type NfseEventoDetalhe } from '../domain/documento-nfse'
 import { createMtlsFetch } from './mtls-transport'
 
 export const SEFIN_ENVIRONMENTS = {
@@ -41,6 +42,16 @@ export interface TomadaConsultada {
   pdfBase64?: string | null
 }
 
+/**
+ * Evento NFS-e (cancelamento/substituição) recebido na distribuição.
+ * NUNCA vira nota: o serviço aplica a situação na nota-pai quando existir.
+ */
+export interface NfseEventoConsultado extends NfseEventoDetalhe {
+  nsu?: number | string | null
+  /** XML do evento em claro (base64) para arquivamento e reaplicação. */
+  xmlBase64?: string | null
+}
+
 export interface TomadasFiltro {
   /** Documento (só dígitos) do tomador — em geral o CNPJ do cliente. */
   tomadorDocumento: string
@@ -64,6 +75,8 @@ export interface NfseGateway {
   consultarTomadas(filtro: TomadasFiltro): Promise<{
     status: number
     tomadas: TomadaConsultada[]
+    /** Eventos da página: aplicados à nota-pai, nunca persistidos como nota. */
+    eventos?: NfseEventoConsultado[]
     raw?: unknown
   }>
   /**
@@ -125,12 +138,25 @@ function decodeXmlDoAdn(value: unknown): string | null {
 
 function metadataDoXml(xml: string, item: Record<string, unknown>): Partial<TomadaConsultada> {
   const dh = xmlTag(xml, ['dhEmi', 'dCompet', 'dhEmiNfse']) ?? ''
-  const valor = Number(xmlTag(xml, ['vServ', 'vServico']) ?? '')
+  // Valor só quando a tag existe: ausência é null (nunca 0 inventado).
+  const valorTexto = xmlTag(xml, ['vServ', 'vServico'])
+  const valor = valorTexto ? Number(valorTexto) : Number.NaN
+  // Identidade da nota: Id do infNFSe é a fonte. chNFSe só é usado quando não
+  // há Id (pode aparecer aninhado num documento de dedução e não identifica a
+  // nota); o ChaveAcesso do envelope é cross-check. Divergência Id × envelope
+  // = fail-closed (chave vazia, documento contado).
+  const valida50 = (valor: string | null | undefined): valor is string =>
+    Boolean(valor) && /^[0-9A-Za-z]{50}$/.test(valor!)
+  const chaveId =
+    /<(?:[\w.-]+:)?infNFSe\b[^>]*\bId\s*=\s*"NFS([0-9A-Za-z]{50})"/i.exec(xml)?.[1] ?? null
   const chaveXml = xmlTag(xml, ['chNFSe', 'ChaveAcesso', 'chAcesso'])
-  const chaveId = /\bId="NFS([A-Za-z0-9]{50})"/i.exec(xml)?.[1] ?? null
+  const chaveItem = typeof item['ChaveAcesso'] === 'string' ? item['ChaveAcesso'].trim() : null
+  const fonte =
+    chaveId ?? (valida50(chaveXml) ? chaveXml : null) ?? (valida50(chaveItem) ? chaveItem : null)
+  const chave50 = valida50(fonte) ? fonte : ''
+  const divergente = Boolean(chave50) && valida50(chaveItem) && chaveItem !== chave50
   return {
-    chaveAcesso:
-      typeof item['ChaveAcesso'] === 'string' ? item['ChaveAcesso'] : (chaveXml ?? chaveId ?? ''),
+    chaveAcesso: divergente ? '' : chave50,
     numero:
       (typeof item['Numero'] === 'string' ? item['Numero'] : null) ??
       xmlTag(xml, ['nNFSe', 'nNF', 'Numero', 'nDps']),
@@ -175,6 +201,7 @@ export class SefinNacionalAdapter implements NfseGateway {
   async consultarTomadas(filtro: TomadasFiltro): Promise<{
     status: number
     tomadas: TomadaConsultada[]
+    eventos?: NfseEventoConsultado[]
     raw?: unknown
   }> {
     const nsu = Number(filtro.nsu ?? 0)
@@ -237,23 +264,70 @@ export class SefinNacionalAdapter implements NfseGateway {
           ? (obj['loteDFe'] as Record<string, unknown>[])
           : []
       const tomadas: TomadaConsultada[] = []
+      const eventos: NfseEventoConsultado[] = []
       // Itens sem ArquivoXml decodificável são ignorados para persistência
       // (sem documento fiscal não há o que arquivar), mas são CONTADOS:
       // o serviço de coletas soma este contador em `ignoradosSemXml` e
       // avança o cursor por cima deles (o NSU consumido não pode ser
       // rebuscado para sempre só por vir sem XML).
       let ignoradosSemXml = 0
+      // Mesma regra para XML que não é NFS-e (evento é roteado; DPS/resumo é
+      // contado) e para NFS-e sem chave legível. O cursor avança por todos.
+      let ignoradosNaoNfse = 0
+      let ignoradosSemChave = 0
+      let eventosChaveDivergente = 0
       for (const item of lote) {
         const xml = decodeXmlDoAdn(item['ArquivoXml'] ?? item['arquivoXml'] ?? item['xmlBase64'])
         if (!xml) {
           ignoradosSemXml += 1
           continue
         }
+        const nsu = (item['NSU'] ?? item['nsu'] ?? item['Nsu'] ?? null) as number | string | null
+        // Evento de NFS-e (cancelamento/substituição) não é nota: segue para
+        // o serviço aplicar na nota-pai. DPS/resumo/XML desconhecido nunca
+        // entra no acervo de notas.
+        const documento = classificarDocumentoNfseXml(xml)
+        if (documento.tipo === 'evento') {
+          const detalhe: NfseEventoDetalhe = documento.evento ?? {
+            idEvento: null,
+            chaveNfse: null,
+            tpEvento: null,
+            sequencia: null,
+            descricao: null,
+            dataEvento: null,
+            situacao: null,
+          }
+          // Cross-check com o metadado do item: se o ChaveAcesso do lote for
+          // uma chave NFS-e (50) e divergir do XML, não aplica em nota errada.
+          const itemChave =
+            typeof item['ChaveAcesso'] === 'string' ? item['ChaveAcesso'].trim() : ''
+          const chaveConfirmada =
+            detalhe.chaveNfse &&
+            /^[0-9A-Za-z]{50}$/.test(itemChave) &&
+            itemChave !== detalhe.chaveNfse
+              ? null
+              : detalhe.chaveNfse
+          if (detalhe.chaveNfse && chaveConfirmada === null) eventosChaveDivergente += 1
+          eventos.push({
+            ...detalhe,
+            chaveNfse: chaveConfirmada,
+            nsu,
+            xmlBase64: Buffer.from(xml, 'utf8').toString('base64'),
+          })
+          continue
+        }
+        if (documento.tipo !== 'nfse') {
+          ignoradosNaoNfse += 1
+          continue
+        }
         const meta = metadataDoXml(xml, item)
-        if (!meta.chaveAcesso || meta.chaveAcesso.length < 20) continue
+        if (!meta.chaveAcesso) {
+          ignoradosSemChave += 1
+          continue
+        }
         tomadas.push({
           chaveAcesso: meta.chaveAcesso,
-          nsu: (item['NSU'] ?? item['nsu'] ?? item['Nsu'] ?? null) as number | string | null,
+          nsu,
           numero: meta.numero ?? null,
           competencia: meta.competencia ?? filtro.competencia ?? null,
           emitenteNome: meta.emitenteNome ?? null,
@@ -269,11 +343,16 @@ export class SefinNacionalAdapter implements NfseGateway {
       return {
         status: res.status,
         tomadas,
+        eventos,
         raw: {
           ...obj,
           ultimoNSU,
           maiorNSU,
           ignoradosSemXml,
+          ignoradosNaoNfse,
+          ignoradosSemChave,
+          eventos: eventos.length,
+          eventosChaveDivergente,
           nsu,
           simulado: false,
           origem: 'adn',

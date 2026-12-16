@@ -1,11 +1,15 @@
+import { createHash, createSign } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { describe, expect, it } from 'vitest'
+import forge from 'node-forge'
+import { DOMParser, XMLSerializer } from '@xmldom/xmldom'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { createDatabase } from '../../electron/main/db/database'
 import { createClient } from '../../electron/main/db/repositories/clients'
 import { ingestEmittedBatch } from '../../electron/main/dfe/dfe-saida-ingest'
+import { canonicalizeXmlElement } from '../../electron/main/dfe/dfe-xml-security'
 import * as docRepo from '../../electron/main/dfe/repositories/dfe-documents'
 
 /**
@@ -44,6 +48,84 @@ function procNFeXml(numero: number, emitenteCnpj: string, emitenteNome: string) 
     `<cStat>100</cStat><xMotivo>Autorizado o uso da NF-e</xMotivo></infProt></protNFe>` +
     `</nfeProc>`
   return { chave, xml }
+}
+
+// Material de assinatura autoassinado (sem validade legal) só para exercitar
+// a verificação XMLDSig da ingestão com o CNPJ do emitente no CN.
+let privateKeyPem = ''
+let certificateBase64 = ''
+beforeAll(() => {
+  const keys = forge.pki.rsa.generateKeyPair(2048)
+  const cert = forge.pki.createCertificate()
+  cert.publicKey = keys.publicKey
+  cert.serialNumber = '01'
+  cert.validity.notBefore = new Date(Date.now() - 60_000)
+  cert.validity.notAfter = new Date(Date.now() + 60 * 60_000)
+  const subject = [
+    { name: 'commonName', value: `ALPHA EMISSORA LTDA:${ALPHA}` },
+    { name: 'countryName', value: 'BR' },
+  ]
+  cert.setSubject(subject)
+  cert.setIssuer(subject)
+  cert.sign(keys.privateKey, forge.md.sha256.create())
+  privateKeyPem = forge.pki.privateKeyToPem(keys.privateKey)
+  certificateBase64 = forge.pki
+    .certificateToPem(cert)
+    .replace(/-----[^-]+-----/g, '')
+    .replace(/\s+/g, '')
+})
+
+function firstByLocalName(root: Document | Element, name: string): Element | null {
+  const list = root.getElementsByTagName('*')
+  for (let i = 0; i < list.length; i++) {
+    const el = list.item(i)
+    if (!el) continue
+    if ((el.localName || el.nodeName.split(':').pop() || '').toLowerCase() === name.toLowerCase()) {
+      return el
+    }
+  }
+  return null
+}
+
+/** Assina o infNFe com C14N do módulo (RSA-SHA1, como a NF-e real). */
+function assinarNFe(xml: string): string {
+  const doc = new DOMParser().parseFromString(xml, 'text/xml')
+  const infNFe = firstByLocalName(doc, 'infNFe')
+  if (!infNFe) throw new Error('infNFe ausente no fixture')
+  const id = infNFe.getAttribute('Id') ?? ''
+  const digest = createHash('sha1').update(canonicalizeXmlElement(infNFe), 'utf8').digest('base64')
+  const signatureXml =
+    `<Signature xmlns="http://www.w3.org/2000/09/xmldsig#">` +
+    `<SignedInfo>` +
+    `<CanonicalizationMethod Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315"/>` +
+    `<SignatureMethod Algorithm="http://www.w3.org/2000/09/xmldsig#rsa-sha1"/>` +
+    `<Reference URI="#${id}">` +
+    `<Transforms>` +
+    `<Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/>` +
+    `<Transform Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315"/>` +
+    `</Transforms>` +
+    `<DigestMethod Algorithm="http://www.w3.org/2000/09/xmldsig#sha1"/>` +
+    `<DigestValue>${digest}</DigestValue>` +
+    `</Reference></SignedInfo>` +
+    `<SignatureValue>${'A'.repeat(172)}</SignatureValue>` +
+    `<KeyInfo><X509Data><X509Certificate>${certificateBase64}</X509Certificate></X509Data></KeyInfo>` +
+    `</Signature>`
+  const closing = '</infNFe>'
+  const at = xml.indexOf(closing)
+  if (at < 0) throw new Error('infNFe sem fechamento no fixture')
+  const withSignature =
+    xml.slice(0, at + closing.length) + signatureXml + xml.slice(at + closing.length)
+
+  const signedDoc = new DOMParser().parseFromString(withSignature, 'text/xml')
+  const signedInfo = firstByLocalName(signedDoc, 'SignedInfo')
+  if (!signedInfo) throw new Error('SignedInfo ausente no fixture')
+  const signer = createSign('sha1')
+  signer.update(canonicalizeXmlElement(signedInfo), 'utf8')
+  const signatureValue = signer.sign(privateKeyPem, 'base64')
+  const signatureValueEl = firstByLocalName(signedDoc, 'SignatureValue')
+  if (!signatureValueEl) throw new Error('SignatureValue ausente no fixture')
+  signatureValueEl.textContent = signatureValue
+  return new XMLSerializer().serializeToString(signedDoc)
 }
 
 function resNFeXml(numero: number, emitenteCnpj: string) {
@@ -145,8 +227,9 @@ describe('DF-e SAÍDA — ingestão de notas emitidas do portal', () => {
     try {
       const client = createClient(db, { name: 'ALPHA EMISSORA LTDA', document: ALPHA, type: 'PJ' })
       const própria = procNFeXml(501, ALPHA, 'ALPHA EMISSORA LTDA')
+      const assinada = assinarNFe(própria.xml)
       const res = await ingestEmittedBatch(db, rootPath, client.id, [
-        { name: `${própria.chave}-nfe.xml`, data: Buffer.from(própria.xml, 'utf8') },
+        { name: `${própria.chave}-nfe.xml`, data: Buffer.from(assinada, 'utf8') },
       ])
       expect(res.importados).toBe(1)
       expect(res.saidas).toBe(1)
@@ -161,11 +244,33 @@ describe('DF-e SAÍDA — ingestão de notas emitidas do portal', () => {
 
       // Reimportação do mesmo XML: duplicado, sem novo documento.
       const again = await ingestEmittedBatch(db, rootPath, client.id, [
-        { name: 'de-novo.xml', data: Buffer.from(própria.xml, 'utf8') },
+        { name: 'de-novo.xml', data: Buffer.from(assinada, 'utf8') },
       ])
       expect(again.importados).toBe(0)
       expect(again.duplicados).toBe(1)
       expect(docRepo.listAllOrFiltered(db, { companyId: client.id })).toHaveLength(1)
+    } finally {
+      close()
+    }
+  })
+
+  it('rejeita NF-e completa sem assinatura válida e nunca arquiva', async () => {
+    const { db, close, rootPath } = setup()
+    try {
+      const client = createClient(db, { name: 'ALPHA EMISSORA LTDA', document: ALPHA, type: 'PJ' })
+      const semAssinatura = procNFeXml(509, ALPHA, 'ALPHA EMISSORA LTDA')
+      const res = await ingestEmittedBatch(db, rootPath, client.id, [
+        { name: 'sem-assinatura.xml', data: Buffer.from(semAssinatura.xml, 'utf8') },
+      ])
+      expect(res.importados).toBe(0)
+      expect(res.rejeitados).toEqual([
+        {
+          origem: 'sem-assinatura.xml',
+          reason: 'assinatura_invalida',
+          chaveAcesso: semAssinatura.chave,
+        },
+      ])
+      expect(docRepo.listAllOrFiltered(db, { companyId: client.id })).toHaveLength(0)
     } finally {
       close()
     }
@@ -232,8 +337,8 @@ describe('DF-e SAÍDA — ingestão de notas emitidas do portal', () => {
       const n2 = procNFeXml(507, ALPHA, 'ALPHA EMISSORA LTDA')
       const terceiro = procNFeXml(508, EXTERNO, 'FORNECEDOR EXTERNO LTDA')
       const zip = zipStore([
-        { name: `${n1.chave}-nfe.xml`, data: Buffer.from(n1.xml, 'utf8') },
-        { name: `${n2.chave}-nfe.xml`, data: Buffer.from(n2.xml, 'utf8') },
+        { name: `${n1.chave}-nfe.xml`, data: Buffer.from(assinarNFe(n1.xml), 'utf8') },
+        { name: `${n2.chave}-nfe.xml`, data: Buffer.from(assinarNFe(n2.xml), 'utf8') },
         { name: `${terceiro.chave}-nfe.xml`, data: Buffer.from(terceiro.xml, 'utf8') },
         { name: 'leiame.txt', data: Buffer.from('instrucoes', 'utf8') },
       ])

@@ -1,7 +1,7 @@
 import path from 'node:path'
 import os from 'node:os'
 import { consultarDistribuicao, consultarPorChave } from './dfe-distribuicao-client'
-import { parseResNFe, parseProcNFe, parseEvento } from './dfe-parser'
+import { parseResNFe, parseProcNFe, parseEvento, modeloFromChave } from './dfe-parser'
 import { saveRawXml, saveInboxRawXml, isCompleteDfeXml } from './dfe-storage'
 import * as inboxRepo from './repositories/dfe-inbox'
 import * as jobsRepo from './repositories/dfe-jobs'
@@ -16,8 +16,8 @@ import {
 import { processarCiencia, isCienciaEligibleDoc } from './dfe-manifestacao-job'
 import * as nsuRepo from './repositories/dfe-nsu-control'
 import * as docRepo from './repositories/dfe-documents'
-import * as eventRepo from './repositories/dfe-events'
 import * as logRepo from './repositories/dfe-sync-logs'
+import { absorverEventoDfe, reconciliarEventosPendentesDfe } from './dfe-eventos'
 import type { AppDatabase } from '../db/database'
 import { eq } from 'drizzle-orm'
 import { clients, clientFolders } from '../db/schema'
@@ -396,6 +396,65 @@ export function buildDfeSubDir(
   ].join('\\\\')
 }
 
+/**
+ * Subpasta canônica do XML de um EVENTO: a mesma árvore do documento
+ * (`<modelo>\<AAAA>\<AAAA-MM>\<ENTRADA|SAIDA>\XML`). Usa o xmlPath do documento
+ * quando já existe (o evento acompanha o documento, inclusive em layout
+ * legado durante a migração); senão monta pelo modelo da chave, emissão e
+ * direção resolvida pelos polos da empresa.
+ *
+ * Sem isso os eventos caíam em `dfe/<companyId>/` (raiz legada), recriando o
+ * layout antigo a cada coleta.
+ */
+export function resolveDfeEventoSubDir(
+  db: AppDatabase,
+  companyId: string,
+  chaveAcesso: string,
+  doc:
+    | {
+        xmlPath?: string | null
+        modelo?: string | null
+        dataEmissao?: string | null
+        emitenteCnpj?: string | null
+        destinatarioCnpj?: string | null
+        tomadorCnpj?: string | null
+        consultaCnpj?: string | null
+      }
+    | null
+    | undefined,
+  direcaoPadrao: DfeDirecaoPasta = 'ENTRADA',
+): string {
+  const xmlPath = doc?.xmlPath
+  if (xmlPath) {
+    const dir = path.dirname(xmlPath)
+    if (/(?:^|[\\/])XML$/i.test(dir)) return dir
+  }
+  const companyCnpjs = companyCnpjSet(db, companyId)
+  const consulta = onlyDigits(doc?.consultaCnpj) || [...companyCnpjs][0] || ''
+  const direcao = doc
+    ? resolveDfeDirecaoPasta(
+        {
+          chaveAcesso,
+          emitenteCnpj: doc.emitenteCnpj,
+          destinatarioCnpj: doc.destinatarioCnpj,
+          tomadorCnpj: doc.tomadorCnpj,
+          companyCnpj: consulta,
+          consultaCnpj: consulta,
+        },
+        undefined,
+        companyCnpjs,
+      )
+    : direcaoPadrao
+  return buildDfeSubDir(
+    resolveClientFolder(db, companyId),
+    doc?.modelo || modeloFromChave(chaveAcesso) || '55',
+    doc?.dataEmissao ?? new Date().toISOString(),
+    null,
+    'XML',
+    direcao,
+  )
+}
+
 export function buildDfeFileName(
   numero: string | null,
   ext: 'pdf' | 'xml',
@@ -488,6 +547,13 @@ export async function syncCompany(
   }
   RUNNING_LOCKS.add(key)
   try {
+    // Eventos que chegaram antes da nota (ou de rodadas antigas) convergem o
+    // status antes de buscar mais. Best-effort: nunca bloqueia a consulta.
+    try {
+      reconciliarEventosPendentesDfe(db, 200)
+    } catch {
+      /* reconciliação é acessória */
+    }
     await Promise.resolve()
     const started = now()
     // Garante a linha de controle (no ambiente DESTA coleta) antes do claim.
@@ -1149,42 +1215,38 @@ export async function syncCompany(
                   null,
                 )
               }
-              if (ev) {
-                const safeEvName = `${ev.chaveAcesso}-ev-${ev.tpEvento}-${(nsuDoc || '1').replace(/\D/g, '') || '1'}`
-                // Evento segue o dono do documento (ou o emitente da chave),
-                // nunca a empresa do certificado que só consultou.
-                const docDaChave = docRepo.getByChaveAnyCompany(db, ev.chaveAcesso)
-                const emitenteDaChave = emitenteCnpjFromChaveDigits(ev.chaveAcesso)
-                const eventCompanyId =
-                  docDaChave?.companyId ??
-                  resolveDfeOwnerCompanyId(ownership, [emitenteDaChave], companyId) ??
-                  companyId
-                const stored = await saveRawXml(rootPath, eventCompanyId, safeEvName, d.xml)
-                const ddoc = docRepo.getByChave(db, eventCompanyId, ev.chaveAcesso)
-                const already = eventRepo
-                  .listByChave(db, ev.chaveAcesso)
-                  .some((e) => e.tpEvento === ev.tpEvento && (e.nsu ?? '') === (nsuDoc ?? ''))
-                if (already) {
-                  qtdDuplicados++
-                } else {
-                  eventRepo.create(db, {
-                    dfeDocumentId: ddoc?.id ?? null,
-                    chaveAcesso: ev.chaveAcesso,
-                    tpEvento: ev.tpEvento,
-                    descricaoEvento: ev.descricao,
-                    nsu: nsuDoc,
-                    xmlPath: stored.relativePath,
-                    dataEvento: null,
+              const safeEvName = `${ev.chaveAcesso}-ev-${ev.tpEvento}-${(nsuDoc || '1').replace(/\D/g, '') || '1'}`
+              // Evento segue o dono do documento (ou o emitente da chave),
+              // nunca a empresa do certificado que só consultou.
+              const docDaChave = docRepo.getByChaveAnyCompany(db, ev.chaveAcesso)
+              const emitenteDaChave = emitenteCnpjFromChaveDigits(ev.chaveAcesso)
+              const eventCompanyId =
+                docDaChave?.companyId ??
+                resolveDfeOwnerCompanyId(ownership, [emitenteDaChave], companyId) ??
+                companyId
+              const ddoc = docRepo.getByChave(db, eventCompanyId, ev.chaveAcesso)
+              // Absorção única: dedupe (chave|tipo|sequência), XML arquivado
+              // uma vez, vínculo com a nota e status atualizado (cancelamento).
+              // Evento sem nota fica pendente e é reaplicado quando ela chegar.
+              const absorvido = await absorverEventoDfe(db, {
+                chaveAcesso: ev.chaveAcesso,
+                tpEvento: ev.tpEvento,
+                descricao: ev.descricao,
+                nsu: nsuDoc,
+                nSeqEvento: ev.nSeqEvento,
+                dataEvento: ev.dataEvento,
+                dfeDocumentId: ddoc?.id ?? null,
+                salvarXml: async () => {
+                  const stored = await saveRawXml(rootPath, eventCompanyId, safeEvName, d.xml, {
+                    subDir: resolveDfeEventoSubDir(db, eventCompanyId, ev.chaveAcesso, ddoc),
+                    fileName: `${safeEvName}.xml`,
                   })
-                  qtdEv++
-                }
-                // Cancelamento (110111, mesmo código do serviço CT-e/MDF-e):
-                // o documento interno passa a CANCELADO (espelha dfe-sync-servico.ts).
-                if (ddoc && ev.tpEvento === '110111') {
-                  docRepo.updateStatus(db, ddoc.id, 'CANCELADO')
-                }
-                inboxRepo.markApplied(db, inboxItem.id)
-              }
+                  return { relativePath: stored.relativePath, hash: stored.hash }
+                },
+              })
+              if (absorvido.novo) qtdEv++
+              else qtdDuplicados++
+              inboxRepo.markApplied(db, inboxItem.id)
             } else {
               // Documento não classificável (schema/XML desconhecidos): quarentena
               // com o raw preservado no inbox — nunca descartar em silêncio nem
@@ -1662,6 +1724,13 @@ export async function syncAllCompanies(
   const rootPath = options?.rootPath ?? path.join(os.homedir(), 'AurumBit', 'dfe-storage')
   const intervalMs = options?.intervalMs ?? 1000
   const companyDelayMs = options?.companyDelayMs ?? 2000
+
+  // Eventos pendentes convergem antes da varredura (best-effort).
+  try {
+    reconciliarEventosPendentesDfe(db, 200)
+  } catch {
+    /* reconciliação é acessória */
+  }
 
   const allClients = db
     .select()

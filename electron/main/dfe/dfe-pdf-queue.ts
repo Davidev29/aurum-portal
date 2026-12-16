@@ -6,6 +6,7 @@ import { generateDfePdf, DFE_PDF_LAYOUT_PRODUCER } from './dfe-pdf'
 import { DFE_INBOX_PARSER_VERSION } from './repositories/dfe-inbox'
 import * as docRepo from './repositories/dfe-documents'
 import * as jobsRepo from './repositories/dfe-jobs'
+import { derivePdfRelativePath } from './dfe-storage'
 import type { DfeVerifyExecutor } from './dfe-worker-client'
 import {
   assertSafeDfeWritePath,
@@ -47,14 +48,7 @@ export function enqueuePdfJob(
   })
 }
 
-/** Deriva o caminho do PDF a partir do caminho estruturado do XML. */
-export function derivePdfRelativePath(xmlRelativePath: string): string {
-  const segments = xmlRelativePath.split(/[\\/]+/).filter(Boolean)
-  const file = (segments.pop() ?? 'documento.xml').replace(/\.xml$/i, '.pdf')
-  const xmlIdx = segments.lastIndexOf('XML')
-  if (xmlIdx >= 0) segments[xmlIdx] = 'PDF'
-  return path.join(...segments, file)
-}
+export { derivePdfRelativePath }
 
 function sanitizeError(err: unknown, rootPath?: string): string {
   const msg = err instanceof Error ? err.message : String(err)

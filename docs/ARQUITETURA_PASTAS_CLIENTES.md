@@ -162,6 +162,17 @@ XMLs e PDFs de NF-e/NFC-e, CT-e/CT-e OS, MDF-e e GTV-e são arquivados em:
 - O worker de integridade realoca o acervo já salvo no layout antigo (sem
   direção), mantém a leitura do legado (mesmo com `xmlPath` nulo) e só remove a
   cópia antiga depois de persistir o novo caminho no banco.
+- XMLs de **evento** (ciência, cancelamento etc.) também seguem a árvore do
+  documento (mesma pasta `XML` da direção), nunca mais `dfe/<empresa>/`.
+- **Reconciliação automática do acervo** (`electron/main/dfe/dfe-acervo-layout.ts`,
+  executada ao fim de cada ronda do worker): arquivos do layout antigo (sem
+  `ENTRADA/SAIDA` ou em `dfe/<empresa>/`) são organizados **sem exclusão**:
+  - com cópia canônica existente → movidos para
+    `.quarantine/dfe-legado/<caminho original>` (preservados, fora do acervo);
+  - com canônico ausente → o XML (não-evento) é restaurado no caminho do banco;
+  - sem cadastro/atribuição → quarentena.
+  O passo é limitado por ronda (4.000 arquivos), nunca toca em `ENTRADA/SAIDA`,
+  NFS-e ou outros departamentos e poda pastas vazias do layout antigo.
 
 ## 8. Robô de leitura (Obrigações › Robô)
 

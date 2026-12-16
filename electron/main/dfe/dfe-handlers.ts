@@ -9,6 +9,7 @@ import type { AppSettings } from '../../../shared/types'
 import type { AppDatabase } from '../db/database'
 import { AppError } from '../errors'
 import * as docRepo from './repositories/dfe-documents'
+import * as eventRepo from './repositories/dfe-events'
 import * as nsuRepo from './repositories/dfe-nsu-control'
 import * as serviceNsuRepo from './repositories/dfe-service-nsu-control'
 import * as syncLogRepo from './repositories/dfe-sync-logs'
@@ -38,6 +39,8 @@ import {
 import * as coverageRepo from './repositories/dfe-saida-coverage'
 import * as saidaRunsRepo from './repositories/dfe-saida-runs'
 import * as chaveJobsRepo from './repositories/dfe-chave-jobs'
+import * as portalJobsRepo from './repositories/dfe-portal-jobs'
+import { runDfePortalTick } from './dfe-portal-worker'
 import { runDfeSaidaTickNow } from './dfe-saida-worker'
 import { enqueueChavesText, runChaveRecoveryTick } from './dfe-chave-recovery'
 import { addMonths } from './dfe-saida-intelligence'
@@ -420,6 +423,26 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
       mime: 'application/pdf',
       bytesBase64: Buffer.from(pdfBytes).toString('base64'),
     }
+  })
+
+  // Linha do tempo de eventos da nota (cancelamento, CC-e, manifestações…):
+  // só metadados de negócio; XML cru e caminhos de disco nunca cruzam o IPC.
+  handle(IPC.dfe.documents.events, z.object({ id: z.string().min(1) }), async (input) => {
+    assertEnabled(deps)
+    const doc = docRepo.getById(db, input.id)
+    if (!doc) throw new AppError('NOT_FOUND', 'Documento DF-e nao encontrado')
+    return eventRepo.listByChave(db, doc.chaveAcesso).map((evento) => ({
+      id: evento.id,
+      tpEvento: evento.tpEvento,
+      descricaoEvento: evento.descricaoEvento,
+      nSeqEvento: evento.nSeqEvento,
+      dataEvento: evento.dataEvento,
+      status: evento.status,
+      efeito: evento.efeito,
+      nsu: evento.nsu,
+      temXml: Boolean(evento.xmlPath),
+      createdAt: evento.createdAt,
+    }))
   })
 
   handle(
@@ -1648,4 +1671,62 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
     })
     return depois
   })
+
+  // ---------------------------------------------------------------------------
+  // Fila dedicada do portal (SIGA / 641): download por chave com o A1.
+  // ---------------------------------------------------------------------------
+  handle(IPC.dfe.portal.counts, null, async () => {
+    assertEnabled(deps)
+    return portalJobsRepo.counts(db)
+  })
+
+  handle(
+    IPC.dfe.portal.enqueue,
+    z.object({
+      companyId: z.string().min(1),
+      chaveAcesso: z.string().regex(/^\d{44}$/, 'chave invalida'),
+    }),
+    async (input) => {
+      assertEnabled(deps)
+      const client = getClient(db, input.companyId)
+      if (!client) throw new AppError('NOT_FOUND', 'Cliente nao encontrado')
+      const cnpj = resolveDfeAnchorCnpj(db, input.companyId, client.document)
+      if (!cnpj) throw new AppError('VALIDATION', 'Empresa sem CNPJ para consulta no portal')
+      const out = portalJobsRepo.enqueue(db, {
+        companyId: input.companyId,
+        cnpj,
+        chaveAcesso: input.chaveAcesso,
+        origem: 'manual',
+      })
+      deps.audit?.('dfe.portal_enqueue', 'dfe_portal_jobs', out.id, {
+        companyId: input.companyId,
+        inserted: out.inserted,
+      })
+      return out
+    },
+  )
+
+  handle(IPC.dfe.portal.cancel, z.object({ id: z.string().min(1) }), async (input) => {
+    assertEnabled(deps)
+    const canceled = portalJobsRepo.cancel(db, input.id)
+    deps.audit?.('dfe.portal_cancel', 'dfe_portal_jobs', input.id, { canceled })
+    return canceled
+  })
+
+  handle(
+    IPC.dfe.portal.runNow,
+    z.object({ maxPerTick: z.number().int().min(1).max(50).optional() }).optional(),
+    async (input) => {
+      assertEnabled(deps)
+      return runDfePortalTick({
+        db,
+        getSettings: deps.getSettings,
+        isVaultUnlocked: deps.isVaultUnlocked,
+        vault: deps.vault,
+        broadcast: deps.broadcast,
+        audit: deps.audit,
+        maxPerTick: input?.maxPerTick,
+      })
+    },
+  )
 }

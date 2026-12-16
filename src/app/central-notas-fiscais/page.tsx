@@ -26,6 +26,7 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { ScreenSkeleton } from '@/components/ui/primitives'
 import { ErrorBoundary } from '@/components/error-boundary'
 import { DfeDocumentsTable } from '@/components/dfe/dfe-documents-table'
+import { DfeBuscaNotasDialog } from '@/components/dfe/dfe-busca-notas-dialog'
 import {
   loadAbaCte,
   loadAbaCteOs,
@@ -42,7 +43,7 @@ import { dfeSaidasBaixarPortal, dfeSaidasImportar, dfeSaidasSolicitarPortal } fr
 import { useDfeCounts, useDfeSync } from '@/lib/dfe-queries'
 import { useNfseColetasCounts } from '@/lib/nfse-queries'
 import { useDfeSyncStore } from '@/lib/dfe-sync-store'
-import { buscarNovasNotas } from '@/lib/busca-notas'
+import { buscarNovasNotas, type BuscaNotasOpcoes } from '@/lib/busca-notas'
 import { useBuscaNotasStore } from '@/lib/busca-notas-store'
 import { setSearchParams, useSearchParam } from '@/lib/hooks'
 import { useClients, useSettings } from '@/lib/queries'
@@ -180,6 +181,7 @@ export default function CentralNotasFiscaisPage() {
     null,
   )
   const [recoveryOpen, setRecoveryOpen] = React.useState(false)
+  const [buscaOpen, setBuscaOpen] = React.useState(false)
   const queryClient = useQueryClient()
   const refreshDfeQueries = React.useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: ['dfe'] })
@@ -267,11 +269,24 @@ export default function CentralNotasFiscaisPage() {
     }
   }, [requireSelectedCompany, saidaCompetencia, refreshDfeQueries])
 
-  // Busca global de novas notas (todos os modelos): o orquestrador roda fora
-  // da tela, então continua mesmo se o usuário sair da Central.
+  // Busca de novas notas (todos os modelos): abre o diálogo de opções
+  // (empresa, documentos, período). O orquestrador roda fora da tela, então
+  // continua mesmo se o usuário sair da Central.
   const handleBuscarNovasNotas = React.useCallback(() => {
-    void buscarNovasNotas()
+    setBuscaOpen(true)
   }, [])
+
+  const handleConfirmBusca = React.useCallback(
+    (opcoes: BuscaNotasOpcoes) => {
+      void buscarNovasNotas(opcoes).finally(() => {
+        // Fechamento garantido: os eventos mantêm a UI viva durante a coleta,
+        // mas o resultado final é a fonte de verdade das duas árvores.
+        void queryClient.invalidateQueries({ queryKey: ['dfe'] })
+        void queryClient.invalidateQueries({ queryKey: ['nfse'] })
+      })
+    },
+    [queryClient],
+  )
 
   const handleManualSyncCompany = React.useCallback(
     async (servico: 'nfe' | 'cte' | 'mdfe' = 'nfe') => {
@@ -576,7 +591,7 @@ export default function CentralNotasFiscaisPage() {
                   : undefined
           const nfseTitle =
             item.value === 'nfse' && nfseCounts
-              ? `Entradas (tomadas): ${nfseCounts.entrada} · Saídas (prestadas): ${nfseCounts.saida} · Indefinidas: ${nfseCounts.indefinida}`
+              ? `Entradas (tomadas): ${nfseCounts.entrada} · Saídas (prestadas): ${nfseCounts.saida} · Sem direção: ${nfseCounts.indefinida}`
               : undefined
           return (
             <button
@@ -751,6 +766,13 @@ export default function CentralNotasFiscaisPage() {
         open={recoveryOpen}
         onOpenChange={setRecoveryOpen}
         initialCompanyId={clientId}
+      />
+      <DfeBuscaNotasDialog
+        open={buscaOpen}
+        onOpenChange={setBuscaOpen}
+        initialCompanyId={clientId}
+        running={buscaRunning}
+        onConfirm={handleConfirmBusca}
       />
     </AppShell>
   )

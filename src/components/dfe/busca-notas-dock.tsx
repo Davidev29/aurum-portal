@@ -56,6 +56,7 @@ export function BuscaNotasDock() {
   const listaId = React.useId()
   const visivel = useBuscaNotasStore((s) => s.visivel)
   const executando = useBuscaNotasStore((s) => s.executando)
+  const escopo = useBuscaNotasStore((s) => s.escopo)
   const passos = useBuscaNotasStore((s) => s.passos)
   const totalNotas = useBuscaNotasStore((s) => s.totalNotas)
   const erros = useBuscaNotasStore((s) => s.erros)
@@ -102,7 +103,7 @@ export function BuscaNotasDock() {
           </p>
           <p className="truncate text-[10px] text-[var(--pv-muted)]">
             {executando
-              ? (passoRodando?.label ?? 'Preparando…') + ' · todas as empresas'
+              ? `${passoRodando?.label ?? 'Preparando…'} · ${escopo ?? 'todas as empresas'}`
               : `${ordem.length} empresa(s) · ${totalNotas} nota(s) nova(s)${erros > 0 ? ` · ${erros} alerta(s)` : ''}`}
           </p>
         </div>

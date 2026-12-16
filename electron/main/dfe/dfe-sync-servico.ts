@@ -8,6 +8,7 @@ import {
   buildDfeSubDir,
   companyCnpjSet,
   resolveClientFolder,
+  resolveDfeEventoSubDir,
   DfeQuarantineError,
 } from './dfe-sync'
 import { resolveDfeDirecaoPasta } from '../../../shared/dfe-direcao'
@@ -26,8 +27,8 @@ import {
 } from './dfe-servico-distribuicao'
 import * as serviceNsuRepo from './repositories/dfe-service-nsu-control'
 import * as docRepo from './repositories/dfe-documents'
-import * as eventRepo from './repositories/dfe-events'
 import * as logRepo from './repositories/dfe-sync-logs'
+import { absorverEventoDfe } from './dfe-eventos'
 import type { AppDatabase } from '../db/database'
 
 /**
@@ -525,28 +526,27 @@ export async function syncServiceCompany(
                 throw new Error(`evento de modelo ${evModelo} fora do servico ${servico.rotulo}`)
               }
               const safeEvName = `${ev.chaveAcesso}-ev-${ev.tpEvento}-${(d.nsu || '1').replace(/\D/g, '') || '1'}`
-              const stored = await saveRawXml(rootPath, companyId, safeEvName, d.xml)
               const ddoc = docRepo.getByChave(db, companyId, ev.chaveAcesso)
-              const evExistsExact = eventRepo
-                .listByChave(db, ev.chaveAcesso)
-                .some((e) => e.tpEvento === ev.tpEvento && (e.nsu ?? '') === (d.nsu ?? ''))
-              if (!evExistsExact) {
-                eventRepo.create(db, {
-                  dfeDocumentId: ddoc?.id ?? null,
-                  chaveAcesso: ev.chaveAcesso,
-                  tpEvento: ev.tpEvento,
-                  descricaoEvento: ev.descricao,
-                  nsu: d.nsu,
-                  xmlPath: stored.relativePath,
-                  dataEvento: null,
-                })
-                qtdEv++
-              } else {
-                qtdDuplicados++
-              }
-              if (ddoc && ev.tpEvento === servico.tpEventoCancelamento) {
-                docRepo.updateStatus(db, ddoc.id, 'CANCELADO')
-              }
+              // Mesma absorção da NF-e: dedupe, XML uma vez, vínculo com a
+              // nota e status por allowlist (110111/110112 = cancelado).
+              const absorvido = await absorverEventoDfe(db, {
+                chaveAcesso: ev.chaveAcesso,
+                tpEvento: ev.tpEvento,
+                descricao: ev.descricao,
+                nsu: d.nsu,
+                nSeqEvento: ev.nSeqEvento,
+                dataEvento: ev.dataEvento,
+                dfeDocumentId: ddoc?.id ?? null,
+                salvarXml: async () => {
+                  const stored = await saveRawXml(rootPath, companyId, safeEvName, d.xml, {
+                    subDir: resolveDfeEventoSubDir(db, companyId, ev.chaveAcesso, ddoc),
+                    fileName: `${safeEvName}.xml`,
+                  })
+                  return { relativePath: stored.relativePath, hash: stored.hash }
+                },
+              })
+              if (absorvido.novo) qtdEv++
+              else qtdDuplicados++
               inboxRepo.markApplied(db, inboxItem.id)
             } else if (isCompleteDfeXml(d.xml)) {
               const savedDoc = await saveCompleteServicoDocument(

@@ -7,6 +7,7 @@ import { createClient } from '../../electron/main/db/repositories/clients'
 import { IPC } from '../../shared/contracts'
 import { registerDfeHandlers } from '../../electron/main/dfe/dfe-handlers'
 import * as docRepo from '../../electron/main/dfe/repositories/dfe-documents'
+import * as eventRepo from '../../electron/main/dfe/repositories/dfe-events'
 import * as coverageRepo from '../../electron/main/dfe/repositories/dfe-saida-coverage'
 
 const CNPJ_A = '11222333000181'
@@ -105,6 +106,52 @@ describe('DF-e handlers — serviço CT-e/MDF-e', () => {
       // Segundo clique não reabre o que já está na fila.
       const res2 = (await retryFn({ companyId: a.id } as never)) as { reabertas: number }
       expect(res2.reabertas).toBe(0)
+    } finally {
+      close()
+    }
+  })
+
+  it('events: devolve a linha do tempo sanitizada (sem XML/caminho) e ordenada', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'dfe-hnd-events-'))
+    const { db, close } = createDatabase(path.join(dir, 'test.db'))
+    try {
+      const a = createClient(db, { name: 'ALPHA LTDA', document: CNPJ_A, type: 'PJ' })
+      const doc = docRepo.upsert(db, {
+        companyId: a.id,
+        chaveAcesso: chave('55', CNPJ_TRANS, 401),
+        modelo: '55',
+        tipo: 'NF-e',
+        status: 'COMPLETO',
+        emitenteCnpj: CNPJ_TRANS,
+        destinatarioCnpj: CNPJ_A,
+      })
+      eventRepo.create(db, {
+        dfeDocumentId: doc.id,
+        chaveAcesso: doc.chaveAcesso,
+        tpEvento: '110111',
+        descricaoEvento: 'Cancelamento',
+        nSeqEvento: '1',
+        dataEvento: '2026-11-20T10:00:00-03:00',
+        nsu: '10',
+        xmlPath: 'Cliente/EVENTOS/segredo.xml',
+      })
+      eventRepo.create(db, {
+        dfeDocumentId: null,
+        chaveAcesso: doc.chaveAcesso,
+        tpEvento: '210210',
+        descricaoEvento: 'Ciência da Operação',
+        nSeqEvento: '1',
+        dataEvento: '2026-11-19T10:00:00-03:00',
+      })
+      const fns = captureHandlers(db, { dfeModuleEnabled: true })
+      const eventsFn = fns.get(IPC.dfe.documents.events)!
+      const eventos = (await eventsFn({ id: doc.id } as never)) as Array<Record<string, unknown>>
+      // Ordem cronológica pelo evento (o mais antigo primeiro).
+      expect(eventos.map((e) => e.tpEvento)).toEqual(['210210', '110111'])
+      expect(eventos[1]).toMatchObject({ status: 'pendente', nsu: '10', temXml: true })
+      // Nem XML cru nem caminho de disco cruzam o IPC.
+      expect(JSON.stringify(eventos)).not.toContain('segredo')
+      expect(eventos[0]).not.toHaveProperty('xmlPath')
     } finally {
       close()
     }

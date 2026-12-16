@@ -24,8 +24,8 @@ import { createGateway } from '../../electron/main/nfse/infrastructure/sefin-ada
 
 describe('Coleta de NFS-e de entrada via ADN Contribuintes', () => {
   it('busca /contribuintes/DFe/{NSU} e converte o XML gzipado do lote', async () => {
-    const chave = '12345678901234567890123456789012345678901234'
-    const xml = `<NFS><infNFSe><chNFSe>${chave}</chNFSe><dhEmi>2026-11-03T10:00:00-03:00</dhEmi><xNome>Prestadora</xNome><CNPJ>99988877766655</CNPJ><vServ>100.00</vServ><nNFSe>42</nNFSe></infNFSe></NFS>`
+    const chave = '12345678901234567890123456789012345678901234567890'
+    const xml = `<NFSe><infNFSe><chNFSe>${chave}</chNFSe><dhEmi>2026-11-03T10:00:00-03:00</dhEmi><xNome>Prestadora</xNome><CNPJ>99988877766655</CNPJ><vServ>100.00</vServ><nNFSe>42</nNFSe></infNFSe></NFSe>`
     let urlChamada = ''
     const gateway = createGateway('homologacao', async (url, init) => {
       urlChamada = String(url)
@@ -68,7 +68,7 @@ describe('Coleta de NFS-e de entrada via ADN Contribuintes', () => {
         name: 'Tomadora NSU',
         document: '11222333000181',
       })
-      const chaves = ['1'.repeat(44), '2'.repeat(44)]
+      const chaves = ['1'.repeat(50), '2'.repeat(50)]
       const gatewayFactory = () => ({
         consultarTomadas: async (filtro: { nsu?: number | string }) => {
           const pagina = Number(filtro.nsu ?? 0)
@@ -80,7 +80,10 @@ describe('Coleta de NFS-e de entrada via ADN Contribuintes', () => {
                 chaveAcesso: chaves[pagina]!,
                 numero: String(pagina + 1),
                 competencia: '2026-11',
-                xmlBase64: Buffer.from('<NFS><vServ>10</vServ></NFS>', 'utf8').toString('base64'),
+                xmlBase64: Buffer.from(
+                  '<NFSe><infNFSe><vServ>10</vServ></infNFSe></NFSe>',
+                  'utf8',
+                ).toString('base64'),
               },
             ],
             raw: { simulado: false, ultimoNSU: pagina + 1 },
@@ -383,7 +386,7 @@ describe('Direção fiscal das notas coletadas (ADN)', () => {
   const OUTRO = '04252011000110'
 
   it('classifica como saída quando o cliente é o prestador no XML', () => {
-    const xml = `<NFS><infNFSe><prest><CNPJ>${CLIENTE}</CNPJ></prest><toma><CNPJ>${OUTRO}</CNPJ></toma></infNFSe></NFS>`
+    const xml = `<NFSe><infNFSe><prest><CNPJ>${CLIENTE}</CNPJ></prest><toma><CNPJ>${OUTRO}</CNPJ></toma></infNFSe></NFSe>`
     expect(
       classificarDirecao(CLIENTE, {
         emitenteDocumento: null,
@@ -393,7 +396,7 @@ describe('Direção fiscal das notas coletadas (ADN)', () => {
   })
 
   it('classifica como entrada quando o cliente é o tomador no XML', () => {
-    const xml = `<NFS><infNFSe><prest><CNPJ>${OUTRO}</CNPJ></prest><toma><CNPJ>${CLIENTE}</CNPJ></toma></infNFSe></NFS>`
+    const xml = `<NFSe><infNFSe><prest><CNPJ>${OUTRO}</CNPJ></prest><toma><CNPJ>${CLIENTE}</CNPJ></toma></infNFSe></NFSe>`
     expect(
       classificarDirecao(CLIENTE, {
         emitenteDocumento: null,
@@ -417,10 +420,10 @@ describe('Direção fiscal das notas coletadas (ADN)', () => {
         name: 'Empresa Direção',
         document: CLIENTE,
       })
-      const chaveEntrada = '1'.repeat(44)
-      const chaveSaida = '2'.repeat(44)
-      const xmlEntrada = `<NFS><infNFSe><chNFSe>${chaveEntrada}</chNFSe><prest><CNPJ>${OUTRO}</CNPJ></prest><toma><CNPJ>${CLIENTE}</CNPJ></toma><dCompet>2026-11-01</dCompet></infNFSe></NFS>`
-      const xmlSaida = `<NFS><infNFSe><chNFSe>${chaveSaida}</chNFSe><prest><CNPJ>${CLIENTE}</CNPJ></prest><toma><CNPJ>${OUTRO}</CNPJ></toma><dCompet>2026-11-01</dCompet></infNFSe></NFS>`
+      const chaveEntrada = '1'.repeat(50)
+      const chaveSaida = '2'.repeat(50)
+      const xmlEntrada = `<NFSe><infNFSe><chNFSe>${chaveEntrada}</chNFSe><prest><CNPJ>${OUTRO}</CNPJ></prest><toma><CNPJ>${CLIENTE}</CNPJ></toma><dCompet>2026-11-01</dCompet></infNFSe></NFSe>`
+      const xmlSaida = `<NFSe><infNFSe><chNFSe>${chaveSaida}</chNFSe><prest><CNPJ>${CLIENTE}</CNPJ></prest><toma><CNPJ>${OUTRO}</CNPJ></toma><dCompet>2026-11-01</dCompet></infNFSe></NFSe>`
       const pdfOficial = Buffer.from('%PDF-1.4\nDANFSE OFICIAL ADN\n%%EOF')
 
       const gatewayFactory = () => ({
@@ -484,8 +487,8 @@ describe('Direção fiscal das notas coletadas (ADN)', () => {
         name: 'Empresa Realocação',
         document: CLIENTE,
       })
-      const chave = '3'.repeat(44)
-      const xml = `<NFS><infNFSe><chNFSe>${chave}</chNFSe><prest><CNPJ>${CLIENTE}</CNPJ></prest><toma><CNPJ>${OUTRO}</CNPJ></toma><dCompet>2026-11-01</dCompet></infNFSe></NFS>`
+      const chave = '3'.repeat(50)
+      const xml = `<NFSe><infNFSe><chNFSe>${chave}</chNFSe><prest><CNPJ>${CLIENTE}</CNPJ></prest><toma><CNPJ>${OUTRO}</CNPJ></toma><dCompet>2026-11-01</dCompet></infNFSe></NFSe>`
       const existente = coletasRepo.upsert(db, {
         clientId: cliente.id,
         chaveAcesso: chave,

@@ -34,6 +34,8 @@ export interface NfseHandlerDeps {
     metadata?: Record<string, unknown>,
   ) => void
   vault?: unknown
+  /** Avisa o renderer (contadores/listas NFS-e) depois de coleta manual. */
+  broadcast?: (channel: string, payload?: unknown) => void
 }
 
 function assertEnabled(deps: NfseHandlerDeps): void {
@@ -115,7 +117,7 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
       // Mesmo lock do Worker DF-e: nunca duas consultas ao ADN para a mesma
       // empresa/ambiente (o cursor teria dois donos).
       const ambiente = input.ambiente ?? tomadasService.resolverAmbienteNfse(deps.getSettings())
-      return withColeta(coletaKey(input.clientId, ambiente), () =>
+      const resultado = await withColeta(coletaKey(input.clientId, ambiente), () =>
         tomadasService.buscarTomadas(db, serviceDeps(deps), {
           clientId: input.clientId,
           competencia: input.competencia,
@@ -127,6 +129,14 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
           ambiente,
         }),
       )
+      // Coleta manual também alimenta as abas/contadores NFS-e ao vivo (o
+      // Worker já faz isso por empresa); sem evento a UI só reagia ao reabrir.
+      const novas = Number((resultado as { novas?: number } | null)?.novas ?? 0)
+      const atualizadas = Number((resultado as { atualizadas?: number } | null)?.atualizadas ?? 0)
+      if (novas > 0 || atualizadas > 0) {
+        deps.broadcast?.('nfse:changed', { origem: 'manual', clientId: input.clientId })
+      }
+      return resultado
     },
   )
 

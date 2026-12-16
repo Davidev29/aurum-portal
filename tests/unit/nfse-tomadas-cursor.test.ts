@@ -17,11 +17,12 @@ import * as nsuControlRepo from '../../electron/main/nfse/infrastructure/nfse-ns
 const CNPJ = '11222333000181'
 
 function chave(i: number): string {
-  return String(i).padStart(44, '0')
+  // Chave NFS-e nacional: 50 posições alfanuméricas.
+  return String(i).padStart(50, '0')
 }
 
 function itemTomada(i: number, opts: { nsu?: number; semXml?: boolean } = {}): TomadaConsultada {
-  const xml = `<NFS><chNFSe>${chave(i)}</chNFSe><dCompet>2026-11-01</dCompet><vServ>10.00</vServ></NFS>`
+  const xml = `<NFSe><infNFSe><chNFSe>${chave(i)}</chNFSe><dCompet>2026-11-01</dCompet><vServ>10.00</vServ></infNFSe></NFSe>`
   return {
     chaveAcesso: chave(i),
     ...(opts.nsu !== undefined ? { nsu: opts.nsu } : {}),
@@ -238,7 +239,7 @@ describe('NFS-e tomadas — cursor NSU persistido (v37)', () => {
   })
 
   it('(d2) adapter real: LoteDFe sem ArquivoXml é filtrado, contado no raw e NSU por item é exposto', async () => {
-    const xml = `<NFS><infNFSe><chNFSe>${chave(11)}</chNFSe><dCompet>2026-11-01</dCompet><vServ>10.00</vServ></infNFSe></NFS>`
+    const xml = `<NFSe><infNFSe><chNFSe>${chave(11)}</chNFSe><dCompet>2026-11-01</dCompet><vServ>10.00</vServ></infNFSe></NFSe>`
     const body = {
       UltimoNSU: 9,
       LoteDFe: [

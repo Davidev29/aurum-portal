@@ -4,6 +4,8 @@ import { listClients } from '../../db/repositories/clients'
 import { listCertificatesForClient } from '../../db/repositories/certificates'
 import * as nsuControlRepo from '../infrastructure/nfse-nsu-control'
 import { buscarTomadas, resolverAmbienteNfse, type TomadasDeps } from './tomadas-service'
+import { normalizarTiposDocumentoNfse } from './acervo-normalizacao'
+import { reconciliarEventosPendentes } from './eventos-nfse'
 import { coletaKey, releaseColeta, tryAcquireColeta } from './coleta-lock'
 
 /**
@@ -101,6 +103,22 @@ export async function runNfseColetaRound(
   const settings = deps.getSettings()
 
   if (settings.nfseModuleEnabled !== true) return vazio('Módulo NFS-e desativado')
+  // Normalização do acervo legado não depende de transporte: roda mesmo numa
+  // ronda sem coleta para evento/DPS deixarem de aparecer como nota.
+  const root = settings.filesRoot?.path
+  if (root) {
+    try {
+      await normalizarTiposDocumentoNfse(deps.db, root, 50)
+    } catch {
+      /* best-effort: a coleta segue */
+    }
+  }
+  // Evento que chegou antes da nota: aplica assim que a nota existir.
+  try {
+    reconciliarEventosPendentes(deps.db, 200)
+  } catch {
+    /* best-effort: a coleta segue */
+  }
   if (settings.dfeNfseEnabled !== true) return vazio('Passo NFS-e do Worker desativado')
   // Sem transporte real a coleta é simulada (lista vazia): o Worker não tem o
   // que buscar nem monitorar. O botão manual continua dando feedback do modo.

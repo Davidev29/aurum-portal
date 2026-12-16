@@ -1820,4 +1820,118 @@ CREATE INDEX IF NOT EXISTS communication_schedules_next_idx
   ON communication_schedules(enabled, next_run_at);
 `,
   },
+  {
+    // Fila DEDICADA do download pelo portal da SEFAZ-CE (SIGA/SIGET), separada
+    // de dfe_chave_jobs: a chave sai da distribuição nacional (641) e é
+    // processada no portal com lease próprio. dfe_portal_scans guarda o cursor
+    // do SIGA por empresa para não rebaixar/invalidar a varredura a cada job.
+    // Aditiva, tabelas novas — nenhuma tabela existente é tocada.
+    version: 46,
+    name: 'dfe_portal_jobs',
+    sql: `
+CREATE TABLE IF NOT EXISTS dfe_portal_jobs (
+  id TEXT PRIMARY KEY NOT NULL,
+  company_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  cnpj TEXT NOT NULL,
+  chave_acesso TEXT NOT NULL,
+  origem TEXT NOT NULL DEFAULT 'siga',
+  status TEXT NOT NULL DEFAULT 'pendente',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_retry_at TEXT,
+  last_error TEXT,
+  http_status INTEGER,
+  document_id TEXT,
+  source_ref TEXT,
+  locked_at TEXT,
+  locked_until TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS dfe_portal_jobs_company_chave_unique ON dfe_portal_jobs(company_id, chave_acesso);
+CREATE INDEX IF NOT EXISTS dfe_portal_jobs_status_idx ON dfe_portal_jobs(status, next_retry_at);
+CREATE INDEX IF NOT EXISTS dfe_portal_jobs_company_idx ON dfe_portal_jobs(company_id, status);
+
+CREATE TABLE IF NOT EXISTS dfe_portal_scans (
+  company_id TEXT PRIMARY KEY NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  cnpj TEXT,
+  status TEXT NOT NULL DEFAULT 'aguardando',
+  cursor TEXT,
+  last_scan_at TEXT,
+  next_scan_at TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS dfe_portal_scans_status_idx ON dfe_portal_scans(status, next_scan_at);
+`,
+  },
+  {
+    // Tipo do documento no acervo NFS-e. Eventos da NFS-e (cancelamento/
+    // substituição) NÃO são notas: nunca entram na listagem nem nos contadores.
+    // NULL = linha legada ainda não classificada; a normalização lê o XML
+    // arquivado e grava nfse/evento/outro. Linha sem XML não prova ser NFS-e:
+    // fica 'indeterminado' (visível), nunca afirmada como nota fiscal.
+    version: 47,
+    name: 'nfse_collected_tipo_documento',
+    sql: `
+ALTER TABLE nfse_collected_notes ADD COLUMN tipo_documento TEXT;
+UPDATE nfse_collected_notes SET tipo_documento = 'indeterminado' WHERE xml_relative_path IS NULL;
+CREATE INDEX IF NOT EXISTS nfse_collected_notes_tipo_idx ON nfse_collected_notes(tipo_documento);
+`,
+  },
+  {
+    // Eventos da NFS-e (cancelamento/substituição/manifestação) como
+    // documentos próprios: nunca colidem com a nota, sobrevivem à ausência
+    // dela e são reaplicados quando a nota chega. `dedupe_key` = Id do evento
+    // (EVT...) ou chave+tipo+sequência; `efeito` é a situação comprovada;
+    // `status` = pendente (sem nota-pai), aplicado ou ignorado (sem efeito).
+    version: 48,
+    name: 'nfse_events',
+    sql: `
+CREATE TABLE IF NOT EXISTS nfse_events (
+  id TEXT PRIMARY KEY NOT NULL,
+  client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  chave_nfse TEXT NOT NULL,
+  dedupe_key TEXT NOT NULL,
+  id_evento TEXT,
+  tipo_evento TEXT,
+  n_seq_evento TEXT,
+  descricao TEXT,
+  data_evento TEXT,
+  efeito TEXT,
+  status TEXT NOT NULL DEFAULT 'pendente',
+  nsu TEXT,
+  xml_relative_path TEXT,
+  xml_sha256 TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS nfse_events_client_dedupe_unique
+  ON nfse_events(client_id, dedupe_key);
+CREATE INDEX IF NOT EXISTS nfse_events_client_chave_idx
+  ON nfse_events(client_id, chave_nfse);
+CREATE INDEX IF NOT EXISTS nfse_events_status_idx ON nfse_events(status);
+`,
+  },
+  {
+    // Eventos DF-e passam a ser absorvidos como documentos próprios: status
+    // de aplicação (pendente/aplicado/ignorado), efeito comprovado, sequência
+    // do evento e chave de dedupe. O documento-pai é vinculado/reaplicado
+    // quando a nota chega. Aditiva e compatível com as linhas existentes.
+    version: 49,
+    name: 'dfe_events_absorcao',
+    sql: `
+ALTER TABLE dfe_events ADD COLUMN n_seq_evento TEXT;
+ALTER TABLE dfe_events ADD COLUMN status TEXT NOT NULL DEFAULT 'pendente';
+ALTER TABLE dfe_events ADD COLUMN efeito TEXT;
+ALTER TABLE dfe_events ADD COLUMN dedupe_key TEXT;
+ALTER TABLE dfe_events ADD COLUMN updated_at TEXT;
+UPDATE dfe_events
+   SET dedupe_key = chave_acesso || '|' || tp_evento || '|legado-' || id
+ WHERE dedupe_key IS NULL;
+UPDATE dfe_events SET updated_at = created_at WHERE updated_at IS NULL;
+CREATE INDEX IF NOT EXISTS dfe_events_dedupe_idx ON dfe_events(dedupe_key);
+CREATE INDEX IF NOT EXISTS dfe_events_status_idx ON dfe_events(status);
+`,
+  },
 ]

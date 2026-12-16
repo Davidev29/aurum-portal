@@ -8,6 +8,7 @@ import {
   Eye,
   FileCode2,
   FileText,
+  History,
   Maximize2,
   Minus,
   Plus,
@@ -25,9 +26,9 @@ import {
 } from '@/components/ui/dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { useDfeDocumentPdf, useDfeDocumentXml } from '@/lib/dfe-queries'
+import { useDfeDocumentEvents, useDfeDocumentPdf, useDfeDocumentXml } from '@/lib/dfe-queries'
 import type { DfeDocumentItem } from '@/lib/dfe-api'
-import { formatCnpjFull } from '@/lib/dfe-format'
+import { dfeEventoLabel, dfeEventoStatusDisplay, formatCnpjFull } from '@/lib/dfe-format'
 
 // Reexportado por compatibilidade: os consumidores antigos continuam
 // importando de `@/components/dfe/dfe-pdf-preview-dialog` sem quebrar.
@@ -398,7 +399,7 @@ export function DfePdfPreviewDialog({
   onOpenChange,
   document: doc,
 }: DfePdfPreviewDialogProps) {
-  const [activeMode, setActiveMode] = React.useState<'pdf' | 'xml'>('pdf')
+  const [activeMode, setActiveMode] = React.useState<'pdf' | 'xml' | 'eventos'>('pdf')
   const [copiedKey, setCopiedKey] = React.useState(false)
   const [zoom, setZoom] = React.useState(100)
   const [fitWidth, setFitWidth] = React.useState(false)
@@ -409,6 +410,10 @@ export function DfePdfPreviewDialog({
   const docId = doc?.id ?? null
   const { data: pdfData, isLoading: pdfLoading } = useDfeDocumentPdf(docId, open && Boolean(docId))
   const { data: xmlData, isLoading: xmlLoading } = useDfeDocumentXml(docId, open && Boolean(docId))
+  const { data: eventosData, isLoading: eventosLoading } = useDfeDocumentEvents(
+    docId,
+    open && Boolean(docId),
+  )
 
   React.useEffect(() => {
     if (open) {
@@ -456,7 +461,7 @@ export function DfePdfPreviewDialog({
   }, [pdfBlobUrl])
 
   React.useEffect(() => {
-    if (!fitWidth || activeMode === 'xml' || canvasWidth <= 0) return
+    if (!fitWidth || activeMode !== 'pdf' || canvasWidth <= 0) return
     // A4 do PDF a 96 dpi ≈ 794 px; o DANFE HTML gerado limita em 860 px.
     const baseWidth = activeMode === 'pdf' && pdfBlobUrl ? 794 : 860
     const next = Math.round((canvasWidth / baseWidth) * 100)
@@ -558,7 +563,7 @@ export function DfePdfPreviewDialog({
   const emissionLabel = formatDfeEmission(doc.dataEmissao)
   const numeroNota = doc.numeroNota || doc.numero || '—'
   const serieNota = doc.serie || '1'
-  const isXmlMode = activeMode === 'xml'
+  const isPdfMode = activeMode === 'pdf'
   const showingPdfFallback = activeMode === 'pdf' && !pdfLoading && !pdfBlobUrl
 
   return (
@@ -610,6 +615,16 @@ export function DfePdfPreviewDialog({
                   <FileCode2 className="h-3.5 w-3.5" />
                   XML
                 </Button>
+                <Button
+                  size="sm"
+                  variant={activeMode === 'eventos' ? 'default' : 'secondary'}
+                  className="h-7 px-2 text-[11px]"
+                  onClick={() => setActiveMode('eventos')}
+                  title="Eventos da nota: cancelamento, carta de correção, manifestações"
+                >
+                  <History className="h-3.5 w-3.5" />
+                  Eventos{eventosData?.length ? ` (${eventosData.length})` : ''}
+                </Button>
                 {showingPdfFallback ? (
                   <span className="hidden truncate text-[10px] text-[var(--pv-muted)] sm:inline">
                     PDF indisponível — resumo DANFE
@@ -625,7 +640,7 @@ export function DfePdfPreviewDialog({
                 <Button
                   size="icon-xs"
                   variant="ghost"
-                  disabled={zoom <= 50 || isXmlMode}
+                  disabled={zoom <= 50 || !isPdfMode}
                   onClick={() => {
                     setFitWidth(false)
                     setZoom((value) => Math.max(50, value - 25))
@@ -650,7 +665,7 @@ export function DfePdfPreviewDialog({
                 <Button
                   size="icon-xs"
                   variant="ghost"
-                  disabled={zoom >= 200 || isXmlMode}
+                  disabled={zoom >= 200 || !isPdfMode}
                   onClick={() => {
                     setFitWidth(false)
                     setZoom((value) => Math.min(200, value + 25))
@@ -663,11 +678,11 @@ export function DfePdfPreviewDialog({
                 <Button
                   size="icon-xs"
                   variant={fitWidth ? 'secondary' : 'ghost'}
-                  disabled={isXmlMode}
+                  disabled={!isPdfMode}
                   aria-pressed={fitWidth}
                   onClick={() => setFitWidth((value) => !value)}
                   aria-label="Ajustar à largura"
-                  title={isXmlMode ? 'Indisponível no XML' : 'Ajustar à largura'}
+                  title={isPdfMode ? 'Ajustar à largura' : 'Indisponível fora do PDF'}
                 >
                   <Maximize2 className="h-3.5 w-3.5" />
                 </Button>
@@ -704,21 +719,88 @@ export function DfePdfPreviewDialog({
                     className="h-full min-h-[320px] w-full border-0 bg-white"
                   />
                 )
-              ) : xmlLoading ? (
+              ) : activeMode === 'xml' ? (
+                xmlLoading ? (
+                  <div
+                    className="flex h-full min-h-[240px] items-center justify-center text-sm text-[var(--pv-muted)]"
+                    role="status"
+                    aria-busy="true"
+                  >
+                    Carregando estrutura XML do disco…
+                  </div>
+                ) : (
+                  <pre
+                    className="min-h-[240px] overflow-auto rounded-lg bg-[var(--pv-panel)] p-4 font-mono leading-relaxed text-[var(--pv-text)]"
+                    style={{ fontSize: `${(12 * zoom) / 100}px` }}
+                  >
+                    {xmlData?.xml || 'XML não localizado para este registro.'}
+                  </pre>
+                )
+              ) : eventosLoading ? (
                 <div
                   className="flex h-full min-h-[240px] items-center justify-center text-sm text-[var(--pv-muted)]"
                   role="status"
                   aria-busy="true"
                 >
-                  Carregando estrutura XML do disco…
+                  Carregando eventos da nota…
                 </div>
-              ) : (
-                <pre
-                  className="min-h-[240px] overflow-auto rounded-lg bg-[var(--pv-panel)] p-4 font-mono leading-relaxed text-[var(--pv-text)]"
-                  style={{ fontSize: `${(12 * zoom) / 100}px` }}
+              ) : eventosData && eventosData.length > 0 ? (
+                <ol
+                  aria-label="Eventos da nota fiscal"
+                  className="mx-auto flex max-w-3xl flex-col gap-2"
                 >
-                  {xmlData?.xml || 'XML não localizado para este registro.'}
-                </pre>
+                  {eventosData.map((evento) => {
+                    const statusEvento = dfeEventoStatusDisplay(evento.status)
+                    return (
+                      <li
+                        key={evento.id}
+                        className="rounded-lg border border-[var(--pv-border)] bg-[var(--pv-panel)] p-3"
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-semibold text-[var(--pv-text)]">
+                            {dfeEventoLabel(evento.tpEvento, evento.descricaoEvento)}
+                          </span>
+                          <Badge variant={statusEvento.variant}>{statusEvento.label}</Badge>
+                          {evento.efeito === 'cancelado' ? (
+                            <Badge variant="danger">Cancelou a nota</Badge>
+                          ) : null}
+                        </div>
+                        <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] text-[var(--pv-muted)] sm:grid-cols-4">
+                          <div>
+                            <dt className="font-semibold uppercase tracking-wide">Data</dt>
+                            <dd>{formatDfeEmission(evento.dataEvento)}</dd>
+                          </div>
+                          <div>
+                            <dt className="font-semibold uppercase tracking-wide">Sequência</dt>
+                            <dd>{evento.nSeqEvento ?? '—'}</dd>
+                          </div>
+                          <div>
+                            <dt className="font-semibold uppercase tracking-wide">NSU</dt>
+                            <dd>{evento.nsu ?? '—'}</dd>
+                          </div>
+                          <div>
+                            <dt className="font-semibold uppercase tracking-wide">Registrado</dt>
+                            <dd>{formatDfeEmission(evento.createdAt)}</dd>
+                          </div>
+                        </dl>
+                        {evento.descricaoEvento ? (
+                          <p className="mt-1.5 text-xs text-[var(--pv-text)]">
+                            {evento.descricaoEvento}
+                          </p>
+                        ) : null}
+                        {evento.temXml ? (
+                          <p className="mt-1 text-[10px] text-[var(--pv-muted)]">
+                            XML do evento preservado no acervo.
+                          </p>
+                        ) : null}
+                      </li>
+                    )
+                  })}
+                </ol>
+              ) : (
+                <div className="flex h-full min-h-[240px] items-center justify-center text-sm text-[var(--pv-muted)]">
+                  Nenhum evento registrado para esta nota.
+                </div>
               )}
             </div>
           </section>

@@ -50,6 +50,33 @@ export function buildNfseRelativePath(input: CanonicalNfsePathInput): string {
   )
 }
 
+export interface CanonicalNfseEventoPathInput {
+  clientFolder: string
+  competencia: string // YYYY-MM
+  chaveNfse: string
+  tpEvento?: string | null
+  sequencia?: string | null
+  /** Direção da nota-pai; sem nota conhecida, Entrada (conservador). */
+  direcao?: NfseDirecao
+}
+
+/**
+ * Caminho do XML de EVENTO no acervo. Fica em `EVENTOS/` dentro do segmento
+ * de direção da nota-pai e nunca usa o nome `NFS-E N° ...` (evento não é nota).
+ */
+export function buildNfseEventoRelativePath(input: CanonicalNfseEventoPathInput): string {
+  const client = sanitizeFileName(input.clientFolder)
+  const year = input.competencia.slice(0, 4)
+  const competence = formatCompetenceFolder(input.competencia) ?? input.competencia
+  const direcao: NfseDirecao = input.direcao ?? 'entradas'
+  const tipo = (input.tpEvento ?? 'evento').replace(/[^\w-]/g, '').slice(0, 10)
+  const sequencia = (input.sequencia ?? '000').replace(/[^\w-]/g, '').slice(0, 5)
+  const fileName = sanitizeFileName(`EVENTO ${tipo} ${sequencia} - ${input.chaveNfse}.xml`)
+  return assertSafeRelativePath(
+    `${client}\\${CLIENT_FOLDER_NAMES.departamentos}\\FISCAL\\NFS-e\\${year}\\${competence}\\${NFSE_DIRECAO_FOLDER[direcao]}\\EVENTOS\\${fileName}`,
+  )
+}
+
 /**
  * Detecta a direção a partir de um `relativePath` do acervo.
  * Retorna `null` para o layout legado (sem `ENTRADA/`/`SAIDA/` nem `Entradas/`/`Saidas/`).

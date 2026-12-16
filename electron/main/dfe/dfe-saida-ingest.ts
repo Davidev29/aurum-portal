@@ -1,13 +1,20 @@
 import { inflateRawSync } from 'node:zlib'
 import type { AppDatabase } from '../db/database'
-import { parseEvento, parseProcNFe } from './dfe-parser'
+import { parseEvento, parseProcNFe, type DfeEventoParseado } from './dfe-parser'
 import { isCompleteDfeXml, saveRawXml } from './dfe-storage'
-import { buildDfeFileName, buildDfeSubDir, resolveClientFolder } from './dfe-sync'
+import {
+  buildDfeFileName,
+  buildDfeSubDir,
+  resolveClientFolder,
+  resolveDfeEventoSubDir,
+} from './dfe-sync'
 import { loadDfeCompanyOwnership } from './dfe-ownership'
 import { DFE_INBOX_PARSER_VERSION } from './repositories/dfe-inbox'
 import * as docRepo from './repositories/dfe-documents'
-import * as eventRepo from './repositories/dfe-events'
+import { absorverEventoDfe } from './dfe-eventos'
+import { efeitoDoEvento } from './dfe-status-policy'
 import { enqueuePdfJob, processPdfJobs } from './dfe-pdf-queue'
+import { verifyNfeXmlSignature } from './dfe-xml-security'
 import type { DfeVerifyExecutor } from './dfe-worker-client'
 
 /**
@@ -30,6 +37,7 @@ export type DfeSaidaRejectReason =
   | 'emitente_divergente'
   | 'empresa_sem_cnpj_vinculado'
   | 'chave_invalida'
+  | 'assinatura_invalida'
 
 export interface DfeSaidaRejectedItem {
   origem: string
@@ -102,7 +110,7 @@ export interface ZipEntry {
   data: Buffer
 }
 
-export function extractZipEntries(buffer: Buffer): ZipEntry[] {
+export function extractZipEntries(buffer: Buffer, inflateLimit = MAX_XML_BYTES): ZipEntry[] {
   if (buffer.length < 22) throw new Error('zip invalido (curto demais)')
   // EOCD: varredura a partir do fim (comentário pode ter até 64KB).
   let eocd = -1
@@ -120,6 +128,7 @@ export function extractZipEntries(buffer: Buffer): ZipEntry[] {
 
   const entries: ZipEntry[] = []
   let totalBytes = 0
+  let totalInflated = 0
   let pos = cdOffset
   for (let n = 0; n < totalEntries; n++) {
     if (pos + 46 > buffer.length || buffer.readUInt32LE(pos) !== 0x02014b50) break
@@ -148,16 +157,19 @@ export function extractZipEntries(buffer: Buffer): ZipEntry[] {
     let data: Buffer
     try {
       if (method === 0) data = Buffer.from(raw)
-      else if (method === 8) data = inflateRawSync(raw)
+      // Teto durante o inflate: o tamanho declarado no cabeçalho pode mentir
+      // (zip bomb) e maxOutputLength aborta antes de estourar a memória.
+      else if (method === 8) data = inflateRawSync(raw, { maxOutputLength: inflateLimit })
       else continue
     } catch {
-      // Uma entrada corrompida não pode descartar o ZIP inteiro: as demais
-      // notas do lote continuam sendo importadas.
+      // Uma entrada corrompida (ou acima do teto) não pode descartar o ZIP
+      // inteiro: as demais notas do lote continuam sendo importadas.
       continue
     }
-    // Teto real pós-descompressão: o tamanho declarado no cabeçalho pode
-    // mentir (zip bomb).
+    // Teto real pós-descompressão e teto acumulado do lote.
     if (data.length > MAX_XML_BYTES) continue
+    totalInflated += data.length
+    if (totalInflated > MAX_ZIP_BYTES) continue
     entries.push({ name, data })
   }
   return entries
@@ -301,6 +313,11 @@ async function ingestOneXml(
   // Evento (cancelamento/carta de correção) de nota própria: aplica sobre o
   // documento já arquivado; evento sem documento correspondente é registrado
   // mesmo assim (a nota pode chegar depois pelo portal).
+  //
+  // LIMITAÇÃO CONHECIDA: eventos não passam pela verificação de assinatura
+  // nesta rodada. O procEventoNFe carrega DUAS assinaturas (emitente e SEFAZ)
+  // e o retEvento repete o mesmo Id do infEvento, então o verificador de NF-e
+  // (uma referência por documento) não se aplica sem ambiguidade.
   const evento = /<(?:\w+:)?procEventoNFe\b|<evento\b/.test(trimmed) ? parseEvento(trimmed) : null
   if (evento) {
     await ingestEvent(db, rootPath, companyId, companySet, origem, xmlText, evento, result)
@@ -335,6 +352,20 @@ async function ingestOneXml(
   const emitD = onlyDigits(parsed.emitenteCnpj)
   if (!emitentePertenceAEmpresa(emitD, companySet)) {
     result.rejeitados.push({ origem, reason: 'emitente_divergente', chaveAcesso: chave })
+    return
+  }
+
+  // NF-e completa SEM assinatura válida nunca é arquivada: sem isto um XML
+  // forjado (ou adulterado) entraria como COMPLETO no acervo.
+  const assinatura = verifyNfeXmlSignature(trimmed)
+  if (!assinatura.ok) {
+    result.rejeitados.push({ origem, reason: 'assinatura_invalida', chaveAcesso: chave })
+    return
+  }
+  // A chave lida pelo parser (protocolo/resumo) precisa ser a do elemento
+  // assinado. Certificado sem CNPJ no CN não permite esta conferência.
+  if (assinatura.signerCnpj && chave.slice(6, 20) !== assinatura.signerCnpj) {
+    result.rejeitados.push({ origem, reason: 'assinatura_invalida', chaveAcesso: chave })
     return
   }
 
@@ -404,7 +435,7 @@ async function ingestEvent(
   companySet: ReadonlySet<string>,
   origem: string,
   xmlText: string,
-  evento: { chaveAcesso: string; tpEvento: string; descricao: string | null },
+  evento: DfeEventoParseado,
   result: DfeSaidaIngestResult,
 ): Promise<void> {
   const chave = evento.chaveAcesso
@@ -419,24 +450,26 @@ async function ingestEvent(
     result.rejeitados.push({ origem, reason: 'emitente_divergente', chaveAcesso: chave })
     return
   }
-  const already = eventRepo.listByChave(db, chave).some((e) => e.tpEvento === evento.tpEvento)
-  if (already) {
-    result.duplicados++
-    return
-  }
-  const stored = await saveRawXml(rootPath, companyId, `${chave}-ev-${evento.tpEvento}`, xmlText)
-  eventRepo.create(db, {
-    dfeDocumentId: doc?.id ?? null,
+  const eventoNome = `${chave}-ev-${evento.tpEvento}`
+  // Mesma absorção da distribuição: dedupe, XML uma vez, vínculo e status.
+  const absorvido = await absorverEventoDfe(db, {
     chaveAcesso: chave,
     tpEvento: evento.tpEvento,
-    descricaoEvento: evento.descricao,
-    nsu: null,
-    xmlPath: stored.relativePath,
-    dataEvento: null,
+    descricao: evento.descricao,
+    nSeqEvento: evento.nSeqEvento,
+    dataEvento: evento.dataEvento,
+    dfeDocumentId: doc?.id ?? null,
+    salvarXml: async () => {
+      const stored = await saveRawXml(rootPath, companyId, eventoNome, xmlText, {
+        subDir: resolveDfeEventoSubDir(db, companyId, chave, doc, 'SAIDA'),
+        fileName: `${eventoNome}.xml`,
+      })
+      return { relativePath: stored.relativePath, hash: stored.hash }
+    },
   })
-  result.eventos++
-  if (doc && evento.tpEvento === '110111') {
-    docRepo.updateStatus(db, doc.id, 'CANCELADO')
+  if (absorvido.novo) result.eventos++
+  else result.duplicados++
+  if (absorvido.aplicado && efeitoDoEvento(evento.tpEvento, doc?.modelo)) {
     result.cancelamentos++
   }
 }

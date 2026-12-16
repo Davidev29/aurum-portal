@@ -29,6 +29,8 @@ O AurumBit Portal nasceu para tirar esse atrito do dia a dia. Você cadastra o c
 
 **Para quem é:** escritórios de contabilidade, departamentos fiscais e advocacias que operam dezenas de portais por dia.
 
+E quando o trabalho é fiscal, o cofre também vira acervo: **NF-e** e **NFC-e** (com CT-e, MDF-e e eventos) são coletadas nos webservices nacionais, e **NFS-e** no ADN Contribuintes — cada documento no lugar certo, por cliente, competência e entrada ou saída.
+
 **Para quem não é:** quem precisa de A3/token/smart card, de acesso multiusuário em rede ou de sincronização em nuvem. Isso o app deliberadamente não faz — veja [Limites honestos](#limites-honestos).
 
 ---

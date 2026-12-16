@@ -6,7 +6,11 @@ import {
   type ColetaRow,
 } from '../../src/lib/coletas-types'
 
-function coleta(id: string, direcao?: ColetaRow['direcao']): ColetaRow {
+function coleta(
+  id: string,
+  direcao?: ColetaRow['direcao'],
+  tipoDocumento?: ColetaRow['tipoDocumento'],
+): ColetaRow {
   return {
     id,
     chaveAcesso: `chave-${id}`,
@@ -20,6 +24,7 @@ function coleta(id: string, direcao?: ColetaRow['direcao']): ColetaRow {
     xmlRelativePath: `xml/${id}.xml`,
     pdfRelativePath: `pdf/${id}.pdf`,
     direcao,
+    tipoDocumento,
     pdfOrigem: 'auxiliar',
     createdAt: '2026-12-09T00:00:00.000Z',
   }
@@ -48,5 +53,23 @@ describe('helpers puros da coleta NFS-e', () => {
     expect(filtrarColetas(rows, 'entrada').map((r) => r.id)).toEqual(['1'])
     expect(filtrarColetas(rows, 'saida').map((r) => r.id)).toEqual(['2'])
     expect(filtrarColetas(rows, 'indefinida').map((r) => r.id)).toEqual(['3', '4'])
+  })
+
+  it('evento/outro nunca contam nem filtram como nota; indeterminado continua visível', () => {
+    const comNaoNotas = [
+      ...rows,
+      coleta('5', 'indefinida', 'evento'),
+      coleta('6', 'entrada', 'outro'),
+      coleta('7', 'indefinida', 'indeterminado'),
+    ]
+    expect(contarColetas(comNaoNotas)).toEqual({
+      todas: 5,
+      entrada: 1,
+      saida: 1,
+      indefinida: 3,
+    })
+    expect(filtrarColetas(comNaoNotas, 'todas').map((r) => r.id)).not.toContain('5')
+    expect(filtrarColetas(comNaoNotas, 'todas').map((r) => r.id)).not.toContain('6')
+    expect(filtrarColetas(comNaoNotas, 'indefinida').map((r) => r.id)).toEqual(['3', '4', '7'])
   })
 })

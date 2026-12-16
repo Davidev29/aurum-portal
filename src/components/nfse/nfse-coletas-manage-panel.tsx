@@ -94,6 +94,10 @@ export function NfseColetasManagePanel({ clientId }: { clientId?: string }) {
         nsuFinal?: number
         hasMore?: boolean
         ignoradosSemXml?: number
+        ignoradosNaoNfse?: number
+        eventosAplicados?: number
+        eventosPendentes?: number
+        eventosIgnorados?: number
         direcaoContagens?: { entrada: number; saida: number; indefinida: number }
       }
       if (typeof result.nsuFinal === 'number') {
@@ -112,6 +116,17 @@ export function NfseColetasManagePanel({ clientId }: { clientId?: string }) {
       const ignoradosTexto = result.ignoradosSemXml
         ? ` ${result.ignoradosSemXml} item(ns) sem XML foram ignorados (cursor avançou por eles).`
         : ''
+      const naoNfseTexto = result.ignoradosNaoNfse
+        ? ` ${result.ignoradosNaoNfse} documento(s) que não são NFS-e (DPS/resumo) foram descartados.`
+        : ''
+      const eventosTexto =
+        result.eventosAplicados || result.eventosPendentes
+          ? ` ${result.eventosAplicados ?? 0} evento(s) aplicado(s) à nota${
+              result.eventosPendentes
+                ? `; ${result.eventosPendentes} aguardando a nota correspondente`
+                : ''
+            }.`
+          : ''
       if (result.simulado) {
         toast.warning(
           'Nenhuma nota foi consultada no governo: o gateway está em modo simulado. Confira em Integração e flags se o transporte real está ligado e se há certificado A1 com PFX vinculado à empresa.',
@@ -120,14 +135,14 @@ export function NfseColetasManagePanel({ clientId }: { clientId?: string }) {
         toast.info(
           `ADN (${result.ambiente ?? 'produção'}): nenhuma nota a partir do NSU ${result.nsuInicial ?? nsu}${
             result.certificateLabel ? ` — certificado: ${result.certificateLabel}` : ''
-          }.${cursorTexto}${ignoradosTexto}`,
+          }.${cursorTexto}${ignoradosTexto}${naoNfseTexto}${eventosTexto}`,
         )
       } else {
         const d = result.direcaoContagens ?? result.direcoes
         toast.success(
           `ADN (${result.ambiente ?? 'produção'}): ${result.encontradas} nota(s) — ${d?.entrada ?? 0} entrada(s), ${d?.saida ?? 0} saída(s)${
-            d?.indefinida ? `, ${d.indefinida} indefinida(s)` : ''
-          }. ${result.novas} nova(s), ${result.atualizadas} atualizada(s). Arquivadas conforme a direção (Entradas/Saídas).${cursorTexto}${ignoradosTexto}`,
+            d?.indefinida ? `, ${d.indefinida} sem direção` : ''
+          }. ${result.novas} nova(s), ${result.atualizadas} atualizada(s). Arquivadas conforme a direção (Entradas/Saídas).${cursorTexto}${ignoradosTexto}${naoNfseTexto}${eventosTexto}`,
         )
       }
     } catch (caught) {

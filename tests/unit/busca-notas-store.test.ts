@@ -59,4 +59,20 @@ describe('store do toast fixo "Buscar novas notas"', () => {
     expect(useBuscaNotasStore.getState().totalNotas).toBe(0)
     expect(useBuscaNotasStore.getState().ordem).toEqual([])
   })
+
+  it('guarda o escopo e atualiza o passo ao vivo sem concluí-lo', () => {
+    useBuscaNotasStore.getState().iniciar([{ id: 'nfe', label: 'NF-e (55)' }], {
+      escopo: 'ALPHA LTDA',
+    })
+    expect(useBuscaNotasStore.getState().escopo).toBe('ALPHA LTDA')
+
+    useBuscaNotasStore.getState().iniciarPasso('nfe')
+    useBuscaNotasStore.getState().atualizarPasso('nfe', { notas: 7 })
+    const passo = useBuscaNotasStore.getState().passos[0]
+    expect(passo).toMatchObject({ id: 'nfe', status: 'rodando', notas: 7 })
+
+    // Atualização de um passo inexistente não cria nada.
+    useBuscaNotasStore.getState().atualizarPasso('nfse', { notas: 3 })
+    expect(useBuscaNotasStore.getState().passos).toHaveLength(1)
+  })
 })

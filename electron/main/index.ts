@@ -43,6 +43,9 @@ import { handleSaidaPortalDownload } from './dfe/dfe-saida-portal'
 import { sanitizeDfePortalError } from './dfe/dfe-error-sanitize'
 import { isAppVaultUnlocked } from './app-lock-state'
 import { startDfeSaidaWorker } from './dfe/dfe-saida-worker'
+import { startDfePortalWorker } from './dfe/dfe-portal-worker'
+import { executeSaidaPortalStepNative } from './dfe/dfe-saida-portal-native'
+import { resolveDfeTransportsAsync } from './dfe/dfe-transport'
 import { createDfeVerifyPool } from './dfe/dfe-worker-client'
 import { logger, initLogger } from './logger'
 import { redactUrl } from './security/redaction'
@@ -141,6 +144,7 @@ if (!singleInstance) {
   let stopObligationReminders: (() => void) | null = null
   let stopDfeIntegrityWorkerFn: (() => Promise<void>) | null = null
   let stopDfeSaidaWorkerFn: (() => Promise<void>) | null = null
+  let stopDfePortalWorkerFn: (() => Promise<void>) | null = null
   let shutdownCompleted = false
   let documentWatcherSupervisor: DocumentWatcherSupervisor | null = null
   let stopPurgeSchedulerFn: (() => void) | null = null
@@ -250,6 +254,17 @@ if (!singleInstance) {
       if (stopSaida) {
         await Promise.race([
           stopSaida().catch(() => undefined),
+          new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, 10_000)
+            timer.unref?.()
+          }),
+        ])
+      }
+      const stopPortal = stopDfePortalWorkerFn
+      stopDfePortalWorkerFn = null
+      if (stopPortal) {
+        await Promise.race([
+          stopPortal().catch(() => undefined),
           new Promise<void>((resolve) => {
             const timer = setTimeout(resolve, 10_000)
             timer.unref?.()
@@ -583,7 +598,47 @@ if (!singleInstance) {
             }
           },
           sessions: manager ?? undefined,
+          // Caminho preferido: HTTP nativo (DT-e + SIGET), sem navegador.
+          // Reaproveita o mesmo PFX do cofre/loja do Windows já usado no mTLS.
+          nativePortal: async ({ companyId, competencia, etapa }) =>
+            executeSaidaPortalStepNative({
+              companyId,
+              competencia,
+              etapa,
+              deps: {
+                resolveCertificate: async (id) => {
+                  try {
+                    const transport = (await resolveDfeTransportsAsync(db, vault, id))[0]
+                    if (!transport?.pfx?.length || !transport.passphrase) return null
+                    return {
+                      pfx: transport.pfx,
+                      passphrase: transport.passphrase,
+                      cnpj: transport.cnpj,
+                    }
+                  } catch {
+                    return null
+                  }
+                },
+              },
+            }),
           bootDelayMs: 30_000,
+        })
+        // Fila do portal da SEFAZ-CE (chaves do SIGA / 641): uma chave após a
+        // outra por empresa, com lease único do certificado e sem captcha.
+        stopDfePortalWorkerFn = startDfePortalWorker({
+          db,
+          getSettings: () => getSettings(db),
+          isVaultUnlocked: isAppVaultUnlocked,
+          vault,
+          broadcast,
+          audit: (type, entity, entityId, metadata) => {
+            try {
+              appendAuditEvent(db, { type, entity, entityId, metadata: metadata ?? {} })
+            } catch {
+              /* auditoria nunca bloqueia o worker */
+            }
+          },
+          bootDelayMs: 60_000,
         })
       }
 

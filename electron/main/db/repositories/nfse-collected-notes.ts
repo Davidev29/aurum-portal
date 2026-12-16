@@ -1,8 +1,20 @@
-import { desc, eq, sql } from 'drizzle-orm'
+import { and, desc, eq, isNotNull, isNull, notInArray, or, sql } from 'drizzle-orm'
 import { randomUUID } from 'node:crypto'
 import type { AppDatabase } from '../database'
 import { AppError } from '../../errors'
 import { clients, nfseCollectedNotes, type NfseCollectedNoteRow } from '../schema'
+
+/**
+ * Tipo do documento arquivado no acervo NFS-e.
+ * - `nfse`: documento fiscal NFS-e (único que aparece como nota).
+ * - `evento`: cancelamento/substituição — referencia uma nota, nunca é nota.
+ * - `outro`: DPS/resumo/XML que não é NFS-e.
+ * - `indeterminado`: XML ilegível/ausente no disco (nunca escondido da lista).
+ */
+export type NfseCollectedTipoDocumento = 'nfse' | 'evento' | 'outro' | 'indeterminado'
+
+/** Tipos que NUNCA aparecem na listagem de notas nem nos contadores. */
+export const NFSE_TIPOS_FORA_DA_LISTA: readonly NfseCollectedTipoDocumento[] = ['evento', 'outro']
 
 export interface NfseCollectedNote {
   id: string
@@ -23,6 +35,8 @@ export interface NfseCollectedNote {
   direcao: 'entrada' | 'saida' | 'indefinida'
   pdfOrigem: 'oficial' | 'auxiliar' | null
   origem: string
+  /** NULL = linha legada ainda não classificada (visível até a normalização). */
+  tipoDocumento: NfseCollectedTipoDocumento | null
   createdAt: string
   updatedAt: string
 }
@@ -43,6 +57,7 @@ export interface NfseCollectedNoteInput {
   direcao?: 'entrada' | 'saida' | 'indefinida'
   pdfOrigem?: 'oficial' | 'auxiliar' | null
   origem?: string
+  tipoDocumento?: NfseCollectedTipoDocumento | null
 }
 
 function map(row: NfseCollectedNoteRow): NfseCollectedNote {
@@ -63,9 +78,22 @@ function map(row: NfseCollectedNoteRow): NfseCollectedNote {
     direcao: (row.direcao as NfseCollectedNote['direcao']) ?? 'indefinida',
     pdfOrigem: (row.pdfOrigem as NfseCollectedNote['pdfOrigem']) ?? null,
     origem: row.origem,
+    tipoDocumento: (row.tipoDocumento as NfseCollectedTipoDocumento | null) ?? null,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   }
+}
+
+/**
+ * Filtro da listagem: esconde evento/outro (não são notas). NULL (legado não
+ * classificado) e `indeterminado` continuam visíveis — nunca esconder uma nota
+ * real por falta de classificação.
+ */
+function visivelComoNota() {
+  return or(
+    isNull(nfseCollectedNotes.tipoDocumento),
+    notInArray(nfseCollectedNotes.tipoDocumento, [...NFSE_TIPOS_FORA_DA_LISTA]),
+  )
 }
 
 export function listByClient(db: AppDatabase, clientId: string): NfseCollectedNote[] {
@@ -73,7 +101,7 @@ export function listByClient(db: AppDatabase, clientId: string): NfseCollectedNo
   return db
     .select()
     .from(nfseCollectedNotes)
-    .where(eq(nfseCollectedNotes.clientId, clientId))
+    .where(and(eq(nfseCollectedNotes.clientId, clientId), visivelComoNota()))
     .orderBy(desc(nfseCollectedNotes.competencia), desc(nfseCollectedNotes.createdAt))
     .all()
     .map(map)
@@ -94,6 +122,7 @@ export function listAll(db: AppDatabase): NfseCollectedNote[] {
   return db
     .select()
     .from(nfseCollectedNotes)
+    .where(visivelComoNota())
     .orderBy(desc(nfseCollectedNotes.competencia), desc(nfseCollectedNotes.createdAt))
     .all()
     .map((row) => ({ ...map(row), clientName: nomes.get(row.clientId) ?? null }))
@@ -115,8 +144,11 @@ export function countByDirecao(db: AppDatabase, clientId?: string | null): NfseC
   const query = db
     .select({ direcao: nfseCollectedNotes.direcao, n: sql<number>`count(*)` })
     .from(nfseCollectedNotes)
+    .where(
+      scope ? and(eq(nfseCollectedNotes.clientId, scope), visivelComoNota()) : visivelComoNota(),
+    )
     .groupBy(nfseCollectedNotes.direcao)
-  const rows = (scope ? query.where(eq(nfseCollectedNotes.clientId, scope)) : query).all()
+  const rows = query.all()
   const contagens: NfseColetaContagens = { todas: 0, entrada: 0, saida: 0, indefinida: 0 }
   for (const row of rows) {
     const total = Number(row.n)
@@ -138,9 +170,13 @@ export function getByChave(
   const row = db
     .select()
     .from(nfseCollectedNotes)
-    .where(eq(nfseCollectedNotes.clientId, clientId))
-    .all()
-    .find((item) => item.chaveAcesso === chaveAcesso)
+    .where(
+      and(
+        eq(nfseCollectedNotes.clientId, clientId),
+        eq(nfseCollectedNotes.chaveAcesso, chaveAcesso),
+      ),
+    )
+    .get()
   return row ? map(row) : null
 }
 
@@ -155,6 +191,11 @@ export function upsert(db: AppDatabase, input: NfseCollectedNoteInput): NfseColl
   if (!input.chaveAcesso) throw new AppError('VALIDATION', 'chave de acesso obrigatoria')
   const now = new Date().toISOString()
   const current = getByChave(db, input.clientId, input.chaveAcesso)
+  // Guarda de tipo: uma linha de evento nunca sobrescreve uma nota (nem o
+  // contrário é bloqueado: a nota pode reparar uma linha de evento legada).
+  if (current?.tipoDocumento === 'nfse' && input.tipoDocumento === 'evento') {
+    throw new AppError('VALIDATION', 'Evento NFS-e não pode sobrescrever uma nota do acervo')
+  }
   if (current) {
     const next: NfseCollectedNoteRow = {
       id: current.id,
@@ -177,6 +218,8 @@ export function upsert(db: AppDatabase, input: NfseCollectedNoteInput): NfseColl
       direcao: input.direcao ?? current.direcao ?? 'indefinida',
       pdfOrigem: input.pdfOrigem === undefined ? current.pdfOrigem : input.pdfOrigem,
       origem: input.origem ?? current.origem,
+      tipoDocumento:
+        input.tipoDocumento === undefined ? current.tipoDocumento : input.tipoDocumento,
       createdAt: current.createdAt,
       updatedAt: now,
     }
@@ -201,11 +244,42 @@ export function upsert(db: AppDatabase, input: NfseCollectedNoteInput): NfseColl
     direcao: input.direcao ?? 'indefinida',
     pdfOrigem: input.pdfOrigem ?? null,
     origem: input.origem ?? 'import',
+    tipoDocumento: input.tipoDocumento ?? null,
     createdAt: now,
     updatedAt: now,
   }
   db.insert(nfseCollectedNotes).values(row).run()
   return map(row)
+}
+
+/**
+ * Linhas legadas ainda sem tipo (NULL) que têm XML arquivado para classificar.
+ * A normalização lê o XML no disco e grava o tipo; linhas sem XML já nascem
+ * 'nfse' na migração v47 e não entram aqui.
+ */
+export function listPendentesClassificacao(db: AppDatabase, limite = 50): NfseCollectedNote[] {
+  const teto = Number.isFinite(limite) && limite > 0 ? Math.floor(limite) : 50
+  return db
+    .select()
+    .from(nfseCollectedNotes)
+    .where(
+      and(isNull(nfseCollectedNotes.tipoDocumento), isNotNull(nfseCollectedNotes.xmlRelativePath)),
+    )
+    .orderBy(nfseCollectedNotes.createdAt)
+    .limit(teto)
+    .all()
+    .map(map)
+}
+
+export function setTipoDocumento(
+  db: AppDatabase,
+  id: string,
+  tipoDocumento: NfseCollectedTipoDocumento,
+): void {
+  db.update(nfseCollectedNotes)
+    .set({ tipoDocumento, updatedAt: new Date().toISOString() })
+    .where(eq(nfseCollectedNotes.id, id))
+    .run()
 }
 
 export function remove(db: AppDatabase, id: string): { deleted: true } {

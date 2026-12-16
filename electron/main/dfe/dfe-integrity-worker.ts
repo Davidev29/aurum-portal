@@ -36,6 +36,8 @@ import {
   syncCompany,
 } from './dfe-sync'
 import { syncServiceCompany } from './dfe-sync-servico'
+import { reconciliarEventosPendentesDfe } from './dfe-eventos'
+import { reconcileDfeAcervoLayout } from './dfe-acervo-layout'
 import { isCstatConsumoIndevido } from './dfe-servico-distribuicao'
 import {
   classifySefazOutcome,
@@ -221,6 +223,18 @@ export interface DfeIntegritySweepResult {
   }
   /** Jobs de PDF concluídos pela fila nesta ronda. */
   pdfJobsProcessed?: number
+  /**
+   * Organização do acervo legado no disco (layout antigo sem ENTRADA/SAIDA ou
+   * raiz dfe/<empresa>): arquivos movidos para quarentena ou restaurados no
+   * caminho canônico. Nada é apagado.
+   */
+  acervoLayout?: {
+    scanned: number
+    quarantined: number
+    restored: number
+    skipped: number
+    errors: number
+  }
   /**
    * Resumo do passo NFS-e (coleta ADN) desta ronda. Ausente quando a ronda
    * não executou (early-return) ou o passo falhou isolado.
@@ -3081,6 +3095,14 @@ export async function runDfeIntegritySweep(
         // Reconciliação falhou (ex.: banco parcial): ronda segue sem o resumo.
       }
 
+      // Eventos DF-e pendentes (chegaram antes da nota): converge o status
+      // dos documentos antes do passo NFS-e. Isolado: falha nunca derruba.
+      try {
+        reconciliarEventosPendentesDfe(db, 500)
+      } catch {
+        /* reconciliação é acessória à ronda */
+      }
+
       // Passo NFS-e (coleta ADN) da mesma ronda: o Worker orquestra o serviço
       // NFS-e existente, que continua sendo o dono único do cursor. Falha do
       // passo nunca derruba a ronda DF-e.
@@ -3115,6 +3137,21 @@ export async function runDfeIntegritySweep(
         // O passo NFS-e é acessório à ronda DF-e: falha isolada nunca derruba.
       }
 
+      // Organização do acervo no disco: tira do acervo visível os arquivos do
+      // layout antigo (sem ENTRADA/SAIDA ou raiz dfe/<empresa>), restaurando o
+      // canônico ausente e preservando o resto em quarentena. Isolado: nunca
+      // derruba a ronda.
+      let acervoLayout: DfeIntegritySweepResult['acervoLayout']
+      if (!isStopped()) {
+        try {
+          acervoLayout = await reconcileDfeAcervoLayout({ db, rootPath, isStopped })
+        } catch (err) {
+          logger.warn('dfe.acervo_layout.failed', {
+            message: err instanceof Error ? err.message : String(err),
+          })
+        }
+      }
+
       const result: DfeIntegritySweepResult = {
         ok: true,
         ranAt: finishedIso,
@@ -3132,6 +3169,7 @@ export async function runDfeIntegritySweep(
         quarantinedOpen: quarantinedOpenCount,
         reconciliation: reconciliationSummary,
         pdfJobsProcessed,
+        acervoLayout,
         deadJobs: deadJobsCount,
         documentsChecked,
         checkedCount: documentsChecked,
@@ -3152,7 +3190,10 @@ export async function runDfeIntegritySweep(
         eventsCollectedMdfe,
         repairedCount: totalRepairs,
         totalRepairs,
-        message: summaryMessage,
+        message:
+          acervoLayout && (acervoLayout.quarantined > 0 || acervoLayout.restored > 0)
+            ? `${summaryMessage} · Acervo: ${acervoLayout.restored} restaurado(s), ${acervoLayout.quarantined} em quarentena.`
+            : summaryMessage,
         errors,
         perCnpj,
       }

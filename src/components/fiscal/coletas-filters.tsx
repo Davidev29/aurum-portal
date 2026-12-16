@@ -18,7 +18,7 @@ export function ColetasFilters({
     ['todas', `Todas (${counts.todas})`],
     ['entrada', `Entradas (${counts.entrada})`],
     ['saida', `Saídas (${counts.saida})`],
-    ['indefinida', `Indefinidas (${counts.indefinida})`],
+    ['indefinida', `Sem direção (${counts.indefinida})`],
   ]
   return (
     <div
