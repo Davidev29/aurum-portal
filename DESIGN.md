@@ -317,8 +317,10 @@ Tela inicial ("Acessos", rota `/`). Mercury adaptado (ver §2). Regras do card:
 
 ### Central DF-e — Worker, pipeline de consulta e menu de contexto (2026-12-07)
 - **Worker Bot no header (2026-12-09):** a barra `dfe-worker-status-bar.tsx` foi removida
-  da Central de notas; a telemetria e a ação "verificar integridade" agora vivem no popup
-  do Bot no header (§11). A Central mantém apenas o painel de pipeline por CNPJ.
+  da Central de notas; a ação "verificar integridade" vive no popup enxuto do Bot no
+  header (§11, atualizado em 16/12/2026). O painel de pipeline por CNPJ
+  (`dfe-sync-progress-panel.tsx`) deixou de ser renderizado: o progresso da consulta
+  é feedback de toast/`BuscaNotasDock`, não do popup do Bot.
 - **Pipeline de consulta por CNPJ** (`dfe-sync-progress-panel.tsx`): painel substituindo
   o contador fictício `10… 20… 40…`. Cabeçalho com métricas tabulares (empresas X/Y,
   localizadas, XMLs salvos), barra fluida (`width 300ms --pv-ease-out-expo` + `pv-step-wave`),
@@ -552,14 +554,18 @@ Regra: nenhum componente usa z-[9999] ou z-50 literal. Todo position: fixed que 
 - **Ciclo ocioso** de 6 s por humor; estado real tem precedência: `running` ->
   trabalhando, `throttled`/backoff anti-656 -> cansado; varredura concluída -> animado por
   4,5 s. `prefers-reduced-motion` congela no humor `curious` (sem troca).
-- **Popup**: Popover Radix ancorado no ícone (`align=end`, 410 px máx.), sem véu nem blur de tela inteira,
-  apenas a sombra local do popup. Conteúdo em `--pv-z-floating`;
-  superfície `--pv-panel`, hairline `--pv-border`, sombra `--pv-shadow-float`,
-  halo accent-soft atrás do rosto e telemetria label/valor em `pv-num` (acervo, SHA-256,
-  última consulta SEFAZ, próxima janela com countdown, anti-656, XMLs pendentes, saídas).
-  Rodapé: verificar integridade + abrir Central.
+- **Popup enxuto (16/12/2026):** Popover Radix ancorado no ícone (`align=end`, 324 px máx.),
+  sem véu nem blur de tela inteira, apenas a sombra local do popup. Conteúdo em
+  `--pv-z-floating`; superfície `--pv-panel`, hairline `--pv-border`, sombra
+  `--pv-shadow-float`. O menu é orgânico e mínimo: rosto + selo curto de estado
+  (`Ativo`/`Sincronizando`/`Em cooldown`/`Indisponível`) + uma linha de resumo
+  (acervo em dia ou só as pendências reais) + o botão "Verificar integridade".
+  Sem bloco de telemetria e sem painel de pipeline dentro do popup: o feedback
+  de consultas vive nos toasts e no `BuscaNotasDock`, e o popup não abre sozinho
+  quando uma sincronização começa. O progresso por CNPJ (`dfe-sync-progress-panel.tsx`)
+  segue alimentado pelo store, mas fora do Bot.
 - **Worker bar removida (2026-12-09):** a barra da Central foi excluída (componente
-  `dfe-worker-status-bar.tsx` removido); telemetria e ação de varredura vivem no popup do
+  `dfe-worker-status-bar.tsx` removido); a ação de varredura vive no popup do
   Bot. Os formatadores e a ação compartilhada ficam em `dfe-worker-shared.ts`.
 ## 12. E-mail — assistente de conexão (2026-12-13)
 

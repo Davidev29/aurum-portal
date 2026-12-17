@@ -17,7 +17,7 @@ permalink: aurumbit-portal/electron-main
 - [subpastas] certificates/ clients/ db/ dfe/ diagnostics/ documents/ email/ files/ generated-artifacts/ integrations/ ipc/ nfse/ notifications/ pdf/ recipes/ security/ services/ sessions/ vault/ workers/.
 - [seguranca-ipc] ipc/index.ts registra canais; ipc/trusted.ts mantém o registro de WebContents confiáveis; security/redaction.ts sanitiza URLs e logs; security/password.ts trata senhas.
 - [workers] workers/: dfe-verify-worker, document-extract-worker, pdf-sign-worker, pfx-worker (processos de trabalho pesado fora do main).
-- [schedulers] notifications/obligations-scheduler (lembretes), files/purge (purga), dfe/dfe-integrity-worker e dfe/dfe-saida-worker (coleta de saídas e integridade), email/scheduler (envio da outbox, sync e rotinas de comunicados).
+- [schedulers] notifications/obligations-scheduler (lembretes), files/purge (purga), dfe/dfe-integrity-worker (integridade DF-e), dfe/dfe-portal-worker (fila do portal CE por chave), dfe/dfe-siga-automatica-worker (coleta de chaves de saída no SIGA), email/scheduler (envio da outbox, sync e rotinas de comunicados).
 
 - relates_to [[Arquitetura do AurumBit Portal]]
 - relates_to [[Banco de Dados e Migrações]]

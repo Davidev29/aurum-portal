@@ -17,6 +17,7 @@ permalink: aurumbit-portal/seguranca-e-cofre
 - [auditoria] Trilha append-only com hash chain (detecta adulteração, exceto remoção da última linha); redaction automática de senhas, tokens, cookies, PFX e chaves.
 - [lgpd] Consentimento do titular no cadastro de clientes; PRIVACY.md e TERMS.md em docs/.
 - [cnpj] Consulta externa BrasilAPI somente opt-in.
+- [portal-ce] Coleta de saída SEFAZ-CE (16/dez/2026, avaliação de segurança): fila `dfe_portal_jobs` + executor mTLS por chave já têm lease por empresa, rejeição de emitente de outra empresa e ingestão com XMLDSig/hash; a fonte XLSX do SIGA ainda não existe (`listarChaves` injetável, sem chamador). Gaps críticos pré-produção: job sem `certificate_id`/thumbprint nem solicitante, auditoria genérica legada sem hash-chain/atribuição (cadeia só no módulo de arquivos), XML em claro no acervo e nenhum RBAC multioperador (operador único local; unlock é boolean sem reautenticação).
 
 - relates_to [[Arquitetura do AurumBit Portal]]
 - relates_to [[Módulo NFS-e]]
