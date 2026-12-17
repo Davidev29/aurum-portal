@@ -183,23 +183,26 @@ test.describe('NFS-e coleta — fluxo visual', () => {
     expect(pageErrors).toEqual([])
   })
 
-  test('pipeline de sincronização abre dentro do Bot, não na página da Central', async ({
-    page,
-  }) => {
+  test('popup do Bot é enxuto: sem telemetria nem pipeline dentro dele', async ({ page }) => {
     const pageErrors: Error[] = []
     page.on('pageerror', (error) => pageErrors.push(error))
     await stubPortal(page)
 
     await page.goto('/central-notas-fiscais')
-    await page.getByRole('button', { name: /Consultar todos os e-CNPJ/ }).click()
+    await page.getByRole('button', { name: /^Bot DF-e:/ }).click()
 
-    // O popup do Bot abre sozinho e o bloco do pipeline vive dentro dele.
+    // Popup pequeno, com o estado e a ação — nada de listas de telemetria
+    // nem do pipeline por CNPJ (feedback fica nos toasts/dock).
     const botPopover = page.getByRole('dialog', { name: 'Status do Bot DF-e' })
     await expect(botPopover).toBeVisible()
-    await expect(botPopover.getByText(/Sincronização SEFAZ concluída/)).toBeVisible()
-    await expect(botPopover.getByText(/Empresa Demo LTDA/)).toBeVisible()
+    await expect(botPopover.getByRole('button', { name: /Verificar integridade/ })).toBeVisible()
+    await expect(botPopover.getByText(/Busca em segundo plano/)).toHaveCount(0)
+    await expect(botPopover.getByText(/Acervo monitorado/)).toHaveCount(0)
+    await expect(botPopover.getByText(/Pipeline de Sincronização/)).toHaveCount(0)
+    const box = await botPopover.boundingBox()
+    expect(box?.width ?? 999).toBeLessThanOrEqual(340)
     await expectNoBreakage(page, pageErrors)
-    await shot(page, '04-bot-pipeline.png')
+    await shot(page, '04-bot-compact.png')
 
     expect(pageErrors).toEqual([])
   })

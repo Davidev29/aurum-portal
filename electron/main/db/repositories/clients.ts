@@ -16,6 +16,7 @@ export function mapClient(row: ClientRow): Client {
     document: row.document,
     email: row.email,
     phone: row.phone,
+    uf: row.uf ?? null,
     notes: row.notes,
     honorariosCents: row.honorariosCents ?? null,
     tags: row.tags ?? [],
@@ -94,6 +95,7 @@ export function createClient(db: AppDatabase, input: ClientInput): Client {
     document,
     email: emptyToNull(parsed.email),
     phone: emptyToNull(parsed.phone),
+    uf: emptyToNull(parsed.uf)?.toUpperCase() ?? null,
     notes: emptyToNull(parsed.notes),
     honorariosCents: parsed.honorariosCents ?? null,
     tags: parsed.tags ?? [],
@@ -135,6 +137,7 @@ export function updateClient(db: AppDatabase, id: string, input: Partial<ClientI
     document,
     email: parsed.email === undefined ? current.email : emptyToNull(parsed.email),
     phone: parsed.phone === undefined ? current.phone : emptyToNull(parsed.phone),
+    uf: parsed.uf === undefined ? current.uf : (emptyToNull(parsed.uf)?.toUpperCase() ?? null),
     notes: parsed.notes === undefined ? current.notes : emptyToNull(parsed.notes),
     honorariosCents:
       parsed.honorariosCents === undefined ? current.honorariosCents : parsed.honorariosCents,

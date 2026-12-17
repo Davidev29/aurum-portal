@@ -28,22 +28,13 @@ import {
   resolveDfeTransportsAsync,
 } from './dfe-transport'
 import { ingestEmittedBatch } from './dfe-saida-ingest'
-import { sanitizeDfePortalError } from './dfe-error-sanitize'
-import {
-  beginSaidaPortalCollection,
-  clearSaidaPortalCollectionFor,
-  executeSaidaPortalStep,
-  getPendingSaidaCollection,
-  type DfeSaidaPortalStage,
-} from './dfe-saida-portal'
-import * as coverageRepo from './repositories/dfe-saida-coverage'
 import * as saidaRunsRepo from './repositories/dfe-saida-runs'
 import * as chaveJobsRepo from './repositories/dfe-chave-jobs'
 import * as portalJobsRepo from './repositories/dfe-portal-jobs'
 import { runDfePortalTick } from './dfe-portal-worker'
-import { runDfeSaidaTickNow } from './dfe-saida-worker'
 import { enqueueChavesText, runChaveRecoveryTick } from './dfe-chave-recovery'
-import { addMonths } from './dfe-saida-intelligence'
+import { runSigaAutomaticoTick } from './dfe-siga-automatica'
+import { createSigaSessaoFonte } from './dfe-siga-sessao-fonte'
 import { isCompleteDfeXml, readStoredXml } from './dfe-storage'
 import { generateDfePdf, reconstructDfeXml } from './dfe-pdf'
 import { getDfeWorkerStatus, runDfeIntegritySweepNow } from './dfe-integrity-worker'
@@ -1052,221 +1043,6 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
     },
   )
 
-  // ---------------------------------------------------------------------------
-  // Notas EMITIDAS (SAÍDA) — portal SEFAZ/DT-e + importação de XML/ZIP.
-  // A distribuição nacional não entrega a NF-e ao emitente (NT 2014.002).
-  // ---------------------------------------------------------------------------
-  const competenciaCorrente = (): string => {
-    try {
-      const fmt = new Intl.DateTimeFormat('en-CA', {
-        timeZone: 'America/Sao_Paulo',
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-      }).format(new Date())
-      if (/^\d{4}-\d{2}-\d{2}$/.test(fmt)) return fmt.slice(0, 7)
-    } catch {
-      /* cai no fallback abaixo */
-    }
-    return new Date().toISOString().slice(0, 7)
-  }
-
-  const runSaidaPortalStep = async (args: {
-    companyId: string
-    competencia: string
-    etapa: DfeSaidaPortalStage
-  }) => {
-    assertEnabled(deps)
-    if (!deps.sessions) {
-      throw new AppError(
-        'UNAVAILABLE',
-        'Sessoes de portal indisponiveis neste momento. Use "Importar notas emitidas" com os XMLs/ZIP baixados do portal.',
-      )
-    }
-    if (getPendingSaidaCollection()) {
-      throw new AppError(
-        'CONFLICT',
-        'Ja existe uma coleta de notas emitidas pendente. Baixe os XMLs solicitados antes de iniciar outra.',
-      )
-    }
-    const client = getClient(db, args.companyId)
-    if (!client) throw new AppError('NOT_FOUND', 'Cliente nao encontrado')
-    if (client.status === 'archived') {
-      throw new AppError('FORBIDDEN', 'Cliente arquivado nao pode abrir sessoes')
-    }
-    const candidates = listDfeLinkedCertificateCandidates(db, args.companyId)
-    if (candidates.length === 0) {
-      throw new AppError(
-        'CERTIFICATE_MISSING',
-        'Nenhum e-CNPJ valido vinculado a esta empresa. Vincule o certificado digital no cofre antes de coletar as notas emitidas.',
-      )
-    }
-    const anchor = resolveDfeAnchorCnpj(db, args.companyId, client.document) || null
-
-    // Gate de idempotencia/rastreabilidade: evita re-solicitar sem necessidade.
-    if (anchor) {
-      const cov = coverageRepo.get(db, args.companyId, anchor, args.competencia)
-      const nowMs = Date.now()
-      const requestedAtMs = cov?.requestedAt ? Date.parse(cov.requestedAt) : 0
-      const dentroJanela48h = requestedAtMs > 0 && nowMs - requestedAtMs < 48 * 60 * 60 * 1000
-      if (cov?.status === 'baixado' && (cov.docsCount ?? 0) > 0) {
-        try {
-          saidaRunsRepo.recordDfeSaidaRun(db, {
-            companyId: args.companyId,
-            cnpj: anchor,
-            competencia: args.competencia,
-            action: args.etapa,
-            origin: 'manual',
-            status: 'skipped',
-            reasonCode: 'ja_baixado',
-            detail: 'Competencia ja baixada com documentos armazenados.',
-          })
-        } catch {
-          /* ignore */
-        }
-        return {
-          ok: true,
-          stage: args.etapa === 'solicitar' ? 'solicitado' : 'baixando',
-          detail: 'ja_baixado',
-          message:
-            'Esta competencia ja possui notas de saida baixadas/armazenadas. Nenhuma nova solicitacao foi feita.',
-          sessionId: '',
-          competencia: args.competencia,
-          etapa: args.etapa,
-        }
-      }
-      if (args.etapa === 'solicitar' && cov?.status === 'solicitado' && dentroJanela48h) {
-        try {
-          saidaRunsRepo.recordDfeSaidaRun(db, {
-            companyId: args.companyId,
-            cnpj: anchor,
-            competencia: args.competencia,
-            action: 'solicitar',
-            origin: 'manual',
-            status: 'skipped',
-            reasonCode: 'aguardando_processamento',
-            detail: 'Solicitacao ja enviada; aguardando processamento SEFAZ (janela 48h).',
-          })
-        } catch {
-          /* ignore */
-        }
-        return {
-          ok: true,
-          stage: 'solicitado',
-          detail: 'aguardando_processamento',
-          message:
-            'Ja existe solicitacao recente para esta competencia (aguardando processamento da SEFAZ). Use "Baixar" apos o processamento.',
-          sessionId: '',
-          competencia: args.competencia,
-          etapa: args.etapa,
-        }
-      }
-    }
-
-    const result = await executeSaidaPortalStep({
-      sessions: deps.sessions,
-      companyId: args.companyId,
-      certificateId: candidates[0]!.id,
-      competencia: args.competencia,
-      etapa: args.etapa,
-      // Totalmente autonomo: sem janela, sem intervencao humana.
-      background: true,
-      reveal: false,
-      autonomous: true,
-      onOpened: (sessionId) =>
-        beginSaidaPortalCollection({
-          companyId: args.companyId,
-          cnpj: anchor ?? '',
-          competencia: args.competencia,
-          sessionId,
-          etapa: args.etapa,
-        }),
-    })
-    deps.audit?.(`dfe.saidas_portal_${args.etapa}`, 'client', args.companyId, {
-      competencia: args.competencia,
-      outcome: result.ok ? 'ok' : result.stage,
-      detail: sanitizeDfePortalError(result.detail),
-    })
-    try {
-      saidaRunsRepo.recordDfeSaidaRun(db, {
-        companyId: args.companyId,
-        cnpj: anchor,
-        competencia: args.competencia,
-        action: args.etapa,
-        origin: 'manual',
-        status: result.ok
-          ? 'ok'
-          : result.stage === 'manual'
-            ? 'manual'
-            : result.stage === 'ocupado'
-              ? 'ocupado'
-              : 'erro',
-        reasonCode: result.ok
-          ? args.etapa === 'solicitar'
-            ? 'solicitado'
-            : 'download_iniciado'
-          : sanitizeDfePortalError(result.detail),
-        detail: result.message,
-        sessionId: result.sessionId || null,
-      })
-    } catch {
-      /* rastreabilidade nunca bloqueia o fluxo */
-    }
-    // Solicitar nao produz download imediato: captura armada so consumiria arquivo alheio.
-    // Baixar ok: manter captura armada para o download concluir.
-    // Erro/timeout: liberar captura (autonomo, sem operador).
-    if (args.etapa === 'solicitar' || !result.ok) {
-      clearSaidaPortalCollectionFor(result.sessionId)
-    }
-    if (result.sessionId) {
-      const keepOpenForDownload = args.etapa === 'baixar' && result.ok
-      if (keepOpenForDownload) {
-        // baixar ok: aguarda a captura do download e fecha depois.
-        setTimeout(() => {
-          try {
-            clearSaidaPortalCollectionFor(result.sessionId)
-            deps.sessions?.close?.(result.sessionId)
-          } catch {
-            /* ignore */
-          }
-        }, 90_000)
-      } else {
-        try {
-          deps.sessions?.close?.(result.sessionId)
-        } catch {
-          /* sessao ja encerrada */
-        }
-      }
-    }
-    // O handler manual tambem alimenta a cobertura fiscal (autocorrecao):
-    // solicitar marca o mes; baixar deixa o watcher reconciliar pelos docs.
-    try {
-      if (anchor && result.ok && args.etapa === 'solicitar') {
-        coverageRepo.upsert(db, args.companyId, anchor, args.competencia, {
-          status: 'solicitado',
-          requestedAt: new Date().toISOString(),
-          attempts:
-            (coverageRepo.get(db, args.companyId, anchor, args.competencia)?.attempts ?? 0) + 1,
-          lastStep: 'solicitar',
-          lastOutcome: 'ok',
-          nextRetryAt: null,
-          lastError: null,
-        })
-      }
-    } catch {
-      /* cobertura nunca bloqueia o fluxo manual */
-    }
-    return {
-      ok: result.ok,
-      stage: result.stage,
-      detail: result.detail,
-      message: result.message,
-      sessionId: result.sessionId,
-      competencia: args.competencia,
-      etapa: args.etapa,
-    }
-  }
-
   handle(IPC.dfe.workerStatus, null, async () => {
     assertEnabled(deps)
     return getDfeWorkerStatus(db)
@@ -1355,175 +1131,6 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
         flushChanged()
       }
       return { cancelado: false, ...result }
-    },
-  )
-
-  handle(
-    IPC.dfe.saidas.solicitarPortal,
-    z.object({
-      companyId: z.string().min(1),
-      competencia: z
-        .string()
-        .regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'competencia invalida (AAAA-MM)')
-        .optional(),
-    }),
-    async (input) =>
-      runSaidaPortalStep({
-        companyId: input.companyId,
-        competencia: input.competencia ?? competenciaCorrente(),
-        etapa: 'solicitar',
-      }),
-  )
-
-  handle(
-    IPC.dfe.saidas.baixarPortal,
-    z.object({
-      companyId: z.string().min(1),
-      competencia: z
-        .string()
-        .regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'competencia invalida (AAAA-MM)')
-        .optional(),
-    }),
-    async (input) =>
-      runSaidaPortalStep({
-        companyId: input.companyId,
-        competencia: input.competencia ?? competenciaCorrente(),
-        etapa: 'baixar',
-      }),
-  )
-
-  // ---------------------------------------------------------------------------
-  // Worker de emitidas SOB DEMANDA + recuperação histórica por período
-  // ---------------------------------------------------------------------------
-  const competenciaSchema = z
-    .string()
-    .regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'competencia invalida (AAAA-MM)')
-
-  handle(
-    IPC.dfe.saidas.runNow,
-    z
-      .object({
-        maxPortalPerTick: z.number().int().min(1).max(10).optional(),
-        maxChaves: z.number().int().min(1).max(50).optional(),
-      })
-      .optional(),
-    async (input) => {
-      assertEnabled(deps)
-      const out = await runDfeSaidaTickNow(input ?? undefined)
-      if (!out) {
-        return {
-          ok: false,
-          skipped: 'worker-inativo',
-          message: 'Worker de emitidas não está ativo (módulo DF-e desligado).',
-        }
-      }
-      return { ok: true, ...out }
-    },
-  )
-
-  handle(
-    IPC.dfe.saidas.recuperarPeriodo,
-    z.object({ companyId: z.string().min(1), from: competenciaSchema, to: competenciaSchema }),
-    async (input) => {
-      assertEnabled(deps)
-      const client = getClient(db, input.companyId)
-      if (!client) throw new AppError('NOT_FOUND', 'Cliente nao encontrado')
-      if (input.from > input.to) {
-        throw new AppError('VALIDATION', 'Período inválido: competência inicial após a final')
-      }
-      const meses: string[] = []
-      let cursor = input.from
-      for (let i = 0; i < 240 && cursor <= input.to; i++) {
-        meses.push(cursor)
-        cursor = addMonths(cursor, 1)
-      }
-      if (cursor <= input.to) {
-        throw new AppError('VALIDATION', 'Período máximo: 240 competências (20 anos)')
-      }
-      const anchor = resolveDfeAnchorCnpj(db, input.companyId, client.document)
-      if (!anchor) {
-        throw new AppError(
-          'CERTIFICATE_MISSING',
-          'Empresa sem CNPJ-âncora: vincule um certificado e-CNPJ ou cadastre o CNPJ.',
-        )
-      }
-      const antes = coverageRepo.listByCompany(db, input.companyId).length
-      coverageRepo.ensureCompetencias(db, input.companyId, anchor, meses)
-      const total = coverageRepo.listByCompany(db, input.companyId).length
-      deps.audit?.('dfe.saidas_recuperar_periodo', 'client', input.companyId, {
-        from: input.from,
-        to: input.to,
-        meses: meses.length,
-      })
-      return { ok: true, meses: meses.length, anchor, total, criados: total - antes }
-    },
-  )
-
-  handle(
-    IPC.dfe.saidas.coverage,
-    z.object({ companyId: z.string().optional().nullable() }).optional(),
-    async (input) => {
-      assertEnabled(deps)
-      return input?.companyId && input.companyId !== 'all'
-        ? coverageRepo.listByCompany(db, input.companyId)
-        : coverageRepo.listAll(db)
-    },
-  )
-
-  handle(
-    IPC.dfe.saidas.runs,
-    z.object({
-      companyId: z.string().min(1),
-      competencia: z.string().optional().nullable(),
-      limit: z.number().int().min(1).max(200).optional(),
-    }),
-    async (input) => {
-      assertEnabled(deps)
-      return saidaRunsRepo.listDfeSaidaRuns(db, {
-        companyId: input.companyId,
-        competencia: input.competencia ?? undefined,
-        limit: input.limit,
-      })
-    },
-  )
-
-  // Reabre competências travadas: erro esgotado (nextRetryAt nulo) ou
-  // intervenção manual não têm como sair sozinhas sem este canal.
-  handle(
-    IPC.dfe.saidas.retry,
-    z.object({ companyId: z.string().min(1), competencia: competenciaSchema.optional() }),
-    async (input) => {
-      assertEnabled(deps)
-      const client = getClient(db, input.companyId)
-      if (!client) throw new AppError('NOT_FOUND', 'Cliente nao encontrado')
-      const rows = coverageRepo
-        .listByCompany(db, input.companyId)
-        .filter((row) => !input.competencia || row.competencia === input.competencia)
-      let reabertas = 0
-      for (const row of rows) {
-        if (row.status === 'baixado') continue
-        // Só reabre o que está travado/degradado: uma linha já na fila não é
-        // "reaberta" de novo a cada clique.
-        const precisaReabrir =
-          row.status === 'erro' ||
-          row.status === 'sem-movimento' ||
-          row.attempts > 0 ||
-          row.nextRetryAt !== null
-        if (!precisaReabrir) continue
-        coverageRepo.upsert(db, row.companyId, row.cnpj, row.competencia, {
-          status: row.docsCount > 0 ? 'baixado' : 'pendente',
-          attempts: 0,
-          nextRetryAt: null,
-          lastError: null,
-          lastOutcome: 'manual-retry',
-        })
-        reabertas++
-      }
-      deps.audit?.('dfe.saidas_coverage_retry', 'client', input.companyId, {
-        competencia: input.competencia ?? 'all',
-        reabertas,
-      })
-      return { ok: true, reabertas }
     },
   )
 
@@ -1671,6 +1278,70 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
     })
     return depois
   })
+
+  // Coleta de chaves de saída no SIGA sob demanda (modal "Buscar novas notas"):
+  // abre a sessão invisível do contribuinte e exporta o detalhamento XLSX.
+  handle(
+    IPC.dfe.saidas.sigaRunNow,
+    z
+      .object({
+        companyId: z.string().min(1).optional(),
+        modelos: z
+          .array(z.enum(['55', '65']))
+          .min(1)
+          .max(2)
+          .optional(),
+        periodoIni: z
+          .string()
+          .regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'periodoIni invalido (AAAA-MM)')
+          .optional(),
+        periodoFim: z
+          .string()
+          .regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'periodoFim invalido (AAAA-MM)')
+          .optional(),
+      })
+      .optional(),
+    async (input) => {
+      assertEnabled(deps)
+      if (!deps.sessions) {
+        throw new AppError(
+          'UNAVAILABLE',
+          'Sessão do SIGA indisponível neste momento. Tente novamente em instantes.',
+        )
+      }
+      const sessions = deps.sessions
+      const fonte = createSigaSessaoFonte({
+        sessions: {
+          open: (req) => sessions.open(req),
+          executeInSession: (id, script, timeoutMs) =>
+            sessions.executeInSession(id, script, timeoutMs),
+          close: (id) => sessions.close?.(id),
+          list: () => sessions.list(),
+        },
+        resolveCertificateId: (companyId) =>
+          listDfeLinkedCertificateCandidates(db, companyId)[0]?.id ?? null,
+      })
+      const resultado = await runSigaAutomaticoTick({
+        db,
+        fonte,
+        companyIds: input?.companyId ? [input.companyId] : undefined,
+        modelos: input?.modelos,
+        periodoIni: input?.periodoIni,
+        periodoFim: input?.periodoFim,
+      })
+      deps.audit?.('dfe.siga_coleta_manual', 'client', input?.companyId ?? null, {
+        empresas: resultado.empresas,
+        enfileiradas: resultado.enfileiradas,
+        coletando: resultado.coletando,
+        denegados: resultado.denegados,
+        status: resultado.status,
+        modelos: input?.modelos?.join(',') ?? '55,65',
+        periodoIni: input?.periodoIni ?? null,
+        periodoFim: input?.periodoFim ?? null,
+      })
+      return { ok: true, ...resultado }
+    },
+  )
 
   // ---------------------------------------------------------------------------
   // Fila dedicada do portal (SIGA / 641): download por chave com o A1.

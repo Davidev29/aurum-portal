@@ -73,7 +73,6 @@ import {
 import * as eventRepo from './repositories/dfe-events'
 import * as inboxRepo from './repositories/dfe-inbox'
 import * as jobsRepo from './repositories/dfe-jobs'
-import * as saidaCoverageRepo from './repositories/dfe-saida-coverage'
 import { processPdfJobs, enqueuePdfJob, derivePdfRelativePath } from './dfe-pdf-queue'
 import * as nsuRepo from './repositories/dfe-nsu-control'
 import * as serviceNsuRepo from './repositories/dfe-service-nsu-control'
@@ -3407,7 +3406,6 @@ export function getDfeWorkerStatus(db?: AppDatabase): DfeWorkerStatus {
     summaryText,
     lastSweepResult: runtimeState.lastSweepResult,
     lastSweepPerCnpj: runtimeState.lastSweepPerCnpj,
-    saidaCoverage: db ? saidaCoverageRepo.countsByStatus(db) : undefined,
   }
 }
 

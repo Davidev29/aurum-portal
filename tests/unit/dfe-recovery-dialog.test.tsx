@@ -1,67 +1,52 @@
 // @vitest-environment jsdom
 import * as React from 'react'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../../src/lib/queries', () => ({
   useClients: () => ({
-    data: [
-      { id: 'company-a', name: 'ALPHA LTDA', document: '11222333000181' },
-      { id: 'company-b', name: 'BETA LTDA', document: '12345678000195' },
-    ],
+    data: [{ id: 'company-a', name: 'ALPHA LTDA', document: '11222333000181' }],
   }),
 }))
 
 vi.mock('../../src/lib/dfe-recovery-queries', () => {
-  const rows = [
-    {
-      companyId: 'company-a',
-      cnpj: '11222333000181',
-      competencia: '2026-11',
-      status: 'solicitado',
-      requestedAt: '2026-12-10T02:00:00.000Z',
-      downloadedAt: null,
-      attempts: 1,
-      nextRetryAt: null,
-      lastError: null,
-      lastStep: 'solicitar',
-      lastOutcome: 'ok',
-      docsCount: 0,
-    },
-    {
-      companyId: 'company-b',
-      cnpj: '12345678000195',
-      competencia: '2026-10',
-      status: 'erro',
-      requestedAt: null,
-      downloadedAt: null,
-      attempts: 5,
-      nextRetryAt: null,
-      lastError: 'portal indisponível',
-      lastStep: 'solicitar',
-      lastOutcome: 'erro',
-      docsCount: 0,
-    },
-  ]
   const mutation = () => ({ mutateAsync: vi.fn(async () => ({})), isPending: false })
   return {
-    useDfeChaves: () => ({ data: [] }),
-    useDfeChaveCounts: () => ({ data: undefined }),
+    useDfeChaves: () => ({
+      data: [
+        {
+          id: 'job-1',
+          companyId: 'company-a',
+          cnpj: '11222333000181',
+          chaveAcesso: '35261112345678000199550030000012341000012340',
+          status: 'pendente',
+          origem: 'lote',
+          attempts: 0,
+          nextRetryAt: null,
+          lastError: null,
+          cstat: null,
+          documentId: null,
+          createdAt: '2026-12-10T12:00:00.000Z',
+          updatedAt: '2026-12-10T12:00:00.000Z',
+        },
+      ],
+    }),
+    useDfeChaveCounts: () => ({
+      data: {
+        pendentes: 1,
+        processando: 0,
+        baixados: 0,
+        portal: 0,
+        naoEncontrados: 0,
+        erros: 0,
+        cancelados: 0,
+        total: 1,
+      },
+    }),
     useDfeChavesEnqueue: mutation,
     useDfeChavesRunNow: mutation,
-    useDfeSaidasRunNow: mutation,
-    useDfeRecuperarPeriodo: mutation,
     useDfeChaveRetry: mutation,
     useDfeChaveCancel: mutation,
-    useDfeSaidaRetryCoverage: mutation,
-    useDfeSaidaCoverage: (companyId?: string | null) => ({
-      data: companyId ? rows.filter((row) => row.companyId === companyId) : rows,
-      isLoading: false,
-      isError: false,
-      error: null,
-      refetch: vi.fn(),
-      dataUpdatedAt: Date.parse('2026-12-10T12:00:00.000Z'),
-    }),
   }
 })
 
@@ -82,20 +67,18 @@ beforeAll(() => {
 
 afterEach(cleanup)
 
-describe('DfeRecoveryDialog — fila de emitidas por empresa', () => {
-  it('lista todas as empresas por padrão, mostra prazo e filtra ao escolher uma', () => {
+describe('DfeRecoveryDialog — recuperação por chave (portal SEFAZ-CE)', () => {
+  it('mostra a fila por chave e não exibe mais as seções do DT-e', () => {
     render(<DfeRecoveryDialog open onOpenChange={() => {}} />)
 
-    expect(screen.getByText('Notas emitidas solicitadas (NF-e de saída)')).toBeTruthy()
-    expect(screen.getAllByText('ALPHA LTDA').length).toBeGreaterThan(0)
-    expect(screen.getAllByText('BETA LTDA').length).toBeGreaterThan(0)
-    expect(screen.getByText(/Conclusão estimada:/)).toBeTruthy()
-    expect(screen.getByText('Intervenção manual')).toBeTruthy()
+    expect(screen.getByText('Por chave de acesso')).toBeTruthy()
+    expect(screen.getByText(/3526/)).toBeTruthy()
+    expect(screen.getByText('Na fila')).toBeTruthy()
+    expect(screen.getByText('1 na fila')).toBeTruthy()
 
-    // Ao escolher a empresa, o detalhe por competência aparece e a outra some.
-    fireEvent.click(screen.getByRole('button', { name: /ALPHA LTDA/ }))
-    expect(screen.getByText('2026-11')).toBeTruthy()
-    expect(screen.queryByText('BETA LTDA')).toBeNull()
-    expect(screen.getByText('Solicitado')).toBeTruthy()
+    // O caminho SIGET/DT-e foi removido da tela.
+    expect(screen.queryByText(/Notas emitidas solicitadas/)).toBeNull()
+    expect(screen.queryByText(/Por período \(competências\)/)).toBeNull()
+    expect(screen.queryByText(/Portal DT-e/)).toBeNull()
   })
 })

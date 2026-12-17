@@ -37,6 +37,8 @@ export interface Client {
   document: string
   email: string | null
   phone: string | null
+  /** UF do endereço (ex.: CE); decide quais portais estaduais a coleta usa. */
+  uf: string | null
   notes: string | null
   /** Honorários em centavos (R$ 350,00 → 35000). null = não informado. */
   honorariosCents: number | null
@@ -976,6 +978,8 @@ export interface ClientInput {
   document: string
   email?: string | null
   phone?: string | null
+  /** UF do endereço (2 letras). Decide quais portais estaduais a coleta usa. */
+  uf?: string | null
   notes?: string | null
   /** Honorários em centavos (inteiro ≥ 0). null limpa o valor. */
   honorariosCents?: number | null

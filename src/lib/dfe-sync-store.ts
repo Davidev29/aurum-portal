@@ -5,10 +5,12 @@ import { create } from 'zustand'
 /**
  * Estado compartilhado do pipeline de sincronização SEFAZ (mTLS e-CNPJ).
  *
- * O painel de progresso saiu da página da Central e vive no popup do Bot no
- * header (decisão do dono, 09/dez/2026): a sincronização continua sendo
- * disparada pelos botões da Central, mas o acompanhamento fica no Bot e
- * sobrevive à navegação entre telas. Este store é a ponte entre os dois.
+ * O painel de progresso saiu da página da Central para o popup do Bot no
+ * header (decisão do dono, 09/dez/2026) e deixou de ser renderizado no popup
+ * em 16/dez/2026: o bloco estourava a largura do menu e duplicava o feedback.
+ * A sincronização continua disparada pelos botões da Central; o feedback de
+ * progresso vive nos toasts e no BuscaNotasDock, e este store só alimenta o
+ * humor/batimento do Bot (`running`) fora da Central.
  */
 export type DfeCnpjSyncState =
   'waiting' | 'consulting' | 'saving' | 'completed' | 'throttled' | 'no_certificate' | 'error'
@@ -59,7 +61,7 @@ interface DfeSyncState {
   items: DfeCnpjSyncTrackerItem[]
   totals: DfeSyncTotals
   message: string | null
-  /** Incrementa a cada início; o Bot usa para abrir o popup sozinho. */
+  /** Incrementa a cada início (o Bot não abre mais sozinho desde 16/dez/2026). */
   startSeq: number
   begin: (items: DfeCnpjSyncTrackerItem[], totals: DfeSyncTotals) => void
   applyProgress: (ev: DfeSyncProgressInput) => void

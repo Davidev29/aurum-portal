@@ -4,7 +4,7 @@ import type { AppDatabase } from '../../db/database'
 import { dfeSaidaRuns } from '../../db/schema'
 
 export type DfeSaidaRunAction =
-  'solicitar' | 'baixar' | 'importar' | 'download_capture' | 'worker_tick' | 'reconcile'
+  'solicitar' | 'baixar' | 'importar' | 'download_capture' | 'worker_tick' | 'reconcile' | 'siga'
 
 export type DfeSaidaRunOrigin = 'manual' | 'worker' | 'download' | 'import'
 export type DfeSaidaRunStatus = 'ok' | 'erro' | 'manual' | 'ocupado' | 'skipped'

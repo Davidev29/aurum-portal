@@ -39,13 +39,9 @@ import { createEmailContainer, type EmailContainer } from './email/container'
 import { startPurgeScheduler } from './files/purge'
 import { startObligationReminderScheduler } from './notifications/obligations-scheduler'
 import { startDfeIntegrityWorker } from './dfe/dfe-integrity-worker'
-import { handleSaidaPortalDownload } from './dfe/dfe-saida-portal'
-import { sanitizeDfePortalError } from './dfe/dfe-error-sanitize'
 import { isAppVaultUnlocked } from './app-lock-state'
-import { startDfeSaidaWorker } from './dfe/dfe-saida-worker'
 import { startDfePortalWorker } from './dfe/dfe-portal-worker'
-import { executeSaidaPortalStepNative } from './dfe/dfe-saida-portal-native'
-import { resolveDfeTransportsAsync } from './dfe/dfe-transport'
+import { startDfeSigaAutomatico } from './dfe/dfe-siga-automatica-worker'
 import { createDfeVerifyPool } from './dfe/dfe-worker-client'
 import { logger, initLogger } from './logger'
 import { redactUrl } from './security/redaction'
@@ -143,8 +139,8 @@ if (!singleInstance) {
   let askingToClose = false
   let stopObligationReminders: (() => void) | null = null
   let stopDfeIntegrityWorkerFn: (() => Promise<void>) | null = null
-  let stopDfeSaidaWorkerFn: (() => Promise<void>) | null = null
   let stopDfePortalWorkerFn: (() => Promise<void>) | null = null
+  let stopDfeSigaAutomaticoFn: (() => Promise<void>) | null = null
   let shutdownCompleted = false
   let documentWatcherSupervisor: DocumentWatcherSupervisor | null = null
   let stopPurgeSchedulerFn: (() => void) | null = null
@@ -249,22 +245,22 @@ if (!singleInstance) {
     void (async () => {
       stopObligationReminders?.()
       stopObligationReminders = null
-      const stopSaida = stopDfeSaidaWorkerFn
-      stopDfeSaidaWorkerFn = null
-      if (stopSaida) {
+      const stopPortal = stopDfePortalWorkerFn
+      stopDfePortalWorkerFn = null
+      if (stopPortal) {
         await Promise.race([
-          stopSaida().catch(() => undefined),
+          stopPortal().catch(() => undefined),
           new Promise<void>((resolve) => {
             const timer = setTimeout(resolve, 10_000)
             timer.unref?.()
           }),
         ])
       }
-      const stopPortal = stopDfePortalWorkerFn
-      stopDfePortalWorkerFn = null
-      if (stopPortal) {
+      const stopSigaAutomatico = stopDfeSigaAutomaticoFn
+      stopDfeSigaAutomaticoFn = null
+      if (stopSigaAutomatico) {
         await Promise.race([
-          stopPortal().catch(() => undefined),
+          stopSigaAutomatico().catch(() => undefined),
           new Promise<void>((resolve) => {
             const timer = setTimeout(resolve, 10_000)
             timer.unref?.()
@@ -446,26 +442,6 @@ if (!singleInstance) {
         onSessionError: (event) => broadcast(IPC.events.sessionError, event),
         onDownloadProgress: (progress) => {
           broadcast(IPC.events.downloadProgress, progress)
-          // DF-e/SAÍDA: download XML/ZIP de coleta de emitidas pendente (DT-e)
-          // é ingerido automaticamente; fora desse fluxo é no-op.
-          void handleSaidaPortalDownload(db, getSettings(db), progress, {
-            audit: (type, entity, entityId, metadata) => {
-              try {
-                appendAuditEvent(db, { type, entity, entityId, metadata: metadata ?? {} })
-              } catch {
-                /* auditoria nunca bloqueia a coleta */
-              }
-            },
-            broadcast,
-            dfeChangedChannel: IPC.events.dfeChanged,
-          }).catch((error: unknown) => {
-            logger.warn('dfe.saidas.download_failed', {
-              message: sanitizeDfePortalError(
-                error instanceof Error ? error.message : String(error),
-                500,
-              ),
-            })
-          })
         },
         onImportProgress: (progress) => broadcast(IPC.events.importProgress, progress),
         onWizardProgress: (progress) => broadcast(IPC.events.wizardProgress, progress),
@@ -580,49 +556,6 @@ if (!singleInstance) {
           // fechamento do banco no before-quit.
           verifyExecutor: createDfeVerifyPool(),
         })
-        // Worker autônomo de notas EMITIDAS (SAÍDA): segundo plano, uma vez por
-        // dia (ou sob demanda), com inteligência fiscal por competência e
-        // mediação de erro/backoff. A distribuição nacional nunca entrega a
-        // NF-e ao emitente — este worker opera o portal SEFAZ/DT-e.
-        stopDfeSaidaWorkerFn = startDfeSaidaWorker({
-          db,
-          getSettings: () => getSettings(db),
-          isVaultUnlocked: isAppVaultUnlocked,
-          broadcast,
-          vault,
-          audit: (type, entity, entityId, metadata) => {
-            try {
-              appendAuditEvent(db, { type, entity, entityId, metadata: metadata ?? {} })
-            } catch {
-              /* auditoria nunca bloqueia o worker */
-            }
-          },
-          sessions: manager ?? undefined,
-          // Caminho preferido: HTTP nativo (DT-e + SIGET), sem navegador.
-          // Reaproveita o mesmo PFX do cofre/loja do Windows já usado no mTLS.
-          nativePortal: async ({ companyId, competencia, etapa }) =>
-            executeSaidaPortalStepNative({
-              companyId,
-              competencia,
-              etapa,
-              deps: {
-                resolveCertificate: async (id) => {
-                  try {
-                    const transport = (await resolveDfeTransportsAsync(db, vault, id))[0]
-                    if (!transport?.pfx?.length || !transport.passphrase) return null
-                    return {
-                      pfx: transport.pfx,
-                      passphrase: transport.passphrase,
-                      cnpj: transport.cnpj,
-                    }
-                  } catch {
-                    return null
-                  }
-                },
-              },
-            }),
-          bootDelayMs: 30_000,
-        })
         // Fila do portal da SEFAZ-CE (chaves do SIGA / 641): uma chave após a
         // outra por empresa, com lease único do certificado e sem captcha.
         stopDfePortalWorkerFn = startDfePortalWorker({
@@ -639,6 +572,20 @@ if (!singleInstance) {
             }
           },
           bootDelayMs: 60_000,
+        })
+        // Coleta automática de chaves de saída (SAÍDA/EMISSOR) do SIGA:
+        // por empresa elegível, baixa o XLSX analítico, enfileira as chaves
+        // no portal CE e marca os documentos como COLETANDO. Sem fonte
+        // calibrada este tick registra "não-calibrada" e não faz nada.
+        stopDfeSigaAutomaticoFn = startDfeSigaAutomatico({
+          db,
+          getSettings: () => getSettings(db),
+          isVaultUnlocked: isAppVaultUnlocked,
+          // Sessão SIGA invisível: autentica por certificado e executa a
+          // exportação XLSX/baixa o arquivo por dentro do app, sem UI.
+          sessions: manager ?? undefined,
+          bootDelayMs: 60_000,
+          tickMs: 6 * 60 * 60_000,
         })
       }
 

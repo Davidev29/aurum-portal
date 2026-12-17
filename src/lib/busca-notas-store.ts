@@ -11,6 +11,7 @@ import { create } from 'zustand'
  * permanece visível em qualquer rota.
  */
 
+/** Passos exibidos no dock (a saída é um passo só: NF-e/NFC-e via SIGA). */
 export type BuscaPassoId = 'nfe' | 'cte' | 'nfse' | 'saida'
 export type BuscaPassoStatus = 'pendente' | 'rodando' | 'ok' | 'erro'
 
@@ -22,7 +23,11 @@ export interface BuscaPasso {
   mensagem?: string
 }
 
-export type BuscaModelo = 'nfe' | 'cte' | 'nfse' | 'saida'
+/**
+ * Escolhas do modal. `nfe`/`cte` são ENTRADA pela distribuição; `saidaNfe` e
+ * `saidaNfce` são as EMITIDAS coletadas no SIGA (modelos 55 e 65).
+ */
+export type BuscaModelo = 'nfe' | 'cte' | 'nfse' | 'saidaNfe' | 'saidaNfce'
 
 export interface BuscaEmpresa {
   companyId: string
@@ -71,7 +76,13 @@ export interface BuscaNotasState {
   limpar: () => void
 }
 
-const ZERO_MODELOS: Record<BuscaModelo, number> = { nfe: 0, cte: 0, nfse: 0, saida: 0 }
+const ZERO_MODELOS: Record<BuscaModelo, number> = {
+  nfe: 0,
+  cte: 0,
+  nfse: 0,
+  saidaNfe: 0,
+  saidaNfce: 0,
+}
 
 /**
  * `registrar` é chamado a cada evento de progresso (muitos por segundo em

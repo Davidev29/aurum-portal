@@ -1934,4 +1934,11 @@ CREATE INDEX IF NOT EXISTS dfe_events_dedupe_idx ON dfe_events(dedupe_key);
 CREATE INDEX IF NOT EXISTS dfe_events_status_idx ON dfe_events(status);
 `,
   },
+  {
+    version: 50,
+    name: 'clients_uf',
+    sql: `
+ALTER TABLE clients ADD COLUMN uf TEXT;
+`,
+  },
 ]

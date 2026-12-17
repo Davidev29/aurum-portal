@@ -26,6 +26,8 @@ export const clients = sqliteTable(
     document: text('document').notNull(),
     email: text('email'),
     phone: text('phone'),
+    /** UF do endereço (ex.: CE). Decide quais portais estaduais a coleta usa. */
+    uf: text('uf'),
     notes: text('notes'),
     honorariosCents: integer('honorarios_cents'),
     tags: text('tags_json', { mode: 'json' }).$type<string[]>().notNull(),

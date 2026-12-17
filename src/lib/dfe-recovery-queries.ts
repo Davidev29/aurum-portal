@@ -5,14 +5,12 @@ import * as dfeApi from './dfe-api'
 import type { DfeChaveJobView } from './dfe-api'
 
 /**
- * Hooks da recuperação de notas (por chave) e da cobertura histórica de
- * emitidas (por período). Todo estado vive no processo principal; aqui só se
- * lê e se dispara.
+ * Hooks da recuperação de notas por chave de acesso. Todo estado vive no
+ * processo principal; aqui só se lê e se dispara.
  */
 export const dfeRecoveryKeys = {
   chaves: (companyId: string) => ['dfe', 'chaves', companyId] as const,
   counts: (companyId: string) => ['dfe', 'chaves-counts', companyId] as const,
-  coverage: (companyId: string) => ['dfe', 'saida-coverage', companyId] as const,
 }
 
 const STALE = 5_000
@@ -57,29 +55,6 @@ export function useDfeChaveCounts(
   })
 }
 
-export function useDfeSaidaCoverage(
-  companyId?: string | null,
-  enabled = true,
-  refetchIntervalMs: number | false = false,
-) {
-  return useQuery({
-    queryKey: dfeRecoveryKeys.coverage(companyId || 'all'),
-    queryFn: () => dfeApi.dfeSaidasCoverage(companyId || null),
-    enabled,
-    staleTime: STALE,
-    // Sem keepPreviousData: a fila é por empresa e mostrar a anterior por um
-    // instante atribuiria status de uma empresa à outra.
-    refetchInterval: (query) => {
-      if (!refetchIntervalMs) return false
-      const rows = query.state.data as dfeApi.DfeSaidaCoverageView[] | undefined
-      const ativos = rows?.some(
-        (r) => r.status === 'pendente' || r.status === 'solicitado' || r.status === 'erro',
-      )
-      return ativos ? refetchIntervalMs : false
-    },
-  })
-}
-
 function useInvalidateRecovery() {
   const qc = useQueryClient()
   return () => {
@@ -116,34 +91,6 @@ export function useDfeChaveCancel() {
   const invalidate = useInvalidateRecovery()
   return useMutation({
     mutationFn: (id: string) => dfeApi.dfeChavesCancel(id),
-    onSuccess: invalidate,
-  })
-}
-
-export function useDfeSaidasRunNow() {
-  const invalidate = useInvalidateRecovery()
-  return useMutation({
-    mutationFn: (input?: { maxPortalPerTick?: number; maxChaves?: number }) =>
-      dfeApi.dfeSaidasRunNow(input),
-    onSuccess: invalidate,
-  })
-}
-
-export function useDfeRecuperarPeriodo() {
-  const invalidate = useInvalidateRecovery()
-  return useMutation({
-    mutationFn: (input: { companyId: string; from: string; to: string }) =>
-      dfeApi.dfeSaidasRecuperarPeriodo(input),
-    onSuccess: invalidate,
-  })
-}
-
-/** Reabre competências de saída travadas (erro esgotado/intervenção). */
-export function useDfeSaidaRetryCoverage() {
-  const invalidate = useInvalidateRecovery()
-  return useMutation({
-    mutationFn: (input: { companyId: string; competencia?: string }) =>
-      dfeApi.dfeSaidasRetryCoverage(input),
     onSuccess: invalidate,
   })
 }

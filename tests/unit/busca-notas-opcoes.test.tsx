@@ -32,10 +32,14 @@ vi.mock('../../src/lib/dfe-api', () => ({
     ],
   })),
   dfeSync: vi.fn(async () => ({ qtdDocumentos: 1, qtdEventos: 0, cStat: '138' })),
-  dfeSaidasRunNow: vi.fn(async () => ({
+  dfeSigaRunNow: vi.fn(async () => ({
     ok: true,
-    tick: { documentsCollected: 0, outcomes: [] },
-    chaves: { baixados: 0, portal: 0 },
+    empresas: 1,
+    enfileiradas: 1,
+    coletando: 1,
+    denegados: 0,
+    status: 'ok',
+    porEmpresa: [{ companyId: 'company-a', enfileiradas: 1, coletando: 1, denegados: 0 }],
   })),
 }))
 
@@ -59,7 +63,7 @@ vi.mock('../../src/lib/nfse-api', () => ({
 import { buscarNovasNotas } from '../../src/lib/busca-notas'
 import { useBuscaNotasStore } from '../../src/lib/busca-notas-store'
 import { useDfeSyncStore } from '../../src/lib/dfe-sync-store'
-import { dfeSaidasRunNow, dfeSync, dfeSyncAll } from '../../src/lib/dfe-api'
+import { dfeSigaRunNow, dfeSync, dfeSyncAll } from '../../src/lib/dfe-api'
 
 describe('busca de notas com opções', () => {
   beforeEach(() => {
@@ -94,7 +98,7 @@ describe('busca de notas com opções', () => {
 
     // Modelos não escolhidos não rodaram.
     expect(dfeSync).not.toHaveBeenCalled()
-    expect(dfeSaidasRunNow).not.toHaveBeenCalled()
+    expect(dfeSigaRunNow).not.toHaveBeenCalled()
 
     const state = useBuscaNotasStore.getState()
     expect(state.escopo).toBe('ALPHA LTDA')
@@ -109,11 +113,11 @@ describe('busca de notas com opções', () => {
     expect(vi.mocked(dfeSyncAll).mock.calls[0]?.[0]?.companyId).toBeUndefined()
     expect(dfeSync).toHaveBeenCalledTimes(2) // CT-e por empresa PJ
     expect(buscarTodasNfse).toHaveBeenCalledTimes(1)
-    expect(dfeSaidasRunNow).toHaveBeenCalledTimes(1)
 
     const state = useBuscaNotasStore.getState()
     expect(state.escopo).toBe('todas as empresas')
     expect(state.passos.map((p) => p.id)).toEqual(['nfe', 'cte', 'nfse', 'saida'])
+    expect(dfeSigaRunNow).toHaveBeenCalledTimes(1)
     expect(state.totalNotas).toBeGreaterThan(0)
     expect(state.executando).toBe(false)
   })

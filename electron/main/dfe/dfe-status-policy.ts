@@ -42,7 +42,10 @@ export function statusAposEvento(
 
 /**
  * Status efetivo na persistência de um documento:
- * - terminal nunca regride (re-coleta não “descancela” a nota);
+ * - terminal (CANCELADO/DENEGADO) nunca regride (re-coleta não “descancela” a nota);
+ * - `COLETANDO` é o status de uma chave já coletada (documento previsto
+ *   do SIGA, aguardando o XML no portal) e pode evoluir para RESUMO/
+ *   AGUARDANDO_CIENCIA quando o ingest traz o XML;
  * - RESUMO nunca rebaixa um documento já mais completo/manifestado.
  */
 export function resolverStatusPersistido(
@@ -53,6 +56,9 @@ export function resolverStatusPersistido(
   const novo = recebido ?? null
   if (!atual) return novo ?? 'RESUMO'
   if (DFE_STATUS_TERMINAIS.has(atual)) return atual
+  if (atual === 'COLETANDO') {
+    return novo ?? atual
+  }
   if (!novo) return atual
   if (novo === 'RESUMO' && atual !== 'RESUMO') return atual
   return novo

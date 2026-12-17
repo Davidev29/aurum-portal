@@ -365,6 +365,7 @@ export default function ClientDetailPage() {
                 <Row label="Documento" value={formatDocumentMasked(client.document)} />
                 <Row label="E-mail" value={client.email ?? '—'} />
                 <Row label="Telefone" value={client.phone ?? '—'} />
+                <Row label="UF" value={client.uf ?? '—'} />
                 <Row label="Honorários" value={formatCentsToBRL(client.honorariosCents)} />
                 <Row label="Criado em" value={formatDateTime(client.createdAt)} />
                 <Row label="Atualizado em" value={formatDateTime(client.updatedAt)} />

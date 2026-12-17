@@ -245,25 +245,12 @@ type ExtendedDfeApi = BaseDfeApi & {
   workerRunSweep?: () => Promise<unknown>
   saidas?: {
     importar?: (input: { companyId: string }) => Promise<unknown>
-    solicitarPortal?: (input: { companyId: string; competencia?: string }) => Promise<unknown>
-    baixarPortal?: (input: { companyId: string; competencia?: string }) => Promise<unknown>
-    runNow?: (input?: { maxPortalPerTick?: number; maxChaves?: number }) => Promise<unknown>
-    recuperarPeriodo?: (input: {
-      companyId: string
-      from: string
-      to: string
-    }) => Promise<{ ok: boolean; meses: number; anchor: string; total: number; criados: number }>
-    coverage?: (input?: { companyId?: string | null }) => Promise<unknown[]>
-    runs?: (input: {
-      companyId: string
-      competencia?: string | null
-      limit?: number
-    }) => Promise<unknown[]>
-    /** Reabre competências travadas (erro esgotado/intervenção manual). */
-    retry?: (input: {
-      companyId: string
-      competencia?: string
-    }) => Promise<{ ok: boolean; reabertas: number }>
+    sigaRunNow?: (input?: {
+      companyId?: string
+      modelos?: Array<'55' | '65'>
+      periodoIni?: string
+      periodoFim?: string
+    }) => Promise<unknown>
   }
   chaves?: NonNullable<BaseDfeApi['chaves']>
 }
@@ -1121,14 +1108,31 @@ export interface DfeSaidasImportResult {
   saidas: number
 }
 
-export interface DfeSaidasPortalResult {
-  ok: boolean
-  stage: string
-  detail: string
-  sessionId: string
-  competencia: string
-  etapa: string
-  message: string
+export interface DfeSigaRunNowResult {
+  ok?: boolean
+  empresas: number
+  enfileiradas: number
+  coletando: number
+  denegados: number
+  status: string
+  porEmpresa: Array<{
+    companyId: string
+    enfileiradas: number
+    coletando: number
+    denegados: number
+  }>
+}
+
+/** Executa agora a coleta de chaves de saída no SIGA (só empresas do Ceará). */
+export async function dfeSigaRunNow(input?: {
+  companyId?: string
+  modelos?: Array<'55' | '65'>
+  periodoIni?: string
+  periodoFim?: string
+}): Promise<DfeSigaRunNowResult> {
+  const fn = saidasApi().sigaRunNow
+  if (typeof fn !== 'function') throw new Error('Coleta do SIGA indisponível.')
+  return (await fn(input)) as DfeSigaRunNowResult
 }
 
 function saidasApi() {
@@ -1145,85 +1149,6 @@ export async function dfeSaidasImportar(companyId: string): Promise<DfeSaidasImp
   const fn = saidasApi().importar
   if (typeof fn !== 'function') throw new Error('Importação de notas emitidas indisponível.')
   return (await fn({ companyId })) as DfeSaidasImportResult
-}
-
-export async function dfeSaidasSolicitarPortal(input: {
-  companyId: string
-  competencia?: string
-}): Promise<DfeSaidasPortalResult> {
-  const fn = saidasApi().solicitarPortal
-  if (typeof fn !== 'function') throw new Error('Coleta pelo portal indisponível.')
-  return (await fn(input)) as DfeSaidasPortalResult
-}
-
-export async function dfeSaidasBaixarPortal(input: {
-  companyId: string
-  competencia?: string
-}): Promise<DfeSaidasPortalResult> {
-  const fn = saidasApi().baixarPortal
-  if (typeof fn !== 'function') throw new Error('Coleta pelo portal indisponível.')
-  return (await fn(input)) as DfeSaidasPortalResult
-}
-
-// ---------------------------------------------------------------------------
-// Worker de emitidas sob demanda + recuperação histórica + fila por chave
-// ---------------------------------------------------------------------------
-
-/** Executa agora o worker de emitidas (tick + recuperação por chave). */
-export async function dfeSaidasRunNow(input?: {
-  maxPortalPerTick?: number
-  maxChaves?: number
-}): Promise<unknown> {
-  const fn = saidasApi().runNow
-  if (typeof fn !== 'function') throw new Error('Execução sob demanda indisponível.')
-  return fn(input)
-}
-
-/** Enfileira todas as competências de um período histórico para uma empresa. */
-export async function dfeSaidasRecuperarPeriodo(input: {
-  companyId: string
-  from: string
-  to: string
-}): Promise<{ ok: boolean; meses: number; anchor: string; total: number; criados: number }> {
-  const fn = saidasApi().recuperarPeriodo
-  if (typeof fn !== 'function') throw new Error('Recuperação de período indisponível.')
-  return fn(input)
-}
-
-export interface DfeSaidaCoverageView {
-  companyId: string
-  cnpj: string
-  competencia: string
-  status: string
-  requestedAt: string | null
-  downloadedAt: string | null
-  attempts: number
-  nextRetryAt: string | null
-  lastError: string | null
-  lastStep: string | null
-  lastOutcome: string | null
-  docsCount: number
-  createdAt?: string
-  updatedAt?: string
-}
-
-/** Estado da cobertura de emitidas por competência (fila do período). */
-export async function dfeSaidasCoverage(
-  companyId?: string | null,
-): Promise<DfeSaidaCoverageView[]> {
-  const fn = saidasApi().coverage
-  if (typeof fn !== 'function') throw new Error('Cobertura de emitidas indisponível.')
-  return (await fn({ companyId: companyId ?? null })) as DfeSaidaCoverageView[]
-}
-
-/** Reabre competências de saída travadas (erro esgotado/intervenção). */
-export async function dfeSaidasRetryCoverage(input: {
-  companyId: string
-  competencia?: string
-}): Promise<{ ok: boolean; reabertas: number }> {
-  const fn = saidasApi().retry
-  if (typeof fn !== 'function') throw new Error('Reabertura da fila de emitidas indisponível.')
-  return fn(input)
 }
 
 export interface DfeChaveJobView {

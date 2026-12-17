@@ -363,21 +363,12 @@ export const IPC = {
     workerStatus: 'dfe:worker:status',
     workerRunSweep: 'dfe:worker:runSweep',
     // Notas emitidas (SAÍDA): a distribuição nacional não entrega a NF-e ao
-    // emitente (NT 2014.002) — coleta pelo portal SEFAZ/DT-e + importação.
+    // emitente (NT 2014.002) — a coleta é automática pelo SIGA/SEFAZ-CE
+    // (chaves por XLSX analítico + download no portal CE) ou por importação.
     saidas: {
       importar: 'dfe:saidas:importar',
-      solicitarPortal: 'dfe:saidas:solicitarPortal',
-      baixarPortal: 'dfe:saidas:baixarPortal',
-      /** Executa agora o worker de emitidas (tick + recuperação por chave). */
-      runNow: 'dfe:saidas:runNow',
-      /** Enfileira todas as competências de um período histórico. */
-      recuperarPeriodo: 'dfe:saidas:recuperarPeriodo',
-      /** Estado da cobertura por competência (fila do período). */
-      coverage: 'dfe:saidas:coverage',
-      /** Historico de execucoes da coleta de saida (rastreabilidade). */
-      runs: 'dfe:saidas:runs',
-      /** Reabre competências travadas (erro esgotado/intervenção manual). */
-      retry: 'dfe:saidas:retry',
+      /** Executa agora a coleta de chaves de saída no SIGA (sob demanda). */
+      sigaRunNow: 'dfe:saidas:sigaRunNow',
     },
     // Recuperação de NF-e por chave de acesso (fila durável).
     chaves: {
@@ -549,6 +540,11 @@ const clientBaseObject = z.object({
   document: documentSchema,
   email: z.string().trim().email().max(254).nullish(),
   phone: z.string().trim().max(30).nullish(),
+  uf: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z]{2}$/, 'UF deve ter 2 letras (ex.: CE)')
+    .nullish(),
   notes: z.string().trim().max(5000).nullish(),
   honorariosCents: z.number().int().min(0).max(99_999_999_999).nullish(),
   tags: z.array(z.string().trim().min(1).max(40)).max(20),
@@ -2766,55 +2762,12 @@ export interface AurumBitPortalApi {
     workerRunSweep?(): Promise<unknown>
     saidas?: {
       importar?(input: { companyId: string }): Promise<unknown>
-      solicitarPortal?(input: { companyId: string; competencia?: string }): Promise<unknown>
-      baixarPortal?(input: { companyId: string; competencia?: string }): Promise<unknown>
-      runNow?(input?: { maxPortalPerTick?: number; maxChaves?: number }): Promise<unknown>
-      recuperarPeriodo?(input: {
-        companyId: string
-        from: string
-        to: string
-      }): Promise<{ ok: boolean; meses: number; anchor: string; total: number; criados: number }>
-      coverage?(input?: { companyId?: string | null }): Promise<
-        Array<{
-          companyId: string
-          cnpj: string
-          competencia: string
-          status: string
-          requestedAt: string | null
-          downloadedAt: string | null
-          attempts: number
-          nextRetryAt: string | null
-          lastError: string | null
-          lastStep: string | null
-          lastOutcome: string | null
-          docsCount: number
-          createdAt?: string
-          updatedAt?: string
-        }>
-      >
-      runs?(input: { companyId: string; competencia?: string | null; limit?: number }): Promise<
-        Array<{
-          id: string
-          companyId: string
-          cnpj: string | null
-          competencia: string | null
-          action: string
-          origin: string
-          status: string
-          reasonCode: string | null
-          detail: string | null
-          sessionId: string | null
-          docsImported: number
-          docsUpdated: number
-          docsRejected: number
-          createdAt: string
-        }>
-      >
-      /** Reabre competências travadas (erro esgotado/intervenção manual). */
-      retry?(input: {
-        companyId: string
-        competencia?: string
-      }): Promise<{ ok: boolean; reabertas: number }>
+      sigaRunNow?(input?: {
+        companyId?: string
+        modelos?: Array<'55' | '65'>
+        periodoIni?: string
+        periodoFim?: string
+      }): Promise<unknown>
     }
     chaves?: {
       enqueue(input: { companyId: string; text: string; origem?: string }): Promise<{

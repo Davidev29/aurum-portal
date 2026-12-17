@@ -7,11 +7,7 @@ import { createDatabase } from '../../electron/main/db/database'
 import { createClient } from '../../electron/main/db/repositories/clients'
 import * as docRepo from '../../electron/main/dfe/repositories/dfe-documents'
 import * as chaveJobsRepo from '../../electron/main/dfe/repositories/dfe-chave-jobs'
-import * as coverageRepo from '../../electron/main/dfe/repositories/dfe-saida-coverage'
-import {
-  competenciaFromChave,
-  parseChavesNfe,
-} from '../../electron/main/dfe/repositories/dfe-chave-jobs'
+import { parseChavesNfe } from '../../electron/main/dfe/repositories/dfe-chave-jobs'
 import {
   enqueueChavesText,
   runChaveRecoveryTick,
@@ -163,14 +159,7 @@ describe('recuperação de NF-e por chave — fluxo real', () => {
       const job = chaveJobsRepo.list(db).find((j) => j.chaveAcesso === CHAVE_PORTAL)
       expect(job?.status).toBe('portal')
       expect(job?.cstat).toBe('641')
-      expect(job?.lastError).toMatch(/DT-e/)
-
-      const competencia = competenciaFromChave(CHAVE_PORTAL)
-      expect(competencia).toBe('2020-03')
-      const coverage = coverageRepo
-        .listByCompany(db, client.id)
-        .find((row) => row.competencia === competencia)
-      expect(coverage).toBeTruthy()
+      expect(job?.lastError).toMatch(/portal SEFAZ-CE/)
     } finally {
       close()
     }

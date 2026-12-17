@@ -33,7 +33,13 @@ describe('store do toast fixo "Buscar novas notas"', () => {
     const state = useBuscaNotasStore.getState()
     expect(state.ordem).toEqual(['c2', 'c1'])
     expect(state.empresas['c1']?.nome).toBe('Empresa 1')
-    expect(state.empresas['c1']?.notas).toEqual({ nfe: 3, cte: 0, nfse: 1, saida: 0 })
+    expect(state.empresas['c1']?.notas).toEqual({
+      nfe: 3,
+      cte: 0,
+      nfse: 1,
+      saidaNfe: 0,
+      saidaNfce: 0,
+    })
     expect(state.totalNotas).toBe(8) // 3 + 1 + 4
     expect(empresasDaBusca(state).map((e) => e.companyId)).toEqual(['c2', 'c1'])
 

@@ -26,11 +26,49 @@ import type { BuscaNotasOpcoes } from '@/lib/busca-notas'
  * que a SEFAZ não entrega (recuperação histórica é o "Recuperar notas").
  */
 
-const MODELOS: Array<{ id: BuscaModelo; label: string; hint: string }> = [
-  { id: 'nfe', label: 'NF-e', hint: 'Distribuição DF-e · NF-e (55) e NFC-e (65) de entrada' },
-  { id: 'cte', label: 'CT-e', hint: 'Distribuição CT-e · CT-e (57) e CT-e OS (67) de entrada' },
-  { id: 'nfse', label: 'NFS-e', hint: 'ADN Contribuintes · notas tomadas e prestadas' },
+interface ModeloOpcao {
+  id: BuscaModelo
+  label: string
+  hint: string
+}
+
+/**
+ * Escolhas separadas por direção: ENTRADA (distribuição DF-e), NFS-e no meio
+ * e SAÍDA (emitidas, coletadas no SIGA). Cada grupo é independente.
+ */
+const GRUPOS_MODELOS: Array<{ titulo: string; descricao?: string; modelos: ModeloOpcao[] }> = [
+  {
+    titulo: 'Entrada',
+    descricao: 'Notas recebidas pela empresa.',
+    modelos: [
+      {
+        id: 'nfe',
+        label: 'NF-e',
+        hint: 'Distribuição DF-e · NF-e (55) e NFC-e (65) de entrada',
+      },
+      {
+        id: 'cte',
+        label: 'CT-e',
+        hint: 'Distribuição CT-e · CT-e (57) e CT-e OS (67) de entrada',
+      },
+    ],
+  },
+  {
+    titulo: 'NFS-e',
+    descricao: 'ADN Contribuintes.',
+    modelos: [{ id: 'nfse', label: 'NFS-e', hint: 'Notas tomadas e prestadas' }],
+  },
+  {
+    titulo: 'Saída',
+    descricao: 'Notas emitidas pela empresa no SIGA/SEFAZ-CE (só empresas com UF=CE).',
+    modelos: [
+      { id: 'saidaNfe', label: 'NF-e', hint: 'SIGA · NF-e (55) emitidas' },
+      { id: 'saidaNfce', label: 'NFC-e', hint: 'SIGA · NFC-e (65) emitidas' },
+    ],
+  },
 ]
+
+const MODELOS_TODOS = GRUPOS_MODELOS.flatMap((grupo) => grupo.modelos)
 
 function competenciaAtual(): string {
   try {
@@ -76,7 +114,7 @@ export function DfeBuscaNotasDialog({
 
   const [companyId, setCompanyId] = React.useState(initialCompanyId)
   const [modelos, setModelos] = React.useState<Set<BuscaModelo>>(
-    () => new Set(MODELOS.map((m) => m.id)),
+    () => new Set(MODELOS_TODOS.map((m) => m.id)),
   )
   const [periodoMode, setPeriodoMode] = React.useState<'tudo' | 'periodo'>('tudo')
   const [from, setFrom] = React.useState(() => addMonths(competenciaAtual(), -12))
@@ -88,13 +126,39 @@ export function DfeBuscaNotasDialog({
   React.useEffect(() => {
     if (!open) return
     setCompanyId(initialCompanyId)
-    setModelos(new Set(MODELOS.filter((m) => m.id !== 'nfse' || nfseEnabled).map((m) => m.id)))
+    setModelos(
+      new Set(MODELOS_TODOS.filter((m) => m.id !== 'nfse' || nfseEnabled).map((m) => m.id)),
+    )
     setPeriodoMode('tudo')
     setErro(null)
   }, [open, initialCompanyId, nfseEnabled])
 
-  const modelosVisiveis = React.useMemo(
-    () => MODELOS.filter((m) => m.id !== 'nfse' || nfseEnabled),
+  const empresaSelecionada = React.useMemo(
+    () => (clients ?? []).find((client) => client.id === companyId) ?? null,
+    [clients, companyId],
+  )
+  // O SIGA é da SEFAZ-CE: com empresa de outra UF (ou sem UF), a saída fica
+  // desabilitada. Sem empresa escolhida o backend filtra por UF.
+  const saidaHabilitada =
+    !empresaSelecionada || (empresaSelecionada.uf ?? '').toUpperCase() === 'CE'
+
+  React.useEffect(() => {
+    if (saidaHabilitada) return
+    setModelos((atual) => {
+      if (!atual.has('saidaNfe') && !atual.has('saidaNfce')) return atual
+      const next = new Set(atual)
+      next.delete('saidaNfe')
+      next.delete('saidaNfce')
+      return next
+    })
+  }, [saidaHabilitada])
+
+  const gruposVisiveis = React.useMemo(
+    () =>
+      GRUPOS_MODELOS.map((grupo) => ({
+        ...grupo,
+        modelos: grupo.modelos.filter((m) => m.id !== 'nfse' || nfseEnabled),
+      })).filter((grupo) => grupo.modelos.length > 0),
     [nfseEnabled],
   )
 
@@ -107,9 +171,12 @@ export function DfeBuscaNotasDialog({
     })
   }
 
-  const selecionados = modelosVisiveis.filter((m) => modelos.has(m.id))
-  const periodoAplicavel = selecionados.some((m) => m.id === 'nfse')
-  const periodoIgnorado = periodoMode === 'periodo' && selecionados.some((m) => m.id !== 'nfse')
+  const selecionados = MODELOS_TODOS.filter((m) => modelos.has(m.id))
+  const periodoAplicavel = selecionados.some(
+    (m) => m.id === 'nfse' || m.id === 'saidaNfe' || m.id === 'saidaNfce',
+  )
+  const periodoIgnorado =
+    periodoMode === 'periodo' && selecionados.some((m) => m.id === 'nfe' || m.id === 'cte')
 
   const handleConfirm = (): void => {
     if (selecionados.length === 0) {
@@ -171,41 +238,59 @@ export function DfeBuscaNotasDialog({
             </p>
           </section>
 
-          <fieldset className="space-y-1.5">
-            <legend className="text-xs font-semibold text-[var(--pv-muted)]">
-              Documentos fiscais
-            </legend>
-            <div className="grid gap-1.5">
-              {modelosVisiveis.map((modelo) => {
-                const marcado = modelos.has(modelo.id)
-                return (
-                  <label
-                    key={modelo.id}
-                    className={`flex cursor-pointer items-start gap-2.5 rounded-[var(--pv-radius-sm)] border px-3 py-2 transition-colors ${
-                      marcado
-                        ? 'border-[var(--pv-accent-soft-border)] bg-[var(--pv-accent-soft)]/40'
-                        : 'border-[var(--pv-border)] hover:bg-[var(--pv-panel-2)]'
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={marcado}
-                      onChange={() => toggleModelo(modelo.id)}
-                      className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--pv-accent-solid)]"
-                    />
-                    <span className="min-w-0">
-                      <span className="block text-xs font-semibold text-[var(--pv-text)]">
-                        {modelo.label}
+          <div className="space-y-3">
+            {gruposVisiveis.map((grupo) => {
+              const bloqueado = grupo.titulo === 'Saída' && !saidaHabilitada
+              return (
+                <fieldset key={grupo.titulo} className="space-y-1.5">
+                  <legend className="text-xs font-semibold text-[var(--pv-muted)]">
+                    {grupo.titulo}
+                    {grupo.descricao ? (
+                      <span className="ml-1 font-normal text-[var(--pv-faint)]">
+                        · {grupo.descricao}
                       </span>
-                      <span className="block text-[11px] text-[var(--pv-muted)]">
-                        {modelo.hint}
-                      </span>
-                    </span>
-                  </label>
-                )
-              })}
-            </div>
-          </fieldset>
+                    ) : null}
+                  </legend>
+                  <div className="grid gap-1.5">
+                    {grupo.modelos.map((modelo) => {
+                      const marcado = modelos.has(modelo.id) && !bloqueado
+                      return (
+                        <label
+                          key={modelo.id}
+                          className={`flex items-start gap-2.5 rounded-[var(--pv-radius-sm)] border px-3 py-2 transition-colors ${
+                            bloqueado
+                              ? 'cursor-not-allowed border-[var(--pv-border)] opacity-60'
+                              : marcado
+                                ? 'cursor-pointer border-[var(--pv-accent-soft-border)] bg-[var(--pv-accent-soft)]/40'
+                                : 'cursor-pointer border-[var(--pv-border)] hover:bg-[var(--pv-panel-2)]'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={marcado}
+                            disabled={bloqueado}
+                            onChange={() => toggleModelo(modelo.id)}
+                            className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--pv-accent-solid)]"
+                          />
+                          <span className="min-w-0">
+                            <span className="block text-xs font-semibold text-[var(--pv-text)]">
+                              {modelo.label}
+                            </span>
+                            <span className="block text-[11px] text-[var(--pv-muted)]">
+                              {modelo.hint}
+                              {bloqueado
+                                ? ' Indisponível: a empresa selecionada não é do Ceará (UF≠CE).'
+                                : ''}
+                            </span>
+                          </span>
+                        </label>
+                      )
+                    })}
+                  </div>
+                </fieldset>
+              )
+            })}
+          </div>
 
           <section className="space-y-1.5">
             <span className="text-xs font-semibold text-[var(--pv-muted)]">Período</span>
@@ -268,7 +353,7 @@ export function DfeBuscaNotasDialog({
               <p className="flex items-start gap-1.5 text-[11px] text-[var(--pv-faint)]">
                 <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
                 {periodoAplicavel
-                  ? 'O período filtra a consulta da NFS-e no ADN.'
+                  ? 'O período filtra a NFS-e (ADN) e a exportação de saída no SIGA.'
                   : 'Nenhum tipo selecionado aceita filtro de período.'}
                 {periodoIgnorado
                   ? ' NF-e/CT-e de entrada são consultadas por NSU (incremental) — o período não filtra a SEFAZ; para histórico use "Recuperar notas".'

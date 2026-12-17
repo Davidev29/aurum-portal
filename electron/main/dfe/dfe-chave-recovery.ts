@@ -14,7 +14,6 @@ import {
   resetStaleConsultando,
   type DfeChaveJob,
 } from './repositories/dfe-chave-jobs'
-import * as coverageRepo from './repositories/dfe-saida-coverage'
 import * as portalJobsRepo from './repositories/dfe-portal-jobs'
 import { sanitizeDfePortalError } from './dfe-error-sanitize'
 
@@ -55,8 +54,6 @@ export interface DfeChaveRecoveryDeps {
   /** Injetável em teste; default `resolveDfeTransportsAsync` do cofre. */
   resolveTransports?: (companyId: string) => Promise<DfeChaveTransporte[]>
   rootPath?: string
-  /** Encaminha a competência da chave (641) para a cobertura do portal (default true). */
-  autoCoverage?: boolean
 }
 
 export interface DfeChaveRecoveryResult {
@@ -285,23 +282,14 @@ async function processarJob(
     } catch {
       /* fila do portal nunca bloqueia a distribuição */
     }
-    let coverage = 'sem-competencia'
-    if (competencia && deps.autoCoverage !== false) {
-      try {
-        coverageRepo.ensureCompetencias(db, job.companyId, transport.cnpj, [competencia])
-        coverage = competencia
-      } catch {
-        coverage = 'falha-cobertura'
-      }
-    }
     patchUnlessCancelled(db, job.id, {
       status: 'portal',
       attempts: job.attempts + 1,
       cstat: res.cStat,
       nextRetryAt: null,
-      lastError: `Nota emitida pela empresa (641): recupere pelo portal DT-e${competencia ? ` na competência ${competencia}` : ''}.`,
+      lastError: `Nota emitida pela empresa (641): o XML será baixado pelo portal SEFAZ-CE${competencia ? ` (competência ${competencia})` : ''}.`,
     })
-    return { status: 'portal', detail: `portal:${coverage}` }
+    return { status: 'portal', detail: 'portal:fila-ce' }
   }
 
   if (res.cStat === '137' || res.cStat === '138') {

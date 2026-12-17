@@ -324,13 +324,7 @@ const api: Omit<AurumBitPortalApi, 'dfe'> & { dfe: DfeWithObservability } = {
     quarantine: (input) => call('dfe:quarantine:list', input),
     saidas: {
       importar: (input) => call('dfe:saidas:importar', input),
-      solicitarPortal: (input) => call('dfe:saidas:solicitarPortal', input),
-      baixarPortal: (input) => call('dfe:saidas:baixarPortal', input),
-      runNow: (input) => call('dfe:saidas:runNow', input),
-      recuperarPeriodo: (input) => call('dfe:saidas:recuperarPeriodo', input),
-      coverage: (input) => call('dfe:saidas:coverage', input),
-      runs: (input) => call('dfe:saidas:runs', input),
-      retry: (input) => call('dfe:saidas:retry', input),
+      sigaRunNow: (input) => call('dfe:saidas:sigaRunNow', input),
     },
     chaves: {
       enqueue: (input) => call('dfe:chaves:enqueue', input),

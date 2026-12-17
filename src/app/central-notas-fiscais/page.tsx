@@ -6,13 +6,11 @@ import dynamic from 'next/dynamic'
 import { useQueryClient } from '@tanstack/react-query'
 import {
   Building2,
-  Download,
   FileText,
   Inbox,
   KeyRound,
   Loader2,
   RefreshCw,
-  Send,
   ShieldCheck,
   Upload,
   X,
@@ -39,7 +37,7 @@ import {
 import { DfeCombobox } from '@/components/dfe/dfe-combobox'
 import { formatCnpjFull } from '@/lib/dfe-format'
 import { aurumBitPortal } from '@/lib/api'
-import { dfeSaidasBaixarPortal, dfeSaidasImportar, dfeSaidasSolicitarPortal } from '@/lib/dfe-api'
+import { dfeSaidasImportar } from '@/lib/dfe-api'
 import { useDfeCounts, useDfeSync } from '@/lib/dfe-queries'
 import { useNfseColetasCounts } from '@/lib/nfse-queries'
 import { useDfeSyncStore } from '@/lib/dfe-sync-store'
@@ -169,17 +167,8 @@ export default function CentralNotasFiscaisPage() {
   const pjClientsCount = pjClients.length
 
   // Notas EMITIDAS (SAÍDA): a distribuição nacional não entrega a NF-e ao
-  // emitente (NT 2014.002) — coleta pelo portal SEFAZ/DT-e ou importação.
-  const [saidaCompetencia, setSaidaCompetencia] = React.useState(() =>
-    new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'America/Sao_Paulo',
-      year: 'numeric',
-      month: '2-digit',
-    }).format(new Date()),
-  )
-  const [saidasBusy, setSaidasBusy] = React.useState<'importar' | 'solicitar' | 'baixar' | null>(
-    null,
-  )
+  // emitente (NT 2014.002) — importação manual dos XMLs.
+  const [saidasBusy, setSaidasBusy] = React.useState<'importar' | null>(null)
   const [recoveryOpen, setRecoveryOpen] = React.useState(false)
   const [buscaOpen, setBuscaOpen] = React.useState(false)
   const queryClient = useQueryClient()
@@ -195,12 +184,8 @@ export default function CentralNotasFiscaisPage() {
       })
       return null
     }
-    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(saidaCompetencia)) {
-      toast.warning('Competência inválida', { description: 'Informe o mês no formato AAAA-MM.' })
-      return null
-    }
     return selectedClient.id
-  }, [selectedClient, saidaCompetencia])
+  }, [selectedClient])
 
   const handleImportSaidas = React.useCallback(async () => {
     const companyId = requireSelectedCompany()
@@ -222,52 +207,6 @@ export default function CentralNotasFiscaisPage() {
       refreshDfeQueries()
     }
   }, [requireSelectedCompany, refreshDfeQueries])
-
-  const handleSolicitarSaidasPortal = React.useCallback(async () => {
-    const companyId = requireSelectedCompany()
-    if (!companyId) return
-    setSaidasBusy('solicitar')
-    try {
-      const res = await dfeSaidasSolicitarPortal({ companyId, competencia: saidaCompetencia })
-      if (res.ok) {
-        toast.success('Solicitação enviada à SEFAZ', { description: res.message })
-      } else {
-        toast.warning('Robô pausado no portal — conclua manualmente', {
-          description: res.message,
-        })
-      }
-    } catch (err) {
-      toast.error('Falha ao solicitar no portal', {
-        description: (err as Error)?.message ?? 'Tente novamente.',
-      })
-    } finally {
-      setSaidasBusy(null)
-      refreshDfeQueries()
-    }
-  }, [requireSelectedCompany, saidaCompetencia, refreshDfeQueries])
-
-  const handleBaixarSaidasPortal = React.useCallback(async () => {
-    const companyId = requireSelectedCompany()
-    if (!companyId) return
-    setSaidasBusy('baixar')
-    try {
-      const res = await dfeSaidasBaixarPortal({ companyId, competencia: saidaCompetencia })
-      if (res.ok) {
-        toast.success('Download das emitidas iniciado', { description: res.message })
-      } else {
-        toast.warning('Nenhum download iniciado — verifique o portal', {
-          description: res.message,
-        })
-      }
-    } catch (err) {
-      toast.error('Falha ao baixar do portal', {
-        description: (err as Error)?.message ?? 'Tente novamente.',
-      })
-    } finally {
-      setSaidasBusy(null)
-      refreshDfeQueries()
-    }
-  }, [requireSelectedCompany, saidaCompetencia, refreshDfeQueries])
 
   // Busca de novas notas (todos os modelos): abre o diálogo de opções
   // (empresa, documentos, período). O orquestrador roda fora da tela, então
@@ -474,66 +413,21 @@ export default function CentralNotasFiscaisPage() {
 
               <span aria-hidden className="h-5 w-px shrink-0 bg-[var(--pv-border)]" />
 
-              <div
-                className="flex shrink-0 items-center gap-1.5"
-                title="Notas emitidas (SAÍDA): a SEFAZ não entrega a NF-e ao emitente pela distribuição — a coleta é pelo portal SEFAZ/DT-e ou por importação dos XMLs."
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={saidasBusy !== null || dfeAvailable !== true}
+                onClick={handleImportSaidas}
+                title="Importa XML/ZIP de NF-e emitidas (baixados do portal ou exportados do emissor) para a empresa selecionada"
+                aria-label="Importar notas emitidas"
               >
-                <span className="hidden shrink-0 text-xs font-semibold text-[var(--pv-muted)] lg:inline">
-                  Emitidas:
-                </span>
-                <input
-                  type="month"
-                  value={saidaCompetencia}
-                  onChange={(ev) => setSaidaCompetencia(ev.target.value)}
-                  aria-label="Competência das notas emitidas"
-                  className="h-9 w-[122px] shrink-0 rounded-md border border-[var(--pv-border-subtle)] bg-[var(--pv-surface)] px-2 text-xs text-[var(--pv-text)]"
-                />
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabled={saidasBusy !== null || dfeAvailable !== true}
-                  onClick={handleSolicitarSaidasPortal}
-                  title="Abre o DT-e/SIGET com o e-CNPJ da empresa e solicita os XMLs das NF-e emitidas na competência"
-                  aria-label="Solicitar emitidas no portal"
-                >
-                  {saidasBusy === 'solicitar' ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Send className="h-4 w-4" />
-                  )}
-                  <span>Solicitar</span>
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabled={saidasBusy !== null || dfeAvailable !== true}
-                  onClick={handleBaixarSaidasPortal}
-                  title="Baixa os XMLs já processados pela SEFAZ e incorpora como SAÍDA automaticamente"
-                  aria-label="Baixar emitidas solicitadas"
-                >
-                  {saidasBusy === 'baixar' ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Download className="h-4 w-4" />
-                  )}
-                  <span>Baixar</span>
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabled={saidasBusy !== null || dfeAvailable !== true}
-                  onClick={handleImportSaidas}
-                  title="Importa XML/ZIP de NF-e emitidas (baixados do portal ou exportados do emissor) para a empresa selecionada"
-                  aria-label="Importar notas emitidas"
-                >
-                  {saidasBusy === 'importar' ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Upload className="h-4 w-4" />
-                  )}
-                  <span>Importar</span>
-                </Button>
-              </div>
+                {saidasBusy === 'importar' ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Upload className="h-4 w-4" />
+                )}
+                <span>Importar</span>
+              </Button>
 
               <Button
                 size="sm"

@@ -6,8 +6,8 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 vi.mock('../../src/lib/queries', () => ({
   useClients: () => ({
     data: [
-      { id: 'company-a', name: 'ALPHA LTDA', document: '11222333000181' },
-      { id: 'company-b', name: 'BETA LTDA', document: '12345678000195' },
+      { id: 'company-a', name: 'ALPHA LTDA', document: '11222333000181', uf: 'CE' },
+      { id: 'company-b', name: 'BETA LTDA', document: '12345678000195', uf: 'SP' },
     ],
   }),
   useSettings: () => ({ data: { nfseModuleEnabled: true } }),
@@ -45,8 +45,10 @@ describe('DfeBuscaNotasDialog — empresa, documentos e período', () => {
     // Empresa herdada da página.
     expect(screen.getByText(/ALPHA LTDA/)).toBeTruthy()
 
-    // Desmarca CT-e (NF-e e NFS-e continuam marcados, na ordem da UI).
-    fireEvent.click(screen.getByRole('checkbox', { name: /CT-e/ }))
+    // Desmarca CT-e e as duas saídas (NF-e de entrada e NFS-e continuam marcados).
+    fireEvent.click(screen.getByRole('checkbox', { name: /Distribuição CT-e/ }))
+    fireEvent.click(screen.getByRole('checkbox', { name: /SIGA · NF-e/ }))
+    fireEvent.click(screen.getByRole('checkbox', { name: /SIGA · NFC-e/ }))
 
     // Escolhe período e informa as competências.
     fireEvent.click(screen.getByRole('button', { name: /Período/ }))
@@ -63,6 +65,22 @@ describe('DfeBuscaNotasDialog — empresa, documentos e período', () => {
     })
   })
 
+  it('empresa de outra UF desabilita a saída SIGA', () => {
+    render(
+      <DfeBuscaNotasDialog
+        open
+        initialCompanyId="company-b"
+        onOpenChange={() => {}}
+        onConfirm={() => {}}
+      />,
+    )
+    const saidaNfe = screen.getByRole('checkbox', { name: /SIGA · NF-e/ }) as HTMLInputElement
+    const saidaNfce = screen.getByRole('checkbox', { name: /SIGA · NFC-e/ }) as HTMLInputElement
+    expect(saidaNfe.disabled).toBe(true)
+    expect(saidaNfce.disabled).toBe(true)
+    expect(screen.getAllByText(/Indisponível: a empresa selecionada não é do Ceará/).length).toBe(2)
+  })
+
   it('valida período invertido e modelo vazio sem disparar a busca', () => {
     const onConfirm = vi.fn()
     render(<DfeBuscaNotasDialog open onOpenChange={() => {}} onConfirm={onConfirm} />)
@@ -76,7 +94,13 @@ describe('DfeBuscaNotasDialog — empresa, documentos e período', () => {
 
     fireEvent.change(screen.getByLabelText('De'), { target: { value: '2026-01' } })
     fireEvent.change(screen.getByLabelText('Até'), { target: { value: '2026-06' } })
-    for (const label of [/NF-e/, /CT-e/, /NFS-e/]) {
+    for (const label of [
+      /Distribuição DF-e/,
+      /Distribuição CT-e/,
+      /NFS-e/,
+      /SIGA · NF-e/,
+      /SIGA · NFC-e/,
+    ]) {
       fireEvent.click(screen.getByRole('checkbox', { name: label }))
     }
     fireEvent.click(screen.getByRole('button', { name: /Baixar notas/ }))

@@ -1,18 +1,18 @@
 'use client'
 
 import { aurumBitPortal } from './api'
-import { dfeSaidasRunNow, dfeSync, dfeSyncAll, type DfeProgressEvent } from './dfe-api'
+import { dfeSigaRunNow, dfeSync, dfeSyncAll, type DfeProgressEvent } from './dfe-api'
 import { nfseApi } from './nfse-api'
 import { useDfeSyncStore, type DfeCnpjSyncTrackerItem } from './dfe-sync-store'
 import { useBuscaNotasStore, type BuscaModelo } from './busca-notas-store'
 
 /**
- * Orquestrador "Buscar novas notas" — todos os modelos, entrada e saída
- * disponíveis:
- *   1. NF-e (55) pela distribuição DF-e (entrada; a saída vem do portal);
- *   2. CT-e (57/67) pela distribuição própria do serviço;
+ * Orquestrador "Buscar novas notas" — entrada e saída separadas:
+ *   1. ENTRADA: NF-e (55) pela distribuição DF-e;
+ *   2. ENTRADA: CT-e (57/67) pela distribuição própria do serviço;
  *   3. NFS-e pelo ADN Contribuintes (tomadas e prestadas);
- *   4. Emitidas (SAÍDA) pelo portal SEFAZ/DT-e.
+ *   4. SAÍDA: NF-e (55) e NFC-e (65) emitidas, coletadas no SIGA/SEFAZ-CE
+ *      (só empresas com UF=CE).
  *
  * Roda no módulo, fora do ciclo de vida da tela: navegar para outra rota não
  * cancela nem esconde o acompanhamento (o dock no AppShell lê o store). Falha
@@ -23,12 +23,15 @@ import { useBuscaNotasStore, type BuscaModelo } from './busca-notas-store'
  * empresas, todos os passos).
  */
 
+/** Passos do dock. A saída agrupa NF-e/NFC-e do SIGA num passo só. */
 const PASSOS = [
-  { id: 'nfe' as const, label: 'NF-e (55)' },
-  { id: 'cte' as const, label: 'CT-e (57)' },
+  { id: 'nfe' as const, label: 'NF-e (55) de entrada' },
+  { id: 'cte' as const, label: 'CT-e (57) de entrada' },
   { id: 'nfse' as const, label: 'NFS-e' },
-  { id: 'saida' as const, label: 'Emitidas (saída)' },
+  { id: 'saida' as const, label: 'Saída (SIGA)' },
 ]
+
+const MODELOS_PADRAO: BuscaModelo[] = ['nfe', 'cte', 'nfse', 'saidaNfe', 'saidaNfce']
 
 export interface BuscaNotasOpcoes {
   /** Restringe a coleta a uma empresa (id do cliente). Omitido = todas. */
@@ -85,12 +88,13 @@ async function executar(opcoes?: BuscaNotasOpcoes): Promise<void> {
   const pipeline = useDfeSyncStore.getState()
   const companyId = opcoes?.companyId || null
   const modelos = new Set<BuscaModelo>(
-    opcoes?.modelos && opcoes.modelos.length > 0
-      ? opcoes.modelos
-      : (PASSOS.map((p) => p.id) as BuscaModelo[]),
+    opcoes?.modelos && opcoes.modelos.length > 0 ? opcoes.modelos : MODELOS_PADRAO,
   )
   const periodo = normalizarPeriodo(opcoes?.periodo ?? null)
-  const passos = PASSOS.filter((passo) => modelos.has(passo.id))
+  const querSaida = modelos.has('saidaNfe') || modelos.has('saidaNfce')
+  const passos = PASSOS.filter((passo) =>
+    passo.id === 'saida' ? querSaida : modelos.has(passo.id as BuscaModelo),
+  )
 
   const portal = aurumBitPortal()
   const clients = await portal.clients
@@ -360,57 +364,41 @@ async function executar(opcoes?: BuscaNotasOpcoes): Promise<void> {
   }
 
   // -------------------------------------------------------------------------
-  // 4. Emitidas (SAÍDA) via portal DT-e, quando disponível.
+  // 4. SAÍDA (EMITIDAS) pelo SIGA/SEFAZ-CE, quando escolhida.
   // -------------------------------------------------------------------------
-  if (modelos.has('saida')) {
+  if (querSaida) {
     busca.iniciarPasso('saida')
+    const modelosSaida: Array<'55' | '65'> = []
+    if (modelos.has('saidaNfe')) modelosSaida.push('55')
+    if (modelos.has('saidaNfce')) modelosSaida.push('65')
     try {
-      const res = (await dfeSaidasRunNow({ maxPortalPerTick: 2, maxChaves: 2 })) as
-        | {
-            ok?: boolean
-            skipped?: string
-            tick?: {
-              documentsCollected?: number
-              errors?: string[]
-              outcomes?: Array<{
-                companyId: string
-                cnpj: string
-                competencia: string
-                kind: string
-                detail: string
-              }>
-            }
-            chaves?: {
-              baixados?: number
-              portal?: number
-              erros?: number
-              outcomes?: Array<{ id: string; chaveAcesso: string; status: string }>
-            }
-          }
-        | undefined
-      if (!res || res.ok === false) {
-        busca.concluirPasso('saida', {
-          ok: false,
-          mensagem: res?.skipped ?? 'Worker de emitidas indisponível',
-        })
-      } else {
-        for (const outcome of res.tick?.outcomes ?? []) {
-          useBuscaNotasStore.getState().registrar({
-            companyId: outcome.companyId,
-            cnpj: outcome.cnpj,
-            modelo: 'saida',
-            erro:
-              outcome.kind.includes('erro') || outcome.kind === 'intervencao'
-                ? outcome.detail
-                : undefined,
-          })
-        }
-        const notas = (res.tick?.documentsCollected ?? 0) + (res.chaves?.baixados ?? 0)
-        busca.concluirPasso('saida', {
+      const res = await dfeSigaRunNow({
+        companyId: alvo?.id,
+        modelos: modelosSaida,
+        periodoIni: periodo?.periodoInicio,
+        periodoFim: periodo?.periodoFim,
+      })
+      const modeloDock = modelos.has('saidaNfe') ? 'saidaNfe' : 'saidaNfce'
+      let documentos = 0
+      for (const item of res.porEmpresa ?? []) {
+        const notas = item.coletando + item.denegados
+        documentos += notas
+        useBuscaNotasStore.getState().registrar({
+          companyId: item.companyId,
+          modelo: modeloDock,
           notas,
-          mensagem: `${notas} documento(s) · ${res.chaves?.portal ?? 0} no portal`,
         })
       }
+      busca.concluirPasso('saida', {
+        notas: documentos,
+        ok: res.status !== 'não-calibrada',
+        mensagem:
+          res.status === 'não-calibrada'
+            ? 'Fonte SIGA não calibrada neste ambiente'
+            : res.status === 'sem-empresas'
+              ? 'Nenhuma empresa elegível (UF=CE com e-CNPJ vinculado)'
+              : `${res.enfileiradas} chave(s) na fila do portal · ${documentos} documento(s)`,
+      })
     } catch (err) {
       busca.concluirPasso('saida', { ok: false, mensagem: errorMessage(err) })
     }

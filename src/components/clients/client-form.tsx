@@ -41,6 +41,7 @@ export function ClientForm({
   )
   const [email, setEmail] = React.useState(client?.email ?? '')
   const [phone, setPhone] = React.useState(client?.phone ?? '')
+  const [uf, setUf] = React.useState(client?.uf ?? '')
   const [honorariosDigits, setHonorariosDigits] = React.useState(() =>
     centsToDigits(client?.honorariosCents ?? null),
   )
@@ -61,6 +62,7 @@ export function ClientForm({
     setDocument(client?.document ? formatDocumentPartial(client.document) : '')
     setEmail(client?.email ?? '')
     setPhone(client?.phone ?? '')
+    setUf(client?.uf ?? '')
     setHonorariosDigits(centsToDigits(client?.honorariosCents ?? null))
     setTags(client?.tags.join(', ') ?? '')
     setConsent(Boolean(client?.consentAt))
@@ -106,6 +108,10 @@ export function ClientForm({
         setEmail(company.email)
         filled.push('e-mail')
       }
+      if (!uf.trim() && company.uf) {
+        setUf(company.uf.toUpperCase().slice(0, 2))
+        filled.push('UF')
+      }
       if (filled.length > 0) {
         toast.success(`Dados do CNPJ preenchidos: ${filled.join(', ')}.`)
       } else {
@@ -134,6 +140,7 @@ export function ClientForm({
         document,
         email: email || null,
         phone: phone || null,
+        uf: uf || null,
         honorariosCents: digitsToCents(honorariosDigits),
         tags: tags
           .split(',')
@@ -222,15 +229,27 @@ export function ClientForm({
             <Field label="Telefone">
               <Input value={phone} onChange={(event) => setPhone(event.target.value)} />
             </Field>
-            <Field label="E-mail">
+            <Field
+              label="UF"
+              hint="Estado do endereço da empresa (ex.: CE). Define quais portais estaduais a coleta usa."
+            >
               <Input
-                type="email"
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                placeholder="contato@escritorio.com.br"
+                value={uf}
+                onChange={(event) => setUf(event.target.value.toUpperCase().slice(0, 2))}
+                maxLength={2}
+                placeholder="CE"
+                aria-label="UF do endereço da empresa"
               />
             </Field>
           </div>
+          <Field label="E-mail">
+            <Input
+              type="email"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              placeholder="contato@escritorio.com.br"
+            />
+          </Field>
         </div>
       ) : (
         <div className="grid gap-4">

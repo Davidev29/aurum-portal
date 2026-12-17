@@ -1,4 +1,5 @@
-import type { FetchLike } from './dte-siget-client'
+/** Superfície mínima de `fetch` usada pelos clientes mTLS (testável). */
+export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>
 
 /**
  * Consulta de NF-e por chave no portal da SEFAZ-CE usando o certificado da
