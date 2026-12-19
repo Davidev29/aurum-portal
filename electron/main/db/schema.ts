@@ -1954,3 +1954,139 @@ export type DfeStatusCheckRow = typeof dfeStatusChecks.$inferSelect
 export type NewDfeStatusCheckRow = typeof dfeStatusChecks.$inferInsert
 export type DfeJobRow = typeof dfeJobs.$inferSelect
 export type NewDfeJobRow = typeof dfeJobs.$inferInsert
+
+// ---------------------------------------------------------------------------
+// Orquestrador autônomo da coleta de saída (v56)
+// ---------------------------------------------------------------------------
+
+/**
+ * Ledger único de agendamento da coleta de saída: um caso por identidade
+ * fiscal (`chave` ou `competencia`). `proximoEm` é o único relógio da
+ * autonomia; as filas existentes viram registros de tentativa subordinados.
+ */
+export const dfeColetaCasos = sqliteTable(
+  'dfe_coleta_casos',
+  {
+    id: text('id').primaryKey(),
+    tipo: text('tipo', { enum: ['chave', 'competencia'] }).notNull(),
+    companyId: text('company_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    ambiente: text('ambiente').notNull().default('producao'),
+    chaveAcesso: text('chave_acesso'),
+    modelo: text('modelo'),
+    competencia: text('competencia'),
+    direcao: text('direcao'),
+    /** Identidade estável e única (tipo + empresa + ambiente + fato). */
+    identidade: text('identidade').notNull(),
+    /** novo | em_coleta | ... | resolvido | fundido | cancelado */
+    estado: text('estado').notNull().default('novo'),
+    motivo: text('motivo'),
+    proximoEm: text('proximo_em').notNull(),
+    tentativas: integer('tentativas').notNull().default(0),
+    leaseToken: integer('lease_token').notNull().default(0),
+    lastEventId: integer('last_event_id'),
+    versao: integer('versao').notNull().default(0),
+    criadoEm: text('criado_em').notNull(),
+    atualizadoEm: text('atualizado_em').notNull(),
+  },
+  (table) => [
+    uniqueIndex('dfe_coleta_casos_identidade_unique').on(table.identidade),
+    index('dfe_coleta_casos_agenda_idx').on(table.estado, table.proximoEm),
+    index('dfe_coleta_casos_company_idx').on(table.companyId, table.estado),
+  ],
+)
+
+/**
+ * Trilha de evidência append-only e encadeada por hash. Imutável por trigger;
+ * a âncora externa do topo da cadeia detecta remoção da última linha.
+ */
+export const dfeColetaEventos = sqliteTable(
+  'dfe_coleta_eventos',
+  {
+    seq: integer('seq').primaryKey({ autoIncrement: true }),
+    casoId: text('caso_id').notNull(),
+    eventoChave: text('evento_chave').notNull(),
+    agente: text('agente').notNull(),
+    agenteVersao: text('agente_versao').notNull(),
+    acao: text('acao').notNull(),
+    desfecho: text('desfecho').notNull(),
+    classeErro: text('classe_erro'),
+    detalhe: text('detalhe'),
+    hashDocumento: text('hash_documento'),
+    chaveAcesso: text('chave_acesso'),
+    protocolo: text('protocolo'),
+    correlationId: text('correlation_id'),
+    sessionId: text('session_id'),
+    ntpOffsetMs: integer('ntp_offset_ms'),
+    ocorridoEm: text('ocorrido_em').notNull(),
+    hashPrev: text('hash_prev').notNull(),
+    hash: text('hash').notNull(),
+  },
+  (table) => [
+    index('dfe_coleta_eventos_caso_idx').on(table.casoId, table.seq),
+    index('dfe_coleta_eventos_ocorrido_idx').on(table.ocorridoEm),
+  ],
+)
+
+/** Censo de erros: todo desfecho desconhecido vira fingerprint triável. */
+export const dfeErroCenso = sqliteTable(
+  'dfe_erro_censo',
+  {
+    fingerprint: text('fingerprint').primaryKey(),
+    lane: text('lane'),
+    endpoint: text('endpoint'),
+    httpStatus: integer('http_status'),
+    cstat: text('cstat'),
+    classe: text('classe').notNull(),
+    status: text('status').notNull().default('novo'),
+    ocorrencias: integer('ocorrencias').notNull().default(1),
+    primeiraEm: text('primeira_em').notNull(),
+    ultimaEm: text('ultima_em').notNull(),
+    exemplo: text('exemplo'),
+    regraRef: text('regra_ref'),
+    fixtureRef: text('fixture_ref'),
+    atualizadoEm: text('atualizado_em').notNull(),
+  },
+  (table) => [index('dfe_erro_censo_status_idx').on(table.status, table.ultimaEm)],
+)
+
+/** Um contador por dimensão real de orçamento (CNPJ, IP, sessão, certificado). */
+export const dfeOrcamentos = sqliteTable(
+  'dfe_orcamentos',
+  {
+    dimensao: text('dimensao').notNull(),
+    chave: text('chave').notNull(),
+    janelaInicio: text('janela_inicio'),
+    contagem: integer('contagem').notNull().default(0),
+    limite: integer('limite').notNull(),
+    bloqueadoAte: text('bloqueado_ate'),
+    atualizadoEm: text('atualizado_em').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.dimensao, table.chave] })],
+)
+
+/** Lease durável com token de fencing monotônico por dimensão. */
+export const dfeLeases = sqliteTable(
+  'dfe_leases',
+  {
+    dimensao: text('dimensao').notNull(),
+    chave: text('chave').notNull(),
+    dono: text('dono').notNull(),
+    token: integer('token').notNull().default(0),
+    expiresEm: text('expires_em').notNull(),
+    heartbeatEm: text('heartbeat_em').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.dimensao, table.chave] })],
+)
+
+export type DfeColetaCasoRow = typeof dfeColetaCasos.$inferSelect
+export type NewDfeColetaCasoRow = typeof dfeColetaCasos.$inferInsert
+export type DfeColetaEventoRow = typeof dfeColetaEventos.$inferSelect
+export type NewDfeColetaEventoRow = typeof dfeColetaEventos.$inferInsert
+export type DfeErroCensoRow = typeof dfeErroCenso.$inferSelect
+export type NewDfeErroCensoRow = typeof dfeErroCenso.$inferInsert
+export type DfeOrcamentoRow = typeof dfeOrcamentos.$inferSelect
+export type NewDfeOrcamentoRow = typeof dfeOrcamentos.$inferInsert
+export type DfeLeaseRow = typeof dfeLeases.$inferSelect
+export type NewDfeLeaseRow = typeof dfeLeases.$inferInsert

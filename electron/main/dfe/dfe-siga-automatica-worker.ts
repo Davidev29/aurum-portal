@@ -33,6 +33,11 @@ export interface DfeSigaAutomaticaWorkerDeps {
   maxEmpresas?: number
   /** Raiz do acervo DF-e (importação de XMLs baixados do SIGA). */
   rootPath?: string
+  /**
+   * Só planeja competências (o orquestrador é quem as processa). Usado quando
+   * o orquestrador está em modo `on` para não haver dois donos do agendamento.
+   */
+  somentePlanejar?: boolean
   shouldStop?: () => boolean
 }
 
@@ -88,6 +93,16 @@ export function startDfeSigaAutomatico(deps: DfeSigaAutomaticaWorkerDeps): () =>
             periodoFim: corrente,
             origem: 'automatico-entrada',
           })
+        }
+        if (deps.somentePlanejar) {
+          // O orquestrador é o dono do agendamento: este worker só garante as
+          // linhas de competência do mês; quem as processa é o despachante.
+          logger.info('dfe.siga_automatica.tick', {
+            empresas: elegiveis.length,
+            planejadas,
+            somentePlanejar: true,
+          })
+          return { empresas: elegiveis.length, planejadas, somentePlanejar: true }
         }
         const resultado = await processarCompetenciasSiga({
           db: deps.db,

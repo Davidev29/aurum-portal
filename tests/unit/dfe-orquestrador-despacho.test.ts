@@ -1,0 +1,227 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import { createDatabase } from '../../electron/main/db/database'
+import { createClient } from '../../electron/main/db/repositories/clients'
+import { executarTick } from '../../electron/main/dfe/orquestrador/despachante'
+import { criarRegistro } from '../../electron/main/dfe/orquestrador/registro-especialistas'
+import type {
+  Desfecho,
+  Especialista,
+  EspecialistaId,
+  FatosDoCaso,
+} from '../../electron/main/dfe/orquestrador/tipos'
+import * as casoRepo from '../../electron/main/dfe/repositories/dfe-coleta-casos'
+import * as censoRepo from '../../electron/main/dfe/repositories/dfe-erro-censo'
+import * as chaveJobsRepo from '../../electron/main/dfe/repositories/dfe-chave-jobs'
+import * as leaseRepo from '../../electron/main/dfe/repositories/dfe-leases'
+import * as orcamentoRepo from '../../electron/main/dfe/repositories/dfe-orcamentos'
+
+const CNPJ = '11222333000181'
+const CHAVE = '35261112345678000199550030000012341000012340'
+const IP = '203.0.113.7'
+const NOW = '2026-12-19T12:00:00.000Z'
+
+function setup() {
+  const { db, close } = createDatabase(':memory:')
+  const client = createClient(db, { type: 'PJ', name: 'EMPRESA ALFA LTDA', document: CNPJ })
+  chaveJobsRepo.enqueue(db, {
+    companyId: client.id,
+    cnpj: CNPJ,
+    chaves: [CHAVE],
+    origem: 'teste',
+  })
+  return { db, close, client }
+}
+
+function fake(id: EspecialistaId, desfecho: Desfecho, chamadas: FatosDoCaso[]): Especialista {
+  return {
+    id,
+    versao: 'teste',
+    podeAgir: () => true,
+    agir: async (fatos) => {
+      chamadas.push(fatos)
+      return desfecho
+    },
+  }
+}
+
+function deps(db: ReturnType<typeof setup>['db'], especialistas: Especialista[], agoraIso = NOW) {
+  return {
+    db,
+    especialistas: criarRegistro(especialistas),
+    agora: () => new Date(agoraIso),
+    ipPortal: () => IP,
+    maxCasosPorTick: 10,
+    leaseTtlMs: 10 * 60_000,
+    prazoAcaoMs: 5 * 60_000,
+    dono: 'teste',
+  }
+}
+
+let cleanup: (() => void) | null = null
+afterEach(() => {
+  cleanup?.()
+  cleanup = null
+})
+
+describe('despachante do orquestrador', () => {
+  it('materializa a fila, despacha uma vez e agenda o próximo passo', async () => {
+    const { db, close } = setup()
+    cleanup = close
+    const chamadas: FatosDoCaso[] = []
+    const resumo = await executarTick(
+      deps(db, [
+        fake(
+          'aquisicao-xml',
+          { tipo: 'progresso', proximoEm: '2026-12-19T12:30:00.000Z' },
+          chamadas,
+        ),
+      ]),
+    )
+    expect(resumo.erros).toEqual([])
+    expect(chamadas).toHaveLength(1)
+    const casos = casoRepo.listarAtivos(db)
+    expect(casos).toHaveLength(1)
+    expect(casos[0]!.estado).toBe('em_coleta')
+    expect(casos[0]!.proximoEm).toBe('2026-12-19T12:30:00.000Z')
+  })
+
+  it('não despacha antes do próximo passo agendado', async () => {
+    const { db, close } = setup()
+    cleanup = close
+    const chamadas: FatosDoCaso[] = []
+    await executarTick(
+      deps(db, [
+        fake(
+          'aquisicao-xml',
+          { tipo: 'progresso', proximoEm: '2026-12-19T12:30:00.000Z' },
+          chamadas,
+        ),
+      ]),
+    )
+    await executarTick(
+      deps(
+        db,
+        [
+          fake(
+            'aquisicao-xml',
+            { tipo: 'progresso', proximoEm: '2026-12-19T13:00:00.000Z' },
+            chamadas,
+          ),
+        ],
+        '2026-12-19T12:10:00.000Z',
+      ),
+    )
+    expect(chamadas).toHaveLength(1)
+  })
+
+  it('estaciona com motivo e recheck quando o especialista pede', async () => {
+    const { db, close } = setup()
+    cleanup = close
+    await executarTick(
+      deps(db, [
+        fake(
+          'aquisicao-xml',
+          { tipo: 'estacionar', motivo: 'captcha', recheckEm: '2026-12-20T12:00:00.000Z' },
+          [],
+        ),
+      ]),
+    )
+    const caso = casoRepo.listarAtivos(db)[0]!
+    expect(caso.estado).toBe('estacionado')
+    expect(caso.motivo).toBe('captcha')
+    expect(caso.proximoEm).toBe('2026-12-20T12:00:00.000Z')
+  })
+
+  it('não invoca o especialista quando o orçamento da dimensão esgotou', async () => {
+    const { db, close } = setup()
+    cleanup = close
+    orcamentoRepo.garantir(db, { dimensao: 'svrs', chave: IP, limite: 1, agoraIso: NOW })
+    expect(
+      orcamentoRepo.reservar(db, { dimensao: 'svrs', chave: IP, n: 1, agoraIso: NOW }).ok,
+    ).toBe(true)
+    const chamadas: FatosDoCaso[] = []
+    await executarTick(
+      deps(db, [fake('aquisicao-xml', { tipo: 'progresso', proximoEm: NOW }, chamadas)]),
+    )
+    expect(chamadas).toHaveLength(0)
+    expect(casoRepo.listarAtivos(db)[0]!.motivo).toContain('orcamento')
+  })
+
+  it('não invoca o especialista quando outra lane detém o lease do certificado', async () => {
+    const { db, close, client } = setup()
+    cleanup = close
+    leaseRepo.adquirir(db, {
+      dimensao: 'certificado',
+      chave: `empresa:${client.id}`,
+      dono: 'outra-lane',
+      agoraIso: NOW,
+      ttlMs: 10 * 60_000,
+    })
+    const chamadas: FatosDoCaso[] = []
+    await executarTick(
+      deps(db, [fake('aquisicao-xml', { tipo: 'progresso', proximoEm: NOW }, chamadas)]),
+    )
+    expect(chamadas).toHaveLength(0)
+    expect(casoRepo.listarAtivos(db)[0]!.motivo).toBe('lease-ocupado')
+  })
+
+  it('retoma o caso quando o lease de um dono morto expirou', async () => {
+    const { db, close, client } = setup()
+    cleanup = close
+    const chamadas: FatosDoCaso[] = []
+    await executarTick(
+      deps(db, [
+        fake(
+          'aquisicao-xml',
+          { tipo: 'progresso', proximoEm: '2026-12-19T12:01:00.000Z' },
+          chamadas,
+        ),
+      ]),
+    )
+    const caso = casoRepo.listarAtivos(db)[0]!
+    // Crash simulado: o dono anterior tomou o caso e o lease e não os liberou.
+    casoRepo.claim(db, caso.id, caso.versao, NOW)
+    leaseRepo.adquirir(db, {
+      dimensao: 'certificado',
+      chave: `empresa:${client.id}`,
+      dono: 'processo-morto',
+      agoraIso: NOW,
+      ttlMs: 1_000,
+    })
+    const resumo2 = await executarTick(
+      deps(
+        db,
+        [
+          fake(
+            'aquisicao-xml',
+            { tipo: 'progresso', proximoEm: '2026-12-19T12:30:00.000Z' },
+            chamadas,
+          ),
+        ],
+        '2026-12-19T12:02:00.000Z',
+      ),
+    )
+    expect(resumo2.erros).toEqual([])
+    expect(resumo2.casos).toBe(1)
+    expect(resumo2).toMatchObject({ despachados: 1 })
+    expect(chamadas).toHaveLength(2)
+  })
+
+  it('falha desconhecida vai ao censo e nunca vira terminal silencioso', async () => {
+    const { db, close } = setup()
+    cleanup = close
+    await executarTick(
+      deps(db, [
+        fake(
+          'aquisicao-xml',
+          { tipo: 'falha', classe: 'DESCONHECIDO', erro: 'resposta inesperada 418' },
+          [],
+        ),
+      ]),
+    )
+    expect(censoRepo.contarAbertos(db)).toBeGreaterThan(0)
+    const caso = casoRepo.listarAtivos(db)[0]!
+    expect(caso.estado).toBe('estacionado')
+    expect(caso.proximoEm > NOW).toBe(true)
+  })
+})

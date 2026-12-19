@@ -2050,4 +2050,118 @@ CREATE UNIQUE INDEX dfe_siga_competencias_unique ON dfe_siga_competencias(compan
 CREATE INDEX IF NOT EXISTS dfe_siga_competencias_tipo_idx ON dfe_siga_competencias(company_id, tipo_operacao, status);
 `,
   },
+  {
+    // v56: fundação do orquestrador autônomo da coleta de saída.
+    // - dfe_coleta_casos: ledger único de agendamento (um caso por identidade)
+    // - dfe_coleta_eventos: trilha append-only encadeada por hash
+    // - dfe_erro_censo: fingerprint normalizado de todo erro desconhecido
+    // - dfe_orcamentos: um contador por dimensão real (CNPJ, IP, sessão...)
+    // - dfe_leases: exclusão durável por certificado/partição/empresa/caso
+    version: 56,
+    name: 'dfe_orquestrador_autonomo',
+    sql: `
+CREATE TABLE IF NOT EXISTS dfe_coleta_casos (
+  id TEXT PRIMARY KEY NOT NULL,
+  tipo TEXT NOT NULL CHECK (tipo IN ('chave', 'competencia')),
+  company_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  ambiente TEXT NOT NULL DEFAULT 'producao',
+  chave_acesso TEXT,
+  modelo TEXT,
+  competencia TEXT,
+  direcao TEXT,
+  identidade TEXT NOT NULL,
+  estado TEXT NOT NULL DEFAULT 'novo' CHECK (estado IN (
+    'novo', 'em_coleta', 'aguardando_janela', 'xml_recebido', 'ingerido',
+    'conciliado', 'divergente', 'quarentena', 'recuperado', 'estacionado',
+    'resolvido', 'fundido', 'cancelado'
+  )),
+  motivo TEXT,
+  proximo_em TEXT NOT NULL,
+  tentativas INTEGER NOT NULL DEFAULT 0,
+  lease_token INTEGER NOT NULL DEFAULT 0,
+  last_event_id INTEGER,
+  versao INTEGER NOT NULL DEFAULT 0,
+  criado_em TEXT NOT NULL,
+  atualizado_em TEXT NOT NULL,
+  CHECK (tipo <> 'chave' OR chave_acesso IS NOT NULL),
+  CHECK (tipo <> 'competencia' OR (modelo IS NOT NULL AND competencia IS NOT NULL AND direcao IS NOT NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS dfe_coleta_casos_identidade_unique ON dfe_coleta_casos(identidade);
+CREATE INDEX IF NOT EXISTS dfe_coleta_casos_agenda_idx ON dfe_coleta_casos(estado, proximo_em);
+CREATE INDEX IF NOT EXISTS dfe_coleta_casos_company_idx ON dfe_coleta_casos(company_id, estado);
+
+CREATE TABLE IF NOT EXISTS dfe_coleta_eventos (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  caso_id TEXT NOT NULL,
+  evento_chave TEXT NOT NULL,
+  agente TEXT NOT NULL,
+  agente_versao TEXT NOT NULL,
+  acao TEXT NOT NULL,
+  desfecho TEXT NOT NULL,
+  classe_erro TEXT,
+  detalhe TEXT,
+  hash_documento TEXT,
+  chave_acesso TEXT,
+  protocolo TEXT,
+  correlation_id TEXT,
+  session_id TEXT,
+  ntp_offset_ms INTEGER,
+  ocorrido_em TEXT NOT NULL,
+  hash_prev TEXT NOT NULL,
+  hash TEXT NOT NULL,
+  UNIQUE (caso_id, evento_chave)
+);
+CREATE INDEX IF NOT EXISTS dfe_coleta_eventos_caso_idx ON dfe_coleta_eventos(caso_id, seq);
+CREATE INDEX IF NOT EXISTS dfe_coleta_eventos_ocorrido_idx ON dfe_coleta_eventos(ocorrido_em);
+CREATE TRIGGER IF NOT EXISTS dfe_coleta_eventos_no_update
+BEFORE UPDATE ON dfe_coleta_eventos
+BEGIN
+  SELECT RAISE(ABORT, 'dfe_coleta_eventos e append-only');
+END;
+CREATE TRIGGER IF NOT EXISTS dfe_coleta_eventos_no_delete
+BEFORE DELETE ON dfe_coleta_eventos
+BEGIN
+  SELECT RAISE(ABORT, 'dfe_coleta_eventos e append-only');
+END;
+
+CREATE TABLE IF NOT EXISTS dfe_erro_censo (
+  fingerprint TEXT PRIMARY KEY NOT NULL,
+  lane TEXT,
+  endpoint TEXT,
+  http_status INTEGER,
+  cstat TEXT,
+  classe TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'novo' CHECK (status IN ('novo', 'triado', 'regra-criada', 'descartado')),
+  ocorrencias INTEGER NOT NULL DEFAULT 1,
+  primeira_em TEXT NOT NULL,
+  ultima_em TEXT NOT NULL,
+  exemplo TEXT,
+  regra_ref TEXT,
+  fixture_ref TEXT,
+  atualizado_em TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS dfe_erro_censo_status_idx ON dfe_erro_censo(status, ultima_em);
+
+CREATE TABLE IF NOT EXISTS dfe_orcamentos (
+  dimensao TEXT NOT NULL,
+  chave TEXT NOT NULL,
+  janela_inicio TEXT,
+  contagem INTEGER NOT NULL DEFAULT 0,
+  limite INTEGER NOT NULL,
+  bloqueado_ate TEXT,
+  atualizado_em TEXT NOT NULL,
+  PRIMARY KEY (dimensao, chave)
+);
+
+CREATE TABLE IF NOT EXISTS dfe_leases (
+  dimensao TEXT NOT NULL,
+  chave TEXT NOT NULL,
+  dono TEXT NOT NULL,
+  token INTEGER NOT NULL DEFAULT 0,
+  expires_em TEXT NOT NULL,
+  heartbeat_em TEXT NOT NULL,
+  PRIMARY KEY (dimensao, chave)
+);
+`,
+  },
 ]

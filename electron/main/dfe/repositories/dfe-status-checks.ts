@@ -109,8 +109,28 @@ export function listDue(db: AppDatabase, nowIso: string, limit: number): DfeStat
     .map(map)
 }
 
-/** Assume a linha com CAS + lease. Devolve false quando outra lane venceu. */
-export function claim(
+/** Linha da agenda de uma chave específica (endereçada pelo orquestrador). */
+export function getPorChave(
+  db: AppDatabase,
+  companyId: string,
+  chaveAcesso: string,
+  ambiente = 'producao',
+): DfeStatusCheck | null {
+  const row = db
+    .select()
+    .from(dfeStatusChecks)
+    .where(
+      and(
+        eq(dfeStatusChecks.companyId, companyId),
+        eq(dfeStatusChecks.chaveAcesso, chaveAcesso),
+        eq(dfeStatusChecks.ambiente, ambiente),
+      ),
+    )
+    .get()
+  return row ? map(row) : null
+}
+
+/** Assume a linha com CAS + lease. Devolve false quando outra lane venceu. */ export function claim(
   db: AppDatabase,
   check: Pick<DfeStatusCheck, 'companyId' | 'chaveAcesso' | 'ambiente'>,
   nowIso: string,

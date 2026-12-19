@@ -196,6 +196,73 @@ export async function runDfeStatusTick(deps: DfeStatusRunnerDeps): Promise<DfeSt
   return result
 }
 
+export interface StatusDoCasoResultado {
+  situacao: string
+  detalhe?: string
+}
+
+/**
+ * Consulta o status de UMA chave específica de um caso do orquestrador.
+ *
+ * Não escolhe linha por `listDue` nem toma o lease de empresa: o orquestrador
+ * já é dono do despacho e do lease. A agenda continua sendo a fonte da chave.
+ */
+export async function processarStatusDoCaso(
+  deps: DfeStatusRunnerDeps,
+  input: { companyId: string; chaveAcesso: string; ambiente?: string },
+): Promise<StatusDoCasoResultado | null> {
+  const settings = deps.getSettings()
+  const ambiente = input.ambiente ?? 'producao'
+  if (settings.dfeModuleEnabled === false) return { situacao: 'desativado' }
+  if (!deps.isVaultUnlocked()) return { situacao: 'cofre-bloqueado' }
+  const nowMs = deps.now?.() ?? Date.now()
+  const nowIso = new Date(nowMs).toISOString()
+  const check = statusRepo.getPorChave(deps.db, input.companyId, input.chaveAcesso, ambiente)
+  if (!check) return null
+  if (!statusRepo.claim(deps.db, check, nowIso, LEASE_MS)) return null
+
+  const rootPath =
+    deps.rootPath ?? settings.filesRoot?.path ?? path.join(os.homedir(), 'AurumBit', 'dfe-storage')
+  const consultar = deps.consultarProtocolo ?? consultarProtocoloNfe
+  const transportesDe = async (companyId: string) => {
+    try {
+      if (deps.resolveTransport) {
+        const t = await deps.resolveTransport(companyId)
+        return t ? [{ fetchImpl: t.fetchImpl, cnpj: t.cnpj }] : []
+      }
+      return (await resolveDfeTransportsAsync(deps.db, deps.vault, companyId)).map((t) => ({
+        fetchImpl: t.fetchImpl,
+        cnpj: t.cnpj,
+      }))
+    } catch {
+      return []
+    }
+  }
+  const result: DfeStatusRunnerResult = { ...vazio(''), ran: true, skipped: undefined }
+  try {
+    await processarCheck({
+      deps,
+      check,
+      nowMs,
+      rootPath,
+      resolverTransportes: transportesDe,
+      consultar,
+      result,
+      pacingMs: 0,
+      sleep: async () => undefined,
+    })
+  } catch (err) {
+    statusRepo.release(deps.db, check, {
+      situacao: 'erro',
+      attempts: check.attempts + 1,
+      proximaConsultaAt: new Date(nowMs + retryMs(check.attempts + 1)).toISOString(),
+      lastError: sanitizeDfePortalError(err instanceof Error ? err.message : String(err), 500),
+    })
+  }
+  const depois = statusRepo.getPorChave(deps.db, input.companyId, input.chaveAcesso, ambiente)
+  return { situacao: depois?.situacao ?? 'erro', detalhe: depois?.lastError ?? undefined }
+}
+
 async function processarCheck(input: {
   deps: DfeStatusRunnerDeps
   check: DfeStatusCheck

@@ -32,6 +32,7 @@ permalink: aurumbit-portal/adrs
 - [0020] Coleta NFS-e no Worker DF-e e na Central de notas.
 - [0021] Competência de referência x mês de entrega das obrigações.
 - [0022] Reconciliação automática da baixa com autorremediação.
+- [0023] Orquestrador autônomo da coleta de saída com especialistas limitados (ledger único de agendamento, lease por certificado com fencing, orçamento por dimensão, censo de erros e provas anti-greenwashing).
 - [quando criar] Novo ADR quando mudar: modelo de ameaça/fronteira de confiança; armazenamento/criptografia/ciclo de vida de segredos; isolamento de sessão/seleção de certificado; comunicação remota/telemetria/backend/sync; stack de desktop/distribuição/backup.
 
 - relates_to [[AurumBit Portal - Visão Geral]]

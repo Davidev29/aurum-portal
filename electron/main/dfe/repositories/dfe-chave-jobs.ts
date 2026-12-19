@@ -220,6 +220,23 @@ export function get(db: AppDatabase, id: string): DfeChaveJob | null {
   return row ? map(row) : null
 }
 
+/**
+ * Job de uma chave específica. O orquestrador endereça o caso por identidade
+ * (empresa + chave); a fila é transporte da tentativa, não o agendador.
+ */
+export function getByCompanyChave(
+  db: AppDatabase,
+  companyId: string,
+  chaveAcesso: string,
+): DfeChaveJob | null {
+  const row = db
+    .select()
+    .from(dfeChaveJobs)
+    .where(and(eq(dfeChaveJobs.companyId, companyId), eq(dfeChaveJobs.chaveAcesso, chaveAcesso)))
+    .get()
+  return row ? map(row) : null
+}
+
 export interface ListChavesFilter {
   companyId?: string | null
   status?: DfeChaveJobStatus | 'all'

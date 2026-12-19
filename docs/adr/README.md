@@ -26,6 +26,7 @@ Registro das decisões estruturantes do AurumBit Portal.
 | [0020](0020-nfse-coleta-worker-central.md) | Coleta NFS-e no Worker DF-e e na Central de notas | Aceita |
 | [0021](0021-competencia-referencia-mes-entrega.md) | Competência de referência × mês de entrega das obrigações | Aceita |
 | [0022](0022-reconciliacao-baixa-auto-remediacao.md) | Reconciliação automática da baixa com autorremediação | Aceita |
+| [0023](0023-orquestrador-autonomo-coleta-saida.md) | Orquestrador autônomo da coleta de saída com especialistas limitados | Aceita |
 
 > **ADRs são registro histórico.** O corpo de um ADR aceito não é reescrito: quando uma
 > decisão é superada em parte, o status aponta o sucessor e o texto original permanece. Os

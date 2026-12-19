@@ -11,6 +11,7 @@ import type { SvrsDownloadXmlResult } from './svrs-download-xml-client'
 import {
   claim,
   enqueue,
+  getByCompanyChave,
   listDue,
   parseChavesNfe,
   patchUnlessCancelled,
@@ -561,4 +562,49 @@ export function enqueueChavesText(
     reabrir: true,
   })
   return { ...result, invalidas: [...invalidas, ...result.invalidas], excedentes }
+}
+
+export interface ChaveDoCasoResultado {
+  status: string
+  detail?: string
+}
+
+/**
+ * Processa UMA chave específica de um caso do orquestrador.
+ *
+ * Diferente de `runChaveRecoveryTick`, não escolhe jobs por `listDue` nem toma
+ * o lease de empresa: o orquestrador já é dono do despacho e do lease. A fila
+ * continua sendo o transporte da tentativa; a decisão de quando rodar é do
+ * ledger (dono único do agendamento).
+ */
+export async function processarChaveDoCaso(
+  deps: DfeChaveRecoveryDeps,
+  input: { companyId: string; chaveAcesso: string },
+): Promise<ChaveDoCasoResultado | null> {
+  const settings = deps.getSettings()
+  if (settings.dfeModuleEnabled === false) return { status: 'desativado' }
+  if (!deps.isVaultUnlocked()) return { status: 'cofre-bloqueado' }
+  const nowMs = deps.now?.() ?? Date.now()
+  const nowIso = new Date(nowMs).toISOString()
+  const job = getByCompanyChave(deps.db, input.companyId, input.chaveAcesso)
+  if (!job) return null
+  if (!claim(deps.db, job.id, nowIso)) return null
+  const rootPath =
+    deps.rootPath ?? settings.filesRoot?.path ?? path.join(os.homedir(), 'AurumBit', 'dfe-storage')
+  const resolverTransportes =
+    deps.resolveTransports ??
+    ((companyId: string) => resolveDfeTransportsAsync(deps.db, deps.vault, companyId))
+  try {
+    const done = await processarJob(deps, job, resolverTransportes, rootPath, nowMs)
+    return done ? { status: done.status, detail: done.detail } : null
+  } catch (err) {
+    const attempts = job.attempts + 1
+    patchUnlessCancelled(deps.db, job.id, {
+      status: 'erro',
+      attempts,
+      nextRetryAt: new Date(nowMs + backoffMs(attempts)).toISOString(),
+      lastError: sanitizeDfePortalError(err instanceof Error ? err.message : String(err), 500),
+    })
+    return { status: 'erro', detail: 'falha inesperada no processamento' }
+  }
 }

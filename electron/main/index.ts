@@ -43,6 +43,9 @@ import { isAppVaultUnlocked } from './app-lock-state'
 import { startDfePortalWorker } from './dfe/dfe-portal-worker'
 import { startDfeSigaAutomatico } from './dfe/dfe-siga-automatica-worker'
 import { createDfeVerifyPool } from './dfe/dfe-worker-client'
+import { criarEspecialistas } from './dfe/orquestrador/adaptadores'
+import { criarRegistro } from './dfe/orquestrador/registro-especialistas'
+import { startOrquestradorWorker } from './dfe/orquestrador/worker'
 import { logger, initLogger } from './logger'
 import { redactUrl } from './security/redaction'
 
@@ -141,6 +144,7 @@ if (!singleInstance) {
   let stopDfeIntegrityWorkerFn: (() => Promise<void>) | null = null
   let stopDfePortalWorkerFn: (() => Promise<void>) | null = null
   let stopDfeSigaAutomaticoFn: (() => Promise<void>) | null = null
+  let stopOrquestradorFn: (() => Promise<void>) | null = null
   let shutdownCompleted = false
   let documentWatcherSupervisor: DocumentWatcherSupervisor | null = null
   let stopPurgeSchedulerFn: (() => void) | null = null
@@ -261,6 +265,17 @@ if (!singleInstance) {
       if (stopSigaAutomatico) {
         await Promise.race([
           stopSigaAutomatico().catch(() => undefined),
+          new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, 10_000)
+            timer.unref?.()
+          }),
+        ])
+      }
+      const stopOrquestrador = stopOrquestradorFn
+      stopOrquestradorFn = null
+      if (stopOrquestrador) {
+        await Promise.race([
+          stopOrquestrador().catch(() => undefined),
           new Promise<void>((resolve) => {
             const timer = setTimeout(resolve, 10_000)
             timer.unref?.()
@@ -538,6 +553,15 @@ if (!singleInstance) {
       // Worker de e-mail: outbox + sync IMAP enquanto o app está aberto.
       emailContainer?.start()
       if (getSettings(db).dfeModuleEnabled !== false) {
+        // Orquestrador autônomo da coleta de saída: `shadow` só observa e
+        // materializa; `on` despacha especialistas e assume as lanes antigas
+        // (dono único do agendamento). `off` desliga tudo.
+        const modoOrquestrador =
+          process.env.AURUMBIT_ORQUESTRADOR === 'on'
+            ? 'on'
+            : process.env.AURUMBIT_ORQUESTRADOR === 'off'
+              ? 'off'
+              : 'shadow'
         stopDfeIntegrityWorkerFn = startDfeIntegrityWorker({
           db,
           getSettings: () => getSettings(db),
@@ -577,9 +601,9 @@ if (!singleInstance) {
           enablePortalCe: false,
           // Mesmo worker serial, mesmo A1: drena a fila de NF-e por chave
           // (DF-e) e a verificação diária de status antes de dormir.
-          enableChaveRecovery: true,
+          enableChaveRecovery: modoOrquestrador !== 'on',
           maxChavesPerTick: 1,
-          enableStatusCheck: true,
+          enableStatusCheck: modoOrquestrador !== 'on',
           maxStatusPerTick: 20,
         })
         // Coleta automática de chaves de saída (SAÍDA/EMISSOR) do SIGA:
@@ -598,7 +622,50 @@ if (!singleInstance) {
           // Teto por tick com rotação: não saturar o SIGA com ~60 empresas.
           maxEmpresas: 6,
           rootPath: getSettings(db).filesRoot?.path,
+          // Em `on`, o orquestrador drena as competências: aqui só se planeja.
+          somentePlanejar: modoOrquestrador === 'on',
         })
+        if (modoOrquestrador !== 'off') {
+          const especialistas = criarEspecialistas({
+            db,
+            getSettings: () => getSettings(db),
+            isVaultUnlocked: isAppVaultUnlocked,
+            vault,
+            sessions: manager ?? undefined,
+            listarSessoes: () =>
+              manager?.list().map((s) => ({
+                id: s.id,
+                clientId: s.clientId,
+                status: s.status,
+              })) ?? [],
+            rootPath: getSettings(db).filesRoot?.path,
+            broadcast,
+            audit: (tipo, entidade, entityId, metadata) => {
+              try {
+                appendAuditEvent(db, {
+                  type: tipo,
+                  entity: entidade,
+                  entityId,
+                  metadata: metadata ?? {},
+                })
+              } catch {
+                /* auditoria nunca bloqueia o worker */
+              }
+            },
+            agora: () => new Date(),
+          })
+          stopOrquestradorFn = startOrquestradorWorker({
+            db,
+            getSettings: () => getSettings(db),
+            isVaultUnlocked: isAppVaultUnlocked,
+            agora: () => new Date(),
+            especialistas: criarRegistro(especialistas),
+            ipPortal: () => null,
+            modo: modoOrquestrador,
+            tickMs: 60_000,
+            bootDelayMs: 90_000,
+          })
+        }
       }
 
       // Watcher: o supervisor decide conforme a flag e a raiz atuais (sem
