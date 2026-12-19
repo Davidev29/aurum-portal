@@ -12,6 +12,7 @@ import {
 } from '../../electron/main/dfe/dfe-portal-download'
 import { runDfePortalTick } from '../../electron/main/dfe/dfe-portal-worker'
 import * as jobRepo from '../../electron/main/dfe/repositories/dfe-portal-jobs'
+import * as docRepo from '../../electron/main/dfe/repositories/dfe-documents'
 import type { DfeSaidaIngestResult } from '../../electron/main/dfe/dfe-saida-ingest'
 
 const CNPJ = '11222333000181'
@@ -103,6 +104,58 @@ describe('DF-e portal download — um job', () => {
     expect(saved.status).toBe('captcha')
     expect(saved.nextRetryAt).toBeTruthy()
     expect(saved.lockedUntil).toBeNull()
+  })
+
+  it('protocolo cancelado encerra o job e marca o documento como CANCELADO', async () => {
+    setup()
+    const job = jobFor(CHAVE)
+    const consultar = vi.fn()
+    const outcome = await processarJobPortal(
+      deps({
+        consultarPorChave: consultar,
+        consultarProtocolo: async () => ({
+          cStat: '101',
+          xMotivo: 'Cancelamento homologado',
+          chNFe: CHAVE,
+          nProt: '1',
+          dhRecbto: null,
+          digVal: null,
+          cancelada: true,
+          xml: null,
+        }),
+      }),
+      job,
+    )
+    expect(outcome.status).toBe('ja_arquivado')
+    expect(docRepo.getByChave(db, clientId, CHAVE)?.status).toBe('CANCELADO')
+    expect(consultar).not.toHaveBeenCalled()
+  })
+
+  it('nfeProc do protocolo é ingerido sem consultar o portal', async () => {
+    setup()
+    const job = jobFor(CHAVE)
+    const consultar = vi.fn()
+    const ingerir = vi.fn(async () => ingestResult({ importados: 1, saidas: 1 }))
+    const outcome = await processarJobPortal(
+      deps({
+        consultarPorChave: consultar,
+        consultarProtocolo: async () => ({
+          cStat: '100',
+          xMotivo: 'Autorizado',
+          chNFe: CHAVE,
+          nProt: '1',
+          dhRecbto: null,
+          digVal: null,
+          cancelada: false,
+          xml: Buffer.from('<nfeProc/>'),
+        }),
+        ingerir: ingerir as unknown as DfePortalDownloadDeps['ingerir'],
+      }),
+      job,
+    )
+    expect(outcome.status).toBe('importado')
+    expect(consultar).not.toHaveBeenCalled()
+    expect(ingerir).toHaveBeenCalledOnce()
   })
 
   it('erro do portal incrementa tentativa e agenda backoff', async () => {

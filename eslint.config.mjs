@@ -31,10 +31,25 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
+    // ESLint 10 liga no-unused-assignment como erro no recommended; o código
+    // tem atribuições intencionais (valor inicial sobrescrito em branches).
+    // Fica como aviso para não bloquear o gate.
+    rules: { 'no-useless-assignment': 'warn' },
+  },
+  {
     files: ['**/*.{ts,tsx}'],
     plugins: { 'react-hooks': reactHooks },
     rules: {
       ...reactHooks.configs.recommended.rules,
+      // Regras novas do plugin 7.1 (React Compiler): apontam refatorações de
+      // efeitos/refs, mas o padrão clássico ainda é usado em todo o app.
+      // Avisam sem bloquear enquanto a migração acontece aos poucos.
+      'react-hooks/set-state-in-effect': 'warn',
+      'react-hooks/refs': 'warn',
+      'react-hooks/static-components': 'warn',
+      'react-hooks/purity': 'warn',
+      'react-hooks/preserve-manual-memoization': 'warn',
+      'react-hooks/incompatible-library': 'warn',
       '@typescript-eslint/no-explicit-any': 'warn',
       '@typescript-eslint/no-unused-vars': [
         'error',

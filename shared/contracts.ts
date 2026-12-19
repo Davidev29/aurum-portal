@@ -348,6 +348,7 @@ export const IPC = {
       list: 'dfe:documents:list',
       listPage: 'dfe:documents:listPage',
       listIds: 'dfe:documents:listIds',
+      coletaProgresso: 'dfe:documents:coletaProgresso',
       partyOptions: 'dfe:documents:partyOptions',
       counts: 'dfe:documents:counts',
       get: 'dfe:documents:get',
@@ -355,6 +356,7 @@ export const IPC = {
       pdf: 'dfe:documents:pdf',
       /** Eventos absorvidos (cancelamento, CC-e, manifestações) da nota. */
       events: 'dfe:documents:events',
+      impostos: 'dfe:documents:impostos',
     },
     manifestar: 'dfe:documents:manifestar',
     sync: 'dfe:sync:run',
@@ -544,6 +546,24 @@ const clientBaseObject = z.object({
     .string()
     .trim()
     .regex(/^[A-Za-z]{2}$/, 'UF deve ter 2 letras (ex.: CE)')
+    .nullish(),
+  cep: z
+    .string()
+    .trim()
+    .refine(
+      (value) => /^[\d.\-\s]+$/.test(value) && value.replace(/\D/g, '').length === 8,
+      'CEP inválido (use 00000-000)',
+    )
+    .nullish(),
+  logradouro: z.string().trim().max(200).nullish(),
+  numero: z.string().trim().max(20).nullish(),
+  complemento: z.string().trim().max(120).nullish(),
+  bairro: z.string().trim().max(120).nullish(),
+  municipio: z.string().trim().max(120).nullish(),
+  codigoMunicipioIbge: z
+    .string()
+    .trim()
+    .regex(/^\d{7}$/, 'Código IBGE do município deve ter 7 dígitos')
     .nullish(),
   notes: z.string().trim().max(5000).nullish(),
   honorariosCents: z.number().int().min(0).max(99_999_999_999).nullish(),
@@ -885,8 +905,6 @@ export const sessionOpenSchema = z.object({
    * `session.opened`/`credential` inclui `origin` no metadata — sem tipo novo.
    */
   origin: z.literal('verify-test').optional(),
-  /** Sessão headless de worker: janela oculta, sem revelação/foco automáticos. */
-  background: z.boolean().optional(),
 })
 
 export const sessionIdSchema = z.object({ sessionId: idSchema })
@@ -2697,6 +2715,17 @@ export interface AurumBitPortalApi {
       ): Promise<unknown[]>
       listPage(input?: unknown): Promise<unknown>
       listIds(input?: unknown): Promise<unknown>
+      coletaProgresso(input: { companyId?: string | null; chaves: string[] }): Promise<
+        Array<{
+          chaveAcesso: string
+          fase: string
+          fonte: string
+          detalhe: string | null
+          proximaEm: string | null
+          tentativas: number
+          atualizadoEm: string | null
+        }>
+      >
       partyOptions(input?: unknown): Promise<unknown>
       counts(companyId?: string | null): Promise<unknown>
       get(id: string): Promise<unknown>
@@ -2729,6 +2758,7 @@ export interface AurumBitPortalApi {
           createdAt: string
         }>
       >
+      impostos(id: string): Promise<unknown>
     }
     manifestar(input: {
       documentId: string

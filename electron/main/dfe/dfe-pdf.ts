@@ -1,4 +1,5 @@
 import { DOMParser } from '@xmldom/xmldom'
+import type { Document as XmlDocument, Element as XmlElement } from '@xmldom/xmldom'
 import { PDFDocument, StandardFonts, rgb, type PDFPage, type PDFFont } from 'pdf-lib'
 import type { DfeDocument } from './repositories/dfe-documents'
 import { isCompleteDfeXml } from './dfe-storage'
@@ -194,7 +195,7 @@ interface PartyInfo {
   email: string
 }
 
-interface ParsedItem {
+export interface ParsedItem {
   nItem: string
   codigo: string
   descricao: string
@@ -210,6 +211,28 @@ interface ParsedItem {
   pICMS: string
   vIPI: string
   pIpi: string | null
+  // PIS/COFINS
+  cstPis: string | null
+  vBCPis: string | null
+  pPis: string | null
+  vPis: string | null
+  cstCofins: string | null
+  vBCCofins: string | null
+  pCofins: string | null
+  vCofins: string | null
+  // ICMS-ST/FCP/desoneração
+  vBCST: string | null
+  pICMSST: string | null
+  vICMSST: string | null
+  vFCP: string | null
+  vICMSDeson: string | null
+  // ISS (serviços)
+  cstIss: string | null
+  vBCIss: string | null
+  pIss: string | null
+  vIss: string | null
+  cMunFG: string | null
+  cListServ: string | null
   // IBS/CBS/IS (NT 2025.002) — null quando ausentes no XML
   cClassTrib: string | null
   bcIbsCbs: string | null
@@ -236,7 +259,7 @@ interface IbsTotais {
   vCBSMonoReten: string | null
 }
 
-interface ParsedFiscalDetails {
+export interface ParsedFiscalDetails {
   isCompleteXml: boolean
   natOp: string
   tpNF: string
@@ -285,9 +308,9 @@ interface ParsedFiscalDetails {
   infCpl: string
 }
 
-function allElements(root: Document | Element): Element[] {
+function allElements(root: XmlDocument | XmlElement): XmlElement[] {
   const list = root.getElementsByTagName('*')
-  const out: Element[] = []
+  const out: XmlElement[] = []
   for (let i = 0; i < list.length; i++) {
     const el = list.item(i)
     if (el) out.push(el)
@@ -295,7 +318,7 @@ function allElements(root: Document | Element): Element[] {
   return out
 }
 
-function byLocalName(root: Document | Element, name: string): Element[] {
+function byLocalName(root: XmlDocument | XmlElement, name: string): XmlElement[] {
   const target = name.toLowerCase()
   return allElements(root).filter((el) => {
     const ln = (el.localName || el.nodeName.split(':').pop() || '').toLowerCase()
@@ -303,7 +326,7 @@ function byLocalName(root: Document | Element, name: string): Element[] {
   })
 }
 
-function getText(root: Document | Element, names: string[]): string | null {
+function getText(root: XmlDocument | XmlElement, names: string[]): string | null {
   for (const name of names) {
     const els = byLocalName(root, name)
     if (els.length) {
@@ -314,7 +337,7 @@ function getText(root: Document | Element, names: string[]): string | null {
   return null
 }
 
-function formatAddressFromBlock(block: Element | undefined): string {
+function formatAddressFromBlock(block: XmlElement | undefined): string {
   if (!block) return '-'
   const xLgr = getText(block, ['xLgr'])
   const nro = getText(block, ['nro'])
@@ -331,7 +354,7 @@ function formatAddressFromBlock(block: Element | undefined): string {
   return parts.length > 0 ? parts.join(' - ') : '-'
 }
 
-function partyFromBlock(doc: Document, blockNames: string[]): PartyInfo {
+function partyFromBlock(doc: XmlDocument, blockNames: string[]): PartyInfo {
   const empty: PartyInfo = {
     nome: '-',
     cnpj: '-',
@@ -386,7 +409,7 @@ function emptyParty(doc: DfeDocument, role: 'emitente' | 'destinatario'): PartyI
   }
 }
 
-function parseFiscalDetails(doc: DfeDocument, xml: string): ParsedFiscalDetails {
+export function parseFiscalDetails(doc: DfeDocument, xml: string): ParsedFiscalDetails {
   const complete = isCompleteDfeXml(xml)
   const fallbackTotal = doc.valorTotal ?? '0.00'
   const empty: ParsedFiscalDetails = {
@@ -503,10 +526,13 @@ function parseFiscalDetails(doc: DfeDocument, xml: string): ParsedFiscalDetails 
       const ipiEl = byLocalName(det, 'IPI')[0]
       const ibsEl = byLocalName(det, 'IBSCBS')[0]
       const isEl = byLocalName(det, 'IS')[0]
+      const pisEl = byLocalName(det, 'PIS')[0]
+      const cofinsEl = byLocalName(det, 'COFINS')[0]
+      const issEl = byLocalName(det, 'ISSQN')[0] ?? byLocalName(det, 'ISS')[0]
       const gIbsUf = ibsEl ? byLocalName(ibsEl, 'gIBSUF')[0] : undefined
       const gIbsMun = ibsEl ? byLocalName(ibsEl, 'gIBSMun')[0] : undefined
       const gCbs = ibsEl ? byLocalName(ibsEl, 'gCBS')[0] : undefined
-      const aliqEfet = (scope: Element | undefined, names: string[]) =>
+      const aliqEfet = (scope: XmlElement | undefined, names: string[]) =>
         scope ? getText(scope, ['pAliqEfet', ...names]) : null
       itens.push({
         nItem: det.getAttribute('nItem') || String(idx + 1),
@@ -525,6 +551,25 @@ function parseFiscalDetails(doc: DfeDocument, xml: string): ParsedFiscalDetails 
         pICMS: icmsEl ? (getText(icmsEl, ['pICMS']) ?? '-') : '-',
         vIPI: ipiEl ? (getText(ipiEl, ['vIPI']) ?? '') : '',
         pIpi: ipiEl ? getText(ipiEl, ['pIPI']) : null,
+        cstPis: pisEl ? (getText(pisEl, ['CST']) ?? null) : null,
+        vBCPis: pisEl ? (getText(pisEl, ['vBC']) ?? null) : null,
+        pPis: pisEl ? (getText(pisEl, ['pPIS']) ?? null) : null,
+        vPis: pisEl ? (getText(pisEl, ['vPIS']) ?? null) : null,
+        cstCofins: cofinsEl ? (getText(cofinsEl, ['CST']) ?? null) : null,
+        vBCCofins: cofinsEl ? (getText(cofinsEl, ['vBC']) ?? null) : null,
+        pCofins: cofinsEl ? (getText(cofinsEl, ['pCOFINS']) ?? null) : null,
+        vCofins: cofinsEl ? (getText(cofinsEl, ['vCOFINS']) ?? null) : null,
+        vBCST: icmsEl ? (getText(icmsEl, ['vBCST']) ?? null) : null,
+        pICMSST: icmsEl ? (getText(icmsEl, ['pICMSST']) ?? null) : null,
+        vICMSST: icmsEl ? (getText(icmsEl, ['vICMSST']) ?? null) : null,
+        vFCP: icmsEl ? (getText(icmsEl, ['vFCP']) ?? null) : null,
+        vICMSDeson: icmsEl ? (getText(icmsEl, ['vICMSDeson']) ?? null) : null,
+        cstIss: issEl ? (getText(issEl, ['CST', 'indISS']) ?? null) : null,
+        vBCIss: issEl ? (getText(issEl, ['vBC']) ?? null) : null,
+        pIss: issEl ? (getText(issEl, ['pAliq', 'pISS']) ?? null) : null,
+        vIss: issEl ? (getText(issEl, ['vISSQN', 'vISS']) ?? null) : null,
+        cMunFG: issEl ? (getText(issEl, ['cMunFG', 'cLocIncid']) ?? null) : null,
+        cListServ: issEl ? (getText(issEl, ['cListServ']) ?? null) : null,
         cClassTrib: ibsEl ? getText(ibsEl, ['cClassTrib']) : null,
         bcIbsCbs: ibsEl ? getText(ibsEl, ['vBC']) : null,
         aliqIbsUf: aliqEfet(gIbsUf, ['pIBSUF']),
@@ -557,6 +602,25 @@ function parseFiscalDetails(doc: DfeDocument, xml: string): ParsedFiscalDetails 
           pICMS: '-',
           vIPI: '',
           pIpi: null,
+          cstPis: null,
+          vBCPis: null,
+          pPis: null,
+          vPis: null,
+          cstCofins: null,
+          vBCCofins: null,
+          pCofins: null,
+          vCofins: null,
+          vBCST: null,
+          pICMSST: null,
+          vICMSST: null,
+          vFCP: null,
+          vICMSDeson: null,
+          cstIss: null,
+          vBCIss: null,
+          pIss: null,
+          vIss: null,
+          cMunFG: null,
+          cListServ: null,
           cClassTrib: null,
           bcIbsCbs: null,
           aliqIbsUf: null,
@@ -1063,6 +1127,7 @@ async function renderDanfeNFe(
   d: ParsedFiscalDetails,
   barcodePng: Uint8Array | null,
   qrPng: Uint8Array | null,
+  qrUrlChave: string | null = null,
 ): Promise<void> {
   const isNfce = doc.modelo === '65'
   const sigla = isNfce ? 'DANFE NFC-e' : 'DANFE'
@@ -1351,6 +1416,25 @@ async function renderDanfeNFe(
             pICMS: '-',
             vIPI: '',
             pIpi: null,
+            cstPis: null,
+            vBCPis: null,
+            pPis: null,
+            vPis: null,
+            cstCofins: null,
+            vBCCofins: null,
+            pCofins: null,
+            vCofins: null,
+            vBCST: null,
+            pICMSST: null,
+            vICMSST: null,
+            vFCP: null,
+            vICMSDeson: null,
+            cstIss: null,
+            vBCIss: null,
+            pIss: null,
+            vIss: null,
+            cMunFG: null,
+            cListServ: null,
             cClassTrib: null,
             bcIbsCbs: null,
             aliqIbsUf: null,
@@ -1679,27 +1763,79 @@ async function renderDanfeNFe(
     ctx.y -= 2
   }
 
-  // NFC-e: QR Code de consulta
-  if (isNfce && qrPng) {
-    ensureSpace(ctx, 92, drawHeaderCont)
-    ctx.y = drawSectionHeader(ctx, ctx.y, 'Consulta NFC-e (QR Code)')
-    try {
-      const img = await ctx.pdf.embedPng(qrPng)
-      ctx.page.drawImage(img, { x: MARGIN + 4, y: ctx.y - 84, width: 84, height: 84 })
-    } catch {
-      // QR é best-effort visual; a chave segue impressa no cabeçalho.
+  // NFC-e: QR Code oficial (infNFeSupl) em caixa própria, com respiro em
+  // relação às tabelas acima e abaixo (layout editorial, não "colado").
+  if (isNfce) {
+    ctx.y -= 10
+    const boxH = 104
+    ensureSpace(ctx, boxH + 24, drawHeaderCont)
+    ctx.y = drawSectionHeader(ctx, ctx.y, 'Consulta NFC-e')
+    const boxY = ctx.y - boxH
+    ctx.page.drawRectangle({
+      x: MARGIN,
+      y: boxY,
+      width: CONTENT_W,
+      height: boxH,
+      borderColor: C_BORDER,
+      borderWidth: 0.6,
+    })
+    const ladoQr = 76
+    let qrDesenhado = false
+    if (qrPng) {
+      try {
+        const img = await ctx.pdf.embedPng(qrPng)
+        ctx.page.drawImage(img, {
+          x: MARGIN + 12,
+          y: boxY + (boxH - ladoQr) / 2,
+          width: ladoQr,
+          height: ladoQr,
+        })
+        qrDesenhado = true
+      } catch {
+        // QR é best-effort visual; a chave segue impressa no rodapé.
+      }
+    }
+    const textoX = MARGIN + (qrDesenhado ? ladoQr + 26 : 12)
+    const larguraTexto = CONTENT_W - (textoX - MARGIN) - 12
+    ctx.page.drawText('Escaneie o QR Code para conferir', {
+      x: textoX,
+      y: ctx.y - 22,
+      size: 8,
+      font: ctx.bold,
+      color: C_TEXT,
+    })
+    ctx.page.drawText('a autenticidade desta NFC-e.', {
+      x: textoX,
+      y: ctx.y - 33,
+      size: 8,
+      font: ctx.bold,
+      color: C_TEXT,
+    })
+    const urlTexto = qrUrlChave ?? (qrDesenhado ? null : 'QR Code não presente no XML desta NFC-e.')
+    if (urlTexto) {
+      for (const [i, linha] of wrapText(urlTexto, ctx.font, 6.5, larguraTexto)
+        .slice(0, 3)
+        .entries()) {
+        ctx.page.drawText(linha, {
+          x: textoX,
+          y: ctx.y - 48 - i * 9,
+          size: 6.5,
+          font: ctx.font,
+          color: C_LABEL,
+        })
+      }
     }
     ctx.page.drawText(
-      truncateText('Consulte a autenticidade escaneando o QR Code', ctx.font, 7, 260),
+      truncateText(formatChaveAcesso(doc.chaveAcesso), ctx.mono, 6.5, larguraTexto),
       {
-        x: MARGIN + 96,
-        y: ctx.y - 20,
-        size: 7,
-        font: ctx.font,
-        color: C_LABEL,
+        x: textoX,
+        y: boxY + 14,
+        size: 6.5,
+        font: ctx.mono,
+        color: C_TEXT,
       },
     )
-    ctx.y -= 90
+    ctx.y = boxY - 12
   }
 
   // Documentos vinculados (CT-e/NF-e referenciados nas infNFe)
@@ -2115,6 +2251,34 @@ async function renderGenericDoc(
   ctx.y -= 24
 }
 
+/**
+ * Extrai o suplemento da NFC-e (`infNFeSupl`): o QR Code OFICIAL e a URL de
+ * consulta gravados pela SEFAZ no XML. Nunca inventar a URL do QR: ela carrega
+ * a assinatura/CSC do emissor e é obrigatória no DANFE NFC-e.
+ */
+export function extrairInfNFeSupl(xml: string): {
+  qrCode: string | null
+  urlChave: string | null
+} {
+  const bloco = xml.match(/<infNFeSupl\b[\s\S]*?<\/infNFeSupl>/i)?.[0] ?? ''
+  const desescapar = (v: string): string =>
+    v
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&apos;/g, "'")
+      .replace(/&amp;/g, '&')
+      .trim()
+  const qr = bloco.match(/<qrCode[^>]*>([\s\S]*?)<\/qrCode>/i)?.[1]
+  const url = bloco.match(/<urlChave[^>]*>([\s\S]*?)<\/urlChave>/i)?.[1]
+  const limpar = (v: string): string =>
+    desescapar(v.replace(/^\s*<!\[CDATA\[/, '').replace(/\]\]>\s*$/, ''))
+  return {
+    qrCode: qr ? limpar(qr) : null,
+    urlChave: url ? limpar(url) : null,
+  }
+}
+
 export async function generateDfePdf(
   doc: DfeDocument,
   xmlContent?: string | null,
@@ -2145,13 +2309,10 @@ export async function generateDfePdf(
   }
 
   const barcodePng = await generateChaveBarcodePng(doc.chaveAcesso).catch(() => null)
-  let qrPng: Uint8Array | null = null
-  if (doc.modelo === '65') {
-    const ufHost = 'www.nfe.fazenda.gov.br'
-    qrPng = await generateQrPng(
-      `https://${ufHost}/portal/consulta.aspx?chNFe=${doc.chaveAcesso}`,
-    ).catch(() => null)
-  }
+  // NFC-e: QR oficial vem do XML (infNFeSupl). Sem ele, melhor não imprimir um
+  // QR errado: a seção mostra a chave e explica a ausência.
+  const suplNfce = doc.modelo === '65' ? extrairInfNFeSupl(xml) : { qrCode: null, urlChave: null }
+  const qrPng = suplNfce.qrCode ? await generateQrPng(suplNfce.qrCode).catch(() => null) : null
 
   if (doc.modelo === '57' || doc.modelo === '67') {
     await renderGenericDoc(
@@ -2165,7 +2326,7 @@ export async function generateDfePdf(
   } else if (doc.modelo === '58') {
     await renderGenericDoc(ctx, doc, details, barcodePng, 'DAMDFE', 'Doc. Auxiliar de MDF-e')
   } else {
-    await renderDanfeNFe(ctx, doc, details, barcodePng, qrPng)
+    await renderDanfeNFe(ctx, doc, details, barcodePng, qrPng, suplNfce.urlChave)
   }
 
   // Rodapé com a chave em TODAS as páginas (multifolhas inclusas).

@@ -1,18 +1,22 @@
 import type { AppDatabase } from '../db/database'
-import { runSigaAutomaticoTick } from './dfe-siga-automatica'
+import { logger } from '../logger'
+import { listarEmpresasElegiveisSiga } from './dfe-siga-automatica'
+import {
+  mesCorrente,
+  planejarCompetenciasSiga,
+  processarCompetenciasSiga,
+} from './dfe-siga-competencias-runner'
 import type { SigaXlsxFonte } from './dfe-siga-coleta'
 import { createSigaSessaoFonte, type SigaSessaoManager } from './dfe-siga-sessao-fonte'
 import { listDfeLinkedCertificateCandidates } from './dfe-transport'
 
 /**
- * Worker da coleta automática de chaves de saída (SAÍDA/EMISSOR) do SIGA.
+ * Worker da coleta automática de chaves de saída (SAÍDA) do SIGA.
  *
- * Roda em background (tick periódico, sem UI): por empresa elegível
- * (PJ ativa, UF=CE, e-CNPJ vinculado), executa a coleta via `fonte` injetável
- * e marca os documentos como COLETANDO/DENEGADO conforme a situação.
- *
- * A fonte padrão usa a sessão invisível do app (SessionManager): sem sessões
- * nem fonte injetada, o tick não faz nada (fail-closed).
+ * Roda em background (tick periódico, sem UI): planeja a competência corrente
+ * para as empresas elegíveis (PJ ativa, UF=CE, e-CNPJ vinculado) e drena a
+ * fila durável `dfe_siga_competencias` (status por mês, retomada após crash,
+ * mês corrente sempre parcial). A fonte padrão usa a sessão invisível do app.
  */
 
 export interface DfeSigaAutomaticaWorkerDeps {
@@ -25,6 +29,10 @@ export interface DfeSigaAutomaticaWorkerDeps {
   sessions?: SigaSessaoManager
   tickMs?: number
   bootDelayMs?: number
+  /** Teto de empresas por tick (rotação pelo último acesso ao SIGA). */
+  maxEmpresas?: number
+  /** Raiz do acervo DF-e (importação de XMLs baixados do SIGA). */
+  rootPath?: string
   shouldStop?: () => boolean
 }
 
@@ -55,7 +63,51 @@ export function startDfeSigaAutomatico(deps: DfeSigaAutomaticaWorkerDeps): () =>
         const settings = deps.getSettings()
         if (settings.dfeModuleEnabled === false) return 'desativado'
         if (!deps.isVaultUnlocked()) return 'cofre-bloqueado'
-        return runSigaAutomaticoTick({ db: deps.db, fonte })
+        if (!fonte) return 'nao-calibrada'
+        const elegiveis = listarEmpresasElegiveisSiga(deps.db, deps.maxEmpresas)
+        const corrente = mesCorrente()
+        let planejadas = 0
+        for (const empresa of elegiveis) {
+          planejadas += planejarCompetenciasSiga(deps.db, {
+            companyId: empresa.companyId,
+            cnpj: empresa.anchor,
+            modelos: ['55', '65'],
+            tiposOperacao: ['SAIDA'],
+            periodoIni: corrente,
+            periodoFim: corrente,
+            origem: 'automatico',
+          })
+          // NFC-e de entrada: documentos endereçados à empresa. NF-e de
+          // entrada já é coberta pela distribuição DF-e.
+          planejadas += planejarCompetenciasSiga(deps.db, {
+            companyId: empresa.companyId,
+            cnpj: empresa.anchor,
+            modelos: ['65'],
+            tiposOperacao: ['ENTRADA'],
+            periodoIni: corrente,
+            periodoFim: corrente,
+            origem: 'automatico-entrada',
+          })
+        }
+        const resultado = await processarCompetenciasSiga({
+          db: deps.db,
+          sessions: deps.sessions,
+          fonte,
+          limite: Math.max(elegiveis.length * 4, 8),
+          rootPath: deps.rootPath,
+        })
+        // O tick automático não tem UI: o resumo fica no log estruturado.
+        logger.info('dfe.siga_automatica.tick', {
+          empresas: elegiveis.length,
+          planejadas,
+          processados: resultado.processados,
+          concluidos: resultado.concluidos,
+          parciais: resultado.parciais,
+          erros: resultado.erros,
+          chaves: resultado.chaves,
+          enfileiradas: resultado.enfileiradas,
+        })
+        return resultado
       })
       .catch((err: unknown) => {
         // Falha por tick não derruba o loop.

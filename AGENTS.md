@@ -46,3 +46,11 @@ As notas são markdown versionado: revise como qualquer outro arquivo do repo. O
 Todo Markdown versionado segue `docs/ESTILO_DOCUMENTACAO.md`. Cada documento é classificado como **vivo**,
 **proposta**, **histórico** ou **substituído**: registros datados recebem aviso no topo e não são reescritos.
 Antes de commitar, rode `npm run format:check`.
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->

@@ -125,9 +125,9 @@ export function parsePfx(pfx: Buffer, password: string): ParsedPfx {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     if (/password|mac|decrypt|invalid/i.test(message)) {
-      throw new Error('Senha do PFX incorreta ou arquivo corrompido')
+      throw new Error('Senha do PFX incorreta ou arquivo corrompido', { cause: error })
     }
-    throw new Error('Nao foi possivel ler o PFX/P12')
+    throw new Error('Nao foi possivel ler o PFX/P12', { cause: error })
   }
 
   const certBagOid = forge.pki.oids.certBag ?? '1.2.840.113549.1.12.10.1.3'

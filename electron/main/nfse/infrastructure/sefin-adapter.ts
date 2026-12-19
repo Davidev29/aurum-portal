@@ -239,22 +239,44 @@ export class SefinNacionalAdapter implements NfseGateway {
       } catch {
         /* mantém vazio: contrato ADN é JSON */
       }
+      // 200 com corpo não-JSON (página de login/WAF) NÃO é "sem documentos":
+      // seria mascarar uma sessão inválida e limpar o erro do cursor.
+      if (res.ok && text.trim() !== '' && raw === null) {
+        return {
+          status: 502,
+          tomadas: [],
+          raw: { motivo: 'resposta-nao-json', httpStatus: res.status, bytes: text.length },
+        }
+      }
       const obj = (raw ?? {}) as Record<string, unknown>
-      const codigo = obj['Codigo'] ?? obj['codigo'] ?? obj['CodigoErro']
-      // E2220/E2230 = sem documentos a partir do NSU informado: não é falha.
-      if (
-        res.status === 404 &&
-        /^E22(20|30|40)$/.test(String(codigo ?? 'E2220')) &&
-        !Array.isArray(obj['LoteDFe'])
-      ) {
+      const codigo = obj['Codigo'] ?? obj['codigo'] ?? obj['CodigoErro'] ?? null
+      const mensagem =
+        obj['Mensagem'] ?? obj['mensagem'] ?? obj['Descricao'] ?? obj['descricao'] ?? null
+      const loteCru = obj['LoteDFe'] ?? obj['loteDFe']
+      // 404 da distribuição do ADN = não há documentos a partir do NSU
+      // informado. A documentação cita E2220/E2230/E2240, mas o portal já
+      // respondeu 404 com outros códigos E com `LoteDFe` VAZIO: sem itens o
+      // significado é o mesmo (fim do lote), nunca falha da coleta. O código
+      // original fica em `raw` para diagnóstico.
+      if (res.status === 404 && (!Array.isArray(loteCru) || loteCru.length === 0)) {
         return {
           status: 200,
           tomadas: [],
-          raw: { ...obj, semDados: true, ambiente: this.ambiente },
+          raw: {
+            ...obj,
+            semDados: true,
+            ambiente: this.ambiente,
+            httpStatusOriginal: 404,
+            codigo,
+          },
         }
       }
       if (!res.ok)
-        return { status: res.status, tomadas: [], raw: { ...obj, httpStatus: res.status } }
+        return {
+          status: res.status,
+          tomadas: [],
+          raw: { ...obj, httpStatus: res.status, codigo, mensagem },
+        }
       if (obj['StatusProcessamento'] === 'SEM_DADOS') {
         return { status: res.status, tomadas: [], raw: { ...obj, semDados: true } }
       }

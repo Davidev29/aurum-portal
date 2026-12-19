@@ -1,5 +1,6 @@
 'use client'
 
+import { normalizarPeriodo } from '@shared/periodo'
 import { aurumBitPortal } from './api'
 import { dfeSigaRunNow, dfeSync, dfeSyncAll, type DfeProgressEvent } from './dfe-api'
 import { nfseApi } from './nfse-api'
@@ -49,16 +50,6 @@ function onlyDigits(value: string | null | undefined): string {
 function errorMessage(err: unknown): string {
   if (err instanceof Error) return err.message
   return String(err ?? 'Falha inesperada')
-}
-
-function normalizarPeriodo(
-  periodo: BuscaNotasOpcoes['periodo'],
-): { periodoInicio: string; periodoFim: string } | null {
-  if (!periodo?.from || !periodo?.to) return null
-  const inicio = periodo.from.slice(0, 7)
-  const fim = periodo.to.slice(0, 7)
-  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(inicio) || !/^\d{4}-(0[1-9]|1[0-2])$/.test(fim)) return null
-  return { periodoInicio: inicio, periodoFim: fim }
 }
 
 let running: Promise<void> | null = null
@@ -391,13 +382,19 @@ async function executar(opcoes?: BuscaNotasOpcoes): Promise<void> {
       }
       busca.concluirPasso('saida', {
         notas: documentos,
-        ok: res.status !== 'não-calibrada',
+        ok:
+          res.status !== 'não-calibrada' &&
+          !(res.erros && res.erros > 0 && documentos === 0 && res.enfileiradas === 0),
         mensagem:
           res.status === 'não-calibrada'
             ? 'Fonte SIGA não calibrada neste ambiente'
             : res.status === 'sem-empresas'
               ? 'Nenhuma empresa elegível (UF=CE com e-CNPJ vinculado)'
-              : `${res.enfileiradas} chave(s) na fila do portal · ${documentos} documento(s)`,
+              : res.erros && res.erros > 0
+                ? `Falha na coleta: ${
+                    res.porEmpresa?.find((item) => item.erro)?.erro ?? `${res.erros} empresa(s)`
+                  }`
+                : `${res.enfileiradas} chave(s) na fila do portal · ${documentos} documento(s)`,
       })
     } catch (err) {
       busca.concluirPasso('saida', { ok: false, mensagem: errorMessage(err) })

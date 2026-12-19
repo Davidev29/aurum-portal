@@ -7,6 +7,7 @@ import type { Client, ClientInput } from '@shared/types'
 import { aurumBitPortal, errorMessage } from '@/lib/api'
 import { useInvalidate } from '@/lib/queries'
 import { formatDocumentPartial, onlyDigits } from '@shared/validation'
+import { formatCep, UF_SIGLAS } from '@shared/address'
 import { validateClientDraft } from '@shared/client-registration-gate'
 import { centsToDigits, digitsToCents, digitsToCurrencyText } from '@shared/currency'
 import { Button } from '@/components/ui/button'
@@ -42,6 +43,15 @@ export function ClientForm({
   const [email, setEmail] = React.useState(client?.email ?? '')
   const [phone, setPhone] = React.useState(client?.phone ?? '')
   const [uf, setUf] = React.useState(client?.uf ?? '')
+  const [cep, setCep] = React.useState(client?.cep ?? '')
+  const [logradouro, setLogradouro] = React.useState(client?.logradouro ?? '')
+  const [numero, setNumero] = React.useState(client?.numero ?? '')
+  const [complemento, setComplemento] = React.useState(client?.complemento ?? '')
+  const [bairro, setBairro] = React.useState(client?.bairro ?? '')
+  const [municipio, setMunicipio] = React.useState(client?.municipio ?? '')
+  const [codigoMunicipioIbge, setCodigoMunicipioIbge] = React.useState(
+    client?.codigoMunicipioIbge ?? '',
+  )
   const [honorariosDigits, setHonorariosDigits] = React.useState(() =>
     centsToDigits(client?.honorariosCents ?? null),
   )
@@ -63,6 +73,13 @@ export function ClientForm({
     setEmail(client?.email ?? '')
     setPhone(client?.phone ?? '')
     setUf(client?.uf ?? '')
+    setCep(client?.cep ?? '')
+    setLogradouro(client?.logradouro ?? '')
+    setNumero(client?.numero ?? '')
+    setComplemento(client?.complemento ?? '')
+    setBairro(client?.bairro ?? '')
+    setMunicipio(client?.municipio ?? '')
+    setCodigoMunicipioIbge(client?.codigoMunicipioIbge ?? '')
     setHonorariosDigits(centsToDigits(client?.honorariosCents ?? null))
     setTags(client?.tags.join(', ') ?? '')
     setConsent(Boolean(client?.consentAt))
@@ -112,6 +129,34 @@ export function ClientForm({
         setUf(company.uf.toUpperCase().slice(0, 2))
         filled.push('UF')
       }
+      if (!cep && company.cep) {
+        setCep(company.cep)
+        filled.push('CEP')
+      }
+      if (!logradouro.trim() && company.logradouro) {
+        setLogradouro(company.logradouro)
+        filled.push('logradouro')
+      }
+      if (!numero.trim() && company.numero) {
+        setNumero(company.numero)
+        filled.push('número')
+      }
+      if (!complemento.trim() && company.complemento) {
+        setComplemento(company.complemento)
+        filled.push('complemento')
+      }
+      if (!bairro.trim() && company.bairro) {
+        setBairro(company.bairro)
+        filled.push('bairro')
+      }
+      if (!municipio.trim() && company.municipio) {
+        setMunicipio(company.municipio)
+        filled.push('município')
+      }
+      if (!codigoMunicipioIbge.trim() && company.codigoMunicipioIbge) {
+        setCodigoMunicipioIbge(company.codigoMunicipioIbge)
+        filled.push('código IBGE')
+      }
       if (filled.length > 0) {
         toast.success(`Dados do CNPJ preenchidos: ${filled.join(', ')}.`)
       } else {
@@ -141,6 +186,13 @@ export function ClientForm({
         email: email || null,
         phone: phone || null,
         uf: uf || null,
+        cep: cep || null,
+        logradouro: logradouro.trim() || null,
+        numero: numero.trim() || null,
+        complemento: complemento.trim() || null,
+        bairro: bairro.trim() || null,
+        municipio: municipio.trim() || null,
+        codigoMunicipioIbge: codigoMunicipioIbge.trim() || null,
         honorariosCents: digitsToCents(honorariosDigits),
         tags: tags
           .split(',')
@@ -210,7 +262,7 @@ export function ClientForm({
               disabled={!canLookupCnpj}
               title={
                 documentDigits.length === 14
-                  ? 'Buscar razão social, e-mail e telefone na Brasil API'
+                  ? 'Buscar razão social, contato e endereço na Brasil API'
                   : 'Digite os 14 digitos do CNPJ para buscar'
               }
             >
@@ -229,27 +281,113 @@ export function ClientForm({
             <Field label="Telefone">
               <Input value={phone} onChange={(event) => setPhone(event.target.value)} />
             </Field>
-            <Field
-              label="UF"
-              hint="Estado do endereço da empresa (ex.: CE). Define quais portais estaduais a coleta usa."
-            >
+            <Field label="E-mail">
               <Input
-                value={uf}
-                onChange={(event) => setUf(event.target.value.toUpperCase().slice(0, 2))}
-                maxLength={2}
-                placeholder="CE"
-                aria-label="UF do endereço da empresa"
+                type="email"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                placeholder="contato@escritorio.com.br"
               />
             </Field>
           </div>
-          <Field label="E-mail">
-            <Input
-              type="email"
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-              placeholder="contato@escritorio.com.br"
-            />
-          </Field>
+
+          <fieldset className="grid gap-4 rounded-xl border border-[var(--pv-border)] p-4">
+            <legend className="px-1 text-sm font-semibold text-[var(--pv-text)]">Endereço</legend>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-[160px_1fr]">
+              <Field label="CEP">
+                <Input
+                  value={formatCep(cep)}
+                  onChange={(event) => setCep(event.target.value.replace(/\D/g, '').slice(0, 8))}
+                  inputMode="numeric"
+                  maxLength={9}
+                  placeholder="00000-000"
+                  aria-label="CEP do endereço da empresa"
+                />
+              </Field>
+              <Field
+                label="UF"
+                hint="Estado do endereço (ex.: CE). Decide quais portais estaduais a coleta de notas usa."
+              >
+                <Input
+                  value={uf}
+                  onChange={(event) =>
+                    setUf(
+                      event.target.value
+                        .toUpperCase()
+                        .replace(/[^A-Z]/g, '')
+                        .slice(0, 2),
+                    )
+                  }
+                  maxLength={2}
+                  placeholder="CE"
+                  list="client-uf-siglas"
+                  aria-label="UF do endereço da empresa"
+                />
+                <datalist id="client-uf-siglas">
+                  {UF_SIGLAS.map((sigla) => (
+                    <option key={sigla} value={sigla} />
+                  ))}
+                </datalist>
+              </Field>
+            </div>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-[1fr_130px]">
+              <Field label="Logradouro">
+                <Input
+                  value={logradouro}
+                  onChange={(event) => setLogradouro(event.target.value)}
+                  maxLength={200}
+                  placeholder="Av. Paulista"
+                />
+              </Field>
+              <Field label="Número">
+                <Input
+                  value={numero}
+                  onChange={(event) => setNumero(event.target.value)}
+                  maxLength={20}
+                  placeholder="1000"
+                />
+              </Field>
+            </div>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Field label="Complemento">
+                <Input
+                  value={complemento}
+                  onChange={(event) => setComplemento(event.target.value)}
+                  maxLength={120}
+                  placeholder="Sala 2"
+                />
+              </Field>
+              <Field label="Bairro">
+                <Input
+                  value={bairro}
+                  onChange={(event) => setBairro(event.target.value)}
+                  maxLength={120}
+                  placeholder="Centro"
+                />
+              </Field>
+            </div>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-[1fr_160px]">
+              <Field label="Município">
+                <Input
+                  value={municipio}
+                  onChange={(event) => setMunicipio(event.target.value)}
+                  maxLength={120}
+                  placeholder="Fortaleza"
+                />
+              </Field>
+              <Field label="Código IBGE" hint="7 dígitos (opcional).">
+                <Input
+                  value={codigoMunicipioIbge}
+                  onChange={(event) =>
+                    setCodigoMunicipioIbge(event.target.value.replace(/\D/g, '').slice(0, 7))
+                  }
+                  inputMode="numeric"
+                  maxLength={7}
+                  placeholder="2304400"
+                />
+              </Field>
+            </div>
+          </fieldset>
         </div>
       ) : (
         <div className="grid gap-4">

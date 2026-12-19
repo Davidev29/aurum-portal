@@ -28,6 +28,14 @@ export const clients = sqliteTable(
     phone: text('phone'),
     /** UF do endereço (ex.: CE). Decide quais portais estaduais a coleta usa. */
     uf: text('uf'),
+    /** Endereço completo (Brasil API ou manual). CEP só com dígitos. */
+    cep: text('cep'),
+    logradouro: text('logradouro'),
+    numero: text('numero'),
+    complemento: text('complemento'),
+    bairro: text('bairro'),
+    municipio: text('municipio'),
+    codigoMunicipioIbge: text('codigo_municipio_ibge'),
     notes: text('notes'),
     honorariosCents: integer('honorarios_cents'),
     tags: text('tags_json', { mode: 'json' }).$type<string[]>().notNull(),
@@ -1349,6 +1357,10 @@ export const dfeNsuControl = sqliteTable(
     lastError: text('last_error'),
     status: text('status').notNull().default('idle'),
     backoffUntil: text('backoff_until'),
+    /** Início da janela móvel de consultas (orçamento anti-656 por CNPJ). */
+    janelaInicio: text('janela_inicio'),
+    /** Consultas já feitas dentro da janela. */
+    janelaCount: integer('janela_count').notNull().default(0),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },
@@ -1545,6 +1557,94 @@ export const dfePortalScans = sqliteTable(
   },
   (table) => [index('dfe_portal_scans_status_idx').on(table.status, table.nextScanAt)],
 )
+
+export const dfeSigaCompetencias = sqliteTable(
+  'dfe_siga_competencias',
+  {
+    id: text('id').primaryKey(),
+    companyId: text('company_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    cnpj: text('cnpj').notNull(),
+    modelo: text('modelo').notNull(),
+    competencia: text('competencia').notNull(),
+    /** SAIDA (emitidas pela empresa) | ENTRADA (destinadas à empresa). */
+    tipoOperacao: text('tipo_operacao').notNull().default('SAIDA'),
+    status: text('status').notNull().default('pendente'),
+    origem: text('origem').notNull().default('automatico'),
+    attempts: integer('attempts').notNull().default(0),
+    nextRetryAt: text('next_retry_at'),
+    lastError: text('last_error'),
+    chaves: integer('chaves').notNull().default(0),
+    enfileiradas: integer('enfileiradas').notNull().default(0),
+    documentadas: integer('documentadas').notNull().default(0),
+    lockedAt: text('locked_at'),
+    lockedUntil: text('locked_until'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('dfe_siga_competencias_unique').on(
+      table.companyId,
+      table.modelo,
+      table.competencia,
+      table.tipoOperacao,
+    ),
+    index('dfe_siga_competencias_status_idx').on(table.status, table.nextRetryAt),
+    index('dfe_siga_competencias_company_idx').on(table.companyId, table.status),
+  ],
+)
+
+/**
+ * Agenda durável da verificação de status (consSitNFe) por empresa × chave ×
+ * ambiente (v53). `situacao` é o veredito da última consulta; `proxima_consulta_at`
+ * é a próxima janela (nula = terminal). O lease evita duas lanes na mesma chave.
+ */
+export const dfeStatusChecks = sqliteTable(
+  'dfe_status_checks',
+  {
+    companyId: text('company_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    chaveAcesso: text('chave_acesso').notNull(),
+    ambiente: text('ambiente').notNull().default('producao'),
+    modelo: text('modelo'),
+    cnpjConsulta: text('cnpj_consulta'),
+    /** pendente | consultando | autorizada | cancelada | denegada | inexistente | bloqueada | erro */
+    situacao: text('situacao').notNull().default('pendente'),
+    cstat: text('cstat'),
+    xmotivo: text('xmotivo'),
+    nprot: text('nprot'),
+    dhRecbto: text('dh_recbto'),
+    ultimaConsultaAt: text('ultima_consulta_at'),
+    proximaConsultaAt: text('proxima_consulta_at'),
+    attempts: integer('attempts').notNull().default(0),
+    lastError: text('last_error'),
+    lockedAt: text('locked_at'),
+    lockedUntil: text('locked_until'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.companyId, table.chaveAcesso, table.ambiente] }),
+    index('dfe_status_checks_agenda_idx').on(table.situacao, table.proximaConsultaAt),
+    index('dfe_status_checks_company_idx').on(table.companyId, table.proximaConsultaAt),
+  ],
+)
+
+/**
+ * Orçamento durável por serviço de portal (v54). Hoje só o Portal SVRS, cujo
+ * limite é por IP: precisa sobreviver a reinício e ser compartilhado por todas
+ * as empresas, diferente do orçamento por CNPJ (`dfe_nsu_control`).
+ */
+export const dfePortalConsumo = sqliteTable('dfe_portal_consumo', {
+  servico: text('servico').primaryKey(),
+  janelaInicio: text('janela_inicio'),
+  janelaCount: integer('janela_count').notNull().default(0),
+  bloqueadoAte: text('bloqueado_ate'),
+  lastError: text('last_error'),
+  updatedAt: text('updated_at').notNull(),
+})
 
 export const dfeDocuments = sqliteTable(
   'dfe_documents',
@@ -1848,5 +1948,9 @@ export type DfePortalJobRow = typeof dfePortalJobs.$inferSelect
 export type NewDfePortalJobRow = typeof dfePortalJobs.$inferInsert
 export type DfePortalScanRow = typeof dfePortalScans.$inferSelect
 export type NewDfePortalScanRow = typeof dfePortalScans.$inferInsert
+export type DfeSigaCompetenciaRow = typeof dfeSigaCompetencias.$inferSelect
+export type NewDfeSigaCompetenciaRow = typeof dfeSigaCompetencias.$inferInsert
+export type DfeStatusCheckRow = typeof dfeStatusChecks.$inferSelect
+export type NewDfeStatusCheckRow = typeof dfeStatusChecks.$inferInsert
 export type DfeJobRow = typeof dfeJobs.$inferSelect
 export type NewDfeJobRow = typeof dfeJobs.$inferInsert

@@ -7,6 +7,16 @@ import {
   type DfePortalJobOutcome,
 } from './dfe-portal-download'
 import * as jobRepo from './repositories/dfe-portal-jobs'
+import {
+  runChaveRecoveryTick,
+  backfillPortalJobsToChaves,
+  type DfeChaveRecoveryResult,
+} from './dfe-chave-recovery'
+import { runDfeStatusTick, type DfeStatusRunnerResult } from './dfe-status-runner'
+import {
+  reconciliarVinculoXml,
+  type ReconciliacaoVinculoResultado,
+} from './dfe-vinculo-reconciliacao'
 
 /**
  * Worker da fila do portal (SEFAZ-CE): drena `dfe_portal_jobs` uma chave após
@@ -22,6 +32,21 @@ export interface DfePortalWorkerDeps extends DfePortalDownloadDeps {
   tickMs?: number
   bootDelayMs?: number
   shouldStop?: () => boolean
+  /**
+   * Lanes aditivas no mesmo worker serial (mesmo certificado, nunca em
+   * paralelo): fila de NF-e por chave e verificação de status. Desligadas por
+   * padrão para não mudar o comportamento de testes/chamadores existentes.
+   */
+  enableChaveRecovery?: boolean
+  maxChavesPerTick?: number
+  enableStatusCheck?: boolean
+  maxStatusPerTick?: number
+  /**
+   * Processa a fila do portal NF-e-CE (captcha). Default true; a decisão de
+   * 18/dez/2026 é manter a saída só por SIGA + SVRS, então o app passa false.
+   * Os jobs antigos continuam no banco e são migrados para `dfe_chave_jobs`.
+   */
+  enablePortalCe?: boolean
 }
 
 export interface DfePortalTickResult {
@@ -31,6 +56,12 @@ export interface DfePortalTickResult {
   recovered: number
   outcomes: DfePortalJobOutcome[]
   errors: string[]
+  /** Resumo da lane de recuperação por chave (quando habilitada). */
+  chaves?: DfeChaveRecoveryResult
+  /** Resumo da lane de verificação de status (quando habilitada). */
+  status?: DfeStatusRunnerResult
+  /** Reparo de vínculo documento × arquivo já baixado. */
+  vinculo?: ReconciliacaoVinculoResultado
 }
 
 export async function runDfePortalTick(deps: DfePortalWorkerDeps): Promise<DfePortalTickResult> {
@@ -56,7 +87,10 @@ export async function runDfePortalTick(deps: DfePortalWorkerDeps): Promise<DfePo
 
   let jobs
   try {
-    jobs = jobRepo.listDue(deps.db, nowIso, Math.max(1, Math.min(deps.maxPerTick ?? 10, 50)))
+    jobs =
+      deps.enablePortalCe === false
+        ? []
+        : jobRepo.listDue(deps.db, nowIso, Math.max(1, Math.min(deps.maxPerTick ?? 10, 50)))
   } catch (err) {
     base.errors.push(`list:${err instanceof Error ? err.message : String(err)}`.slice(0, 200))
     return { ...base, recovered }
@@ -100,13 +134,64 @@ export async function runDfePortalTick(deps: DfePortalWorkerDeps): Promise<DfePo
     }
   }
 
+  // ---------------------------------------------------------------------
+  // Lanes aditivas no mesmo worker serial: a fila de NF-e por chave e a
+  // verificação de status usam o MESMO certificado do portal, então rodam
+  // depois (nunca em paralelo) e compartilham o breaker anti-656.
+  // ---------------------------------------------------------------------
+  let chaves: DfeChaveRecoveryResult | undefined
+  if (!deps.shouldStop?.() && deps.enableChaveRecovery) {
+    try {
+      // Migra aos poucos o limbo do portal (captcha) para o caminho DF-e.
+      backfillPortalJobsToChaves(deps.db, 5)
+      chaves = await runChaveRecoveryTick({
+        db: deps.db,
+        getSettings: deps.getSettings,
+        isVaultUnlocked: deps.isVaultUnlocked,
+        vault: deps.vault,
+        rootPath: settings.filesRoot?.path,
+        maxPerRun: deps.maxChavesPerTick ?? 5,
+        pacingMs: 1_500,
+        now: deps.now,
+      })
+    } catch (err) {
+      base.errors.push(`chaves:${err instanceof Error ? err.message : String(err)}`.slice(0, 200))
+    }
+  }
+
+  let vinculo: ReconciliacaoVinculoResultado | undefined
+  if (!deps.shouldStop?.() && deps.enableChaveRecovery) {
+    try {
+      vinculo = await reconciliarVinculoXml(deps.db, settings.filesRoot?.path, 20)
+    } catch {
+      /* reparo de vínculo nunca derruba o tick */
+    }
+  }
+
+  let status: DfeStatusRunnerResult | undefined
+  if (!deps.shouldStop?.() && deps.enableStatusCheck) {
+    try {
+      status = await runDfeStatusTick({
+        db: deps.db,
+        getSettings: deps.getSettings,
+        isVaultUnlocked: deps.isVaultUnlocked,
+        vault: deps.vault,
+        now: deps.now,
+        maxPerTick: deps.maxStatusPerTick ?? 20,
+        rootPath: settings.filesRoot?.path,
+      })
+    } catch (err) {
+      base.errors.push(`status:${err instanceof Error ? err.message : String(err)}`.slice(0, 200))
+    }
+  }
+
   if (base.processed > 0 || recovered > 0 || base.errors.length > 0) {
     deps.broadcast?.(IPC.events.dfeProgress, {
       stage: base.errors.length > 0 ? 'error' : 'completed',
       message: `Fila do portal: ${base.processed} processado(s) · ${recovered} recuperado(s)${base.errors.length ? ` · ${base.errors.length} erro(s)` : ''}.`,
     })
   }
-  return { ...base, recovered }
+  return { ...base, recovered, chaves, status, vinculo }
 }
 
 let activeStop: (() => Promise<void>) | null = null

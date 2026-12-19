@@ -1,5 +1,8 @@
+import { sql } from 'drizzle-orm'
+import { BUILTIN_SERVICE_IDS } from '../../../shared/constants'
 import type { AppDatabase } from '../db/database'
 import { listClients } from '../db/repositories/clients'
+import { logger } from '../logger'
 import * as documentsRepo from './repositories/dfe-documents'
 import { executarColetaSiga, type SigaXlsxFonte } from './dfe-siga-coleta'
 import { listDfeLinkedCertificateCandidates, resolveDfeAnchorCnpj } from './dfe-transport'
@@ -31,6 +34,20 @@ export interface SigaAutomaticaTickDeps {
   /** Janela de competências (AAAA-MM) repassada à fonte. */
   periodoIni?: string
   periodoFim?: string
+  /**
+   * Teto de empresas por tick (worker). A ordem é a menos recentemente
+   * atendida no SIGA, para rotacionar sem martelar o portal.
+   */
+  maxEmpresas?: number
+}
+
+export interface SigaEmpresaModeloResumo {
+  modelo: '55' | '65'
+  layout: 'indicadores' | 'analitico' | null
+  chavesUnicas: number
+  enfileiradas: number
+  rejeitadas: number
+  diagnosticos: string[]
 }
 
 export interface SigaEmpresaResumo {
@@ -38,6 +55,9 @@ export interface SigaEmpresaResumo {
   enfileiradas: number
   coletando: number
   denegados: number
+  /** Motivo da falha da empresa (null = coleta concluída). */
+  erro: string | null
+  modelos: SigaEmpresaModeloResumo[]
 }
 
 export interface SigaAutomaticaTickResult {
@@ -45,6 +65,8 @@ export interface SigaAutomaticaTickResult {
   enfileiradas: number
   coletando: number
   denegados: number
+  /** Quantidade de empresas que falharam nesta rodada. */
+  erros: number
   status: 'ok' | 'não-calibrada' | 'sem-empresas'
   /** Contagens por empresa processada (alimenta o dock da busca). */
   porEmpresa: SigaEmpresaResumo[]
@@ -77,6 +99,73 @@ function registrarDocumentoPendente(
   })
 }
 
+/**
+ * Última sessão SIGA aberta por cliente. Alimenta a rotação do teto por tick:
+ * quem foi atendido há mais tempo vem primeiro.
+ */
+function ultimaSessaoSigaPorCliente(db: AppDatabase): Map<string, string> {
+  const mapa = new Map<string, string>()
+  try {
+    const linhas = db.all<{ client_id: string; ultimo: string }>(
+      sql`select client_id, max(opened_at) as ultimo from sessions
+          where service_id = ${BUILTIN_SERVICE_IDS.sigaSefazCe}
+          group by client_id`,
+    )
+    for (const linha of linhas) mapa.set(linha.client_id, linha.ultimo)
+  } catch {
+    /* tabela ausente em teste: sem histórico */
+  }
+  return mapa
+}
+
+export interface SigaEmpresaElegivel {
+  companyId: string
+  document: string
+  anchor: string
+}
+
+/**
+ * Empresas elegíveis para a coleta SIGA: PJ ativa, UF=CE, documento válido,
+ * e-CNPJ vinculado e CNPJ-âncora resolvido. Com `maxEmpresas`, rotaciona pela
+ * última sessão SIGA de cada empresa (menos recente primeiro).
+ */
+export function listarEmpresasElegiveisSiga(
+  db: AppDatabase,
+  maxEmpresas?: number,
+  companyIds?: string[],
+): SigaEmpresaElegivel[] {
+  const restritas = companyIds ? new Set(companyIds) : null
+  // UF do endereço decide o portal estadual: o SIGA é da SEFAZ-CE. Empresa
+  // sem UF preenchida também fica de fora (fail-closed: nunca coleta no
+  // portal errado).
+  let clientes = listClients(db).filter(
+    (c) =>
+      c.type === 'PJ' &&
+      c.status === 'active' &&
+      (c.uf ?? '').toUpperCase() === 'CE' &&
+      (c.document ?? '').replace(/\D/g, '').length === 14 &&
+      (!restritas || restritas.has(c.id)),
+  )
+  // Teto por tick com rotação pelo menos recentemente atendido: evita saturar
+  // o SIGA (503) e garante que todas as empresas sejam visitadas ao longo do dia.
+  if (maxEmpresas && clientes.length > maxEmpresas) {
+    const ultima = ultimaSessaoSigaPorCliente(db)
+    clientes = [...clientes]
+      .sort((a, b) => (ultima.get(a.id) ?? '').localeCompare(ultima.get(b.id) ?? ''))
+      .slice(0, maxEmpresas)
+  }
+  const elegiveis: SigaEmpresaElegivel[] = []
+  for (const cliente of clientes) {
+    // Elegível: precisa de e-CNPJ vinculado no cofre (o certificado é usado
+    // para entrar no SIGA e para o download no portal CE).
+    if (listDfeLinkedCertificateCandidates(db, cliente.id).length === 0) continue
+    const anchor = resolveDfeAnchorCnpj(db, cliente.id, cliente.document)
+    if (!anchor) continue
+    elegiveis.push({ companyId: cliente.id, document: cliente.document ?? '', anchor })
+  }
+  return elegiveis
+}
+
 export async function runSigaAutomaticoTick(
   deps: SigaAutomaticaTickDeps,
 ): Promise<SigaAutomaticaTickResult> {
@@ -86,22 +175,12 @@ export async function runSigaAutomaticoTick(
       enfileiradas: 0,
       coletando: 0,
       denegados: 0,
+      erros: 0,
       status: 'não-calibrada',
       porEmpresa: [],
     }
   }
-  const restritas = deps.companyIds ? new Set(deps.companyIds) : null
-  // UF do endereço decide o portal estadual: o SIGA é da SEFAZ-CE. Empresa
-  // sem UF preenchida também fica de fora (fail-closed: nunca coleta no
-  // portal errado).
-  const clientes = listClients(deps.db).filter(
-    (c) =>
-      c.type === 'PJ' &&
-      c.status === 'active' &&
-      (c.uf ?? '').toUpperCase() === 'CE' &&
-      (c.document ?? '').replace(/\D/g, '').length === 14 &&
-      (!restritas || restritas.has(c.id)),
-  )
+  const elegiveis = listarEmpresasElegiveisSiga(deps.db, deps.maxEmpresas, deps.companyIds)
   const modelos = [...new Set(deps.modelos ?? ['55', '65'])].filter(
     (m): m is '55' | '65' => m === '55' || m === '65',
   )
@@ -110,35 +189,41 @@ export async function runSigaAutomaticoTick(
     enfileiradas: 0,
     coletando: 0,
     denegados: 0,
+    erros: 0,
     status: 'ok',
     porEmpresa: [],
   }
-  for (const cliente of clientes) {
-    // Elegível: precisa de e-CNPJ vinculado no cofre (o certificado é usado
-    // para entrar no SIGA e para o download no portal CE).
-    if (listDfeLinkedCertificateCandidates(deps.db, cliente.id).length === 0) continue
-    const anchor = resolveDfeAnchorCnpj(deps.db, cliente.id, cliente.document)
-    if (!anchor) continue
+  for (const { companyId, document, anchor } of elegiveis) {
     resultado.empresas += 1
     const daEmpresa: SigaEmpresaResumo = {
-      companyId: cliente.id,
+      companyId,
       enfileiradas: 0,
       coletando: 0,
       denegados: 0,
+      erro: null,
+      modelos: [],
     }
     try {
       const resumo = await executarColetaSiga({
         db: deps.db,
         fonte: deps.fonte,
-        companyId: cliente.id,
+        companyId,
         cnpj: anchor,
-        cnpjsPermitidos: [...new Set([anchor, (cliente.document ?? '').replace(/\D/g, '')])].filter(
-          (c) => /^\d{14}$/.test(c),
+        cnpjsPermitidos: [...new Set([anchor, document.replace(/\D/g, '')])].filter((c) =>
+          /^\d{14}$/.test(c),
         ),
         modelos,
         periodoIni: deps.periodoIni,
         periodoFim: deps.periodoFim,
       })
+      daEmpresa.modelos = resumo.modelos.map((modeloResumo) => ({
+        modelo: modeloResumo.modelo,
+        layout: modeloResumo.layout,
+        chavesUnicas: modeloResumo.chavesUnicas,
+        enfileiradas: modeloResumo.enfileiradas,
+        rejeitadas: modeloResumo.rejeitadas,
+        diagnosticos: modeloResumo.diagnosticos.slice(0, 10),
+      }))
       for (const modeloResumo of resumo.modelos) {
         resultado.enfileiradas += modeloResumo.enfileiradas
         daEmpresa.enfileiradas += modeloResumo.enfileiradas
@@ -151,19 +236,39 @@ export async function runSigaAutomaticoTick(
             daEmpresa.coletando += 1
           }
           registrarDocumentoPendente(deps.db, {
-            companyId: cliente.id,
+            companyId,
             chave,
           })
         }
       }
     } catch (err) {
-      // Falha por empresa não derruba o tick; registrado pelo logger da
-      // aplicação (mesmo padrão de skips do portal worker).
-      if (err instanceof Error) {
-        console.warn(`[siga-automatica] ${cliente.id}: ${err.message}`)
-      }
+      // Falha por empresa não derruba o tick, mas fica registrada no log e no
+      // resumo devolvido (antes só existia console.warn, invisível no app).
+      const mensagem = err instanceof Error ? err.message : String(err)
+      daEmpresa.erro = mensagem.slice(0, 300)
+      resultado.erros += 1
+      logger.warn('dfe.siga_automatica.failed', {
+        companyId,
+        message: mensagem.slice(0, 500),
+      })
     } finally {
       resultado.porEmpresa.push(daEmpresa)
+      // Uma linha por empresa: contagens e diagnóstico (nunca chave/token).
+      logger.info('dfe.siga_automatica.empresa', {
+        companyId: daEmpresa.companyId,
+        enfileiradas: daEmpresa.enfileiradas,
+        coletando: daEmpresa.coletando,
+        denegados: daEmpresa.denegados,
+        erro: daEmpresa.erro,
+        modelos: daEmpresa.modelos
+          .map(
+            (m) =>
+              `${m.modelo}:${m.layout ?? '-'}:chaves=${m.chavesUnicas}:fila=${m.enfileiradas}:rej=${m.rejeitadas}${
+                m.diagnosticos.length ? `:${m.diagnosticos.slice(0, 3).join('+')}` : ''
+              }`,
+          )
+          .join(' '),
+      })
     }
   }
   if (resultado.empresas === 0) {

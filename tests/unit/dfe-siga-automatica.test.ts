@@ -64,6 +64,7 @@ describe('runSigaAutomaticoTick', () => {
       enfileiradas: 0,
       coletando: 0,
       denegados: 0,
+      erros: 0,
       status: 'não-calibrada',
       porEmpresa: [],
     })
@@ -146,5 +147,69 @@ describe('runSigaAutomaticoTick', () => {
       {} as never,
       expect.objectContaining({ status: 'DENEGADO' }),
     )
+  })
+
+  it('falha de uma empresa fica no resumo (com motivo) e não derruba as demais', async () => {
+    mocks.listarClientes.mockReturnValue([
+      { id: 'c1', type: 'PJ', status: 'active', document: CNPJ, uf: 'CE' },
+      { id: 'c2', type: 'PJ', status: 'active', document: CNPJ, uf: 'CE' },
+    ])
+    mocks.listarCandidatos.mockReturnValue([{}])
+    mocks.resolverAnchor.mockReturnValue(CNPJ)
+    mocks.executarColetaSiga
+      .mockRejectedValueOnce(new Error('O SIGA recusou a exportação (HTTP 400)'))
+      .mockResolvedValueOnce({
+        companyId: 'c2',
+        cnpj: CNPJ,
+        modelos: [
+          {
+            modelo: '55',
+            layout: 'analitico',
+            chavesUnicas: 1,
+            enfileiradas: 1,
+            jaExistiam: 0,
+            canceladas: 0,
+            denegadas: 0,
+            duplicadas: 0,
+            rejeitadas: 0,
+            chaves: [chaveFake('autorizada')],
+            diagnosticos: [],
+          },
+        ],
+        totalEnfileiradas: 1,
+      })
+    const result = await runSigaAutomaticoTick({ db: {} as never, fonte: {} as never })
+    expect(result.erros).toBe(1)
+    expect(result.enfileiradas).toBe(1)
+    expect(result.porEmpresa).toHaveLength(2)
+    expect(result.porEmpresa[0]).toMatchObject({
+      companyId: 'c1',
+      erro: expect.stringContaining('HTTP 400'),
+    })
+    expect(result.porEmpresa[1]).toMatchObject({ companyId: 'c2', erro: null })
+    expect(result.porEmpresa[1]?.modelos[0]).toMatchObject({ modelo: '55', enfileiradas: 1 })
+  })
+
+  it('maxEmpresas limita o tick (rotação sem histórico)', async () => {
+    mocks.listarClientes.mockReturnValue([
+      { id: 'c1', type: 'PJ', status: 'active', document: CNPJ, uf: 'CE' },
+      { id: 'c2', type: 'PJ', status: 'active', document: CNPJ, uf: 'CE' },
+      { id: 'c3', type: 'PJ', status: 'active', document: CNPJ, uf: 'CE' },
+    ])
+    mocks.listarCandidatos.mockReturnValue([{}])
+    mocks.resolverAnchor.mockReturnValue(CNPJ)
+    mocks.executarColetaSiga.mockResolvedValue({
+      companyId: 'x',
+      cnpj: CNPJ,
+      modelos: [],
+      totalEnfileiradas: 0,
+    })
+    const result = await runSigaAutomaticoTick({
+      db: {} as never,
+      fonte: {} as never,
+      maxEmpresas: 2,
+    })
+    expect(result.empresas).toBe(2)
+    expect(mocks.executarColetaSiga).toHaveBeenCalledTimes(2)
   })
 })

@@ -1941,4 +1941,113 @@ CREATE INDEX IF NOT EXISTS dfe_events_status_idx ON dfe_events(status);
 ALTER TABLE clients ADD COLUMN uf TEXT;
 `,
   },
+  {
+    // Endereço do cliente vindo da Brasil API (ou digitado): o CEP fica só com
+    // dígitos e a UF continua sendo a coluna que o DF-e usa para escolher o
+    // portal estadual. Aditiva: cadastros existentes ficam com NULL.
+    version: 51,
+    name: 'clients_endereco',
+    sql: `
+ALTER TABLE clients ADD COLUMN cep TEXT;
+ALTER TABLE clients ADD COLUMN logradouro TEXT;
+ALTER TABLE clients ADD COLUMN numero TEXT;
+ALTER TABLE clients ADD COLUMN complemento TEXT;
+ALTER TABLE clients ADD COLUMN bairro TEXT;
+ALTER TABLE clients ADD COLUMN municipio TEXT;
+ALTER TABLE clients ADD COLUMN codigo_municipio_ibge TEXT;
+`,
+  },
+  {
+    // Fila durável da coleta de chaves de saída no SIGA, uma linha por
+    // empresa+modelo+competência: retomada após crash, status por mês e
+    // mês corrente parcial sem perder o que já foi coletado.
+    version: 52,
+    name: 'dfe_siga_competencias',
+    sql: `
+CREATE TABLE IF NOT EXISTS dfe_siga_competencias (
+  id TEXT PRIMARY KEY NOT NULL,
+  company_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  cnpj TEXT NOT NULL,
+  modelo TEXT NOT NULL,
+  competencia TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pendente',
+  origem TEXT NOT NULL DEFAULT 'automatico',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_retry_at TEXT,
+  last_error TEXT,
+  chaves INTEGER NOT NULL DEFAULT 0,
+  enfileiradas INTEGER NOT NULL DEFAULT 0,
+  documentadas INTEGER NOT NULL DEFAULT 0,
+  locked_at TEXT,
+  locked_until TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS dfe_siga_competencias_unique ON dfe_siga_competencias(company_id, modelo, competencia);
+CREATE INDEX IF NOT EXISTS dfe_siga_competencias_status_idx ON dfe_siga_competencias(status, next_retry_at);
+CREATE INDEX IF NOT EXISTS dfe_siga_competencias_company_idx ON dfe_siga_competencias(company_id, status);
+`,
+  },
+  {
+    // v53: orçamento de consultas por CNPJ (a SEFAZ bloqueia com 656 acima de
+    // ~20 consultas/hora) e agenda durável da verificação de status das notas
+    // já arquivadas (consSitNFe), uma linha por empresa+chave+ambiente.
+    version: 53,
+    name: 'dfe_status_checks_e_janela_consulta',
+    sql: `
+ALTER TABLE dfe_nsu_control ADD COLUMN janela_inicio TEXT;
+ALTER TABLE dfe_nsu_control ADD COLUMN janela_count INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS dfe_status_checks (
+  company_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  chave_acesso TEXT NOT NULL,
+  ambiente TEXT NOT NULL DEFAULT 'producao',
+  modelo TEXT,
+  cnpj_consulta TEXT,
+  situacao TEXT NOT NULL DEFAULT 'pendente',
+  cstat TEXT,
+  xmotivo TEXT,
+  nprot TEXT,
+  dh_recbto TEXT,
+  ultima_consulta_at TEXT,
+  proxima_consulta_at TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT,
+  locked_at TEXT,
+  locked_until TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (company_id, chave_acesso, ambiente)
+);
+CREATE INDEX IF NOT EXISTS dfe_status_checks_agenda_idx ON dfe_status_checks(situacao, proxima_consulta_at);
+CREATE INDEX IF NOT EXISTS dfe_status_checks_company_idx ON dfe_status_checks(company_id, proxima_consulta_at);
+`,
+  },
+  {
+    // v54: orçamento durável do Portal SVRS (limite por IP compartilhado entre
+    // empresas/reinícios) para nunca repetir o bloqueio "múltiplas consultas".
+    version: 54,
+    name: 'dfe_portal_consumo',
+    sql: `
+CREATE TABLE IF NOT EXISTS dfe_portal_consumo (
+  servico TEXT PRIMARY KEY NOT NULL,
+  janela_inicio TEXT,
+  janela_count INTEGER NOT NULL DEFAULT 0,
+  bloqueado_ate TEXT,
+  last_error TEXT,
+  updated_at TEXT NOT NULL
+);
+`,
+  },
+  {
+    // v55: direção na fila de competências do SIGA. Entrada (NFC-e destinada à
+    // empresa) e saída do mesmo mês/modelo coexistem; linhas antigas = SAIDA.
+    version: 55,
+    name: 'dfe_siga_competencias_tipo_operacao',
+    sql: `
+ALTER TABLE dfe_siga_competencias ADD COLUMN tipo_operacao TEXT NOT NULL DEFAULT 'SAIDA';
+DROP INDEX IF EXISTS dfe_siga_competencias_unique;
+CREATE UNIQUE INDEX dfe_siga_competencias_unique ON dfe_siga_competencias(company_id, modelo, competencia, tipo_operacao);
+CREATE INDEX IF NOT EXISTS dfe_siga_competencias_tipo_idx ON dfe_siga_competencias(company_id, tipo_operacao, status);
+`,
+  },
 ]

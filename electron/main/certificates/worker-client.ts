@@ -39,7 +39,7 @@ export function parsePfxFilesInWorker(
         }
       },
     )
-    worker.on('error', (error) => {
+    worker.on('error', (error: Error) => {
       clearTimeout(timeout)
       logger.warn('pfx.worker.failed', { message: error.message })
       reject(error)

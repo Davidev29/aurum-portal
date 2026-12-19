@@ -4,11 +4,17 @@ import type { AppDatabase } from '../db/database'
 import type { AppSettings } from '../../../shared/types'
 import { NfePortalCeClient, type NfePortalCeConsultaResult } from './nfe-portal-ce-client'
 import {
+  consultarProtocoloNfe,
+  type ConsultaProtocoloResultado,
+} from './nfe-consulta-protocolo-client'
+import {
   companySaidaCnpjSet,
   emitentePertenceAEmpresa,
   ingestEmittedBatch,
 } from './dfe-saida-ingest'
 import { resolveDfeTransportsAsync } from './dfe-transport'
+import { baixarXmlSvrsComLimite } from './dfe-svrs-consumo'
+import type { SvrsDownloadXmlResult } from './svrs-download-xml-client'
 import { sanitizeDfePortalError } from './dfe-error-sanitize'
 import * as docRepo from './repositories/dfe-documents'
 import * as jobRepo from './repositories/dfe-portal-jobs'
@@ -61,8 +67,19 @@ export interface DfePortalDownloadDeps {
   }) => Promise<NfePortalCeConsultaResult>
   /** Seam de teste: resolução do transporte mTLS. Default: cofre/loja do Windows. */
   resolveTransporte?: (companyId: string) => Promise<DfePortalTransporte | null>
+  /** Seam de teste: consulta de protocolo (status/cancelamento) por chave. */
+  consultarProtocolo?: (input: {
+    chave: string
+    fetchImpl: typeof fetch
+    tpAmb: '1' | '2'
+  }) => Promise<ConsultaProtocoloResultado>
   /** Seam de teste: ingestão do XML. Default: ingestEmittedBatch. */
   ingerir?: typeof ingestEmittedBatch
+  /** Seam de teste: download no Portal SVRS. Default: cliente real mTLS. */
+  baixarXmlSvrs?: (input: {
+    fetchImpl: typeof fetch
+    chave: string
+  }) => Promise<SvrsDownloadXmlResult>
 }
 
 export interface DfePortalJobOutcome {
@@ -239,32 +256,113 @@ export async function processarJobPortal(
     )
   }
 
+  // Protocolo (SOAP mTLS, sem captcha): confirma a chave, detecta cancelamento
+  // e aproveita nfeProc se o serviço devolver. Falha nunca bloqueia o portal.
+  // Em testes com seam do portal injetado, o protocolo só roda se injetado.
+  let protocolo: ConsultaProtocoloResultado | null = null
+  if (deps.consultarProtocolo || !deps.consultarPorChave) {
+    try {
+      const consultarProtocolo = deps.consultarProtocolo ?? consultarProtocoloNfe
+      protocolo = await consultarProtocolo({
+        chave: job.chaveAcesso,
+        fetchImpl: transporte.fetchImpl,
+        tpAmb: '1',
+      })
+    } catch {
+      protocolo = null
+    }
+  }
+  const modeloDaChave = job.chaveAcesso.slice(20, 22)
+  if (protocolo?.cancelada && !protocolo.xml) {
+    let documentId = job.documentId
+    try {
+      const documento = docRepo.upsert(db, {
+        companyId: job.companyId,
+        chaveAcesso: job.chaveAcesso,
+        modelo: modeloDaChave,
+        tipo: modeloDaChave === '65' ? 'NFC-e' : 'NF-e',
+        status: 'CANCELADO',
+        emitenteCnpj: emitenteDaChave,
+      })
+      documentId = documento.id
+    } catch {
+      /* mantém o vínculo anterior */
+    }
+    return finalizar(
+      deps,
+      job,
+      { status: 'ja_arquivado', documentId },
+      `cancelada:${protocolo.cStat}`,
+    )
+  }
+
+  // Portal SVRS por certificado (mTLS): resolve a nota própria sem captcha.
+  // Roda na produção ou com seam explícito; quando o teste injeta o portal CE,
+  // não faz rede por conta própria.
+  if (deps.baixarXmlSvrs || !deps.consultarPorChave) {
+    const baixar = deps.baixarXmlSvrs ?? ((svrsInput) => baixarXmlSvrsComLimite(db, svrsInput))
+    try {
+      const svrs = await baixar({ fetchImpl: transporte.fetchImpl, chave: job.chaveAcesso })
+      if (svrs.status === 'xml' && svrs.xml) {
+        const ingerir = deps.ingerir ?? ingestEmittedBatch
+        const ing = await ingerir(
+          db,
+          rootPathOf(deps),
+          job.companyId,
+          [{ name: `svrs-${job.chaveAcesso}.xml`, data: Buffer.from(svrs.xml) }],
+          { consultaCnpj: transporte.cnpj },
+        )
+        if (ing.importados + ing.atualizados > 0) {
+          const documento = docRepo.getByChave(db, job.companyId, job.chaveAcesso)
+          return finalizar(
+            deps,
+            job,
+            { status: 'importado', attempts, documentId: documento?.id ?? null },
+            'portal-svrs',
+          )
+        }
+      }
+    } catch {
+      /* SVRS é atalho: falha nunca bloqueia o portal */
+    }
+  }
+
   const consultar =
     deps.consultarPorChave ??
     ((input: { chave: string; fetchImpl: typeof fetch }) =>
       new NfePortalCeClient({ fetchImpl: input.fetchImpl }).consultarPorChave(input.chave))
 
   let resultado: NfePortalCeConsultaResult
-  try {
-    resultado = await consultar({ chave: job.chaveAcesso, fetchImpl: transporte.fetchImpl })
-  } catch (err) {
-    return finalizar(
-      deps,
-      job,
-      {
-        status: 'erro',
-        attempts,
-        nextRetryAt:
-          attempts >= PORTAL_MAX_ATTEMPTS
-            ? null
-            : new Date(nowMs + portalBackoffMs(attempts)).toISOString(),
-        lastError: sanitizeDfePortalError(err instanceof Error ? err.message : String(err)),
-      },
-      'falha-na-consulta',
-    )
+  if (protocolo?.xml) {
+    // O serviço de protocolo devolveu o documento completo: ingere direto.
+    resultado = {
+      status: 'xml',
+      detail: `protocolo:${protocolo.cStat}`,
+      xml: protocolo.xml,
+    }
+  } else {
+    try {
+      resultado = await consultar({ chave: job.chaveAcesso, fetchImpl: transporte.fetchImpl })
+    } catch (err) {
+      return finalizar(
+        deps,
+        job,
+        {
+          status: 'erro',
+          attempts,
+          nextRetryAt:
+            attempts >= PORTAL_MAX_ATTEMPTS
+              ? null
+              : new Date(nowMs + portalBackoffMs(attempts)).toISOString(),
+          lastError: sanitizeDfePortalError(err instanceof Error ? err.message : String(err)),
+        },
+        protocolo ? `protocolo:${protocolo.cStat}` : 'falha-na-consulta',
+      )
+    }
   }
 
   if (resultado.status === 'captcha') {
+    const detalheProtocolo = protocolo ? ` (protocolo ${protocolo.cStat})` : ''
     return finalizar(
       deps,
       job,
@@ -272,7 +370,7 @@ export async function processarJobPortal(
         status: 'captcha',
         attempts,
         nextRetryAt: new Date(nowMs + PORTAL_CAPTCHA_RETRY_MS).toISOString(),
-        lastError: 'portal pediu captcha: intervenção humana',
+        lastError: `portal pediu captcha: intervenção humana${detalheProtocolo}`,
       },
       'captcha',
     )

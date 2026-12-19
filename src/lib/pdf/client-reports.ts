@@ -3,6 +3,7 @@
 import type { AppSettings, Certificate, Client, ClientNote, Credential } from '@shared/types'
 import { formatCentsToBRL } from '@shared/currency'
 import { formatDocument } from '@shared/validation'
+import { formatCep, formatStreetLine } from '@shared/address'
 import { clientTypeLabel, formatDate, formatDateTime } from '@/lib/utils'
 import { generateReportPdf, type GenerateReportResult, type ReportSection } from './report-document'
 
@@ -135,6 +136,12 @@ export function generateClientReport({
           ['Documento', formatDocument(client.document)],
           ['E-mail', client.email ?? '—'],
           ['Telefone', client.phone ?? '—'],
+          ['Estado (UF)', client.uf ?? '—'],
+          ['Endereço', formatStreetLine(client) ?? '—'],
+          ['Bairro', client.bairro ?? '—'],
+          ['Município', client.municipio ?? '—'],
+          ['CEP', formatCep(client.cep) || '—'],
+          ['Código IBGE', client.codigoMunicipioIbge ?? '—'],
           ['Tags', client.tags.length > 0 ? client.tags.join(', ') : '—'],
           [
             'Consentimento (LGPD)',

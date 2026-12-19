@@ -149,17 +149,19 @@ describe('recuperação de NF-e por chave — fluxo real', () => {
     }
   })
 
-  it('nota emitida (641) vai para o portal e cria a competência na cobertura', async () => {
+  it('nota emitida (641) vira sem_acesso sem insistir no portal com captcha', async () => {
     const { db, close, client, tick } = setup()
     try {
       enqueueChavesText(db, { companyId: client.id, cnpj: ALPHA, text: CHAVE_PORTAL })
       const out = await tick()
-      expect(out.portal).toBe(1)
+      expect(out.semAcesso).toBe(1)
 
       const job = chaveJobsRepo.list(db).find((j) => j.chaveAcesso === CHAVE_PORTAL)
-      expect(job?.status).toBe('portal')
+      expect(job?.status).toBe('sem_acesso')
       expect(job?.cstat).toBe('641')
-      expect(job?.lastError).toMatch(/portal SEFAZ-CE/)
+      expect(job?.lastError).toMatch(/emitente|641/i)
+      // Espera longa: não martela a SEFAZ nem o portal.
+      expect(job?.nextRetryAt).toBeTruthy()
     } finally {
       close()
     }
@@ -176,7 +178,7 @@ describe('recuperação de NF-e por chave — fluxo real', () => {
       const out = await tick()
       expect(out.processed).toBe(1) // parou no 656
       const job = chaveJobsRepo.list(db).find((j) => j.chaveAcesso === CHAVE_656)
-      expect(job?.status).toBe('erro')
+      expect(job?.status).toBe('bloqueado')
       expect(job?.nextRetryAt).toBeTruthy()
       expect(job?.lastError).toMatch(/656/)
     } finally {
@@ -212,6 +214,51 @@ describe('recuperação de NF-e por chave — fluxo real', () => {
       expect(job?.status).toBe('erro')
       expect(job?.nextRetryAt).toBeTruthy()
       expect(job?.lastError).toMatch(/certificado/i)
+    } finally {
+      close()
+    }
+  })
+
+  it('641: tenta o Portal SVRS por certificado e arquiva o XML da nota própria', async () => {
+    const { db, close, client, tick } = setup()
+    try {
+      enqueueChavesText(db, { companyId: client.id, cnpj: ALPHA, text: CHAVE_PORTAL })
+      const xmlPortal = PROC_NFE.replaceAll(CHAVE_OK, CHAVE_PORTAL)
+      const out = await tick({
+        baixarXmlSvrs: async () => ({
+          status: 'xml',
+          xml: xmlPortal,
+          mensagem: null,
+          httpStatus: 200,
+        }),
+      })
+      expect(out.baixados).toBe(1)
+      const job = chaveJobsRepo.list(db).find((j) => j.chaveAcesso === CHAVE_PORTAL)
+      expect(job?.status).toBe('baixado')
+      expect(job?.cstat).toBe('svrs')
+      expect(docRepo.getByChave(db, client.id, CHAVE_PORTAL)?.status).toBe('COMPLETO')
+    } finally {
+      close()
+    }
+  })
+
+  it('641 + SVRS sem acesso: fica em sem_acesso com espera longa e motivo do portal', async () => {
+    const { db, close, client, tick } = setup()
+    try {
+      enqueueChavesText(db, { companyId: client.id, cnpj: ALPHA, text: CHAVE_PORTAL })
+      const out = await tick({
+        baixarXmlSvrs: async () => ({
+          status: 'sem-acesso',
+          xml: null,
+          mensagem: 'CNPJ base do certificado difere dos envolvidos',
+          httpStatus: 200,
+        }),
+      })
+      expect(out.semAcesso).toBe(1)
+      const job = chaveJobsRepo.list(db).find((j) => j.chaveAcesso === CHAVE_PORTAL)
+      expect(job?.status).toBe('sem_acesso')
+      expect(job?.nextRetryAt).toBeTruthy()
+      expect(job?.lastError).toMatch(/SVRS/i)
     } finally {
       close()
     }

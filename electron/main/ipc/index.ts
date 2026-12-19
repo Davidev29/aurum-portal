@@ -105,6 +105,7 @@ import { TrustedContentsRegistry } from './trusted'
 import { lookupCompanyByCnpj } from '../integrations/brasil-api'
 import { refreshAllClientsFromBrasilApi } from '../clients/enrichment'
 import { onlyDigits } from '../../../shared/validation'
+import { formatAddressLine } from '../../../shared/address'
 import { isPrivateIpLiteral } from '../../../shared/network'
 import { dedupeBuiltinServices } from '../db/dedupe-services'
 import {
@@ -348,6 +349,16 @@ async function prepareClientInput(
     name: company?.name || input.name?.trim() || `Cliente ${document}`,
     email: input.email ?? company?.email ?? null,
     phone: input.phone ?? company?.phone ?? null,
+    // Endereço oficial do CNPJ: a UF é o estado que o DF-e usa para escolher
+    // o portal de coleta. Campo já informado pelo operador nunca é trocado.
+    uf: input.uf ?? company?.uf ?? null,
+    cep: input.cep ?? company?.cep ?? null,
+    logradouro: input.logradouro ?? company?.logradouro ?? null,
+    numero: input.numero ?? company?.numero ?? null,
+    complemento: input.complemento ?? company?.complemento ?? null,
+    bairro: input.bairro ?? company?.bairro ?? null,
+    municipio: input.municipio ?? company?.municipio ?? null,
+    codigoMunicipioIbge: input.codigoMunicipioIbge ?? company?.codigoMunicipioIbge ?? null,
   }
 }
 
@@ -464,7 +475,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
   const serviceView = (id: string): Service => {
     const row = getServiceRow(db, id)
     const recipe = getRecipeByService(db, id)
-    const openSessions = sessions.list().filter((session) => session.serviceId === id).length
+    const openSessions = sessions.listVisible().filter((session) => session.serviceId === id).length
     const builtinLogo = BUILTIN_SERVICES.find((seed) => seed.id === id)?.logoAsset ?? null
     return mapService(
       row,
@@ -531,7 +542,19 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
   handle(IPC.clients.exportCsv, null, async (_input, event) => {
     const rows = listClients(db, { status: 'all' })
     const csv = [
-      ['Tipo', 'Nome', 'Documento', 'Email', 'Telefone', 'Honorarios', 'Tags', 'Status', 'CriadoEm']
+      [
+        'Tipo',
+        'Nome',
+        'Documento',
+        'Email',
+        'Telefone',
+        'UF',
+        'Endereco',
+        'Honorarios',
+        'Tags',
+        'Status',
+        'CriadoEm',
+      ]
         .map(csvCell)
         .join(','),
       ...rows.map((client) =>
@@ -541,6 +564,8 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
           formatDocument(client.document),
           client.email ?? '',
           client.phone ?? '',
+          client.uf ?? '',
+          formatAddressLine(client) ?? '',
           client.honorariosCents === null ? '' : formatCentsToBRL(client.honorariosCents),
           client.tags.join('; '),
           client.status,
@@ -1216,7 +1241,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     return mapService(
       updated,
       getRecipeByService(db, id),
-      sessions.list().filter((session) => session.serviceId === id).length,
+      sessions.listVisible().filter((session) => session.serviceId === id).length,
       dataUrl,
     )
   })
@@ -1236,7 +1261,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     return mapService(
       updated,
       getRecipeByService(db, id),
-      sessions.list().filter((session) => session.serviceId === id).length,
+      sessions.listVisible().filter((session) => session.serviceId === id).length,
       dataUrl,
     )
   })
@@ -1379,7 +1404,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     sessions.close(sessionId)
     return undefined
   })
-  handle(IPC.sessions.list, null, () => sessions.list())
+  handle(IPC.sessions.list, null, () => sessions.listVisible())
   handle(IPC.sessions.details, sessionIdPayload, ({ sessionId }) => sessions.details(sessionId))
   handle(IPC.sessions.navigate, sessionNavigateSchema, ({ sessionId, url }) => {
     sessions.navigate(sessionId, url)

@@ -1,20 +1,27 @@
 import os from 'node:os'
 import path from 'node:path'
+import { sql } from 'drizzle-orm'
 import { IPC } from '../../../shared/contracts'
 import type { AppSettings } from '../../../shared/types'
 import type { AppDatabase } from '../db/database'
 import { resolveDfeTransportsAsync } from './dfe-transport'
-import { fetchCompleteXmlByChaveDetailed } from './dfe-sync'
+import { fetchCompleteXmlByChaveDetailed, ingerirXmlCompletoDfe } from './dfe-sync'
+import { baixarXmlSvrsComLimite } from './dfe-svrs-consumo'
+import type { SvrsDownloadXmlResult } from './svrs-download-xml-client'
 import {
-  competenciaFromChave,
+  claim,
   enqueue,
   listDue,
   parseChavesNfe,
   patchUnlessCancelled,
+  reabrirBloqueiosSvrs,
   resetStaleConsultando,
   type DfeChaveJob,
 } from './repositories/dfe-chave-jobs'
-import * as portalJobsRepo from './repositories/dfe-portal-jobs'
+import * as nsuRepo from './repositories/dfe-nsu-control'
+import { portalBloqueadoAte } from './repositories/dfe-portal-consumo'
+import { classificarCStat } from './dfe-error-classification'
+import { withCompanyLease } from './dfe-company-lease'
 import { sanitizeDfePortalError } from './dfe-error-sanitize'
 
 /**
@@ -53,6 +60,13 @@ export interface DfeChaveRecoveryDeps {
   maxPerRun?: number
   /** Injetável em teste; default `resolveDfeTransportsAsync` do cofre. */
   resolveTransports?: (companyId: string) => Promise<DfeChaveTransporte[]>
+  /** Seam de teste: download no Portal SVRS (default: cliente real mTLS). */
+  baixarXmlSvrs?: (input: {
+    fetchImpl: typeof fetch
+    chave: string
+  }) => Promise<SvrsDownloadXmlResult>
+  /** Intervalo entre chaves (default 0; o worker passa ~1500 ms). */
+  pacingMs?: number
   rootPath?: string
 }
 
@@ -65,6 +79,11 @@ export interface DfeChaveRecoveryResult {
   naoEncontrados: number
   erros: number
   semCertificado: number
+  /** Contadores aditivos por desfecho (nunca substituem os campos acima). */
+  eventos?: number
+  aguardandoCiencia?: number
+  semAcesso?: number
+  naoDistribuivel?: number
   outcomes: Array<{ id: string; chaveAcesso: string; status: string; detail?: string }>
 }
 
@@ -116,6 +135,12 @@ async function runChaveRecoveryInternal(
   const nowMs = deps.now?.() ?? Date.now()
   const nowIso = new Date(nowMs).toISOString()
   const db = deps.db
+  // Reparo do histórico: bloqueio de IP do SVRS não é "sem acesso" definitivo.
+  try {
+    reabrirBloqueiosSvrs(db, nowIso, portalBloqueadoAte(db, nowMs))
+  } catch {
+    /* reparo best-effort */
+  }
   const maxPerRun = Math.max(1, Math.min(deps.maxPerRun ?? 5, 50))
 
   resetStaleConsultando(db, new Date(nowMs - STALE_CONSULTANDO_MS).toISOString())
@@ -145,11 +170,44 @@ async function runChaveRecoveryInternal(
     deps.rootPath ?? settings.filesRoot?.path ?? path.join(os.homedir(), 'AurumBit', 'dfe-storage')
 
   for (const job of jobs) {
-    const done = await processarJob(deps, job, resolverTransportes, rootPath, nowMs)
+    // CAS: dois consumidores (worker + IPC) nunca processam a mesma chave.
+    if (!claim(db, job.id, nowIso)) continue
+    let done: ProcessarJobOutcome | null = null
+    try {
+      // Lease por empresa: a mesma empresa não usa o A1 em duas lanes.
+      done = await withCompanyLease(job.companyId, () =>
+        processarJob(deps, job, resolverTransportes, rootPath, nowMs),
+      )
+    } catch (err) {
+      const attempts = job.attempts + 1
+      patchUnlessCancelled(db, job.id, {
+        status: 'erro',
+        attempts,
+        nextRetryAt: new Date(nowMs + backoffMs(attempts)).toISOString(),
+        lastError: sanitizeDfePortalError(err instanceof Error ? err.message : String(err), 500),
+      })
+      done = { status: 'erro', detail: 'falha inesperada no processamento' }
+    }
+    if (!done) {
+      // Outra lane detém o lease: devolve ao estado anterior sem contar
+      // tentativa (nem cria um loop de retry imediato a cada tick).
+      patchUnlessCancelled(db, job.id, {
+        status: job.status,
+        nextRetryAt: job.nextRetryAt,
+      })
+      continue
+    }
     result.processed += 1
     if (done.status === 'baixado') result.baixados += 1
     else if (done.status === 'portal') result.portal += 1
     else if (done.status === 'nao_encontrado') result.naoEncontrados += 1
+    else if (done.status === 'evento') result.eventos = (result.eventos ?? 0) + 1
+    else if (done.status === 'aguardando_ciencia')
+      result.aguardandoCiencia = (result.aguardandoCiencia ?? 0) + 1
+    else if (done.status === 'sem_acesso') result.semAcesso = (result.semAcesso ?? 0) + 1
+    else if (done.status === 'nao_distribuivel')
+      result.naoDistribuivel = (result.naoDistribuivel ?? 0) + 1
+    else if (done.status === 'bloqueado') result.erros += 1
     else if (done.status === 'erro') result.erros += 1
     if (done.semCertificado) result.semCertificado += 1
     result.outcomes.push({
@@ -160,6 +218,9 @@ async function runChaveRecoveryInternal(
     })
     // 656 interrompe o lote: continuar só pioraria o consumo indevido.
     if (done.stopBatch) break
+    if (deps.pacingMs && deps.pacingMs > 0) {
+      await new Promise<void>((r) => setTimeout(r, deps.pacingMs))
+    }
   }
 
   try {
@@ -202,7 +263,16 @@ async function processarJob(
   } catch {
     transports = []
   }
-  const transport = transports[0]
+  // Prefere o certificado de um polo DIFERENTE do emitente da chave: consultar
+  // com o próprio emitente devolve 641 por contrato (H172) e gasta cota. Em
+  // seguida rotaciona em relação ao último CNPJ tentado, para não insistir
+  // eternamente no mesmo certificado quando há mais de um polo na empresa.
+  const emitenteDaChave = job.chaveAcesso.slice(6, 20)
+  const transport = [...transports].sort(
+    (a, b) =>
+      Number(a.cnpj === emitenteDaChave) - Number(b.cnpj === emitenteDaChave) ||
+      Number(a.cnpj === job.cnpj) - Number(b.cnpj === job.cnpj),
+  )[0]!
   if (!transport) {
     const attempts = job.attempts + 1
     patchUnlessCancelled(db, job.id, {
@@ -211,122 +281,223 @@ async function processarJob(
       nextRetryAt: new Date(nowMs + backoffMs(attempts)).toISOString(),
       lastError: 'Nenhum certificado e-CNPJ com PFX disponível para esta empresa.',
     })
-    return {
-      status: 'erro',
-      detail: 'sem certificado e-CNPJ',
-      semCertificado: true,
-    }
+    return { status: 'erro', detail: 'sem certificado e-CNPJ', semCertificado: true }
   }
 
   patchUnlessCancelled(db, job.id, { status: 'consultando', cnpj: transport.cnpj })
 
-  let res: Awaited<ReturnType<typeof fetchCompleteXmlByChaveDetailed>>
-  try {
-    res = await fetchCompleteXmlByChaveDetailed(
-      db,
-      job.companyId,
-      transport.cnpj,
-      job.chaveAcesso,
-      'producao',
-      transport.fetchImpl,
-      rootPath,
-    )
-  } catch (err) {
-    const attempts = job.attempts + 1
-    const terminal = attempts >= MAX_ATTEMPTS_ERRO
-    patchUnlessCancelled(db, job.id, {
-      status: 'erro',
-      attempts,
-      nextRetryAt: terminal ? null : new Date(nowMs + backoffMs(attempts)).toISOString(),
-      lastError: sanitizeDfePortalError(err instanceof Error ? err.message : String(err), 500),
-    })
-    return { status: 'erro', detail: 'falha na consulta por chave' }
-  }
-
-  if (res.saved) {
-    patchUnlessCancelled(db, job.id, {
-      status: 'baixado',
-      attempts: job.attempts + 1,
-      cstat: res.cStat,
-      documentId: res.documentId ?? null,
-      lastError: null,
-      nextRetryAt: null,
-    })
-    return { status: 'baixado', saved: true }
-  }
-
-  if (res.cStat === '656') {
-    const attempts = job.attempts + 1
-    patchUnlessCancelled(db, job.id, {
-      status: 'erro',
-      attempts,
-      cstat: res.cStat,
-      nextRetryAt: new Date(nowMs + HORA_MS).toISOString(),
-      lastError: 'Consumo indevido (656) na SEFAZ: aguardando janela de 1h.',
-    })
-    return { status: 'erro', detail: 'consumo indevido (656)', stopBatch: true }
-  }
-
-  if (res.cStat === '641') {
-    // Nota emitida pela própria empresa: a distribuição não entrega ao
-    // emitente. Encaminha a competência da chave para o portal DT-e e a chave
-    // para a fila dedicada do portal (download por chave com o certificado).
-    const competencia = competenciaFromChave(job.chaveAcesso)
-    try {
-      portalJobsRepo.enqueue(db, {
-        companyId: job.companyId,
-        cnpj: transport.cnpj,
-        chaveAcesso: job.chaveAcesso,
-        origem: 'distribuicao-641',
-      })
-    } catch {
-      /* fila do portal nunca bloqueia a distribuição */
-    }
-    patchUnlessCancelled(db, job.id, {
-      status: 'portal',
-      attempts: job.attempts + 1,
-      cstat: res.cStat,
-      nextRetryAt: null,
-      lastError: `Nota emitida pela empresa (641): o XML será baixado pelo portal SEFAZ-CE${competencia ? ` (competência ${competencia})` : ''}.`,
-    })
-    return { status: 'portal', detail: 'portal:fila-ce' }
-  }
-
-  if (res.cStat === '137' || res.cStat === '138') {
-    const attempts = job.attempts + 1
-    if (attempts >= MAX_ATTEMPTS_NAO_ENCONTRADO) {
+  // DF-e inútil por contrato: nota própria (H172) ou modelo ≠ 55 (H122).
+  // Nesses casos o Portal SVRS é a via primária e o backoff 656 do DF-e não
+  // pode bloquear o download.
+  const modeloDaChave = job.chaveAcesso.slice(20, 22)
+  const dfeInutil = transport.cnpj === emitenteDaChave || modeloDaChave !== '55'
+  let res: Awaited<ReturnType<typeof fetchCompleteXmlByChaveDetailed>> | null = null
+  if (!dfeInutil) {
+    // Backoff 656 é compartilhado por CNPJ: consultar antes da janela reinicia o
+    // bloqueio na SEFAZ. Interrompe o lote e reagenda para o fim do bloqueio.
+    const bloqueio = nsuRepo.emBackoff(db, job.companyId, transport.cnpj, 'producao', nowMs)
+    if (bloqueio) {
       patchUnlessCancelled(db, job.id, {
-        status: 'nao_encontrado',
-        attempts,
-        cstat: res.cStat,
-        nextRetryAt: null,
-        lastError: res.reason ?? 'Documento não localizado na distribuição.',
+        status: 'bloqueado',
+        nextRetryAt: bloqueio,
+        lastError: `Consumo indevido: aguardando janela da SEFAZ até ${bloqueio}.`,
       })
-      return { status: 'nao_encontrado', detail: res.reason }
+      return { status: 'bloqueado', detail: 'backoff-656', stopBatch: true }
     }
-    patchUnlessCancelled(db, job.id, {
-      status: 'erro',
-      attempts,
-      cstat: res.cStat,
-      nextRetryAt: new Date(nowMs + backoffMs(attempts)).toISOString(),
-      lastError: res.reason ?? 'Documento não localizado na distribuição.',
-    })
-    return { status: 'erro', detail: res.reason }
+    try {
+      res = await fetchCompleteXmlByChaveDetailed(
+        db,
+        job.companyId,
+        transport.cnpj,
+        job.chaveAcesso,
+        'producao',
+        transport.fetchImpl,
+        rootPath,
+      )
+    } catch (err) {
+      const attempts = job.attempts + 1
+      const terminal = attempts >= MAX_ATTEMPTS_ERRO
+      patchUnlessCancelled(db, job.id, {
+        status: 'erro',
+        attempts,
+        nextRetryAt: terminal ? null : new Date(nowMs + backoffMs(attempts)).toISOString(),
+        lastError: sanitizeDfePortalError(err instanceof Error ? err.message : String(err), 500),
+      })
+      return { status: 'erro', detail: 'falha na consulta por chave' }
+    }
+  }
+
+  // Portal SVRS por certificado: cobre o emitente (641) e a NFC-e (618), que a
+  // distribuição nunca entrega. É a via autônoma das notas próprias.
+  let svrsDetalhe: string | null = null
+  const tentarSvrs =
+    !res ||
+    res.outcome === 'sem-acesso' ||
+    res.outcome === 'nao-distribuivel' ||
+    res.outcome === 'nao-encontrado'
+  if (tentarSvrs) {
+    const baixar = deps.baixarXmlSvrs ?? ((svrsInput) => baixarXmlSvrsComLimite(db, svrsInput))
+    try {
+      const svrs = await baixar({ fetchImpl: transport.fetchImpl, chave: job.chaveAcesso })
+      if (svrs.status === 'xml' && svrs.xml) {
+        const ing = await ingerirXmlCompletoDfe({
+          db,
+          companyId: job.companyId,
+          cnpjConsulta: transport.cnpj,
+          chaveSolicitada: job.chaveAcesso,
+          xml: svrs.xml,
+          rootPath,
+          ambiente: 'producao',
+        })
+        if (ing.saved) {
+          patchUnlessCancelled(db, job.id, {
+            status: 'baixado',
+            attempts: job.attempts + 1,
+            cstat: 'svrs',
+            documentId: ing.documentId ?? null,
+            lastError: null,
+            nextRetryAt: null,
+          })
+          return { status: 'baixado', saved: true, detail: 'portal-svrs' }
+        }
+        svrsDetalhe = ing.reason ?? 'XML do portal não arquivado'
+      } else if (svrs.status === 'bloqueado') {
+        // Excesso de consultas no portal: circuit breaker durável no job e
+        // no processo; interrompe o lote para não piorar o bloqueio.
+        patchUnlessCancelled(db, job.id, {
+          status: 'bloqueado',
+          attempts: job.attempts,
+          nextRetryAt: new Date(nowMs + HORA_MS).toISOString(),
+          lastError: `Portal SVRS: ${svrs.mensagem ?? 'bloqueado por excesso de consultas'}`,
+        })
+        return { status: 'bloqueado', detail: 'svrs-bloqueado', stopBatch: true }
+      } else {
+        svrsDetalhe = svrs.mensagem ?? svrs.status
+      }
+    } catch (err) {
+      svrsDetalhe = sanitizeDfePortalError(err instanceof Error ? err.message : String(err), 300)
+    }
+  }
+
+  if (!res) {
+    res = {
+      saved: false,
+      cStat: '',
+      outcome: modeloDaChave !== '55' ? 'nao-distribuivel' : 'sem-acesso',
+      reason:
+        modeloDaChave !== '55'
+          ? 'Modelo não distribuível por consChNFe; XML buscado no Portal SVRS.'
+          : 'NF-e indisponível para o emitente (641); XML buscado no Portal SVRS.',
+    }
   }
 
   const attempts = job.attempts + 1
-  const terminal = attempts >= MAX_ATTEMPTS_ERRO
-  patchUnlessCancelled(db, job.id, {
-    status: 'erro',
-    attempts,
-    cstat: res.cStat,
-    nextRetryAt: terminal ? null : new Date(nowMs + backoffMs(attempts)).toISOString(),
-    lastError: sanitizeDfePortalError(
-      res.reason ?? res.xMotivo ?? 'Falha na consulta por chave',
-      500,
-    ),
-  })
-  return { status: 'erro', detail: res.reason ?? res.xMotivo }
+  const outcome = res.outcome ?? (res.saved ? 'baixado' : 'erro')
+  switch (outcome) {
+    case 'baixado':
+      patchUnlessCancelled(db, job.id, {
+        status: 'baixado',
+        attempts,
+        cstat: res.cStat,
+        documentId: res.documentId ?? null,
+        lastError: null,
+        nextRetryAt: null,
+      })
+      return { status: 'baixado', saved: true }
+
+    case 'evento':
+      patchUnlessCancelled(db, job.id, {
+        status: 'evento',
+        attempts,
+        cstat: res.cStat,
+        lastError: res.reason ?? null,
+        nextRetryAt: null,
+      })
+      return { status: 'evento', detail: res.reason }
+
+    case 'resumo':
+      // A nota existe, mas a SEFAZ só libera o XML completo após manifestação.
+      // O sweep de ciência do worker manifesta; aqui só se agenda a rechecagem.
+      patchUnlessCancelled(db, job.id, {
+        status: 'aguardando_ciencia',
+        attempts,
+        cstat: res.cStat,
+        nextRetryAt: new Date(nowMs + 24 * HORA_MS).toISOString(),
+        lastError: res.reason ?? 'Resumo aguardando manifestação.',
+      })
+      return { status: 'aguardando_ciencia', detail: res.reason }
+
+    case 'sem-acesso':
+      // 641 é contratual para o emitente: a distribuição não entrega a nota
+      // própria. O XML vem da exportação do SIGA ou do Portal SVRS; o portal
+      // CE com captcha não é acionado automaticamente.
+      patchUnlessCancelled(db, job.id, {
+        status: 'sem_acesso',
+        attempts,
+        cstat: res.cStat,
+        nextRetryAt: new Date(nowMs + 48 * HORA_MS).toISOString(),
+        lastError: `${res.reason ?? 'NF-e indisponível para o emitente (641).'}${svrsDetalhe ? ` Portal SVRS: ${svrsDetalhe}` : ''}`,
+      })
+      return { status: 'sem_acesso', detail: res.reason }
+
+    case 'nao-distribuivel':
+      patchUnlessCancelled(db, job.id, {
+        status: 'nao_distribuivel',
+        attempts,
+        cstat: res.cStat,
+        nextRetryAt: new Date(nowMs + 72 * HORA_MS).toISOString(),
+        lastError: `${res.reason ?? 'Chave não distribuível por consChNFe.'}${svrsDetalhe ? ` Portal SVRS: ${svrsDetalhe}` : ''}`,
+      })
+      return { status: 'nao_distribuivel', detail: res.reason }
+
+    case 'consumo-indevido':
+      // 656 NUNCA é terminal: aguarda a janela compartilhada e tenta de novo.
+      patchUnlessCancelled(db, job.id, {
+        status: 'bloqueado',
+        cstat: res.cStat,
+        nextRetryAt:
+          nsuRepo.get(db, job.companyId, transport.cnpj, 'producao')?.backoffUntil ??
+          new Date(nowMs + HORA_MS).toISOString(),
+        lastError: res.reason ?? 'Consumo indevido (656).',
+      })
+      return { status: 'bloqueado', detail: 'consumo indevido (656)', stopBatch: true }
+
+    case 'nao-encontrado': {
+      if (attempts >= MAX_ATTEMPTS_NAO_ENCONTRADO) {
+        patchUnlessCancelled(db, job.id, {
+          status: 'nao_encontrado',
+          attempts,
+          cstat: res.cStat,
+          nextRetryAt: null,
+          lastError: `${res.reason ?? 'Documento não localizado na distribuição.'}${svrsDetalhe ? ` Portal SVRS: ${svrsDetalhe}` : ''}`,
+        })
+        return { status: 'nao_encontrado', detail: res.reason }
+      }
+      patchUnlessCancelled(db, job.id, {
+        status: 'erro',
+        attempts,
+        cstat: res.cStat,
+        nextRetryAt: new Date(nowMs + backoffMs(attempts)).toISOString(),
+        lastError: `${res.reason ?? 'Documento não localizado na distribuição.'}${svrsDetalhe ? ` Portal SVRS: ${svrsDetalhe}` : ''}`,
+      })
+      return { status: 'erro', detail: res.reason }
+    }
+
+    default: {
+      const cls = classificarCStat(res.cStat, res.xMotivo ?? res.reason)
+      const terminal = cls.terminal || attempts >= MAX_ATTEMPTS_ERRO
+      patchUnlessCancelled(db, job.id, {
+        status: 'erro',
+        attempts,
+        cstat: res.cStat,
+        nextRetryAt: terminal
+          ? null
+          : new Date(nowMs + (cls.retryMs ?? backoffMs(attempts))).toISOString(),
+        lastError: `${res.reason ?? res.xMotivo ?? 'Falha na consulta por chave'} (${cls.acao})`,
+      })
+      return { status: 'erro', detail: res.reason ?? res.xMotivo }
+    }
+  }
 }
 
 export interface EnqueueChavesTextResult {
@@ -341,6 +512,38 @@ export interface EnqueueChavesTextResult {
 /** Teto por chamada: um paste de 2 MB não pode congelar o processo principal. */
 export const MAX_CHAVES_PER_ENQUEUE = 5000
 
+/**
+ * Puxa para a fila de chaves os jobs do portal que ainda não são terminais
+ * (pendente/captcha/erro), sem duplicar. É a migração viva do caminho
+ * portal-com-captcha para o DF-e por chave: os que o DF-e resolver saem do
+ * limbo; os de nota própria são classificados como sem_acesso sem gastar cota.
+ * Devolve quantas chaves novas entraram.
+ */
+export function backfillPortalJobsToChaves(db: AppDatabase, limit = 5): number {
+  const rows = db.all<{ company_id: string; cnpj: string; chave_acesso: string }>(sql`
+    SELECT p.company_id, p.cnpj, p.chave_acesso
+      FROM dfe_portal_jobs p
+     WHERE p.status IN ('pendente', 'captcha', 'erro')
+       AND NOT EXISTS (
+         SELECT 1 FROM dfe_chave_jobs c
+          WHERE c.company_id = p.company_id AND c.chave_acesso = p.chave_acesso
+       )
+     ORDER BY p.created_at
+     LIMIT ${Math.max(1, Math.min(limit, 100))}
+  `)
+  let criadas = 0
+  for (const row of rows) {
+    const r = enqueue(db, {
+      companyId: row.company_id,
+      cnpj: row.cnpj,
+      chaves: [row.chave_acesso],
+      origem: 'portal-backfill',
+    })
+    if (r.enfileiradas > 0) criadas += 1
+  }
+  return criadas
+}
+
 /** Enfileira chaves coladas/importadas para uma empresa (idempotente). */
 export function enqueueChavesText(
   db: AppDatabase,
@@ -354,6 +557,8 @@ export function enqueueChavesText(
     cnpj: input.cnpj,
     chaves: aceitas,
     origem: input.origem ?? 'lote',
+    // Ação explícita do usuário: reabre o que estiver parado.
+    reabrir: true,
   })
   return { ...result, invalidas: [...invalidas, ...result.invalidas], excedentes }
 }

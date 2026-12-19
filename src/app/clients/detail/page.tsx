@@ -11,6 +11,7 @@ import {
   FileText,
   KeyRound,
   Mail,
+  MapPin,
   Pencil,
   Phone,
   RefreshCw,
@@ -42,6 +43,7 @@ import {
   clientTypeLabel,
 } from '@/lib/utils'
 import { formatCentsToBRL } from '@shared/currency'
+import { formatCep, formatCityLine, formatStreetLine } from '@shared/address'
 import { certificateEffectiveValidToOf } from '@shared/certificate-renewal'
 import { AppShell } from '@/components/app-shell'
 import { Button } from '@/components/ui/button'
@@ -278,6 +280,11 @@ export default function ClientDetailPage() {
                   <Phone className="h-3.5 w-3.5" /> {client.phone}
                 </span>
               ) : null}
+              {formatCityLine(client) ? (
+                <span className="inline-flex items-center gap-1">
+                  <MapPin className="h-3.5 w-3.5" /> {formatCityLine(client)}
+                </span>
+              ) : null}
             </div>
             {client.tags.length > 0 ? (
               <div className="mt-2 flex flex-wrap gap-1">
@@ -365,7 +372,15 @@ export default function ClientDetailPage() {
                 <Row label="Documento" value={formatDocumentMasked(client.document)} />
                 <Row label="E-mail" value={client.email ?? '—'} />
                 <Row label="Telefone" value={client.phone ?? '—'} />
-                <Row label="UF" value={client.uf ?? '—'} />
+                <div className="pt-2 text-[11px] font-semibold uppercase tracking-[0.05em] text-[var(--pv-faint)]">
+                  Endereço
+                </div>
+                <Row label="Estado (UF)" value={client.uf ?? '—'} />
+                <Row label="Endereço" value={formatStreetLine(client) ?? '—'} />
+                <Row label="Bairro" value={client.bairro ?? '—'} />
+                <Row label="Município" value={client.municipio ?? '—'} />
+                <Row label="CEP" value={formatCep(client.cep) || '—'} />
+                <Row label="Código IBGE" value={client.codigoMunicipioIbge ?? '—'} />
                 <Row label="Honorários" value={formatCentsToBRL(client.honorariosCents)} />
                 <Row label="Criado em" value={formatDateTime(client.createdAt)} />
                 <Row label="Atualizado em" value={formatDateTime(client.updatedAt)} />

@@ -37,6 +37,13 @@ export interface MtlsTransportOptions {
 
 const DEFAULT_TIMEOUT_MS = 15_000
 
+/**
+ * Subconjunto de fetch usado por este transporte. O @types/node 26 não expõe
+ * mais os globais DOM `HeadersInit`/`BodyInit`; declaramos apenas o que o
+ * adapter aceita (o corpo enviado é sempre string/XML).
+ */
+type HeadersInit = Headers | string[][] | Record<string, string>
+
 // CAs do sistema são estáveis durante a vida do processo: ler a coleção
 // bundled/system (e o arquivo de NODE_EXTRA_CA_CERTS) uma única vez evita
 // repetir esse trabalho em cada transporte criado pela ronda do worker.
@@ -88,19 +95,21 @@ function toRecordHeaders(
   if (headers instanceof Headers) {
     headers.forEach((value, name) => apply(name, value))
   } else if (Array.isArray(headers)) {
-    for (const [name, value] of headers) apply(name, value)
+    for (const [name, value] of headers) {
+      if (name !== undefined && value !== undefined) apply(name, value)
+    }
   } else {
     for (const [name, value] of Object.entries(headers)) apply(name, value)
   }
   return out
 }
 
-/** Subconjunto de BodyInit suportado: o adapter só envia string (XML/JSON). */
-function toRequestBody(body: BodyInit | null | undefined): string | Buffer | undefined {
+/** Subconjunto de corpo suportado: o adapter só envia string (XML/JSON). */
+function toRequestBody(body: unknown): string | Buffer | undefined {
   if (body === null || body === undefined) return undefined
   if (typeof body === 'string') return body
   if (body instanceof URLSearchParams) return body.toString()
-  if (body instanceof Uint8Array) return Buffer.from(body.buffer, body.byteOffset, body.byteLength)
+  if (ArrayBuffer.isView(body)) return Buffer.from(body.buffer, body.byteOffset, body.byteLength)
   if (body instanceof ArrayBuffer) return Buffer.from(body)
   throw new TypeError('Corpo de requisicao nao suportado pelo transporte mTLS (use string)')
 }

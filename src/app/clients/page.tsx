@@ -301,7 +301,7 @@ export default function ClientsPage() {
         description:
           report.skipped > 0 || report.errors > 0
             ? `${report.skipped} ignorado(s) • ${report.errors} com erro (CNPJ indisponível ou CPF sem certificado vinculado).`
-            : 'Somente o cadastro (nome, e-mail, telefone) foi alterado.',
+            : 'Somente o cadastro (nome, contato e endereço) foi alterado.',
       })
     } catch (error) {
       toast.error(errorMessage(error))

@@ -1,4 +1,5 @@
 import { DOMParser } from '@xmldom/xmldom'
+import type { Document as XmlDocument, Element as XmlElement } from '@xmldom/xmldom'
 import { assertSafeXml } from './dfe-xml-security'
 
 export interface DfeResumo {
@@ -88,7 +89,7 @@ export function emitenteCnpjFromChave(chave: string): string | null {
   return null
 }
 
-function parseDoc(xml: string): Document | null {
+function parseDoc(xml: string): XmlDocument | null {
   // DOCTYPE/ENTITY nunca chegam ao parser (billion laughs).
   if (!assertSafeXml(xml).ok) return null
   try {
@@ -103,9 +104,9 @@ function parseDoc(xml: string): Document | null {
   }
 }
 
-function allElements(root: Document | Element): Element[] {
+function allElements(root: XmlDocument | XmlElement): XmlElement[] {
   const list = root.getElementsByTagName('*')
-  const out: Element[] = []
+  const out: XmlElement[] = []
   for (let i = 0; i < list.length; i++) {
     const el = list.item(i)
     if (el) out.push(el)
@@ -113,7 +114,7 @@ function allElements(root: Document | Element): Element[] {
   return out
 }
 
-function byLocalName(root: Document | Element, name: string): Element[] {
+function byLocalName(root: XmlDocument | XmlElement, name: string): XmlElement[] {
   const target = name.toLowerCase()
   return allElements(root).filter((el) => {
     const ln = (el.localName || el.nodeName.split(':').pop() || '').toLowerCase()
@@ -121,7 +122,7 @@ function byLocalName(root: Document | Element, name: string): Element[] {
   })
 }
 
-function getText(root: Document | Element, names: string[]): string | null {
+function getText(root: XmlDocument | XmlElement, names: string[]): string | null {
   for (const name of names) {
     const els = byLocalName(root, name)
     if (els.length) {
@@ -133,7 +134,7 @@ function getText(root: Document | Element, names: string[]): string | null {
 }
 
 function extractPartyFromBlock(
-  doc: Document,
+  doc: XmlDocument,
   blockNames: string[],
 ): { cnpj: string | null; nome: string | null } {
   for (const bName of blockNames) {
@@ -150,7 +151,7 @@ function extractPartyFromBlock(
 }
 
 function extractTomador(
-  doc: Document,
+  doc: XmlDocument,
   dest: { cnpj: string | null; nome: string | null },
 ): { cnpj: string | null; nome: string | null } {
   // 1. Bloco explícito <toma4> ou <tomador> com CNPJ/CPF e xNome (CT-e / CT-e OS)
@@ -187,7 +188,7 @@ function extractTomador(
   return { cnpj: null, nome: null }
 }
 
-function extractChave(doc: Document): string | null {
+function extractChave(doc: XmlDocument): string | null {
   const directTags = ['chNFe', 'chCTe', 'chCTeOS', 'chMDFe', 'chNF', 'chaveAcesso', 'chave']
   for (const tag of directTags) {
     const v = getText(doc, [tag])
@@ -236,7 +237,7 @@ const CANCEL_CODES = new Set([
  * (`infNFe`/`infCTe`/`infCTeOS`/`infMDFe`) — um `autXML` fora dele não é
  * evidência de vínculo (guarda de atribuição do sync por serviço).
  */
-function extractAutXml(doc: Document): string[] {
+function extractAutXml(doc: XmlDocument): string[] {
   const infBlocks = [
     ...byLocalName(doc, 'infNFe'),
     ...byLocalName(doc, 'infCTe'),
@@ -246,7 +247,7 @@ function extractAutXml(doc: Document): string[] {
   // Preferência pelo bloco de identificação (`infNFe`/`infCTe`/… — guarda de
   // atribuição do sync por serviço); se nada aparecer lá, varre o documento
   // (procNFe/resNFe com <autXML> fora do inf* ou resNFe sem bloco inf*).
-  const scopes: Array<Document | Element> = infBlocks.length ? [...infBlocks, doc] : [doc]
+  const scopes: Array<XmlDocument | XmlElement> = infBlocks.length ? [...infBlocks, doc] : [doc]
   const out: string[] = []
   for (const scope of scopes) {
     for (const block of byLocalName(scope, 'autXML')) {
@@ -265,7 +266,7 @@ function extractAutXml(doc: Document): string[] {
   return out
 }
 
-function extractCommonFields(doc: Document, ch: string) {
+function extractCommonFields(doc: XmlDocument, ch: string) {
   const modelo = modeloFromChave(ch)
   const emitBlock = extractPartyFromBlock(doc, ['emit'])
   const destBlock = extractPartyFromBlock(doc, ['dest'])

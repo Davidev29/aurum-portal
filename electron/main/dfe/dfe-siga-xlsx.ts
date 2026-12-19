@@ -68,6 +68,8 @@ export interface ParseSigaXlsxInput {
   periodoIni?: string
   periodoFim?: string
   modelosAceitos?: Array<'55' | '65'>
+  /** SAIDA (default) valida emitente; ENTRADA valida pelo escopo da unidade. */
+  direcao?: 'SAIDA' | 'ENTRADA'
 }
 
 export interface ParseSigaXlsxResult {
@@ -431,7 +433,10 @@ export function parseSigaXlsx(input: ParseSigaXlsxInput): ParseSigaXlsxResult {
       continue
     }
     const emitenteCnpj = chave.slice(6, 20)
-    if (!permitidos.has(emitenteCnpj)) {
+    // ENTRADA: o emitente é o fornecedor, não a empresa. O escopo da consulta
+    // (/unidades/{cnpj}) já limita ao contribuinte; a posse final é validada
+    // na ingestão do XML (polos reais). SAIDA mantém o gate do emitente.
+    if (input.direcao !== 'ENTRADA' && !permitidos.has(emitenteCnpj)) {
       rejeitar('emitente-divergente')
       continue
     }
@@ -466,6 +471,164 @@ export function parseSigaXlsx(input: ParseSigaXlsxInput): ParseSigaXlsxResult {
   return {
     layout: 'analitico',
     arquivo: base.arquivo,
+    chavesUnicas: [...porChave.values()],
+    ocorrencias,
+    duplicadas,
+    rejeitadas,
+    diagnosticos,
+  }
+}
+
+export interface ParseSigaItensInput {
+  itens: Array<Record<string, unknown>>
+  /** CNPJs (14d) que podem ser emitentes — chave de outra empresa é rejeitada. */
+  cnpjsPermitidos: string[]
+  periodoIni?: string
+  periodoFim?: string
+  modelosAceitos?: Array<'55' | '65'>
+  /** SAIDA (default) valida emitente; ENTRADA valida pelo escopo da unidade. */
+  direcao?: 'SAIDA' | 'ENTRADA'
+}
+
+/**
+ * Parse da listagem por documento (`/documentos-fiscais/<modelo>/itens`).
+ *
+ * O formato JSON da SPA não é versionado: em vez de fixar nomes de campo,
+ * varre cada item e reconhece a chave de acesso pelo próprio valor (44
+ * dígitos) e a situação pelos campos vizinhos. As validações são as mesmas do
+ * XLSX: DV módulo-11, modelo aceito, competência no período e emitente na
+ * lista permitida. Zero chaves devolve diagnóstico, nunca exceção (um mês
+ * pode legitimamente não ter notas).
+ */
+export function parseSigaItens(input: ParseSigaItensInput): ParseSigaXlsxResult {
+  const permitidos = new Set(
+    (input.cnpjsPermitidos ?? [])
+      .map((c) => c.replace(/\D/g, ''))
+      .filter((c) => /^\d{14}$/.test(c)),
+  )
+  if (permitidos.size === 0) {
+    throw new SigaXlsxError(
+      'cnpjs-permitidos-ausentes',
+      'Nenhum CNPJ emitente permitido informado para validar as chaves do SIGA.',
+    )
+  }
+  const json = JSON.stringify(input.itens)
+  const sha256 = createHash('sha256').update(json).digest('hex')
+  const modelosAceitos = new Set(input.modelosAceitos ?? ['55', '65'])
+  const porChave = new Map<string, SigaChaveExtraida>()
+  const rejeitadas: SigaChaveRejeitada[] = []
+  const diagnosticos: string[] = ['layout-json-itens']
+  let ocorrencias = 0
+  let duplicadas = 0
+  let linha = 0
+
+  const situacaoDoObjeto = (obj: Record<string, unknown>): string => {
+    const partes: string[] = []
+    for (const [campo, valor] of Object.entries(obj)) {
+      if (typeof valor !== 'string') continue
+      if (/situacao|status|condicao|cancel|deneg|resultado/i.test(campo)) partes.push(valor)
+    }
+    return partes.join(' ')
+  }
+  const valorDoObjeto = (obj: Record<string, unknown>): string | null => {
+    for (const [campo, valor] of Object.entries(obj)) {
+      if (typeof valor === 'string' && /valor|vlr/i.test(campo)) return valor
+      if (typeof valor === 'number' && /valor|vlr/i.test(campo)) return String(valor)
+    }
+    return null
+  }
+
+  const visitar = (valor: unknown): void => {
+    if (Array.isArray(valor)) {
+      for (const item of valor) visitar(item)
+      return
+    }
+    if (!valor || typeof valor !== 'object') return
+    const obj = valor as Record<string, unknown>
+    linha += 1
+    for (const v of Object.values(obj)) {
+      // Número com 15+ dígitos perde precisão no JSON: nunca pode virar chave.
+      if (typeof v === 'number' && Number.isFinite(v) && Math.abs(v) >= 1e15) {
+        ocorrencias += 1
+        rejeitadas.push({
+          linha,
+          motivo: 'chave-numerica',
+          valorMascarado: mascararChave(String(v)),
+        })
+        continue
+      }
+      if (typeof v !== 'string') continue
+      const digitos = v.replace(/\D/g, '')
+      if (digitos.length !== 44 || v.length > 60) continue
+      ocorrencias += 1
+      const rejeitar = (motivo: string): void => {
+        rejeitadas.push({ linha, motivo, valorMascarado: mascararChave(digitos) })
+      }
+      if (!chaveNFeDVValido(digitos)) {
+        rejeitar('dv-invalido')
+        continue
+      }
+      const modelo = digitos.slice(20, 22)
+      if (modelo !== '55' && modelo !== '65') {
+        rejeitar('modelo-nao-aceito')
+        continue
+      }
+      if (!modelosAceitos.has(modelo as '55' | '65')) {
+        rejeitar('modelo-nao-solicitado')
+        continue
+      }
+      const mesNum = Number(digitos.slice(4, 6))
+      if (mesNum < 1 || mesNum > 12) {
+        rejeitar('competencia-invalida')
+        continue
+      }
+      const competencia = `20${digitos.slice(2, 4)}-${digitos.slice(4, 6)}`
+      if (
+        (input.periodoIni && competencia < input.periodoIni) ||
+        (input.periodoFim && competencia > input.periodoFim)
+      ) {
+        rejeitar('fora-do-periodo')
+        continue
+      }
+      const emitenteCnpj = digitos.slice(6, 20)
+      // ENTRADA: emitente é o fornecedor; o gate é o escopo da unidade e a
+      // validação final de posse na ingestão. SAIDA mantém o gate atual.
+      if (input.direcao !== 'ENTRADA' && !permitidos.has(emitenteCnpj)) {
+        rejeitar('emitente-divergente')
+        continue
+      }
+      const situacaoBruta = situacaoDoObjeto(obj)
+      const situacao = situacaoBruta ? situacaoDe(situacaoBruta) : 'desconhecida'
+      const extraida: SigaChaveExtraida = {
+        chaveAcesso: digitos,
+        modelo: modelo as '55' | '65',
+        competencia,
+        emitenteCnpj,
+        numero: digitos.slice(25, 34).replace(/^0+(?=\d)/, ''),
+        serie: digitos.slice(22, 25),
+        situacao,
+        valorCentavos: valorPtBrParaCentavos(valorDoObjeto(obj)),
+        linhaOrigem: linha,
+      }
+      const existente = porChave.get(digitos)
+      if (existente) {
+        duplicadas += 1
+        if (PRECEDENCIA_SITUACAO[situacao] > PRECEDENCIA_SITUACAO[existente.situacao]) {
+          porChave.set(digitos, { ...extraida, linhaOrigem: existente.linhaOrigem })
+        }
+        continue
+      }
+      porChave.set(digitos, extraida)
+    }
+    for (const v of Object.values(obj)) visitar(v)
+  }
+
+  for (const item of input.itens) visitar(item)
+  if (ocorrencias === 0) diagnosticos.push('json-sem-chaves')
+
+  return {
+    layout: 'analitico',
+    arquivo: { nome: 'itens-json', bytes: Buffer.byteLength(json), sha256 },
     chavesUnicas: [...porChave.values()],
     ocorrencias,
     duplicadas,

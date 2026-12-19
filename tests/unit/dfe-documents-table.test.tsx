@@ -61,9 +61,14 @@ vi.mock('../../src/lib/dfe-queries', () => ({
     refetch: vi.fn(),
   }),
   useDfePartyOptions: () => ({ data: undefined }),
+  useDfeColetaProgresso: () => ({ data: [] }),
   useDfeDocumentPdf: () => ({ data: undefined }),
   useDfeDocumentXml: () => ({ data: undefined }),
   useDfeDocumentEvents: () => ({ data: undefined }),
+}))
+
+vi.mock('../../src/lib/dfe-recovery-queries', () => ({
+  useDfeChaveCounts: () => ({ data: undefined }),
 }))
 
 import { DfeDocumentsTable, getIsoDateOffset } from '../../src/components/dfe/dfe-documents-table'

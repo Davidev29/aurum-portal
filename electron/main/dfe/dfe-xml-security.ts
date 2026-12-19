@@ -1,5 +1,12 @@
 import { createHash, createVerify, X509Certificate } from 'node:crypto'
 import { DOMParser } from '@xmldom/xmldom'
+import type {
+  Attr as XmlAttr,
+  Document as XmlDocument,
+  Element as XmlElement,
+  Node as XmlNode,
+  ProcessingInstruction as XmlProcessingInstruction,
+} from '@xmldom/xmldom'
 
 /**
  * Segurança de XML no DF-e.
@@ -80,11 +87,11 @@ function escapeAttribute(value: string): string {
 }
 
 /** Namespaces em escopo (declarações dos ancestrais inclusive). */
-function inScopeNamespaces(element: Element): Map<string, string> {
-  const chain: Element[] = []
-  let node: Node | null = element
+function inScopeNamespaces(element: XmlElement): Map<string, string> {
+  const chain: XmlElement[] = []
+  let node: XmlNode | null = element
   while (node && node.nodeType === 1) {
-    chain.push(node as Element)
+    chain.push(node as XmlElement)
     node = node.parentNode
   }
   const map = new Map<string, string>()
@@ -95,19 +102,19 @@ function inScopeNamespaces(element: Element): Map<string, string> {
       if (!attr) continue
       if (attr.name === 'xmlns') map.set('', attr.value)
       else if (attr.prefix === 'xmlns' || attr.namespaceURI === XMLNS_NS) {
-        map.set(attr.localName, attr.value)
+        map.set(attr.localName ?? attr.name, attr.value)
       }
     }
   }
   return map
 }
 
-function isNamespaceAttribute(attr: Attr): boolean {
+function isNamespaceAttribute(attr: XmlAttr): boolean {
   return attr.name === 'xmlns' || attr.prefix === 'xmlns' || attr.namespaceURI === XMLNS_NS
 }
 
 function canonicalizeNode(
-  node: Node,
+  node: XmlNode,
   renderedAncestorNamespaces: Map<string, string>,
   out: string[],
 ): void {
@@ -120,14 +127,14 @@ function canonicalizeNode(
   }
 
   if (node.nodeType === 7) {
-    const pi = node as ProcessingInstruction
+    const pi = node as XmlProcessingInstruction
     out.push(`<?${pi.target}${pi.data ? ` ${pi.data}` : ''}?>`)
     return
   }
 
   if (node.nodeType !== 1) return
 
-  const el = node as Element
+  const el = node as XmlElement
   const rendered = new Map(renderedAncestorNamespaces)
 
   const nsToRender: Array<{ prefix: string; uri: string }> = []
@@ -147,7 +154,7 @@ function canonicalizeNode(
     return a.prefix < b.prefix ? -1 : 1
   })
 
-  const attrs: Attr[] = []
+  const attrs: XmlAttr[] = []
   for (let i = 0; i < el.attributes.length; i++) {
     const attr = el.attributes.item(i)
     if (attr && !isNamespaceAttribute(attr)) attrs.push(attr)
@@ -184,7 +191,7 @@ function canonicalizeNode(
  * namespaces dos ancestrais entra como se o elemento fosse a raiz.
  * Exportada para os testes assinarem com o MESMO algoritmo da verificação.
  */
-export function canonicalizeXmlElement(element: Element): string {
+export function canonicalizeXmlElement(element: XmlElement): string {
   const out: string[] = []
   canonicalizeNode(element, new Map(), out)
   return out.join('')
@@ -194,10 +201,10 @@ export function canonicalizeXmlElement(element: Element): string {
 // Assinatura XMLDSig
 // ---------------------------------------------------------------------------
 
-function byLocalName(root: Document | Element, name: string): Element[] {
+function byLocalName(root: XmlDocument | XmlElement, name: string): XmlElement[] {
   const target = name.toLowerCase()
   const list = root.getElementsByTagName('*')
-  const out: Element[] = []
+  const out: XmlElement[] = []
   for (let i = 0; i < list.length; i++) {
     const el = list.item(i)
     if (!el) continue
@@ -207,23 +214,23 @@ function byLocalName(root: Document | Element, name: string): Element[] {
   return out
 }
 
-function directChildren(el: Element, name: string): Element[] {
+function directChildren(el: XmlElement, name: string): XmlElement[] {
   const target = name.toLowerCase()
-  const out: Element[] = []
+  const out: XmlElement[] = []
   for (let child = el.firstChild; child; child = child.nextSibling) {
     if (child.nodeType !== 1) continue
-    const node = child as Element
+    const node = child as XmlElement
     const local = (node.localName || node.nodeName.split(':').pop() || '').toLowerCase()
     if (local === target) out.push(node)
   }
   return out
 }
 
-function firstChild(el: Element, name: string): Element | null {
+function firstChild(el: XmlElement, name: string): XmlElement | null {
   return directChildren(el, name)[0] ?? null
 }
 
-function parseXmlDocument(xml: string): Document | null {
+function parseXmlDocument(xml: string): XmlDocument | null {
   try {
     const doc = new DOMParser().parseFromString(xml, 'text/xml')
     if (!doc || !doc.documentElement) return null
@@ -235,7 +242,7 @@ function parseXmlDocument(xml: string): Document | null {
   }
 }
 
-function findElementById(doc: Document, id: string): Element | null {
+function findElementById(doc: XmlDocument, id: string): XmlElement | null {
   const list = doc.getElementsByTagName('*')
   for (let i = 0; i < list.length; i++) {
     const el = list.item(i)
@@ -268,7 +275,7 @@ function certificateCn(subject: string): string | null {
   return match?.[1]?.trim() ?? null
 }
 
-function verifyOneSignature(doc: Document, signature: Element): NfeSignatureResult {
+function verifyOneSignature(doc: XmlDocument, signature: XmlElement): NfeSignatureResult {
   const signedInfo = firstChild(signature, 'SignedInfo')
   if (!signedInfo) return { ok: false, reason: 'signedinfo_ausente' }
 

@@ -67,6 +67,10 @@ describe('DF-e — política de status', () => {
     expect(resolverStatusPersistido('AGUARDANDO_CIENCIA', 'RESUMO')).toBe('AGUARDANDO_CIENCIA')
     expect(resolverStatusPersistido('RESUMO', 'COMPLETO')).toBe('COMPLETO')
     expect(resolverStatusPersistido(null, 'RESUMO')).toBe('RESUMO')
+    // Re-coleta de chaves do SIGA não pode rebaixar o que já foi baixado.
+    expect(resolverStatusPersistido('COMPLETO', 'COLETANDO')).toBe('COMPLETO')
+    expect(resolverStatusPersistido('RESUMO', 'COLETANDO')).toBe('RESUMO')
+    expect(resolverStatusPersistido('COLETANDO', 'RESUMO')).toBe('RESUMO')
   })
 })
 

@@ -64,6 +64,27 @@ export function useDfeDocumentsPage(
   })
 }
 
+/**
+ * Progresso real da coleta das chaves visíveis. Só polla enquanto `enabled`
+ * (há linha em coleta na página): parado, custo zero; ativo, 4 s.
+ */
+export function useDfeColetaProgresso(
+  companyId: string | null | undefined,
+  chaves: string[],
+  enabled = true,
+) {
+  const assinatura = React.useMemo(() => [...chaves].sort().join(','), [chaves])
+  return useQuery({
+    queryKey: ['dfe', 'coletaProgresso', companyId || 'all', assinatura] as const,
+    queryFn: () => dfeApi.dfeDocumentsColetaProgresso(companyId, chaves),
+    enabled: enabled && chaves.length > 0,
+    refetchInterval: enabled && chaves.length > 0 ? 4_000 : false,
+    refetchIntervalInBackground: false,
+    staleTime: 0,
+    gcTime: 60_000,
+  })
+}
+
 export function useDfePartyOptions(
   pole: 'emitente' | 'destinatario',
   search: string | null | undefined,
@@ -137,6 +158,18 @@ export function useDfeDocumentEvents(id: string | null, enabled = true) {
     queryFn: () => dfeApi.dfeDocumentEvents(id as string),
     enabled: enabled && Boolean(id),
     staleTime: 30_000,
+    gcTime: 10 * 60_000,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  })
+}
+
+export function useDfeDocumentImpostos(id: string | null, enabled = true) {
+  return useQuery({
+    queryKey: ['dfe', 'documentImpostos', id ?? ''] as const,
+    queryFn: () => dfeApi.dfeDocumentImpostos(id as string),
+    enabled: enabled && Boolean(id),
+    staleTime: 60_000,
     gcTime: 10 * 60_000,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,

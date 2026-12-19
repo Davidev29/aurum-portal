@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import forge from 'node-forge'
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom'
+import type { Document as XmlDocument, Element as XmlElement } from '@xmldom/xmldom'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { createDatabase } from '../../electron/main/db/database'
 import { createClient } from '../../electron/main/db/repositories/clients'
@@ -75,7 +76,7 @@ beforeAll(() => {
     .replace(/\s+/g, '')
 })
 
-function firstByLocalName(root: Document | Element, name: string): Element | null {
+function firstByLocalName(root: XmlDocument | XmlElement, name: string): XmlElement | null {
   const list = root.getElementsByTagName('*')
   for (let i = 0; i < list.length; i++) {
     const el = list.item(i)

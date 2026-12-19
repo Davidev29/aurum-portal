@@ -9,6 +9,8 @@ import type { AppSettings } from '../../../shared/types'
 import type { AppDatabase } from '../db/database'
 import { AppError } from '../errors'
 import * as docRepo from './repositories/dfe-documents'
+import * as progressoRepo from './repositories/dfe-coleta-progresso'
+import { extrairImpostos } from './dfe-impostos'
 import * as eventRepo from './repositories/dfe-events'
 import * as nsuRepo from './repositories/dfe-nsu-control'
 import * as serviceNsuRepo from './repositories/dfe-service-nsu-control'
@@ -16,7 +18,6 @@ import * as syncLogRepo from './repositories/dfe-sync-logs'
 import * as inboxRepo from './repositories/dfe-inbox'
 import { syncCompany, syncAllCompanies } from './dfe-sync'
 import { syncServiceCompany } from './dfe-sync-servico'
-import { ufCodigoIbge } from './dfe-servico-distribuicao'
 import { enviarManifestacao } from './dfe-manifestacao-client'
 import { processarCiencia } from './dfe-manifestacao-job'
 import { readFile } from 'node:fs/promises'
@@ -214,6 +215,7 @@ async function ensureDocumentXml(
         const chosen =
           transports.find((t) => poles.has((t.cnpj ?? '').replace(/\D/g, ''))) ?? transports[0]!
         const { fetchDocumentoServicoPorNsu } = await import('./dfe-sync-servico')
+        const { getClient } = await import('../db/repositories/clients')
         const saved = await fetchDocumentoServicoPorNsu(
           db,
           doc.companyId,
@@ -224,6 +226,8 @@ async function ensureDocumentXml(
           'producao',
           chosen.fetchImpl,
           rootPath,
+          // cUF do serviço estadual segue o estado do cliente dono da nota.
+          { cUF: getClient(db, doc.companyId)?.uf ?? undefined },
         )
         if (saved) {
           const refreshed = docRepo.getById(db, doc.id)
@@ -341,6 +345,20 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
     return docRepo.listIdsFiltered(db, { ...(input ?? {}) })
   })
 
+  // Progresso real por chave (fila DF-e/SVRS, portal e status) para a
+  // animação da listagem ser reativa de fato, não um spinner decorativo.
+  handle(
+    IPC.dfe.documents.coletaProgresso,
+    z.object({
+      companyId: z.string().optional().nullable(),
+      chaves: z.array(z.string()).max(500),
+    }),
+    async (input) => {
+      assertEnabled(deps)
+      return progressoRepo.progressoPorChaves(db, input.companyId, input.chaves)
+    },
+  )
+
   handle(
     IPC.dfe.documents.partyOptions,
     z
@@ -434,6 +452,15 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
       temXml: Boolean(evento.xmlPath),
       createdAt: evento.createdAt,
     }))
+  })
+
+  handle(IPC.dfe.documents.impostos, z.object({ id: z.string().min(1) }), async (input) => {
+    assertEnabled(deps)
+    const doc = docRepo.getById(db, input.id)
+    if (!doc) throw new AppError('NOT_FOUND', 'Documento DF-e nao encontrado')
+    const rootPath = getRootPath(deps)
+    const xml = await ensureDocumentXml(db, rootPath, doc, deps.vault)
+    return extrairImpostos(doc, xml)
   })
 
   handle(
@@ -636,7 +663,10 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
             fetchImpl,
             rootPath,
             {
-              cUF: ufCodigoIbge((clientRow as { uf?: string } | null)?.uf),
+              // Sigla (o sync converte para o código IBGE): passar o código
+              // pronto aqui faria a conversão acontecer duas vezes e cair no
+              // fallback SP, consultando o estado errado.
+              cUF: clientRow?.uf ?? undefined,
               onBatchLocated: (count, cStat) => {
                 located += count
                 deps.broadcast?.(IPC.events.dfeProgress, {
@@ -1334,10 +1364,26 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
         enfileiradas: resultado.enfileiradas,
         coletando: resultado.coletando,
         denegados: resultado.denegados,
+        erros: resultado.erros,
         status: resultado.status,
         modelos: input?.modelos?.join(',') ?? '55,65',
         periodoIni: input?.periodoIni ?? null,
         periodoFim: input?.periodoFim ?? null,
+        porEmpresa: resultado.porEmpresa.map((empresa) => ({
+          companyId: empresa.companyId,
+          enfileiradas: empresa.enfileiradas,
+          coletando: empresa.coletando,
+          denegados: empresa.denegados,
+          erro: empresa.erro,
+          modelos: empresa.modelos.map((modelo) => ({
+            modelo: modelo.modelo,
+            layout: modelo.layout,
+            chavesUnicas: modelo.chavesUnicas,
+            enfileiradas: modelo.enfileiradas,
+            rejeitadas: modelo.rejeitadas,
+            diagnosticos: modelo.diagnosticos,
+          })),
+        })),
       })
       return { ok: true, ...resultado }
     },

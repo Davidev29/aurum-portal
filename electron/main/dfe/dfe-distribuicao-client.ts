@@ -22,7 +22,16 @@ function padNsu(nsu: string): string {
   return nsu.padStart(15, '0')
 }
 
-export function buildEnvelope(cnpj: string, ultNsu: string, tpAmb: '1' | '2' = '1'): string {
+export function buildEnvelope(
+  cnpj: string,
+  ultNsu: string,
+  tpAmb: '1' | '2' = '1',
+  cUF?: string | null,
+): string {
+  // cUFAutor é opcional (NT 2014.002, A04). Só é enviado quando a UF do
+  // interessado é conhecida: um código fixo (o antigo 35/SP) descrevia a
+  // empresa errada.
+  const cUfTag = cUF ? `<cUFAutor>${cUF}</cUFAutor>` : ''
   return `<?xml version="1.0" encoding="UTF-8"?>
 <soap12:Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
                  xmlns:xsd="http://www.w3.org/2001/XMLSchema"
@@ -31,8 +40,7 @@ export function buildEnvelope(cnpj: string, ultNsu: string, tpAmb: '1' | '2' = '
     <nfeDistDFeInteresse xmlns="http://www.portalfiscal.inf.br/nfe/wsdl/NFeDistribuicaoDFe">
       <nfeDadosMsg>
         <distDFeInt xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.01">
-          <tpAmb>${tpAmb}</tpAmb>
-          <cUFAutor>35</cUFAutor>
+          <tpAmb>${tpAmb}</tpAmb>${cUfTag}
           <CNPJ>${cnpj}</CNPJ>
           <distNSU>
             <ultNSU>${padNsu(ultNsu)}</ultNSU>
@@ -50,8 +58,9 @@ export async function consultarDistribuicao(
   ultNsu: string,
   fetchImpl: typeof fetch,
   tpAmb: '1' | '2' = '1',
+  cUF?: string | null,
 ): Promise<DistribuicaoResult> {
-  const body = buildEnvelope(cnpj, ultNsu, tpAmb)
+  const body = buildEnvelope(cnpj, ultNsu, tpAmb, cUF)
   const res = await fetchImpl(url, {
     method: 'POST',
     headers: {
@@ -95,10 +104,14 @@ export function parseDistribuicaoXml(text: string, ultNsuFallback: string): Dist
       const b64 = rawContent.replace(/\s+/g, '')
       try {
         const buf = Buffer.from(b64, 'base64')
-        xml = gunzipSync(buf).toString('utf8')
+        const descompactado = gunzipSync(buf).toString('utf8')
+        xml = descompactado.trim().startsWith('<') ? descompactado : ''
       } catch {
         try {
-          xml = Buffer.from(b64, 'base64').toString('utf8')
+          // Lote antigo/plain: só aceita se for XML de verdade (base64
+          // corrompido decodifica para lixo binário).
+          const plano = Buffer.from(b64, 'base64').toString('utf8')
+          xml = plano.trim().startsWith('<') ? plano : ''
         } catch {
           xml = ''
         }
@@ -123,7 +136,9 @@ export function buildEnvelopeConsChNFe(
   cnpj: string,
   chaveAcesso: string,
   tpAmb: '1' | '2' = '1',
+  cUF?: string | null,
 ): string {
+  const cUfTag = cUF ? `<cUFAutor>${cUF}</cUFAutor>` : ''
   return `<?xml version="1.0" encoding="UTF-8"?>
 <soap12:Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
                  xmlns:xsd="http://www.w3.org/2001/XMLSchema"
@@ -132,8 +147,7 @@ export function buildEnvelopeConsChNFe(
     <nfeDistDFeInteresse xmlns="http://www.portalfiscal.inf.br/nfe/wsdl/NFeDistribuicaoDFe">
       <nfeDadosMsg>
         <distDFeInt xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.01">
-          <tpAmb>${tpAmb}</tpAmb>
-          <cUFAutor>35</cUFAutor>
+          <tpAmb>${tpAmb}</tpAmb>${cUfTag}
           <CNPJ>${cnpj}</CNPJ>
           <consChNFe>
             <chNFe>${chaveAcesso}</chNFe>
@@ -155,8 +169,9 @@ export async function consultarPorChave(
   chaveAcesso: string,
   fetchImpl: typeof fetch,
   tpAmb: '1' | '2' = '1',
+  cUF?: string | null,
 ): Promise<DistribuicaoResult> {
-  const body = buildEnvelopeConsChNFe(cnpj, chaveAcesso, tpAmb)
+  const body = buildEnvelopeConsChNFe(cnpj, chaveAcesso, tpAmb, cUF)
   const res = await fetchImpl(url, {
     method: 'POST',
     headers: {

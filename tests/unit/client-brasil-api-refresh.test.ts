@@ -110,6 +110,69 @@ describe('enriquecimento Brasil API — apenas CNPJ', () => {
     }
   })
 
+  it('applyCompanyDataToClient preenche contato, endereço e UF sem tocar no resto', () => {
+    const { db, close } = createDatabase(':memory:')
+    try {
+      const client = createClient(db, {
+        type: 'PJ',
+        name: 'NOME ANTIGO',
+        document: CNPJ_OK,
+        uf: 'SP',
+        tags: ['fiscal'],
+        consent: true,
+      })
+      const { client: adjusted, changed } = applyCompanyDataToClient(db, client, {
+        name: 'NOME NOVO LTDA',
+        tradeName: null,
+        email: null,
+        phone: null,
+        uf: 'CE',
+        municipio: 'Fortaleza',
+        codigoMunicipioIbge: '2304400',
+        logradouro: 'Av. Bezerra de Menezes',
+        numero: '500',
+        complemento: null,
+        bairro: 'Centro',
+        cep: '60000000',
+      })
+      expect(changed).toBe(true)
+      expect(adjusted).toMatchObject({
+        name: 'NOME NOVO LTDA',
+        uf: 'CE',
+        municipio: 'Fortaleza',
+        codigoMunicipioIbge: '2304400',
+        logradouro: 'Av. Bezerra de Menezes',
+        numero: '500',
+        bairro: 'Centro',
+        cep: '60000000',
+      })
+      // Documento, tags, status e consentimento permanecem.
+      expect(adjusted.document).toBe(CNPJ_OK)
+      expect(adjusted.tags).toEqual(['fiscal'])
+      expect(adjusted.status).toBe('active')
+      expect(adjusted.consentAt).not.toBeNull()
+      // Sem novidade, não muda.
+      expect(
+        applyCompanyDataToClient(db, adjusted, {
+          name: 'NOME NOVO LTDA',
+          tradeName: null,
+          email: null,
+          phone: null,
+          uf: 'CE',
+          municipio: 'Fortaleza',
+          codigoMunicipioIbge: '2304400',
+          logradouro: 'Av. Bezerra de Menezes',
+          numero: '500',
+          complemento: null,
+          bairro: 'Centro',
+          cep: '60000000',
+        }).changed,
+      ).toBe(false)
+    } finally {
+      close()
+    }
+  })
+
   it('refreshAll atualiza todos os PJ, ignora PF e tolera indisponível', async () => {
     const { db, close } = createDatabase(':memory:')
     try {
@@ -426,7 +489,7 @@ function makeService(records: WindowsCertificateRecord[], lookup: CompanyLookupF
 }
 
 describe('importação de certificado — cadastro completo via Brasil API', () => {
-  it('novo cliente recebe razão social/e-mail/telefone, usando apenas o CNPJ', async () => {
+  it('novo cliente recebe razão social, contato e endereço usando apenas o CNPJ', async () => {
     const calls: Array<{ cnpj: string; enabled: boolean }> = []
     const { db, close, service } = makeService(
       [windowsRecord({ holderName: 'Nome Errado Do Certificado' })],
@@ -437,6 +500,13 @@ describe('importação de certificado — cadastro completo via Brasil API', () 
           tradeName: 'Oficial',
           email: 'oficial@empresa.com.br',
           phone: '1130000000',
+          uf: 'CE',
+          municipio: 'Fortaleza',
+          codigoMunicipioIbge: '2304400',
+          logradouro: 'Av. Bezerra de Menezes',
+          numero: '500',
+          bairro: 'Centro',
+          cep: '60000000',
         }
       },
     )
@@ -449,6 +519,10 @@ describe('importação de certificado — cadastro completo via Brasil API', () 
       expect(client?.email).toBe('oficial@empresa.com.br')
       expect(client?.phone).toBe('1130000000')
       expect(client?.type).toBe('PJ')
+      expect(client?.uf).toBe('CE')
+      expect(client?.municipio).toBe('Fortaleza')
+      expect(client?.codigoMunicipioIbge).toBe('2304400')
+      expect(client?.cep).toBe('60000000')
       // Certificado mantém o nome do titular; o cadastro usa a razão social.
       expect(result.certificates[0]?.holderName).toBe('Nome Errado Do Certificado')
     } finally {

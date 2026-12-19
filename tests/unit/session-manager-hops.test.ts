@@ -60,6 +60,9 @@ function fakeRecord(overrides: AnyRecord = {}): AnyRecord {
         focus: vi.fn(),
         isDestroyed: () => false,
         reload: vi.fn(),
+        getURL: () => 'https://siga.sefaz.ce.gov.br/ui/selecao-contribuinte',
+        canGoBack: () => false,
+        canGoForward: () => false,
       },
     },
     ...overrides,
@@ -169,6 +172,19 @@ describe('FGTS Digital — revelação do perfil mantém o watcher ativo', () =>
 })
 
 describe('sessão headless de worker (background)', () => {
+  it('listVisible esconde sessões de automação; list mantém o uso interno', () => {
+    const instance = manager() as any
+    instance.sessions.set('worker', fakeRecord({ id: 'worker', background: true }))
+    instance.sessions.set('operador', fakeRecord({ id: 'operador', background: false }))
+    expect(instance.listVisible().map((s: { id: string }) => s.id)).toEqual(['operador'])
+    expect(
+      instance
+        .list()
+        .map((s: { id: string }) => s.id)
+        .sort(),
+    ).toEqual(['operador', 'worker'])
+  })
+
   it('não mostra, não foca e não redimensiona a view sem pedido do operador', () => {
     const record = fakeRecord({ background: true, revealedByUser: false })
     ;(manager() as any).revealPortal(record)

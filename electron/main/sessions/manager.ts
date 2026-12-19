@@ -165,8 +165,32 @@ interface ManagedSession {
   adhoc?: boolean
   /** Sessão de segundo plano (worker): janela oculta sem revelação automática. */
   background: boolean
+  /** Scripts injetados a cada dom-ready enquanto a sessão é um worker oculto. */
+  injectScripts: string[]
+  /** Captura o Authorization da partição em memória (worker SIGA). */
+  captureAuthorization: boolean
   /** O operador pediu para ver esta sessão (focar/revelar) — vence o background. */
   revealedByUser: boolean
+}
+
+/**
+ * Extensão interna (main-only) do pedido de sessão: scripts injetados a cada
+ * `dom-ready` de sessões de worker ocultas. Fica FORA de `SessionOpenRequest`
+ * compartilhado para que o renderer nunca consiga enviá-los pelo IPC.
+ */
+interface SessionOpenRequestInterno extends SessionOpenRequest {
+  injectScripts?: string[]
+  /**
+   * Sessão de segundo plano (workers): a janela nasce oculta e nunca é
+   * revelada/focada automaticamente. Fora do contrato do renderer.
+   */
+  background?: boolean
+  /**
+   * Captura em memória o header Authorization das requisições da partição
+   * (usado pela lane SIGA para repetir o Bearer da SPA). Nunca exposto ao
+   * renderer nem persistido.
+   */
+  captureAuthorization?: boolean
 }
 
 /** Estado main-side da gravação ativa (por sessão). */
@@ -246,16 +270,38 @@ export interface SessionManagerDeps {
   }) => void
 }
 
+/** `exp` (ms) do payload de um JWT Bearer; null quando opaco/ilegível. */
+function expDoJwt(authorization: string): number | null {
+  const jwt = authorization.replace(/^Bearer\s+/i, '')
+  const partes = jwt.split('.')
+  if (partes.length !== 3) return null
+  try {
+    const payload = JSON.parse(Buffer.from(partes[1]!, 'base64url').toString('utf8')) as {
+      exp?: unknown
+    }
+    return typeof payload.exp === 'number' ? payload.exp * 1000 : null
+  } catch {
+    return null
+  }
+}
+
 export class SessionManager {
   private readonly sessions = new Map<string, ManagedSession>()
   private readonly partitionUsage = new Map<string, number>()
   private readonly configuredPartitions = new Set<string>()
   private readonly wizards = new Map<string, WizardRecord>()
+  /** Último Bearer visto por partição (memória; nunca vai ao renderer/log). */
+  private readonly authorizationByPartition = new Map<
+    string,
+    { valor: string; expMs: number | null }
+  >()
+  /** Partições com captura de Authorization já registrada. */
+  private readonly authorizationCapture = new Set<string>()
   private quitting = false
 
   constructor(private readonly deps: SessionManagerDeps) {}
 
-  async open(request: SessionOpenRequest): Promise<SessionOpenResult> {
+  async open(request: SessionOpenRequestInterno): Promise<SessionOpenResult> {
     const settings = this.deps.getSettings()
     if (this.sessions.size >= settings.sessionLimit) {
       throw new AppError(
@@ -387,6 +433,7 @@ export class SessionManager {
     const id = randomUUID()
     const openedAt = new Date().toISOString()
     const remoteSession = this.preparePartition(partition)
+    if (request.captureAuthorization) this.ensureAuthorizationCapture(partition)
     const context: SessionContext = {
       sessionId: id,
       clientId: client.id,
@@ -521,6 +568,8 @@ export class SessionManager {
       bootSafetyTimer: null,
       recording: null,
       background: request.background === true,
+      injectScripts: request.injectScripts ?? [],
+      captureAuthorization: request.captureAuthorization === true,
       revealedByUser: false,
     }
     this.sessions.set(id, record)
@@ -632,8 +681,7 @@ export class SessionManager {
         record.statusMessage = `Falha ao carregar: ${errorDescription}`
         record.lastError = errorDescription
         updateSessionRow(this.deps.db, id, 'manual', errorDescription)
-        this.deps.onSessionError({
-          sessionId: id,
+        this.notificarErroSessao(record, {
           type: 'load_failed',
           message: record.statusMessage,
         })
@@ -655,6 +703,8 @@ export class SessionManager {
       authMethod: request.authMethod,
       certificateId,
       partition,
+      background: request.background === true,
+      injectedScripts: request.injectScripts?.length ?? 0,
       ...(request.origin ? { origin: request.origin } : {}),
     })
     if (certificateId) markCertificateUsed(this.deps.db, certificateId)
@@ -682,6 +732,72 @@ export class SessionManager {
       )
     }
     return (eligible[0] as { id: string }).id
+  }
+
+  /**
+   * Observa (sem alterar) o header Authorization das requisições da partição.
+   * O Bearer da SPA é efêmero e fica SÓ em memória: nunca é logado,
+   * persistido ou enviado ao renderer. Usado pela lane SIGA para repetir o
+   * token que a própria SPA já usa nas chamadas `/api/v1`.
+   */
+  private ensureAuthorizationCapture(partition: string): void {
+    if (this.authorizationCapture.has(partition)) return
+    this.authorizationCapture.add(partition)
+    const ses = electronSession.fromPartition(partition)
+    ses.webRequest.onBeforeSendHeaders(
+      { urls: ['https://siga.sefaz.ce.gov.br/*'] },
+      (details, callback) => {
+        try {
+          // Sem filtro de resourceType: a SPA pode emitir por fetch, XHR ou
+          // outro tipo; o header Bearer da própria origem é o discriminador.
+          const header = Object.entries(details.requestHeaders).find(
+            ([nome]) => nome.toLowerCase() === 'authorization',
+          )?.[1]
+          if (typeof header === 'string' && /^Bearer\s+\S+/i.test(header.trim())) {
+            const valor = header.trim()
+            const expMs = expDoJwt(valor)
+            // Token já vencido não é guardado (o próximo request traz o novo).
+            if (expMs === null || expMs > Date.now()) {
+              this.authorizationByPartition.set(partition, { valor, expMs })
+            }
+          }
+        } catch {
+          /* observação nunca bloqueia a requisição */
+        }
+        // Nunca modifica a requisição: só observa.
+        callback({})
+      },
+    )
+  }
+
+  /**
+   * Bearer observado nas requisições da partição desta sessão (somente
+   * memória, só para sessões que pediram captura). Nunca vai ao renderer.
+   * Token vencido é descartado na leitura.
+   */
+  authorizationFor(id: string): string | null {
+    const record = this.sessions.get(id)
+    if (!record || record.closed || !record.captureAuthorization) return null
+    const capturado = this.authorizationByPartition.get(record.partition)
+    if (!capturado) return null
+    if (capturado.expMs !== null && capturado.expMs <= Date.now()) {
+      this.authorizationByPartition.delete(record.partition)
+      return null
+    }
+    return capturado.valor
+  }
+
+  /** Descarta o Bearer capturado (ex.: antes de forçar a renovação da sessão). */
+  esquecerAuthorization(id: string): void {
+    const record = this.sessions.get(id)
+    if (record) this.authorizationByPartition.delete(record.partition)
+  }
+
+  /** Expiração (ms) do Bearer capturado desta sessão; null = desconhecida/ausente. */
+  authorizationExpiraEm(id: string): number | null {
+    const record = this.sessions.get(id)
+    if (!record || record.closed || !record.captureAuthorization) return null
+    return this.authorizationByPartition.get(record.partition)?.expMs ?? null
   }
 
   private preparePartition(partition: string): Session {
@@ -730,10 +846,16 @@ export class SessionManager {
           (session) => session.partition === partition && !session.closed,
         )
         const sessionId = daParticao.length === 1 ? daParticao[0]!.id : undefined
+        const dono = daParticao.length === 1 ? daParticao[0]! : null
+        const oculta = Boolean(dono?.background && !dono.revealedByUser)
+        // Worker oculto não gera notificação de download na interface.
+        const notificar = (progresso: Parameters<typeof this.deps.onDownloadProgress>[0]) => {
+          if (!oculta) this.deps.onDownloadProgress(progresso)
+        }
         const extension = path.extname(filename).toLowerCase()
         if (BLOCKED_DOWNLOAD_EXTENSIONS.has(extension)) {
           item.cancel()
-          this.deps.onDownloadProgress({
+          notificar({
             id: randomUUID(),
             filename,
             state: 'cancelled',
@@ -754,7 +876,7 @@ export class SessionManager {
         }
         item.setSavePath(savePath)
         const id = randomUUID()
-        this.deps.onDownloadProgress({
+        notificar({
           id,
           filename,
           state: 'started',
@@ -764,7 +886,7 @@ export class SessionManager {
           sessionId,
         })
         item.on('updated', (_event, state) => {
-          this.deps.onDownloadProgress({
+          notificar({
             id,
             filename,
             state: state === 'interrupted' ? 'interrupted' : 'progressing',
@@ -775,7 +897,7 @@ export class SessionManager {
           })
         })
         item.once('done', (_event, state) => {
-          this.deps.onDownloadProgress({
+          notificar({
             id,
             filename,
             state: state === 'completed' ? 'completed' : state,
@@ -795,11 +917,30 @@ export class SessionManager {
     contents.on('dom-ready', () => {
       // Remove a marca mais óbvia de automação: navigator.webdriver.
       // Seguindo a forma de qualquer navegador comum.
+      const esconderAutomacao =
+        'try{Object.defineProperty(navigator,"webdriver",{get:()=>undefined,configurable:true})}catch(e){}'
+      // Sessão de worker invisível: um alert/confirm nativo bloquearia a
+      // página sem ninguém para clicar OK. Neutraliza os diálogos enquanto a
+      // sessão estiver em segundo plano (uma ação do operador devolve os
+      // diálogos normais na próxima navegação revelada).
+      const silenciarDialogos =
+        record.background && !record.revealedByUser
+          ? 'try{window.alert=()=>undefined;window.confirm=()=>true;window.prompt=()=>null}catch(e){}'
+          : ''
       void contents
-        .executeJavaScript(
-          'try{Object.defineProperty(navigator,"webdriver",{get:()=>undefined,configurable:true})}catch(e){}',
-        )
+        .executeJavaScript(`${esconderAutomacao}${silenciarDialogos}`)
         .catch(() => undefined)
+      // Sessão de worker oculta: injeta os scripts do chamador (ex.: captura do
+      // token Bearer da própria SPA) em cada página, sem interação humana.
+      if (record.background && !record.revealedByUser) {
+        for (const script of record.injectScripts ?? []) {
+          void contents.executeJavaScript(script).catch(() => undefined)
+        }
+      }
+    })
+    contents.on('will-prevent-unload', (event) => {
+      // beforeunload de um worker oculto nunca deve travar a navegação.
+      if (record.background && !record.revealedByUser) event.preventDefault()
     })
     contents.on('will-attach-webview', (event) => event.preventDefault())
     contents.on('will-navigate', (event, url) => {
@@ -814,8 +955,7 @@ export class SessionManager {
       if (!this.isAllowedUrl(url, record.allowedDomains)) {
         event.preventDefault()
         const host = hostnameOf(url) ?? 'dominio desconhecido'
-        this.deps.onSessionError({
-          sessionId: record.id,
+        this.notificarErroSessao(record, {
           type: 'load_failed',
           message: `Redirecionamento bloqueado para ${host}`,
         })
@@ -824,7 +964,7 @@ export class SessionManager {
     contents.on('did-create-window', (child) => {
       child.setMenu(null)
       record.popups.add(child)
-      if (this.shouldHidePopupsNow(record.partition)) {
+      if (this.shouldHidePopupsNow(record)) {
         child.once('ready-to-show', () => {
           if (record.background && !record.revealedByUser) return
           if (record.status === 'authenticated' || record.requiresHumanAction) child.show()
@@ -875,7 +1015,12 @@ export class SessionManager {
   ): Electron.WindowOpenHandlerResponse {
     // Em sessao por certificado ainda nao autenticada, popups nascem ocultos
     // (revelados junto com o portal na autenticacao/revelacao explicita).
-    const hidePopup = this.shouldHidePopupsNow(partition)
+    // A decisao usa o dono do popup, nunca "a primeira sessão da partição"
+    // (partição pode ter operador e worker ao mesmo tempo).
+    const hidePopup = this.shouldHidePopupsNow(
+      this.sessions.get(context.sessionId) ?? null,
+      partition,
+    )
     if (url === 'about:blank') {
       return {
         action: 'allow',
@@ -992,17 +1137,20 @@ export class SessionManager {
     this.emit()
   }
 
-  private shouldHidePopupsNow(partition: string): boolean {
-    const record = Array.from(this.sessions.values()).find(
-      (session) => session.partition === partition && !session.closed,
+  private shouldHidePopupsNow(record: ManagedSession | null, partition?: string): boolean {
+    if (record) {
+      if (record.background && !record.revealedByUser) return true
+      return (
+        record.authMethod === 'certificate' &&
+        record.status !== 'authenticated' &&
+        !record.requiresHumanAction
+      )
+    }
+    // Sem dono identificado: fail-closed se a partição só tem workers ocultos.
+    const daParticao = Array.from(this.sessions.values()).filter(
+      (session) => !session.closed && session.partition === partition,
     )
-    if (!record) return false
-    if (record.background && !record.revealedByUser) return true
-    return (
-      record.authMethod === 'certificate' &&
-      record.status !== 'authenticated' &&
-      !record.requiresHumanAction
-    )
+    return daParticao.length > 0 && daParticao.every((s) => s.background && !s.revealedByUser)
   }
 
   private popupWindowOptions(
@@ -1349,8 +1497,7 @@ export class SessionManager {
           message: resultMessage.slice(0, 500),
           agentic: result.failedStep === null,
         })
-        this.deps.onSessionError({
-          sessionId: record.id,
+        this.notificarErroSessao(record, {
           type: 'recipe_failed',
           message: resultMessage,
         })
@@ -1373,8 +1520,7 @@ export class SessionManager {
         serviceId: record.serviceId,
         message: record.lastError.slice(0, 500),
       })
-      this.deps.onSessionError({
-        sessionId: record.id,
+      this.notificarErroSessao(record, {
         type: 'recipe_failed',
         message: record.statusMessage,
       })
@@ -1616,6 +1762,17 @@ export class SessionManager {
       .map((session) => this.toView(session))
   }
 
+  /**
+   * Sessões que podem aparecer na interface. Sessões de automação em segundo
+   * plano (workers) permanecem invisíveis até o operador pedir explicitamente
+   * para vê-las; o uso interno continua enxergando tudo via `list()`.
+   */
+  listVisible(): PortalSession[] {
+    return Array.from(this.sessions.values())
+      .filter((session) => !session.closed && (!session.background || session.revealedByUser))
+      .map((session) => this.toView(session))
+  }
+
   details(id: string): SessionDetails | null {
     const record = this.sessions.get(id)
     if (!record || record.closed) return null
@@ -1652,6 +1809,21 @@ export class SessionManager {
     const record = this.requireSession(id)
     const target = this.targetForRecorder(record)
     return safeExecute<unknown>(target, script, timeoutMs)
+  }
+
+  /**
+   * Reinício duro da autenticação: limpa cookies/storage/serviços da partição
+   * (isolada por cliente+certificado) e recarrega. Não afeta outras partições
+   * nem a sessão visível do usuário; a próxima navegação refaz o login por
+   * certificado do zero.
+   */
+  async limparArmazenamento(id: string): Promise<void> {
+    const record = this.requireSession(id)
+    const ses = record.view.webContents.session
+    this.authorizationByPartition.delete(record.partition)
+    await ses.clearStorageData()
+    await ses.clearCache()
+    record.view.webContents.reload()
   }
 
   navigate(id: string, url: string): void {
@@ -1801,7 +1973,7 @@ export class SessionManager {
     record.statusMessage = message
     record.lastError = message
     updateSessionRow(this.deps.db, sessionId, 'manual', message)
-    this.deps.onSessionError({ sessionId, type: 'certificate_not_offered', message })
+    this.notificarErroSessao(record, { type: 'certificate_not_offered', message })
     this.emit()
   }
 
@@ -1831,6 +2003,12 @@ export class SessionManager {
     }
     record.popups.clear()
     this.sessions.delete(record.id)
+    // Última sessão da partição: o Bearer capturado (memória) é descartado.
+    if (
+      !Array.from(this.sessions.values()).some((s) => !s.closed && s.partition === record.partition)
+    ) {
+      this.authorizationByPartition.delete(record.partition)
+    }
     const usage = (this.partitionUsage.get(record.partition) ?? 1) - 1
     if (usage <= 0) {
       this.partitionUsage.delete(record.partition)
@@ -2158,6 +2336,8 @@ export class SessionManager {
       requiresHumanAction: false,
       bootSafetyTimer: null,
       background: false,
+      injectScripts: [],
+      captureAuthorization: false,
       revealedByUser: true,
       recording: {
         wizardId,
@@ -2701,7 +2881,24 @@ export class SessionManager {
   }
 
   private emit(): void {
-    this.deps.onSessionsChanged(this.list())
+    // A interface nunca recebe sessões de automação em segundo plano.
+    this.deps.onSessionsChanged(this.listVisible())
+  }
+
+  /**
+   * Erro de sessão de worker em segundo plano nunca vira notificação na UI:
+   * o operador não deve ver a automação acontecer. O estado continua na
+   * auditoria/log e na sessão interna.
+   */
+  private notificarErroSessao(
+    record: ManagedSession,
+    event: {
+      type: 'certificate_not_offered' | 'certificate_missing' | 'recipe_failed' | 'load_failed'
+      message: string
+    },
+  ): void {
+    if (record.background && !record.revealedByUser) return
+    this.deps.onSessionError({ sessionId: record.id, ...event })
   }
 
   private record(

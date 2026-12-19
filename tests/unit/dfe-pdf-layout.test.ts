@@ -4,6 +4,7 @@ import {
   DFE_ITEM_COLS,
   DFE_PDF_GEOMETRY,
   DFE_PDF_LAYOUT_PRODUCER,
+  extrairInfNFeSupl,
   formatCurrencyBRL,
   generateDfePdf,
   parseFiscalNumber,
@@ -35,6 +36,15 @@ ${Array.from({ length: 40 }, (_, i) => itemDet(i + 1)).join('')}
 </nfeProc>`
 
 describe('DANFE NF-e 55 — geometria parametrizada', () => {
+  it('extrai o QR oficial e a urlChave do infNFeSupl (nunca inventa a URL)', () => {
+    const xml = `<nfeProc><NFe><infNFeSupl><qrCode><![CDATA[https://www.sefaz.rs.gov.br/NFCE/NFCE-COM.aspx?p=3526|2|1|1|ABC]]></qrCode><urlChave>www.sefaz.rs.gov.br/NFCE</urlChave></infNFeSupl></NFe></nfeProc>`
+    expect(extrairInfNFeSupl(xml)).toEqual({
+      qrCode: 'https://www.sefaz.rs.gov.br/NFCE/NFCE-COM.aspx?p=3526|2|1|1|ABC',
+      urlChave: 'www.sefaz.rs.gov.br/NFCE',
+    })
+    expect(extrairInfNFeSupl('<nfeProc/>')).toEqual({ qrCode: null, urlChave: null })
+  })
+
   it('soma das colunas dos itens fecha exatamente na largura útil', () => {
     const sum = DFE_ITEM_COLS.reduce((acc, c) => acc + c.w, 0)
     expect(sum).toBeGreaterThan(DFE_PDF_GEOMETRY.contentWidth - 0.5)

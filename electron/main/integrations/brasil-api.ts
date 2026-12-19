@@ -83,9 +83,9 @@ export async function lookupCompanyByCnpj(
     const stateRegistration = parseRegistration(
       data.inscricao_estadual ?? data.inscricaoEstadual ?? data.stateRegistration,
     )
-    const municipio =
+    let municipio =
       typeof data.municipio === 'string' && data.municipio.trim() ? data.municipio.trim() : null
-    const uf = typeof data.uf === 'string' && data.uf.trim() ? data.uf.trim().toUpperCase() : null
+    let uf = typeof data.uf === 'string' && data.uf.trim() ? data.uf.trim().toUpperCase() : null
     const logradouro =
       typeof data.logradouro === 'string' && data.logradouro.trim() ? data.logradouro.trim() : null
     const numero =
@@ -112,7 +112,13 @@ export async function lookupCompanyByCnpj(
     }
     if (codigoMunicipioIbge) {
       const found = findMunicipio(codigoMunicipioIbge)
-      if (found) codigoMunicipioIbge = found.code
+      if (found) {
+        codigoMunicipioIbge = found.code
+        // O código IBGE é a fonte mais confiável: completa município/UF quando
+        // a resposta trouxe apenas o código (a UF decide o portal do DF-e).
+        municipio = municipio ?? found.municipio
+        uf = uf ?? found.uf.toUpperCase()
+      }
     } else if (municipio && uf) {
       const found = findMunicipioByNameUf(municipio, uf)
       codigoMunicipioIbge = found?.code ?? null

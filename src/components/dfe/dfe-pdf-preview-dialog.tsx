@@ -14,6 +14,7 @@ import {
   Minus,
   Plus,
   Printer,
+  ReceiptText,
   ShieldCheck,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -28,6 +29,7 @@ import {
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { PreviewLoadingAnimation } from '@/components/ui/preview-loading-animation'
+import { DfeImpostosPanel } from './dfe-impostos-panel'
 import { useDfeDocumentEvents, useDfeDocumentPdf, useDfeDocumentXml } from '@/lib/dfe-queries'
 import type { DfeDocumentItem } from '@/lib/dfe-api'
 import { dfeEventoLabel, dfeEventoStatusDisplay, formatCnpjFull } from '@/lib/dfe-format'
@@ -413,6 +415,7 @@ export function DfePdfPreviewDialog({
   const [fitWidth, setFitWidth] = React.useState(false)
   const [canvasWidth, setCanvasWidth] = React.useState(0)
   const [eventosAberto, setEventosAberto] = React.useState(true)
+  const [impostosAberto, setImpostosAberto] = React.useState(false)
   // Snapshot congelado na abertura: a tabela pode estar atualizando ao fundo
   // (coleta/worker), mas ESTE modal continua mostrando exatamente a nota que
   // o usuário abriu — sem piscar, sem trocar srcDoc e sem perder o scroll.
@@ -448,6 +451,7 @@ export function DfePdfPreviewDialog({
       setZoom(100)
       setFitWidth(false)
       setEventosAberto(true)
+      setImpostosAberto(false)
     }
   }, [open, docId])
 
@@ -856,6 +860,33 @@ export function DfePdfPreviewDialog({
                   <Detail label="Natureza da operação" value={doc.naturezaOperacao} />
                 </div>
               ) : null}
+            </div>
+
+            {/* Impostos: mesma fonte do DANFE, exibidos por item e por total. */}
+            <div className="mt-3 border-t border-[var(--pv-border-subtle)] pt-3">
+              <button
+                type="button"
+                onClick={() => setImpostosAberto((v) => !v)}
+                aria-expanded={impostosAberto}
+                aria-controls="dfe-impostos-panel"
+                className="flex w-full items-center justify-between gap-2 rounded-md px-1 py-1 text-left hover:bg-[var(--pv-panel-2)] focus-visible:ring-2 focus-visible:ring-brand-500"
+                title={impostosAberto ? 'Ocultar impostos da nota' : 'Visualizar impostos da nota'}
+              >
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <ReceiptText className="h-3.5 w-3.5 shrink-0 text-[var(--pv-accent)]" />
+                  <span className="truncate text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--pv-faint)]">
+                    Visualizar impostos
+                  </span>
+                </span>
+                <ChevronDown
+                  className={`h-3.5 w-3.5 shrink-0 text-[var(--pv-muted)] transition-transform motion-reduce:transition-none ${impostosAberto ? 'rotate-180' : ''}`}
+                />
+              </button>
+              {impostosAberto && (
+                <div id="dfe-impostos-panel" className="mt-2.5">
+                  <DfeImpostosPanel documentId={doc.id} modelo={doc.modelo} />
+                </div>
+              )}
             </div>
 
             <div className="mt-3 border-t border-[var(--pv-border-subtle)] pt-3">

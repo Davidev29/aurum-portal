@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import type { Client, ClientFilter, ClientInput, ClientNote } from '../../../../shared/types'
 import { clientInputSchema, clientUpdateSchema } from '../../../../shared/contracts'
 import { onlyDigits } from '../../../../shared/validation'
+import { normalizeCep, normalizeUf } from '../../../../shared/address'
 import type { AppDatabase } from '../database'
 import { AppError } from '../../errors'
 import { clients, clientNotes, clientPartners, type ClientRow, type ClientNoteRow } from '../schema'
@@ -17,6 +18,13 @@ export function mapClient(row: ClientRow): Client {
     email: row.email,
     phone: row.phone,
     uf: row.uf ?? null,
+    cep: row.cep ?? null,
+    logradouro: row.logradouro ?? null,
+    numero: row.numero ?? null,
+    complemento: row.complemento ?? null,
+    bairro: row.bairro ?? null,
+    municipio: row.municipio ?? null,
+    codigoMunicipioIbge: row.codigoMunicipioIbge ?? null,
     notes: row.notes,
     honorariosCents: row.honorariosCents ?? null,
     tags: row.tags ?? [],
@@ -95,7 +103,14 @@ export function createClient(db: AppDatabase, input: ClientInput): Client {
     document,
     email: emptyToNull(parsed.email),
     phone: emptyToNull(parsed.phone),
-    uf: emptyToNull(parsed.uf)?.toUpperCase() ?? null,
+    uf: normalizeUf(parsed.uf),
+    cep: normalizeCep(parsed.cep),
+    logradouro: emptyToNull(parsed.logradouro),
+    numero: emptyToNull(parsed.numero),
+    complemento: emptyToNull(parsed.complemento),
+    bairro: emptyToNull(parsed.bairro),
+    municipio: emptyToNull(parsed.municipio),
+    codigoMunicipioIbge: emptyToNull(parsed.codigoMunicipioIbge),
     notes: emptyToNull(parsed.notes),
     honorariosCents: parsed.honorariosCents ?? null,
     tags: parsed.tags ?? [],
@@ -137,7 +152,19 @@ export function updateClient(db: AppDatabase, id: string, input: Partial<ClientI
     document,
     email: parsed.email === undefined ? current.email : emptyToNull(parsed.email),
     phone: parsed.phone === undefined ? current.phone : emptyToNull(parsed.phone),
-    uf: parsed.uf === undefined ? current.uf : (emptyToNull(parsed.uf)?.toUpperCase() ?? null),
+    uf: parsed.uf === undefined ? current.uf : normalizeUf(parsed.uf),
+    cep: parsed.cep === undefined ? current.cep : normalizeCep(parsed.cep),
+    logradouro:
+      parsed.logradouro === undefined ? current.logradouro : emptyToNull(parsed.logradouro),
+    numero: parsed.numero === undefined ? current.numero : emptyToNull(parsed.numero),
+    complemento:
+      parsed.complemento === undefined ? current.complemento : emptyToNull(parsed.complemento),
+    bairro: parsed.bairro === undefined ? current.bairro : emptyToNull(parsed.bairro),
+    municipio: parsed.municipio === undefined ? current.municipio : emptyToNull(parsed.municipio),
+    codigoMunicipioIbge:
+      parsed.codigoMunicipioIbge === undefined
+        ? current.codigoMunicipioIbge
+        : emptyToNull(parsed.codigoMunicipioIbge),
     notes: parsed.notes === undefined ? current.notes : emptyToNull(parsed.notes),
     honorariosCents:
       parsed.honorariosCents === undefined ? current.honorariosCents : parsed.honorariosCents,

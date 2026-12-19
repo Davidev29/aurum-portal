@@ -1493,13 +1493,47 @@ export const SIGA_SEFAZ_CE_CERT_CLICK_SCRIPT = String.raw`
        Array.from(document.querySelectorAll('.p-menuitem-text')).some((el) => /logout/i.test(el.textContent || '')))) return 'ja-autenticado';
   if (lowerHref.includes('/ui/?code=')) return 'sefaz: callback em andamento';
   if (lowerHref.includes('/broker/certificado-digital/')) return 'sefaz: broker ja iniciado';
-  if (!lowerHref.includes('sso.sefaz.ce.gov.br')) return 'sefaz: aguardando SSO da SEFAZ';
   const visible = (el) => {
     const style = window.getComputedStyle(el);
     if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
     const rect = el.getBoundingClientRect();
     return rect.width > 0 && rect.height > 0;
   };
+  // A SPA do SIGA às vezes abre um aviso modal (OK/Entendi/Continuar) ANTES
+  // da seleção de contribuinte. Ele bloqueia a navegação, então dispensamos
+  // o aviso em segundo plano. O clique é agendado (setTimeout) para que a
+  // possível navegação disparada por ele não destrua este script no meio.
+  const dispensarAviso = () => {
+    const SEGUROS = /^(ok|entendi|ci[êe]ncia|fechar|continuar)$/i;
+    const PERIGOSO = /(excluir|remover|apagar|cancelar|desistir|encerrar|sair|pagar|dae|guia|transmitir|assinar|enviar|salvar|substituir|baixar|download|confirmar|sobrescrever)/i;
+    const NEUTROS = /^(fechar|cancelar|voltar)$/i;
+    const dialogo = Array.from(document.querySelectorAll('[role="dialog"], .p-dialog, .p-confirm-dialog, .modal, .swal2-container, .ui-dialog'))
+      .filter(visible)
+      .find((el) => Array.from(el.querySelectorAll('button, a[role="button"], .p-button, input[type="button"], input[type="submit"]')).some(visible));
+    if (!dialogo) return null;
+    const perigoso = PERIGOSO.test(dialogo.textContent || '');
+    const botao = Array.from(dialogo.querySelectorAll('button, a[role="button"], .p-button, input[type="button"], input[type="submit"]'))
+      .filter(visible)
+      .find((el) => {
+        const t = ((el.textContent || el.value || '') + '').trim();
+        return perigoso ? NEUTROS.test(t) : SEGUROS.test(t);
+      });
+    if (!botao) return null;
+    setTimeout(() => { try { botao.click(); } catch {} }, 50);
+    return ((botao.textContent || botao.value || '') + '').trim();
+  };
+  if (!lowerHref.includes('sso.sefaz.ce.gov.br')) {
+    // Página da própria SPA do SIGA (inclusive /ui/#state=... logo após o
+    // callback): pode ser um aviso modal ou a seleção já aberta. Nunca
+    // lança erro aqui — o watcher de pós-login assume a partir daqui.
+    if (lowerHref.includes('siga.sefaz.ce.gov.br')) {
+      const dispensado = dispensarAviso();
+      if (dispensado) return 'sefaz: aviso dispensado (' + dispensado + ')';
+      if (lowerHref.includes('/ui/selecao-contribuinte')) return 'ja-autenticado';
+      return 'sefaz: aguardando a SPA do SIGA';
+    }
+    return 'sefaz: aguardando SSO da SEFAZ';
+  }
   const deadline = Date.now() + 20_000;
   while (Date.now() < deadline) {
     const button = document.getElementById('social-certificado-digital');

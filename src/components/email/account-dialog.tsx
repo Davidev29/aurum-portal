@@ -7,7 +7,7 @@ import {
   AtSign,
   Building2,
   Check,
-  Chrome,
+  Globe,
   Copy,
   Eye,
   EyeOff,
@@ -963,7 +963,7 @@ export function AccountDialog({
                         ) : oauthProvider === 'microsoft' ? (
                           <Building2 className="h-4 w-4" aria-hidden="true" />
                         ) : (
-                          <Chrome className="h-4 w-4" aria-hidden="true" />
+                          <Globe className="h-4 w-4" aria-hidden="true" />
                         )}
                         {oauthMutation.isPending
                           ? 'Aguardando no navegador…'
@@ -1467,7 +1467,7 @@ export function AccountDialog({
                     {oauthMutation.isPending ? (
                       <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                     ) : (
-                      <Chrome className="h-4 w-4" aria-hidden="true" />
+                      <Globe className="h-4 w-4" aria-hidden="true" />
                     )}
                     {oauthMutation.isPending
                       ? 'Aguardando no navegador…'

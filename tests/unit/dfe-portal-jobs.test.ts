@@ -62,6 +62,33 @@ describe('repositório dfe_portal_jobs', () => {
     }
   })
 
+  it('enqueue reabre job em erro/captcha e preserva terminais', () => {
+    const { db, close, client } = setup()
+    try {
+      const a = repo.enqueue(db, { companyId: client.id, cnpj: CNPJ, chaveAcesso: CHAVE_A })
+      repo.release(db, a.id, {
+        status: 'erro',
+        nextRetryAt: FUTURE,
+        lastError: 'timeout',
+        attempts: 3,
+      })
+      const reaberto = repo.enqueue(db, { companyId: client.id, cnpj: CNPJ, chaveAcesso: CHAVE_A })
+      expect(reaberto).toEqual({ id: a.id, inserted: true })
+      expect(repo.get(db, a.id)).toMatchObject({
+        status: 'pendente',
+        attempts: 0,
+        nextRetryAt: null,
+        lastError: null,
+      })
+      repo.release(db, a.id, { status: 'importado' })
+      expect(
+        repo.enqueue(db, { companyId: client.id, cnpj: CNPJ, chaveAcesso: CHAVE_A }).inserted,
+      ).toBe(false)
+    } finally {
+      close()
+    }
+  })
+
   it('listDue devolve só pendentes com retry vencido, ordenados por next_retry_at/created_at', () => {
     const { db, close, client } = setup()
     try {
@@ -77,8 +104,13 @@ describe('repositório dfe_portal_jobs', () => {
       expect(due.map((job) => job.chaveAcesso)).toEqual([CHAVE_C, CHAVE_B])
       expect(repo.listDue(db, NOW, 1)).toHaveLength(1)
 
-      // Erro/baixando/cancelado nunca voltam por listDue.
+      // erro/captcha com retry vencido voltam à fila; sem retry (teto de
+      // tentativas) ou com retry futuro nunca voltam.
       repo.release(db, c.id, { status: 'erro', nextRetryAt: PAST })
+      expect(repo.listDue(db, NOW, 10).map((job) => job.chaveAcesso)).toEqual([CHAVE_B, CHAVE_C])
+      repo.release(db, c.id, { status: 'erro', nextRetryAt: null })
+      expect(repo.listDue(db, NOW, 10).map((job) => job.chaveAcesso)).toEqual([CHAVE_B])
+      repo.release(db, c.id, { status: 'captcha', nextRetryAt: FUTURE })
       expect(repo.listDue(db, NOW, 10).map((job) => job.chaveAcesso)).toEqual([CHAVE_B])
     } finally {
       close()

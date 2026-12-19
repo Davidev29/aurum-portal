@@ -14,6 +14,7 @@ import {
   FileCode2,
   FileText,
   Filter,
+  Loader2,
   RotateCcw,
   Search,
   Sparkles,
@@ -32,7 +33,7 @@ import {
 } from '@/components/ui/table'
 import { ScreenSkeleton } from '@/components/ui/primitives'
 import { useClients } from '@/lib/queries'
-import { useDfeDocumentsPage, useDfePartyOptions } from '@/lib/dfe-queries'
+import { useDfeColetaProgresso, useDfeDocumentsPage, useDfePartyOptions } from '@/lib/dfe-queries'
 import {
   dfeDocumentPdf,
   dfeDocumentXml,
@@ -42,6 +43,8 @@ import {
   type DfeDocumentsPageInput,
 } from '@/lib/dfe-api'
 import { DfeCombobox, partyOptionId, type DfeComboboxOption } from './dfe-combobox'
+import { DfeConferenciaColetaDialog } from './dfe-conferencia-coleta-dialog'
+import { DfeColetaStatus, statusEmColeta } from './dfe-coleta-status'
 import { DfeFilterSelect } from './dfe-filter-select'
 import { DfeRowContextMenu, type DfeRowContextMenuState } from './dfe-row-context-menu'
 import {
@@ -162,6 +165,7 @@ export function DfeDocumentsTable({
   const [downloadingPdfId, setDownloadingPdfId] = React.useState<string | null>(null)
   const [batchDownloading, setBatchDownloading] = React.useState(false)
   const [previewDoc, setPreviewDoc] = React.useState<DfeResolvedRow | null>(null)
+  const [conferenciaOpen, setConferenciaOpen] = React.useState(false)
   const [contextMenu, setContextMenu] = React.useState<DfeRowContextMenuState | null>(null)
 
   // Paginação server-side: filtros, ordenação e totais vivem no backend;
@@ -372,6 +376,44 @@ export function DfeDocumentsTable({
   const safePage = Math.min(page, totalPages)
   const startIndex = (safePage - 1) * pageSize
   const paginatedRows = resolvedRows
+
+  // Progresso real só das linhas que ainda podem receber XML nesta página.
+  // Parado (nenhuma em coleta) não há polling; ativo, atualiza a cada 4 s.
+  const chavesEmColeta = React.useMemo(
+    () => paginatedRows.filter((r) => statusEmColeta(r.status)).map((r) => r.chaveAcesso),
+    [paginatedRows],
+  )
+  const { data: progressoColeta } = useDfeColetaProgresso(
+    companyId,
+    chavesEmColeta,
+    enabled && chavesEmColeta.length > 0,
+  )
+  const progressoPorChave = React.useMemo(() => {
+    const mapa = new Map<string, NonNullable<typeof progressoColeta>[number]>()
+    for (const p of progressoColeta ?? []) mapa.set(p.chaveAcesso, p)
+    return mapa
+  }, [progressoColeta])
+
+  // Quando uma coleta termina (sucesso, sem acesso ou erro), atualiza a tabela
+  // UMA vez para refletir o status persistido. Chaves que voltarem a coletar
+  // saem do conjunto e podem disparar de novo.
+  const atualizadasRef = React.useRef(new Set<string>())
+  React.useEffect(() => {
+    if (!progressoColeta) return
+    let precisaAtualizar = false
+    for (const p of progressoColeta) {
+      const terminou = p.fase === 'concluido' || p.fase === 'sem-acesso' || p.fase === 'erro'
+      if (!terminou) {
+        atualizadasRef.current.delete(p.chaveAcesso)
+        continue
+      }
+      if (!atualizadasRef.current.has(p.chaveAcesso)) {
+        atualizadasRef.current.add(p.chaveAcesso)
+        precisaAtualizar = true
+      }
+    }
+    if (precisaAtualizar) void refetch()
+  }, [progressoColeta, refetch])
 
   const totalFilteredValue = (data?.totalValueCents ?? 0) / 100
 
@@ -896,6 +938,36 @@ export function DfeDocumentsTable({
         </div>
       )}
 
+      {/* AVISO VIVO DE COLETA: o usuário vê que há trabalho em andamento */}
+      {chavesEmColeta.length > 0 && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--pv-accent-soft-border)] bg-[var(--pv-accent-soft)] px-4 py-2 text-xs"
+        >
+          <Loader2
+            aria-hidden
+            className="h-3.5 w-3.5 animate-spin text-[var(--pv-accent)] motion-reduce:animate-none"
+          />
+          <span className="font-semibold text-[var(--pv-text)]">
+            {chavesEmColeta.length} documento(s) em coleta nesta página
+          </span>
+          <span className="text-[var(--pv-muted)]">
+            O status e a lista se atualizam sozinhos enquanto houver coleta.
+          </span>
+          <Button
+            size="sm"
+            variant="secondary"
+            className="ml-auto h-7 px-2.5 text-xs"
+            onClick={() => {
+              setPreviewDoc(null)
+              setConferenciaOpen(true)
+            }}
+          >
+            Acompanhar
+          </Button>
+        </div>
+      )}
+
       {/* TABELA PAGINÁVEL — table-fixed: preenche a largura sem scroll horizontal;
           textos longos truncam com reticências (título completo no hover). */}
       <div className="overflow-hidden rounded-xl border border-[var(--pv-border)] bg-[var(--pv-panel)] shadow-sm">
@@ -985,7 +1057,6 @@ export function DfeDocumentsTable({
                   ? new Date(row.dataEmissao).toLocaleDateString('pt-BR')
                   : '—'
 
-                const isResumo = row.status === 'RESUMO' || row.status === 'AGUARDANDO_CIENCIA'
                 const directionBadge =
                   row.resolvedDirection === 'SAIDA'
                     ? { variant: 'teal' as const, label: 'Saída' }
@@ -1131,19 +1202,10 @@ export function DfeDocumentsTable({
                           <span aria-hidden>·</span>
                           <span className="truncate">NSU {row.nsu ?? '—'}</span>
                           <span aria-hidden>·</span>
-                          {isResumo ? (
-                            <Badge
-                              variant="warning"
-                              className="shrink-0 px-1.5 py-0 text-[10px]"
-                              title="Resumo SEFAZ: XML completo em coleta"
-                            >
-                              Resumo
-                            </Badge>
-                          ) : (
-                            <span className="truncate font-medium text-[var(--pv-muted)]">
-                              {row.status}
-                            </span>
-                          )}
+                          <DfeColetaStatus
+                            status={row.status}
+                            progresso={progressoPorChave.get(row.chaveAcesso)}
+                          />
                         </div>
                       </div>
                     </TableCell>
@@ -1294,6 +1356,21 @@ export function DfeDocumentsTable({
         onCopyChave={(row) => void handleCopyChave(row.id, row.chaveAcesso)}
         busyPdfId={downloadingPdfId}
         busyXmlId={downloadingXmlId}
+      />
+
+      {/* CENTRAL DE CONFERÊNCIA DA COLETA (modal, ao vivo) */}
+      <DfeConferenciaColetaDialog
+        open={conferenciaOpen}
+        onOpenChange={setConferenciaOpen}
+        companyId={companyId}
+        linhas={paginatedRows
+          .filter((r) => statusEmColeta(r.status))
+          .map((r) => ({
+            chaveAcesso: r.chaveAcesso,
+            modelo: r.modelo ?? null,
+            empresa: r.resolvedEmpresaNome,
+            direcao: r.resolvedDirection ?? null,
+          }))}
       />
     </div>
   )

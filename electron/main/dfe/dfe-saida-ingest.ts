@@ -22,9 +22,9 @@ import type { DfeVerifyExecutor } from './dfe-worker-client'
  *
  * A distribuição nacional (`NFeDistribuicaoDFe`, NT 2014.002) NÃO entrega a
  * NF-e ao emitente: na tabela de atores, NF-e/resumo para Emitente = "Não",
- * e `consChNFe` devolve rejeição 641 para o emitente. As notas emitidas só
- * chegam por outra fonte: XMLs obtidos no portal SEFAZ/DT-e (SIGET) ou
- * exportados do emissor. Este módulo é o ponto único que aceita esses XMLs,
+ * e `consChNFe` devolve rejeição 641 para o emitente. As notas emitidas chegam
+ * pelo lote XML do SIGA, pelo Portal SVRS por certificado ou pelo portal
+ * SEFAZ/DT-e. Este módulo é o ponto único que aceita esses XMLs,
  * valida que o emitente é a própria empresa (matriz/filial do mesmo titular),
  * arquiva XML+PDF na estrutura fiscal e persiste como COMPLETO com
  * proveniência `consultaCnpj = emitente` — a mesma semântica do ramo

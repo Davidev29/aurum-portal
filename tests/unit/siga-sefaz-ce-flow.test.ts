@@ -104,6 +104,25 @@ describe('SIGA SEFAZ-CE — clique no broker', () => {
     expect(clicked).toEqual(['social-certificado-digital'])
   })
 
+  it('dispensa aviso modal (OK) da SPA do SIGA antes da seleção de contribuinte', async () => {
+    setPath('/siga.sefaz.ce.gov.br/ui/#state=abc')
+    G.document.body.innerHTML = '<div class="p-dialog"><button class="p-button">OK</button></div>'
+    let clicado = false
+    ;(G.document.querySelector('button') as any).addEventListener('click', () => {
+      clicado = true
+    })
+    const retorno = await evalAsync(SIGA_SEFAZ_CE_CERT_CLICK_SCRIPT)
+    expect(retorno).toContain('aviso dispensado')
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    expect(clicado).toBe(true)
+  })
+
+  it('na SPA do SIGA sem aviso não lança (estado transitório)', async () => {
+    setPath('/siga.sefaz.ce.gov.br/ui/#state=abc')
+    G.document.body.innerHTML = ''
+    expect(await evalAsync(SIGA_SEFAZ_CE_CERT_CLICK_SCRIPT)).toContain('aguardando a SPA do SIGA')
+  })
+
   it('encerra em callback, broker e área autenticada sem clicar', async () => {
     G.document.body.innerHTML =
       '<button id="social-certificado-digital">Certificado digital</button>'

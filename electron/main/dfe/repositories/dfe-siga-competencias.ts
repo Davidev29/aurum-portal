@@ -1,0 +1,272 @@
+import { and, asc, eq, inArray, isNotNull, isNull, lte, or, sql } from 'drizzle-orm'
+import { randomUUID } from 'node:crypto'
+import type { AppDatabase } from '../../db/database'
+import { dfeSigaCompetencias } from '../../db/schema'
+import type { DfeSigaCompetenciaRow } from '../../db/schema'
+
+/**
+ * Fila durável da coleta de chaves de saída no SIGA: uma linha por
+ * empresa+modelo+competência. Um crash perde no máximo o mês em execução;
+ * cada mês tem status próprio (concluído, parcial, sem dados, erro) e o
+ * mês corrente nunca é fechado como concluído.
+ */
+export type DfeSigaCompetenciaStatus =
+  'pendente' | 'executando' | 'concluido' | 'parcial' | 'sem-dados' | 'erro' | 'cancelado'
+
+export interface DfeSigaCompetencia {
+  id: string
+  companyId: string
+  cnpj: string
+  modelo: string
+  competencia: string
+  tipoOperacao: string
+  status: DfeSigaCompetenciaStatus
+  origem: string
+  attempts: number
+  nextRetryAt: string | null
+  lastError: string | null
+  chaves: number
+  enfileiradas: number
+  documentadas: number
+  lockedAt: string | null
+  lockedUntil: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+function map(row: DfeSigaCompetenciaRow): DfeSigaCompetencia {
+  return {
+    id: row.id,
+    companyId: row.companyId,
+    cnpj: row.cnpj,
+    modelo: row.modelo,
+    competencia: row.competencia,
+    tipoOperacao: row.tipoOperacao ?? 'SAIDA',
+    status: (row.status as DfeSigaCompetenciaStatus) ?? 'pendente',
+    origem: row.origem,
+    attempts: row.attempts,
+    nextRetryAt: row.nextRetryAt,
+    lastError: row.lastError,
+    chaves: row.chaves,
+    enfileiradas: row.enfileiradas,
+    documentadas: row.documentadas,
+    lockedAt: row.lockedAt,
+    lockedUntil: row.lockedUntil,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  }
+}
+
+/** Statuses que ainda podem ser processados. */
+const RETOMAVEIS: DfeSigaCompetenciaStatus[] = ['pendente', 'parcial', 'erro']
+
+export interface EnsureSigaCompetenciaInput {
+  companyId: string
+  cnpj: string
+  modelo: '55' | '65'
+  competencia: string
+  tipoOperacao?: 'SAIDA' | 'ENTRADA'
+  origem?: string
+}
+
+/**
+ * Garante a linha da competência. Idempotente e SEM efeito colateral em linha
+ * existente: nunca reseta backoff nem reabre um mês concluído.
+ */
+export function ensure(
+  db: AppDatabase,
+  input: EnsureSigaCompetenciaInput,
+): { id: string; created: boolean; status: DfeSigaCompetenciaStatus } {
+  const now = new Date().toISOString()
+  const id = randomUUID()
+  const tipoOperacao = input.tipoOperacao ?? 'SAIDA'
+  db.insert(dfeSigaCompetencias)
+    .values({
+      id,
+      companyId: input.companyId,
+      cnpj: input.cnpj,
+      modelo: input.modelo,
+      competencia: input.competencia,
+      tipoOperacao,
+      status: 'pendente',
+      origem: input.origem ?? 'automatico',
+      createdAt: now,
+      updatedAt: now,
+    })
+    .onConflictDoNothing()
+    .run()
+  const row = get(db, input.companyId, input.modelo, input.competencia, tipoOperacao)
+  return { id: row?.id ?? id, created: row?.id === id, status: row?.status ?? 'pendente' }
+}
+
+export function get(
+  db: AppDatabase,
+  companyId: string,
+  modelo: string,
+  competencia: string,
+  tipoOperacao: 'SAIDA' | 'ENTRADA' = 'SAIDA',
+): DfeSigaCompetencia | null {
+  const row = db
+    .select()
+    .from(dfeSigaCompetencias)
+    .where(
+      and(
+        eq(dfeSigaCompetencias.companyId, companyId),
+        eq(dfeSigaCompetencias.modelo, modelo),
+        eq(dfeSigaCompetencias.competencia, competencia),
+        eq(dfeSigaCompetencias.tipoOperacao, tipoOperacao),
+      ),
+    )
+    .get()
+  return row ? map(row) : null
+}
+
+export function getById(db: AppDatabase, id: string): DfeSigaCompetencia | null {
+  const row = db.select().from(dfeSigaCompetencias).where(eq(dfeSigaCompetencias.id, id)).get()
+  return row ? map(row) : null
+}
+
+/** Competências prontas para processar (retry vencido ou nunca tentadas). */
+export function listDue(
+  db: AppDatabase,
+  nowIso: string,
+  limit: number,
+  filtro: { companyIds?: string[]; modelos?: string[]; tiposOperacao?: string[] } = {},
+): DfeSigaCompetencia[] {
+  const condicoes = [
+    or(
+      and(
+        eq(dfeSigaCompetencias.status, 'pendente'),
+        or(isNull(dfeSigaCompetencias.nextRetryAt), lte(dfeSigaCompetencias.nextRetryAt, nowIso)),
+      ),
+      and(
+        inArray(dfeSigaCompetencias.status, ['parcial', 'erro']),
+        isNotNull(dfeSigaCompetencias.nextRetryAt),
+        lte(dfeSigaCompetencias.nextRetryAt, nowIso),
+      ),
+    ),
+  ]
+  if (filtro.companyIds?.length) {
+    condicoes.push(inArray(dfeSigaCompetencias.companyId, filtro.companyIds))
+  }
+  if (filtro.modelos?.length) {
+    condicoes.push(inArray(dfeSigaCompetencias.modelo, filtro.modelos))
+  }
+  if (filtro.tiposOperacao?.length) {
+    condicoes.push(inArray(dfeSigaCompetencias.tipoOperacao, filtro.tiposOperacao))
+  }
+  return db
+    .select()
+    .from(dfeSigaCompetencias)
+    .where(and(...condicoes))
+    .orderBy(asc(dfeSigaCompetencias.nextRetryAt), asc(dfeSigaCompetencias.competencia))
+    .limit(limit)
+    .all()
+    .map(map)
+}
+
+/**
+ * Compare-and-set do processamento: assume a linha quem a encontra retomável e
+ * com lock ausente/vencido. Um segundo worker concorrente recebe false.
+ */
+export function claim(db: AppDatabase, id: string, nowIso: string, leaseMs: number): boolean {
+  const lockedUntil = new Date(Date.parse(nowIso) + leaseMs).toISOString()
+  const result = db
+    .update(dfeSigaCompetencias)
+    .set({
+      status: 'executando',
+      lockedAt: nowIso,
+      lockedUntil,
+      updatedAt: nowIso,
+    })
+    .where(
+      and(
+        eq(dfeSigaCompetencias.id, id),
+        inArray(dfeSigaCompetencias.status, RETOMAVEIS),
+        or(isNull(dfeSigaCompetencias.lockedUntil), lte(dfeSigaCompetencias.lockedUntil, nowIso)),
+      ),
+    )
+    .run()
+  return Number(result.changes ?? 0) > 0
+}
+
+/**
+ * Devolve à fila linhas presas em 'executando' por queda do app (lock vencido).
+ * Conta a tentativa para não repetir para sempre.
+ */
+export function recoverStale(db: AppDatabase, nowIso: string): number {
+  const result = db
+    .update(dfeSigaCompetencias)
+    .set({
+      status: 'pendente',
+      attempts: sql`${dfeSigaCompetencias.attempts} + 1`,
+      lockedAt: null,
+      lockedUntil: null,
+      updatedAt: nowIso,
+    })
+    .where(
+      and(
+        eq(dfeSigaCompetencias.status, 'executando'),
+        isNotNull(dfeSigaCompetencias.lockedUntil),
+        lte(dfeSigaCompetencias.lockedUntil, nowIso),
+      ),
+    )
+    .run()
+  return Number(result.changes ?? 0)
+}
+
+export interface FinalizarSigaCompetenciaPatch {
+  status: DfeSigaCompetenciaStatus
+  attempts?: number
+  nextRetryAt?: string | null
+  lastError?: string | null
+  chaves?: number
+  enfileiradas?: number
+  documentadas?: number
+}
+
+export function finalizar(db: AppDatabase, id: string, patch: FinalizarSigaCompetenciaPatch): void {
+  const now = new Date().toISOString()
+  db.update(dfeSigaCompetencias)
+    .set({
+      status: patch.status,
+      attempts: patch.attempts,
+      nextRetryAt: patch.nextRetryAt,
+      lastError: patch.lastError,
+      chaves: patch.chaves,
+      enfileiradas: patch.enfileiradas,
+      documentadas: patch.documentadas,
+      lockedAt: null,
+      lockedUntil: null,
+      updatedAt: now,
+    })
+    .where(eq(dfeSigaCompetencias.id, id))
+    .run()
+}
+
+/** Contagem por status (painel/diagnóstico). */
+export function resumo(
+  db: AppDatabase,
+  filtro: { companyId?: string } = {},
+): Record<DfeSigaCompetenciaStatus, number> {
+  const base: Record<DfeSigaCompetenciaStatus, number> = {
+    pendente: 0,
+    executando: 0,
+    concluido: 0,
+    parcial: 0,
+    'sem-dados': 0,
+    erro: 0,
+    cancelado: 0,
+  }
+  const rows = db
+    .select({ status: dfeSigaCompetencias.status, n: sql<number>`count(*)` })
+    .from(dfeSigaCompetencias)
+    .where(filtro.companyId ? eq(dfeSigaCompetencias.companyId, filtro.companyId) : undefined)
+    .groupBy(dfeSigaCompetencias.status)
+    .all()
+  for (const row of rows) {
+    const status = row.status as DfeSigaCompetenciaStatus
+    if (status in base) base[status] = Number(row.n)
+  }
+  return base
+}

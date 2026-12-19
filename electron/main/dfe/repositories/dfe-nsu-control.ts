@@ -13,6 +13,8 @@ export interface DfeNsuControl {
   lastError: string | null
   status: string
   backoffUntil: string | null
+  janelaInicio: string | null
+  janelaCount: number
   createdAt: string
   updatedAt: string
 }
@@ -28,6 +30,8 @@ function map(row: DfeNsuControlRow): DfeNsuControl {
     lastError: row.lastError,
     status: row.status,
     backoffUntil: row.backoffUntil ?? null,
+    janelaInicio: row.janelaInicio ?? null,
+    janelaCount: row.janelaCount ?? 0,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   }
@@ -122,4 +126,100 @@ export function upsert(
   const result = get(db, companyId, cnpj, ambiente)
   if (!result) throw new Error('dfe_nsu_control upsert failed')
   return result
+}
+
+// ---------------------------------------------------------------------------
+// Orçamento compartilhado de consultas por CNPJ (anti-656)
+// ---------------------------------------------------------------------------
+
+/**
+ * Limite seguro por hora. A SEFAZ bloqueia com 656 acima de ~20 consultas/hora
+ * por CNPJ na distribuição; 18 reserva margem para retentativas e para o
+ * protocolo. TODAS as lanes (NSU, completude, chave, status) devem debitar
+ * aqui: orçamentos independentes somavam e estouravam a cota.
+ */
+export const LIMITE_CONSULTAS_POR_HORA = 18
+
+const JANELA_CONSULTA_MS = 60 * 60_000
+
+/** Backoff ativo (ISO) para o CNPJ, ou null. */
+export function emBackoff(
+  db: AppDatabase,
+  companyId: string,
+  cnpj: string,
+  ambiente: 'producao' | 'homologacao' = 'producao',
+  nowMs: number = Date.now(),
+): string | null {
+  const ctrl = get(db, companyId, cnpj, ambiente)
+  if (!ctrl?.backoffUntil) return null
+  const until = Date.parse(ctrl.backoffUntil)
+  return Number.isFinite(until) && until > nowMs ? ctrl.backoffUntil : null
+}
+
+/**
+ * Debita UMA consulta da janela móvel do CNPJ. Devolve `permitido: false`
+ * quando a janela já gastou o limite (o chamador agenda retry para o fim da
+ * janela em vez de arriscar 656).
+ */
+export function consumirConsulta(
+  db: AppDatabase,
+  companyId: string,
+  cnpj: string,
+  ambiente: 'producao' | 'homologacao' = 'producao',
+  nowMs: number = Date.now(),
+  limite: number = LIMITE_CONSULTAS_POR_HORA,
+): { permitido: boolean; restantes: number; janelaInicio: string } {
+  const nowIso = new Date(nowMs).toISOString()
+  let ctrl = get(db, companyId, cnpj, ambiente)
+  if (!ctrl) ctrl = upsert(db, companyId, cnpj, {}, ambiente)
+  const inicioMs = ctrl.janelaInicio ? Date.parse(ctrl.janelaInicio) : NaN
+  let janelaInicio = ctrl.janelaInicio
+  let count = ctrl.janelaCount
+  if (!janelaInicio || !Number.isFinite(inicioMs) || nowMs - inicioMs >= JANELA_CONSULTA_MS) {
+    janelaInicio = nowIso
+    count = 0
+  }
+  if (count >= limite) {
+    return { permitido: false, restantes: 0, janelaInicio }
+  }
+  count += 1
+  db.update(dfeNsuControl)
+    .set({ janelaInicio, janelaCount: count, updatedAt: nowIso })
+    .where(
+      and(
+        eq(dfeNsuControl.companyId, companyId),
+        eq(dfeNsuControl.cnpj, cnpj),
+        eq(dfeNsuControl.ambiente, ambiente),
+      ),
+    )
+    .run()
+  return { permitido: true, restantes: Math.max(0, limite - count), janelaInicio }
+}
+
+/**
+ * Registra bloqueio 656. Nunca encurta um backoff existente: nova tentativa
+ * antes da hora zeraria a contagem na SEFAZ e reiniciaria o bloqueio.
+ */
+export function registrarBackoff(
+  db: AppDatabase,
+  companyId: string,
+  cnpj: string,
+  ambiente: 'producao' | 'homologacao',
+  nowMs: number,
+  duracaoMs: number,
+  motivo: string,
+): string {
+  const ctrl = get(db, companyId, cnpj, ambiente)
+  const existente = ctrl?.backoffUntil ? Date.parse(ctrl.backoffUntil) : NaN
+  const alvo = nowMs + duracaoMs
+  const untilMs = Number.isFinite(existente) ? Math.max(existente, alvo) : alvo
+  const until = new Date(untilMs).toISOString()
+  upsert(
+    db,
+    companyId,
+    cnpj,
+    { status: 'backoff', backoffUntil: until, lastError: motivo.slice(0, 500) },
+    ambiente,
+  )
+  return until
 }

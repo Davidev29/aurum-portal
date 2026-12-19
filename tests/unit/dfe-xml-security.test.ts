@@ -2,6 +2,7 @@ import { createHash, createSign } from 'node:crypto'
 import { deflateRawSync } from 'node:zlib'
 import forge from 'node-forge'
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom'
+import type { Document as XmlDocument, Element as XmlElement } from '@xmldom/xmldom'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { parseProcNFe } from '../../electron/main/dfe/dfe-parser'
 import { extractZipEntries } from '../../electron/main/dfe/dfe-saida-ingest'
@@ -76,7 +77,7 @@ function nfeXml(chave: string, emitenteCnpj: string): string {
   )
 }
 
-function firstByLocalName(root: Document | Element, name: string): Element | null {
+function firstByLocalName(root: XmlDocument | XmlElement, name: string): XmlElement | null {
   const list = root.getElementsByTagName('*')
   for (let i = 0; i < list.length; i++) {
     const el = list.item(i)
@@ -272,10 +273,10 @@ describe('DF-e XMLDSig — assinatura da NF-e', () => {
 describe('DF-e XMLDSig — C14N inclusiva', () => {
   it('expande elemento vazio, ordena atributos e herda namespace do ancestral', () => {
     const doc = new DOMParser().parseFromString('<a xmlns="urn:x" z="1" a="2"><b/></a>', 'text/xml')
-    expect(canonicalizeXmlElement(doc.documentElement)).toBe(
+    expect(canonicalizeXmlElement(doc.documentElement!)).toBe(
       '<a xmlns="urn:x" a="2" z="1"><b></b></a>',
     )
-    const child = doc.documentElement.firstChild as Element
+    const child = doc.documentElement!.firstChild as XmlElement
     expect(canonicalizeXmlElement(child)).toBe('<b xmlns="urn:x"></b>')
   })
 })

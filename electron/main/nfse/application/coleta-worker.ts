@@ -2,6 +2,7 @@ import type { AppDatabase } from '../../db/database'
 import type { AppSettings } from '@shared/types'
 import { listClients } from '../../db/repositories/clients'
 import { listCertificatesForClient } from '../../db/repositories/certificates'
+import { logger } from '../../logger'
 import * as nsuControlRepo from '../infrastructure/nfse-nsu-control'
 import { buscarTomadas, resolverAmbienteNfse, type TomadasDeps } from './tomadas-service'
 import { normalizarTiposDocumentoNfse } from './acervo-normalizacao'
@@ -254,6 +255,11 @@ export async function runNfseColetaRound(
     } catch (err) {
       resultado.empresasErro += 1
       const mensagem = (err instanceof Error ? err.message : String(err)).slice(0, 500)
+      logger.warn('nfse.coleta_empresa_falhou', {
+        companyId: empresa.id,
+        ambiente,
+        message: mensagem.slice(0, 300),
+      })
       const errorCount = (controle?.errorCount ?? 0) + 1
       nsuControlRepo.upsert(deps.db, {
         clientId: empresa.id,

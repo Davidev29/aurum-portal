@@ -3,7 +3,7 @@
 import * as React from 'react'
 import Link from 'next/link'
 import { useQueryClient } from '@tanstack/react-query'
-import { Activity, Chrome, Mail, RefreshCw, Save } from 'lucide-react'
+import { Activity, Globe, Mail, RefreshCw, Save } from 'lucide-react'
 import { toast } from 'sonner'
 import type { AppSettings } from '@shared/types'
 import { aurumBitPortal, errorMessage } from '@/lib/api'
@@ -282,7 +282,7 @@ export default function EmailSettingsPage() {
             <Card>
               <CardHeader className="flex-row items-center justify-between gap-2">
                 <CardTitle className="flex items-center gap-2">
-                  <Chrome className="h-4 w-4 text-[var(--pv-accent)]" aria-hidden="true" />
+                  <Globe className="h-4 w-4 text-[var(--pv-accent)]" aria-hidden="true" />
                   Login com Google (OAuth2)
                 </CardTitle>
                 {googleOAuthStatusQ.data ? (
@@ -346,7 +346,7 @@ export default function EmailSettingsPage() {
             <Card>
               <CardHeader className="flex-row items-center justify-between gap-2">
                 <CardTitle className="flex items-center gap-2">
-                  <Chrome className="h-4 w-4 text-[var(--pv-accent)]" aria-hidden="true" />
+                  <Globe className="h-4 w-4 text-[var(--pv-accent)]" aria-hidden="true" />
                   Login com Microsoft (OAuth2/Graph)
                 </CardTitle>
                 {microsoftOAuthStatusQ.data ? (

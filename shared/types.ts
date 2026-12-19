@@ -39,6 +39,15 @@ export interface Client {
   phone: string | null
   /** UF do endereço (ex.: CE); decide quais portais estaduais a coleta usa. */
   uf: string | null
+  /** Endereço do cliente (Brasil API ou manual) — o CEP fica só com dígitos. */
+  cep: string | null
+  logradouro: string | null
+  numero: string | null
+  complemento: string | null
+  bairro: string | null
+  municipio: string | null
+  /** Código IBGE do município (7 dígitos), quando conhecido. */
+  codigoMunicipioIbge: string | null
   notes: string | null
   /** Honorários em centavos (R$ 350,00 → 35000). null = não informado. */
   honorariosCents: number | null
@@ -924,12 +933,6 @@ export interface SessionOpenRequest {
   forceNew?: boolean
   /** Origem do teste explícito do robô gravado (§14-F) — vai para o metadata do audit. */
   origin?: 'verify-test'
-  /**
-   * Sessão de segundo plano (workers): a janela nasce oculta e nunca é
-   * revelada/focada automaticamente. Só uma ação explícita do operador
-   * (focar/revelar pela lista de sessões) a mostra.
-   */
-  background?: boolean
 }
 
 export interface SessionOpenResult {
@@ -980,6 +983,14 @@ export interface ClientInput {
   phone?: string | null
   /** UF do endereço (2 letras). Decide quais portais estaduais a coleta usa. */
   uf?: string | null
+  /** Endereço (Brasil API ou manual). CEP com ou sem máscara; grava só dígitos. */
+  cep?: string | null
+  logradouro?: string | null
+  numero?: string | null
+  complemento?: string | null
+  bairro?: string | null
+  municipio?: string | null
+  codigoMunicipioIbge?: string | null
   notes?: string | null
   /** Honorários em centavos (inteiro ≥ 0). null limpa o valor. */
   honorariosCents?: number | null

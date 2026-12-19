@@ -4,6 +4,7 @@ import path from 'node:path'
 import type { AppDatabase } from '../../db/database'
 import type { AppSettings } from '@shared/types'
 import { AppError } from '../../errors'
+import { logger } from '../../logger'
 import { getClient } from '../../db/repositories/clients'
 import * as certificatesRepo from '../../db/repositories/certificates'
 import * as coletasRepo from '../../db/repositories/nfse-collected-notes'
@@ -614,28 +615,51 @@ export async function buscarTomadas(
     } catch (err) {
       // Falha de transporte no meio da coleta: registra o erro sem avançar
       // o cursor além do já persistido (páginas boas ficam no cursor).
+      const mensagem = err instanceof Error ? err.message : String(err)
+      logger.warn('nfse.coleta_transporte_falhou', {
+        clientId: input.clientId,
+        ambiente,
+        nsu: nsuAtual,
+        message: mensagem.slice(0, 300),
+      })
       if (cursorAnterior || nsuFinal > nsuInicial) {
         nsuControlRepo.upsert(db, {
           clientId: input.clientId,
           cnpjConsulta: tomadorDocumento,
           ambiente,
           ultNsu: String(nsuFinal),
-          lastError: (err instanceof Error ? err.message : String(err)).slice(0, 500),
+          lastError: mensagem.slice(0, 500),
         })
       }
       throw err
     }
     if (resposta.status < 200 || resposta.status >= 300) {
+      // O corpo do ADN traz o motivo real (código/mensagem): sem ele o
+      // operador só via "HTTP 404" e não sabia se era fim do lote ou falha.
+      const raw = (resposta.raw ?? {}) as Record<string, unknown>
+      const codigo = raw.codigo ?? raw.Codigo ?? raw.CodigoErro ?? null
+      const detalhe = raw.mensagem ?? raw.Mensagem ?? raw.Descricao ?? raw.descricao ?? null
+      const motivo = `HTTP ${resposta.status}${codigo ? ` (${String(codigo)})` : ''}${
+        detalhe ? `: ${String(detalhe).slice(0, 200)}` : ''
+      }`
+      logger.warn('nfse.coleta_recusada', {
+        clientId: input.clientId,
+        ambiente,
+        nsu: nsuAtual,
+        status: resposta.status,
+        codigo,
+        mensagem: detalhe ? String(detalhe).slice(0, 200) : null,
+      })
       if (cursorAnterior || nsuFinal > nsuInicial) {
         nsuControlRepo.upsert(db, {
           clientId: input.clientId,
           cnpjConsulta: tomadorDocumento,
           ambiente,
           ultNsu: String(nsuFinal),
-          lastError: `Busca de tomadas recusada: HTTP ${resposta.status}`,
+          lastError: `Busca de tomadas recusada: ${motivo}`,
         })
       }
-      throw new AppError('UNAVAILABLE', `Busca de tomadas recusada: HTTP ${resposta.status}`)
+      throw new AppError('UNAVAILABLE', `Busca de tomadas recusada: ${motivo}`)
     }
     const raw = (resposta.raw ?? {}) as Record<string, unknown>
     if (raw.simulado === true) simulado = true
@@ -712,6 +736,22 @@ export async function buscarTomadas(
     if (candidatoPagina === null || candidatoPagina <= nsuAtual) break
     nsuAtual = candidatoPagina
     if (pagina === MAX_PAGINAS - 1) hasMore = true
+  }
+
+  // Consulta concluída sem falha: limpa erro/backoff antigos do cursor. Um
+  // 404 de "sem documentos" (fim do lote) não pode ficar eternamente como
+  // erro no painel de saúde NFS-e. Em modo simulado não grava cursor.
+  if (!simulado) {
+    nsuControlRepo.upsert(db, {
+      clientId: input.clientId,
+      cnpjConsulta: tomadorDocumento,
+      ambiente,
+      ultNsu: String(nsuFinal),
+      lastSyncAt: new Date().toISOString(),
+      lastError: null,
+      backoffUntil: null,
+      errorCount: 0,
+    })
   }
 
   // Eventos que chegaram antes da nota (ou ficaram pendentes de outra rodada):

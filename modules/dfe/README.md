@@ -34,16 +34,26 @@ do cursor `nfse_nsu_control` e do acervo `nfse_collected_notes`. Com
   o detalhamento XLSX (NF-e/NFC-e, Emissor, por mês), faz o parse fail-closed e
   enfileira as chaves em `dfe_portal_jobs`; cada chave vira um documento com
   status COLETANDO (ou DENEGADO).
-- **Download do XML:** o worker do portal drena `dfe_portal_jobs` com lease por
-  empresa e baixa cada chave no portal NF-e-CE por mTLS
-  (`nfe-portal-ce-client.ts`). O XML passa por XMLDSig na ingestão e vira
-  documento COMPLETO/CANCELADO.
+- **Download do XML:** a fila principal é `dfe_chave_jobs` (DF-e por chave,
+  `consChNFe`). Nota própria (641) e NFC-e (618) são baixadas pelo Portal DFe da
+  SVRS por certificado (`svrs-download-xml-client.ts`, NF-e e NFC-e, sem
+  captcha). O worker fiscal drena em série com o portal: primeiro a fila de
+  chaves, depois a verificação de status, e por último `dfe_portal_jobs`
+  (portal NF-e-CE por mTLS, último recurso com captcha).
 - **Recuperação por chave de acesso:** a fila durável `dfe_chave_jobs`
-  (migração v43) guarda cada chave colada/importada com status, tentativas e
-  backoff. O orquestrador (`dfe-chave-recovery.ts`) consulta `consChNFe`;
-  rejeição **641** (nota emitida) envia a chave para a fila do portal CE;
-  **656** aplica backoff e interrompe o lote; falha de uma chave não derruba as
-  demais.
+  (migração v43) guarda cada chave colada/importada ou coletada no SIGA com
+  status, tentativas e backoff. O orquestrador (`dfe-chave-recovery.ts`)
+  consulta `consChNFe` só quando há chance real: nota própria (CNPJ consultado =
+  emitente) e NFC-e são classificadas sem gastar cota; **641** vira
+  `sem_acesso` (contratual do emitente), **656** aplica backoff compartilhado e
+  interrompe o lote, `resNFe` vira `aguardando_ciencia` (nunca promove a
+  completo) e evento de cancelamento é absorvido. Falha de uma chave não
+  derruba as demais.
+- **Verificação de status:** `dfe_status_checks` (v53) agenda `consSitNFe` por
+  documento arquivado (lease, orçamento de 18 consultas/h por CNPJ, backoff em
+  656). Cancelada/denegada/inexistente são terminais; autorizada é rechecada
+  diariamente; CANCELADO/DENEGADO nunca regridem. Eventos devolvidos entram na
+  trilha e `nfeProc` é arquivado quando vier.
 - **Tela:** Central → "Recuperar notas"
   (`src/components/dfe/dfe-recovery-dialog.tsx`), só com a fila por chave
   (enfileirar, processar agora, acompanhar progresso, tentar de novo/cancelar).
@@ -113,8 +123,16 @@ Confirmação/Desconhecimento/Operação não realizada são manuais via UI.
   e filtros sobre 20.000 linhas semeadas.
 - `tests/unit/dfe-chave-recovery.test.ts` — fila por chave: enfileiramento
   idempotente, download real via `consChNFe` (banco e acervo reais), 641 →
-  portal, 656 → backoff, sem certificado → retry, erro terminal fora da fila
-  automática.
+  `sem_acesso` sem portal, 656 → `bloqueado`/backoff, sem certificado → retry,
+  erro terminal fora da fila automática.
+- `tests/unit/dfe-xml-por-chave.test.ts` e `dfe-distribuicao-client.test.ts` —
+  classificação do lote (procNFe/resNFe/evento), 641/656/618/137, cUFAutor por
+  UF e docZip gzip/corrompido.
+- `tests/unit/dfe-status-runner.test.ts` e `dfe-nsu-quota.test.ts` — sweep de
+  status (autorizada/cancelada/656/orçamento) e janela de 18 consultas/h
+  compartilhada por CNPJ.
+- `tests/unit/dfe-siga-xml-lote.test.ts` — classificação do arquivo do SIGA
+  (XLSX × lote fiscal XML) e ingestão do lote.
 - `tests/unit/dfe-siga-xlsx.test.ts` e `dfe-siga-sessao-fonte.test.ts` —
   parser do XLSX do SIGA (Indicadores, analítico, DV, emitente, período,
   fail-closed) e fonte por sessão invisível (solicitar, aguardar, baixar).

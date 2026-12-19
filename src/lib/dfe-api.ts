@@ -232,6 +232,7 @@ type ExtendedDfeApi = BaseDfeApi & {
     listAll?: (modelo?: string) => Promise<DfeDocumentItem[]>
     listPage?: (input: DfeDocumentsPageInput) => Promise<unknown>
     listIds?: (input: DfeDocumentsPageInput) => Promise<unknown>
+    coletaProgresso?: (input: { companyId?: string | null; chaves: string[] }) => Promise<unknown>
     partyOptions?: (input: {
       pole: 'emitente' | 'destinatario'
       search?: string | null
@@ -239,6 +240,7 @@ type ExtendedDfeApi = BaseDfeApi & {
       limit?: number
     }) => Promise<unknown>
     events?: (id: string) => Promise<DfeEventItem[]>
+    impostos?: (id: string) => Promise<unknown>
   }
   syncAll?: (input?: { ambiente?: 'producao' | 'homologacao' }) => Promise<unknown>
   workerStatus?: () => Promise<unknown>
@@ -543,6 +545,45 @@ export async function dfeDocumentsListIds(input: DfeDocumentsPageInput): Promise
   return (await fallbackFilteredDocuments(input)).map((d) => d.id)
 }
 
+/** Fase real da coleta por chave (DF-e/SVRS, portal ou status). */
+export interface DfeColetaProgresso {
+  chaveAcesso: string
+  fase:
+    | 'na-fila'
+    | 'consultando'
+    | 'baixando'
+    | 'aguardando'
+    | 'bloqueado'
+    | 'concluido'
+    | 'sem-acesso'
+    | 'erro'
+  fonte: 'chave' | 'portal' | 'status'
+  detalhe: string | null
+  proximaEm: string | null
+  tentativas: number
+  atualizadoEm: string | null
+}
+
+/**
+ * Progresso das chaves visíveis. Devolve [] quando o preload antigo não tem o
+ * canal: a UI então mostra o estado padrão, nunca quebra a listagem.
+ */
+export async function dfeDocumentsColetaProgresso(
+  companyId: string | null | undefined,
+  chaves: string[],
+): Promise<DfeColetaProgresso[]> {
+  const api = dfeApi()
+  if (typeof api.documents.coletaProgresso !== 'function' || chaves.length === 0) return []
+  try {
+    return (await api.documents.coletaProgresso({
+      companyId: companyId ?? null,
+      chaves,
+    })) as DfeColetaProgresso[]
+  } catch {
+    return []
+  }
+}
+
 export async function dfePartyOptions(
   pole: 'emitente' | 'destinatario',
   search?: string | null,
@@ -621,6 +662,47 @@ export async function dfeDocumentEvents(id: string): Promise<DfeEventItem[]> {
   if (typeof api.documents.events !== 'function') return []
   const res = await api.documents.events(id)
   return Array.isArray(res) ? res : []
+}
+
+/** Visão fiscal estruturada devolvida pelo canal `dfe:documents:impostos`. */
+export interface DfeImpostoTotalView {
+  chave: string
+  rotulo: string
+  valor: string
+  grupo: 'ICMS' | 'PIS/COFINS' | 'IBS/CBS/IS' | 'ISS' | 'Outros'
+}
+
+export interface DfeImpostoItemView {
+  nItem: string
+  codigo: string
+  descricao: string
+  ncm: string
+  cfop: string
+  un: string
+  qtd: string
+  vTotal: string
+  icms: Record<string, string | null> | null
+  ipi: Record<string, string | null> | null
+  pis: Record<string, string | null> | null
+  cofins: Record<string, string | null> | null
+  ibsCbs: Record<string, string | null> | null
+  iss: Record<string, string | null> | null
+}
+
+export interface DfeImpostosResumoView {
+  modelo: string
+  chaveAcesso: string
+  temXmlCompleto: boolean
+  itens: DfeImpostoItemView[]
+  totais: DfeImpostoTotalView[]
+  observacoes: string[]
+}
+
+/** Impostos da nota; null quando o preload/versão não tem o canal. */
+export async function dfeDocumentImpostos(id: string): Promise<DfeImpostosResumoView | null> {
+  const api = dfeApi()
+  if (typeof api.documents.impostos !== 'function') return null
+  return (await api.documents.impostos(id)) as DfeImpostosResumoView
 }
 
 export const dfeManifestar = (input: {
@@ -1114,12 +1196,23 @@ export interface DfeSigaRunNowResult {
   enfileiradas: number
   coletando: number
   denegados: number
+  /** Empresas que falharam nesta rodada (motivo em porEmpresa[].erro). */
+  erros?: number
   status: string
   porEmpresa: Array<{
     companyId: string
     enfileiradas: number
     coletando: number
     denegados: number
+    erro?: string | null
+    modelos?: Array<{
+      modelo: '55' | '65'
+      layout: 'indicadores' | 'analitico' | null
+      chavesUnicas: number
+      enfileiradas: number
+      rejeitadas: number
+      diagnosticos: string[]
+    }>
   }>
 }
 

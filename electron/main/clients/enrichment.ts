@@ -50,6 +50,20 @@ export function isPlaceholderClientName(
   return false
 }
 
+export interface CompanyEnrichmentData {
+  name: string | null
+  email: string | null
+  phone: string | null
+  uf: string | null
+  cep: string | null
+  logradouro: string | null
+  numero: string | null
+  complemento: string | null
+  bairro: string | null
+  municipio: string | null
+  codigoMunicipioIbge: string | null
+}
+
 /**
  * Dados de cadastro completo para um cliente PJ a partir da resposta da
  * Brasil API. Chame apenas com o CNPJ (apenas o documento sai da estação).
@@ -57,24 +71,35 @@ export function isPlaceholderClientName(
  */
 export function companyEnrichmentData(
   company: CnpjLookupResult | null,
-): { name: string | null; email: string | null; phone: string | null } | null {
+): CompanyEnrichmentData | null {
   if (!company) return null
-  const name = company.name?.trim() || null
-  const email = company.email?.trim() || null
-  const phone = company.phone?.trim() || null
-  if (!name && !email && !phone) return null
-  return { name, email, phone }
+  const data: CompanyEnrichmentData = {
+    name: company.name?.trim() || null,
+    email: company.email?.trim() || null,
+    phone: company.phone?.trim() || null,
+    uf: company.uf?.trim().toUpperCase() || null,
+    cep: company.cep?.replace(/\D/g, '') || null,
+    logradouro: company.logradouro?.trim() || null,
+    numero: company.numero?.trim() || null,
+    complemento: company.complemento?.trim() || null,
+    bairro: company.bairro?.trim() || null,
+    municipio: company.municipio?.trim() || null,
+    codigoMunicipioIbge: company.codigoMunicipioIbge?.trim() || null,
+  }
+  return Object.values(data).some(Boolean) ? data : null
 }
 
 /**
- * Atualiza **apenas o cadastro** (nome, e-mail, telefone) de um cliente a
+ * Atualiza **apenas o cadastro** (nome, contato e endereço) de um cliente a
  * partir dos dados da Brasil API. Documentos, tags, notas, status, consentimento
  * e vínculos (certificados/credenciais) nunca são tocados aqui.
  *
  * - Nome: substituído pela razão social quando a API a retorna (é o nome
  *   oficial do CNPJ). Quando a API não retorna nome, o atual é mantido.
- * - E-mail/telefone: preenchidos quando a API retorna valor; mantidos quando
- *   a API não retorna.
+ * - E-mail/telefone/endereço: preenchidos quando a API retorna valor;
+ *   mantidos quando a API não retorna.
+ * - UF: atualizada junto com o endereço (é o estado que o DF-e usa para
+ *   escolher o portal estadual).
  *
  * Retorna o cliente atualizado e se houve mudança efetiva.
  */
@@ -86,19 +111,26 @@ export function applyCompanyDataToClient(
   const data = companyEnrichmentData(company)
   if (!data) return { client, changed: false }
 
-  const nextName = data.name ?? client.name
-  const nextEmail = data.email ?? client.email
-  const nextPhone = data.phone ?? client.phone
+  const next = {
+    name: data.name ?? client.name,
+    email: data.email ?? client.email,
+    phone: data.phone ?? client.phone,
+    uf: data.uf ?? client.uf,
+    cep: data.cep ?? client.cep,
+    logradouro: data.logradouro ?? client.logradouro,
+    numero: data.numero ?? client.numero,
+    complemento: data.complemento ?? client.complemento,
+    bairro: data.bairro ?? client.bairro,
+    municipio: data.municipio ?? client.municipio,
+    codigoMunicipioIbge: data.codigoMunicipioIbge ?? client.codigoMunicipioIbge,
+  }
 
-  const changed =
-    nextName !== client.name || nextEmail !== client.email || nextPhone !== client.phone
+  const changed = (Object.keys(next) as Array<keyof typeof next>).some(
+    (key) => next[key] !== client[key],
+  )
   if (!changed) return { client, changed: false }
 
-  const updated = updateClient(db, client.id, {
-    name: nextName,
-    email: nextEmail,
-    phone: nextPhone,
-  })
+  const updated = updateClient(db, client.id, next)
   return { client: updated, changed: true }
 }
 

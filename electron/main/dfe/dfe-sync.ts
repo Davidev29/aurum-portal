@@ -1,7 +1,14 @@
 import path from 'node:path'
 import os from 'node:os'
 import { consultarDistribuicao, consultarPorChave } from './dfe-distribuicao-client'
-import { parseResNFe, parseProcNFe, parseEvento, modeloFromChave } from './dfe-parser'
+import {
+  parseResNFe,
+  parseProcNFe,
+  parseProcCTe,
+  parseProcMDFe,
+  parseEvento,
+  modeloFromChave,
+} from './dfe-parser'
 import { saveRawXml, saveInboxRawXml, isCompleteDfeXml } from './dfe-storage'
 import * as inboxRepo from './repositories/dfe-inbox'
 import * as jobsRepo from './repositories/dfe-jobs'
@@ -30,6 +37,7 @@ import { CLIENT_FOLDER_NAMES } from '../../../shared/client-folders'
 import type { DfeDirecao, DfeDirecaoPasta } from '../../../shared/dfe-direcao'
 import { resolveDfeDirecaoPasta, emitenteCnpjFromChaveDigits } from '../../../shared/dfe-direcao'
 import { sanitizeFileName } from '../files/storage'
+import { ufCodigoIbgeOuNulo } from './dfe-uf'
 import {
   classifySefazOutcome,
   type DfeSefazOutcomeCode,
@@ -337,6 +345,19 @@ function maskChave(chaveAcesso: string): string {
 const URLS = {
   producao: 'https://www1.nfe.fazenda.gov.br/NFeDistribuicaoDFe/NFeDistribuicaoDFe.asmx',
   homologacao: 'https://hom1.nfe.fazenda.gov.br/NFeDistribuicaoDFe/NFeDistribuicaoDFe.asmx',
+}
+
+/**
+ * Código IBGE da UF do cliente para o `cUFAutor`. `null` quando o cadastro não
+ * tem UF: o campo é opcional e é melhor omiti-lo do que afirmar SP.
+ */
+export function companyUfCode(db: AppDatabase, companyId: string): string | null {
+  try {
+    const row = db.select({ uf: clients.uf }).from(clients).where(eq(clients.id, companyId)).get()
+    return ufCodigoIbgeOuNulo(row?.uf)
+  } catch {
+    return null
+  }
 }
 
 function nowMs(now: SyncOptions['now']): number {
@@ -684,6 +705,7 @@ export async function syncCompany(
           ultNsu,
           fetchImpl,
           ambiente === 'producao' ? '1' : '2',
+          companyUfCode(db, companyId),
         )
         lastCStat = res.cStat
         lastRaw = res.raw
@@ -1459,12 +1481,28 @@ export async function syncCompany(
  * (ex.: ciência fora do prazo de 10 dias, onde a distribuição só entrega resumo).
  * Retorna true se salvou/atualizou um documento completo.
  */
+export type DfeChaveXmlOutcome =
+  | 'baixado'
+  | 'resumo'
+  | 'evento'
+  | 'sem-acesso'
+  | 'nao-distribuivel'
+  | 'consumo-indevido'
+  | 'nao-encontrado'
+  | 'erro'
+
 export interface FetchCompleteXmlByChaveResult {
   saved: boolean
   cStat: string
   xMotivo?: string
   reason?: string
   documentId?: string
+  /** Classificação estável para a fila decidir retry × terminal × backoff. */
+  outcome?: DfeChaveXmlOutcome
+  /** SEFAZ devolveu só resumo: a nota existe, mas depende de manifestação. */
+  resumo?: boolean
+  /** SEFAZ devolveu evento (cancelamento/CC-e) em vez da nota. */
+  evento?: boolean
 }
 
 /**
@@ -1473,6 +1511,150 @@ export interface FetchCompleteXmlByChaveResult {
  * da SEFAZ e o motivo, usada pela recuperação por chave (641 = nota emitida,
  * encaminhar ao portal DT-e; 656 = consumo indevido, backoff).
  */
+export interface IngerirXmlCompletoDfeInput {
+  db: AppDatabase
+  companyId: string
+  /** CNPJ do certificado usado na consulta (proveniência). */
+  cnpjConsulta: string
+  /** Chave pedida: o XML devolvido tem de ser exatamente dela. */
+  chaveSolicitada: string
+  xml: string
+  nsu?: string | null
+  rootPath: string
+  ambiente: 'producao' | 'homologacao'
+}
+
+export interface IngerirXmlCompletoDfeResult {
+  saved: boolean
+  documentId?: string
+  reason?: string
+}
+
+/**
+ * Ponto ÚNICO de arquivamento de um XML completo vindo por chave (Distribuição
+ * DF-e ou Portal SVRS): valida a chave pedida, a posse pelos polos reais,
+ * grava XML+hash na pasta estruturada, projeta o documento e enfileira o PDF.
+ * Idempotente: upsert por (empresa, chave) e hash do arquivo.
+ */
+export async function ingerirXmlCompletoDfe(
+  input: IngerirXmlCompletoDfeInput,
+): Promise<IngerirXmlCompletoDfeResult> {
+  const { db, companyId, xml, rootPath, ambiente } = input
+  const chaveAcesso = input.chaveSolicitada
+  const consulted = input.cnpjConsulta.replace(/\D/g, '')
+  const modelo = chaveAcesso.slice(20, 22)
+  // Os parsers de CT-e/MDF-e são a mesma extração genérica do procNFe, mas
+  // nomear por modelo mantém a leitura do fluxo correta.
+  const parsed =
+    modelo === '57' || modelo === '67'
+      ? parseProcCTe(xml)
+      : modelo === '58'
+        ? parseProcMDFe(xml)
+        : parseProcNFe(xml)
+  if (!parsed) return { saved: false, reason: 'parse nulo' }
+  if (parsed.chaveAcesso !== chaveAcesso) {
+    return {
+      saved: false,
+      reason: `documento retornado (${maskChave(parsed.chaveAcesso)}) diverge da chave solicitada (${maskChave(chaveAcesso)})`,
+    }
+  }
+  const emitD = (parsed.emitenteCnpj ?? '').replace(/\D/g, '')
+  const destD = (parsed.destinatarioCnpj ?? '').replace(/\D/g, '')
+  const tomD = (parsed.tomadorCnpj ?? '').replace(/\D/g, '')
+  const autXmlD = [
+    ...extractAutXmlDigits(xml),
+    ...((parsed as { autXmlCnpjs?: string[] | null }).autXmlCnpjs ?? []).map(onlyDigits),
+  ]
+  const ownershipChave = loadDfeCompanyOwnership(db)
+  const companyCnpjsChave = companyCnpjSet(db, companyId, ownershipChave)
+  const ownerChave = resolveDocOwner({
+    ownership: ownershipChave,
+    companyId,
+    emitenteD: emitD,
+    destinatarioD: destD,
+    tomadorD: tomD,
+    remetenteD: onlyDigits(parsed.remetenteCnpj),
+    expedidorD: onlyDigits(parsed.expedidorCnpj),
+    recebedorD: onlyDigits(parsed.recebedorCnpj),
+  })
+  if (ownerChave !== companyId) {
+    return { saved: false, reason: 'documento de terceiro sem vínculo com o CNPJ consultado' }
+  }
+  const clientFolder = resolveClientFolder(db, companyId)
+  const xmlSubDir = buildDfeSubDir(
+    clientFolder,
+    parsed.modelo,
+    parsed.dataEmissao,
+    parsed.numero,
+    'XML',
+    direcaoPastaParaArquivamento({
+      chaveAcesso: parsed.chaveAcesso,
+      emitenteD: emitD,
+      destinatarioD: destD,
+      tomadorD: tomD,
+      autXmlD,
+      consultedDigits: consulted,
+      companyCnpjs: companyCnpjsChave,
+    }),
+  )
+  const xmlFileName = buildDfeFileName(parsed.numero, 'xml')
+  const stored = await saveRawXml(rootPath, companyId, parsed.chaveAcesso, xml, {
+    overwriteIfComplete: true,
+    subDir: xmlSubDir,
+    fileName: xmlFileName,
+  })
+  const existing = docRepo.getByChave(db, companyId, parsed.chaveAcesso)
+  const savedDoc = docRepo.upsert(
+    db,
+    {
+      companyId,
+      chaveAcesso: parsed.chaveAcesso,
+      modelo: parsed.modelo,
+      tipo: parsed.tipo,
+      nsu: input.nsu || existing?.nsu || null,
+      status:
+        parsed.status === 'CANCELADO'
+          ? 'CANCELADO'
+          : parsed.status === 'DENEGADO'
+            ? 'DENEGADO'
+            : 'COMPLETO',
+      emitenteCnpj: parsed.emitenteCnpj,
+      emitenteNome: parsed.emitenteNome,
+      destinatarioCnpj: parsed.destinatarioCnpj,
+      destinatarioNome: parsed.destinatarioNome,
+      tomadorCnpj: parsed.tomadorCnpj,
+      tomadorNome: parsed.tomadorNome,
+      cfop: parsed.cfop,
+      numero: parsed.numero,
+      serie: parsed.serie,
+      valorTotal: parsed.valorTotal,
+      dataEmissao: parsed.dataEmissao,
+      xmlPath: stored.relativePath,
+      xmlHash: stored.hash,
+      consultaCnpj: consulted,
+      parserVersion: inboxRepo.DFE_INBOX_PARSER_VERSION,
+      pdfStatus: existing?.pdfStatus === 'ok' ? 'ok' : 'pendente',
+      rawResumoJson: existing?.rawResumoJson ?? JSON.stringify(parsed.raw),
+    },
+    { fast: true },
+  )
+  // PDF pela fila (prioridade alta: foi busca dirigida) + completude concluída.
+  const pdfService =
+    parsed.modelo === '58'
+      ? 'mdfe'
+      : parsed.modelo === '57' || parsed.modelo === '67'
+        ? 'cte'
+        : 'nfe'
+  enqueuePdfJob(db, savedDoc, { service: pdfService, ambiente, priority: 10 })
+  jobsRepo.completeByDedupeKey(db, jobsRepo.completudeJobDedupeKey(companyId, parsed.chaveAcesso))
+  try {
+    await processPdfJobs(db, rootPath, { companyId, limit: 5 })
+  } catch {
+    /* PDF pendente é drenado pelo Worker Bot */
+  }
+  return { saved: true, documentId: savedDoc.id }
+}
+
 export async function fetchCompleteXmlByChaveDetailed(
   db: AppDatabase,
   companyId: string,
@@ -1482,36 +1664,105 @@ export async function fetchCompleteXmlByChaveDetailed(
   fetchImpl: typeof fetch,
   rootPath: string,
 ): Promise<FetchCompleteXmlByChaveResult> {
+  const consulted = cnpj.replace(/\D/g, '')
+  const modeloDaChave = chaveAcesso.slice(20, 22)
+  // consChNFe valida modelo 55 (H122): NFC-e por chave é rejeitada com 618.
+  // O XML de NFC-e vem do fluxo NSU (destinatário) ou do acervo/importação.
+  if (modeloDaChave !== '55') {
+    return {
+      saved: false,
+      cStat: '',
+      outcome: 'nao-distribuivel',
+      reason: 'A distribuição por chave (consChNFe) só aceita NF-e modelo 55.',
+    }
+  }
+  // H172: a NF-e nunca é disponibilizada ao emitente. Consultar com o próprio
+  // CNPJ emitente só gasta cota e devolve 641.
+  if (consulted === chaveAcesso.slice(6, 20)) {
+    return {
+      saved: false,
+      cStat: '641',
+      outcome: 'sem-acesso',
+      reason:
+        'NF-e indisponível para o emitente (641): a distribuição nunca entrega a nota ao próprio emitente.',
+    }
+  }
+  const bloqueio = nsuRepo.emBackoff(db, companyId, consulted, ambiente)
+  if (bloqueio) {
+    return {
+      saved: false,
+      cStat: '656',
+      outcome: 'consumo-indevido',
+      reason: `Backoff de consumo indevido ativo até ${bloqueio}.`,
+    }
+  }
+  const quota = nsuRepo.consumirConsulta(db, companyId, consulted, ambiente)
+  if (!quota.permitido) {
+    return {
+      saved: false,
+      cStat: '',
+      outcome: 'consumo-indevido',
+      reason: 'Orçamento horário de consultas à SEFAZ esgotado para este CNPJ.',
+    }
+  }
   const res = await consultarPorChave(
     URLS[ambiente],
     cnpj,
     chaveAcesso,
     fetchImpl,
     ambiente === 'producao' ? '1' : '2',
+    companyUfCode(db, companyId),
   )
   if (res.cStat === '656') {
-    // Consumo indevido também na consulta por chave: backoff de 1h por CNPJ
-    // (o worker interrompe o laço de completude ao ver o backoff ativo).
-    try {
-      nsuRepo.upsert(
-        db,
-        companyId,
-        cnpj,
-        {
-          lastError: '656 consumo indevido (consulta por chave)',
-          status: 'backoff',
-          backoffUntil: new Date(Date.now() + 60 * 60_000).toISOString(),
-        },
-        ambiente,
-      )
-    } catch {
-      // proteção anti-656 não deve bloquear o retorno
-    }
+    // Backoff compartilhado por CNPJ: nova tentativa antes da hora zeraria a
+    // contagem na SEFAZ e reiniciaria o bloqueio (NT 2014.002 §3.11.4.2).
+    const until = nsuRepo.registrarBackoff(
+      db,
+      companyId,
+      consulted,
+      ambiente,
+      Date.now(),
+      60 * 60_000,
+      `656 consumo indevido (consulta por chave): ${res.xMotivo ?? ''}`,
+    )
     return {
       saved: false,
       cStat: '656',
       xMotivo: res.xMotivo,
-      reason: 'consumo indevido (656)',
+      outcome: 'consumo-indevido',
+      reason: `Consumo indevido (656): aguardando até ${until}.`,
+    }
+  }
+  if (res.cStat === '641') {
+    return {
+      saved: false,
+      cStat: '641',
+      xMotivo: res.xMotivo,
+      outcome: 'sem-acesso',
+      reason:
+        'NF-e indisponível para o emitente (641): a distribuição nunca entrega a nota ao próprio emitente.',
+    }
+  }
+  if (res.cStat === '618') {
+    return {
+      saved: false,
+      cStat: '618',
+      xMotivo: res.xMotivo,
+      outcome: 'nao-distribuivel',
+      reason: 'Chave recusada pela distribuição de NF-e (618): modelo diferente de 55.',
+    }
+  }
+  // Sem acesso permanente ou de longo prazo: fora da janela de 90 dias (632),
+  // CNPJ sem permissão (640), nota cancelada/denegada (653/654). Insistir só
+  // gasta cota; a fila aplica espera longa e a verificação de status cobre o
+  // estado fiscal.
+  if (['632', '640', '653', '654'].includes(res.cStat)) {
+    return {
+      saved: false,
+      cStat: res.cStat,
+      xMotivo: res.xMotivo,
+      outcome: 'sem-acesso',
+      reason: `Distribuição sem acesso à chave (${res.cStat}): ${res.xMotivo ?? ''}`.trim(),
     }
   }
   if (res.documentos.length === 0) {
@@ -1519,12 +1770,13 @@ export async function fetchCompleteXmlByChaveDetailed(
       saved: false,
       cStat: res.cStat,
       xMotivo: res.xMotivo,
-      reason: 'sem documento para a chave',
+      outcome: res.cStat === '137' ? 'nao-encontrado' : 'erro',
+      reason:
+        res.cStat === '137'
+          ? 'Nenhum documento localizado na distribuição.'
+          : 'sem documento para a chave',
     }
   }
-  const consulted = cnpj.replace(/\D/g, '')
-  const ownershipChave = loadDfeCompanyOwnership(db)
-  const companyCnpjsChave = companyCnpjSet(db, companyId, ownershipChave)
   let lastReason: string | undefined
   const logCompletudeFalha = (erro: string) => {
     lastReason = erro
@@ -1551,123 +1803,66 @@ export async function fetchCompleteXmlByChaveDetailed(
   }
   let saved = false
   let savedDocumentId: string | undefined
+  let sawResumo = false
+  let sawEvento = false
   for (const d of res.documentos) {
     try {
       // NUNCA promover um <resNFe> devolvido por consChNFe para status COMPLETO:
       // somente documentos com XML completo real (nfeProc/procNFe/cteProc/mdfeProc)
       // são aceitos aqui.
-      if (!isCompleteDfeXml(d.xml)) continue
-      const parsed = parseProcNFe(d.xml)
-      if (!parsed) {
-        logCompletudeFalha(`completude por chave: parse nulo (chave ${maskChave(chaveAcesso)})`)
+      if (!isCompleteDfeXml(d.xml)) {
+        // Evento (cancelamento/CC-e): o XML da nota não veio, mas o fato fiscal
+        // sim. Só absorve se o documento já existe NESTA empresa (o vínculo
+        // nunca atravessa empresas por causa de uma chave repetida).
+        const evento = /<(?:\w+:)?procEventoNFe\b|<(?:\w+:)?evento\b/i.test(d.xml)
+          ? parseEvento(d.xml)
+          : null
+        const docEvento = docRepo.getByChave(db, companyId, chaveAcesso)
+        if (evento && docEvento) {
+          await absorverEventoDfe(db, {
+            chaveAcesso: evento.chaveAcesso,
+            tpEvento: evento.tpEvento,
+            descricao: evento.descricao,
+            nSeqEvento: evento.nSeqEvento,
+            dataEvento: evento.dataEvento,
+            dfeDocumentId: docEvento.id,
+            salvarXml: async () => {
+              const nome = `${evento.chaveAcesso}-ev-${evento.tpEvento}`
+              const stored = await saveRawXml(rootPath, companyId, nome, d.xml, {
+                subDir: resolveDfeEventoSubDir(
+                  db,
+                  companyId,
+                  evento.chaveAcesso,
+                  docEvento,
+                  'ENTRADA',
+                ),
+                fileName: `${nome}.xml`,
+              })
+              return { relativePath: stored.relativePath, hash: stored.hash }
+            },
+          })
+          sawEvento = true
+          continue
+        }
+        if (/<(?:\w+:)?resNFe\b/i.test(d.xml)) sawResumo = true
         continue
       }
-      // Nunca arquivar um documento que não é o pedido: a SEFAZ pode devolver
-      // outro XML (lote vizinho) e isso corromperia o acervo do cliente.
-      if (parsed.chaveAcesso !== chaveAcesso) {
-        logCompletudeFalha(
-          `completude por chave: documento retornado (${maskChave(parsed.chaveAcesso)}) diverge da chave solicitada (${maskChave(chaveAcesso)})`,
-        )
-        continue
-      }
-      const emitD = (parsed.emitenteCnpj ?? '').replace(/\D/g, '')
-      const destD = (parsed.destinatarioCnpj ?? '').replace(/\D/g, '')
-      const tomD = (parsed.tomadorCnpj ?? '').replace(/\D/g, '')
-      const autXmlD = [
-        ...extractAutXmlDigits(d.xml),
-        ...((parsed as { autXmlCnpjs?: string[] | null }).autXmlCnpjs ?? []).map(onlyDigits),
-      ]
-      // A completude é dirigida ao documento já arquivado nesta empresa: o XML
-      // devolvido precisa pertencer a ela. autXML/raiz-8 não dão posse.
-      const ownerChave = resolveDocOwner({
-        ownership: ownershipChave,
+      const ing = await ingerirXmlCompletoDfe({
+        db,
         companyId,
-        emitenteD: emitD,
-        destinatarioD: destD,
-        tomadorD: tomD,
-        remetenteD: onlyDigits(parsed.remetenteCnpj),
-        expedidorD: onlyDigits(parsed.expedidorCnpj),
-        recebedorD: onlyDigits(parsed.recebedorCnpj),
+        cnpjConsulta: cnpj,
+        chaveSolicitada: chaveAcesso,
+        xml: d.xml,
+        nsu: d.nsu || null,
+        rootPath,
+        ambiente,
       })
-      if (ownerChave !== companyId) {
-        // SEFAZ respondeu documento de terceiro para a chave: erro nomeado e
-        // visível (nunca sucesso falso, nunca descarte silencioso).
-        logCompletudeFalha(
-          `completude por chave: documento de terceiro sem vínculo com o CNPJ consultado (chave ${maskChave(chaveAcesso)})`,
-        )
+      if (!ing.saved) {
+        logCompletudeFalha(`completude por chave: ${ing.reason ?? 'não arquivado'}`)
         continue
-      }
-      const clientFolder = resolveClientFolder(db, companyId)
-      const xmlSubDir = buildDfeSubDir(
-        clientFolder,
-        parsed.modelo,
-        parsed.dataEmissao,
-        parsed.numero,
-        'XML',
-        direcaoPastaParaArquivamento({
-          chaveAcesso: parsed.chaveAcesso,
-          emitenteD: emitD,
-          destinatarioD: destD,
-          tomadorD: tomD,
-          autXmlD,
-          consultedDigits: consulted,
-          companyCnpjs: companyCnpjsChave,
-        }),
-      )
-      const xmlFileName = buildDfeFileName(parsed.numero, 'xml')
-      const stored = await saveRawXml(rootPath, companyId, parsed.chaveAcesso, d.xml, {
-        overwriteIfComplete: true,
-        subDir: xmlSubDir,
-        fileName: xmlFileName,
-      })
-      const existing = docRepo.getByChave(db, companyId, parsed.chaveAcesso)
-      const savedDoc = docRepo.upsert(
-        db,
-        {
-          companyId,
-          chaveAcesso: parsed.chaveAcesso,
-          modelo: parsed.modelo,
-          tipo: parsed.tipo,
-          nsu: d.nsu || existing?.nsu || null,
-          status:
-            parsed.status === 'CANCELADO'
-              ? 'CANCELADO'
-              : parsed.status === 'DENEGADO'
-                ? 'DENEGADO'
-                : 'COMPLETO',
-          emitenteCnpj: parsed.emitenteCnpj,
-          emitenteNome: parsed.emitenteNome,
-          destinatarioCnpj: parsed.destinatarioCnpj,
-          destinatarioNome: parsed.destinatarioNome,
-          tomadorCnpj: parsed.tomadorCnpj,
-          tomadorNome: parsed.tomadorNome,
-          cfop: parsed.cfop,
-          numero: parsed.numero,
-          serie: parsed.serie,
-          valorTotal: parsed.valorTotal,
-          dataEmissao: parsed.dataEmissao,
-          xmlPath: stored.relativePath,
-          xmlHash: stored.hash,
-          consultaCnpj: consulted,
-          parserVersion: inboxRepo.DFE_INBOX_PARSER_VERSION,
-          pdfStatus: existing?.pdfStatus === 'ok' ? 'ok' : 'pendente',
-          rawResumoJson: existing?.rawResumoJson ?? JSON.stringify(parsed.raw),
-        },
-        { fast: true },
-      )
-      // PDF pela fila (prioridade alta: foi busca dirigida) + completude concluída.
-      enqueuePdfJob(db, savedDoc, { service: 'nfe', ambiente, priority: 10 })
-      jobsRepo.completeByDedupeKey(
-        db,
-        jobsRepo.completudeJobDedupeKey(companyId, parsed.chaveAcesso),
-      )
-      try {
-        await processPdfJobs(db, rootPath, { companyId, limit: 5 })
-      } catch {
-        /* PDF pendente é drenado pelo Worker Bot */
       }
       saved = true
-      savedDocumentId = savedDoc.id
+      savedDocumentId = ing.documentId
     } catch (err) {
       logCompletudeFalha(
         `completude por chave falhou (chave ${maskChave(chaveAcesso)}): ${sanitizeError(err, cnpj)}`,
@@ -1675,12 +1870,42 @@ export async function fetchCompleteXmlByChaveDetailed(
       continue
     }
   }
+  if (saved) {
+    return {
+      saved: true,
+      cStat: res.cStat,
+      xMotivo: res.xMotivo,
+      documentId: savedDocumentId,
+      outcome: 'baixado',
+    }
+  }
+  if (sawEvento) {
+    return {
+      saved: false,
+      cStat: res.cStat,
+      xMotivo: res.xMotivo,
+      outcome: 'evento',
+      evento: true,
+      reason: 'evento fiscal absorvido (sem XML completo da nota)',
+    }
+  }
+  if (sawResumo) {
+    return {
+      saved: false,
+      cStat: res.cStat,
+      xMotivo: res.xMotivo,
+      outcome: 'resumo',
+      resumo: true,
+      reason:
+        'Documento disponível apenas como resumo: a manifestação (ciência/confirmação) libera o XML completo.',
+    }
+  }
   return {
-    saved,
+    saved: false,
     cStat: res.cStat,
     xMotivo: res.xMotivo,
-    reason: saved ? undefined : (lastReason ?? 'documento não classificável'),
-    documentId: savedDocumentId,
+    outcome: res.cStat === '137' ? 'nao-encontrado' : 'erro',
+    reason: lastReason ?? 'documento não classificável',
   }
 }
 

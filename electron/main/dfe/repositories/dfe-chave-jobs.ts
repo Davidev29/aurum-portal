@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, lt, lte, or, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm'
 import { randomUUID } from 'node:crypto'
 import type { AppDatabase } from '../../db/database'
 import { dfeChaveJobs } from '../../db/schema'
@@ -13,11 +13,22 @@ import type { DfeChaveJobRow } from '../../db/schema'
  * nada vive só em memória, então fechar o app não perde pedido.
  */
 export type DfeChaveJobStatus =
-  'pendente' | 'consultando' | 'baixado' | 'portal' | 'nao_encontrado' | 'erro' | 'cancelado'
+  | 'pendente'
+  | 'consultando'
+  | 'baixado'
+  | 'evento'
+  | 'aguardando_ciencia'
+  | 'sem_acesso'
+  | 'nao_distribuivel'
+  | 'portal'
+  | 'bloqueado'
+  | 'nao_encontrado'
+  | 'erro'
+  | 'cancelado'
 
 export const DFE_CHAVE_TERMINAL_STATUSES: readonly DfeChaveJobStatus[] = [
   'baixado',
-  'portal',
+  'evento',
   'nao_encontrado',
   'cancelado',
 ]
@@ -107,6 +118,12 @@ export interface EnqueueChavesInput {
   cnpj: string
   chaves: string[]
   origem?: string
+  /**
+   * Reabre job terminal/em espera longa para nova consulta. Default `false`:
+   * reenfileirar a mesma chave (ex.: SIGA a cada ronda) NÃO pode zerar
+   * tentativas/backoff de um job que já está esperando a janela da SEFAZ.
+   */
+  reabrir?: boolean
 }
 
 export interface EnqueueChavesResult {
@@ -135,42 +152,9 @@ export function enqueue(db: AppDatabase, input: EnqueueChavesInput): EnqueueChav
       result.invalidas.push((raw ?? '').slice(0, 60))
       continue
     }
-    const existing = db
-      .select()
-      .from(dfeChaveJobs)
-      .where(and(eq(dfeChaveJobs.companyId, input.companyId), eq(dfeChaveJobs.chaveAcesso, chave)))
-      .get()
-    if (existing) {
-      const current = map(existing)
-      if (current.status === 'baixado') {
-        result.duplicadas += 1
-        continue
-      }
-      if (
-        current.status === 'pendente' ||
-        current.status === 'consultando' ||
-        current.status === 'cancelado'
-      ) {
-        result.duplicadas += 1
-        continue
-      }
-      // erro/nao_encontrado/portal: reabre para nova tentativa do usuário.
-      db.update(dfeChaveJobs)
-        .set({
-          status: 'pendente',
-          attempts: 0,
-          nextRetryAt: null,
-          lastError: null,
-          cstat: null,
-          documentId: null,
-          updatedAt: now,
-        })
-        .where(eq(dfeChaveJobs.id, current.id))
-        .run()
-      result.reabertas += 1
-      continue
-    }
-    db.insert(dfeChaveJobs)
+    // Insert-first: o caso comum (chave nova) é uma única escrita atômica.
+    const inserted = db
+      .insert(dfeChaveJobs)
       .values({
         id: randomUUID(),
         companyId: input.companyId,
@@ -186,8 +170,47 @@ export function enqueue(db: AppDatabase, input: EnqueueChavesInput): EnqueueChav
         createdAt: now,
         updatedAt: now,
       })
+      .onConflictDoNothing()
+      .returning()
+      .get()
+    if (inserted) {
+      result.enfileiradas += 1
+      continue
+    }
+    const existing = db
+      .select()
+      .from(dfeChaveJobs)
+      .where(and(eq(dfeChaveJobs.companyId, input.companyId), eq(dfeChaveJobs.chaveAcesso, chave)))
+      .get()
+    if (!existing) continue
+    const current = map(existing)
+    // Só reabre estados de espera/erro; ativo ou terminal permanece como está.
+    const reabrivel = [
+      'erro',
+      'sem_acesso',
+      'nao_distribuivel',
+      'aguardando_ciencia',
+      'bloqueado',
+      'portal',
+    ].includes(current.status)
+    if (!input.reabrir || !reabrivel) {
+      result.duplicadas += 1
+      continue
+    }
+    // Reabertura explícita (ação do usuário): zera o estado de tentativa.
+    db.update(dfeChaveJobs)
+      .set({
+        status: 'pendente',
+        attempts: 0,
+        nextRetryAt: null,
+        lastError: null,
+        cstat: null,
+        documentId: null,
+        updatedAt: now,
+      })
+      .where(eq(dfeChaveJobs.id, current.id))
       .run()
-    result.enfileiradas += 1
+    result.reabertas += 1
   }
   return result
 }
@@ -281,6 +304,19 @@ export function listDue(
           lt(dfeChaveJobs.attempts, maxAttempts),
           or(isNull(dfeChaveJobs.nextRetryAt), lte(dfeChaveJobs.nextRetryAt, nowIso)),
         ),
+        // Estados de espera longa (resumo aguardando manifestação, sem acesso
+        // 641, modelo não distribuível): tentam de novo com backoff, com teto
+        // maior, mas nunca viram loop infinito.
+        and(
+          inArray(dfeChaveJobs.status, [
+            'aguardando_ciencia',
+            'sem_acesso',
+            'nao_distribuivel',
+            'bloqueado',
+          ]),
+          lt(dfeChaveJobs.attempts, maxAttempts * 6),
+          or(isNull(dfeChaveJobs.nextRetryAt), lte(dfeChaveJobs.nextRetryAt, nowIso)),
+        ),
       ),
     )
     .orderBy(asc(dfeChaveJobs.createdAt))
@@ -290,21 +326,61 @@ export function listDue(
 }
 
 /**
+ * Reivindica UM job de forma atômica (CAS por status): dois consumidores
+ * concorrentes nunca processam a mesma chave. Devolve false se outro venceu.
+ */
+export function claim(db: AppDatabase, id: string, nowIso = new Date().toISOString()): boolean {
+  const result = db
+    .update(dfeChaveJobs)
+    .set({ status: 'consultando', updatedAt: nowIso })
+    .where(
+      and(
+        eq(dfeChaveJobs.id, id),
+        inArray(dfeChaveJobs.status, [
+          'pendente',
+          'erro',
+          'aguardando_ciencia',
+          'sem_acesso',
+          'nao_distribuivel',
+          'bloqueado',
+        ]),
+      ),
+    )
+    .run()
+  return Number(result.changes ?? 0) > 0
+}
+
+/**
  * Devolve à fila jobs presos em "consultando" por uma queda do app. Conta a
  * tentativa: sem isso, uma consulta que derruba o app em loop nunca chega ao
  * limite terminal.
  */
 export function resetStaleConsultando(db: AppDatabase, olderThanIso: string): number {
-  const result = db
-    .update(dfeChaveJobs)
-    .set({
-      status: 'pendente',
-      attempts: sql`${dfeChaveJobs.attempts} + 1`,
-      updatedAt: new Date().toISOString(),
-    })
+  const stale = db
+    .select()
+    .from(dfeChaveJobs)
     .where(and(eq(dfeChaveJobs.status, 'consultando'), lte(dfeChaveJobs.updatedAt, olderThanIso)))
-    .run()
-  return Number(result.changes ?? 0)
+    .all()
+  const now = new Date().toISOString()
+  for (const row of stale) {
+    const attempts = (row.attempts ?? 0) + 1
+    // Crash-loop: depois do teto vira DLQ explícita (erro sem retry) em vez de
+    // voltar a `pendente` para sempre.
+    const terminal = attempts >= 5
+    db.update(dfeChaveJobs)
+      .set({
+        status: terminal ? 'erro' : 'pendente',
+        attempts,
+        nextRetryAt: terminal ? null : row.nextRetryAt,
+        lastError: terminal
+          ? 'Interrompido repetidamente durante a consulta (recuperado 5x).'
+          : row.lastError,
+        updatedAt: now,
+      })
+      .where(eq(dfeChaveJobs.id, row.id))
+      .run()
+  }
+  return stale.length
 }
 
 export type DfeChaveJobPatch = Partial<
@@ -336,6 +412,38 @@ export function patchUnlessCancelled(
   if (!row) return null
   if (row.status === 'cancelado') return map(row)
   return patch(db, id, input)
+}
+
+/**
+ * Corrige histórico: jobs marcados `sem_acesso`/`nao_distribuivel` por bloqueio
+ * de IP do SVRS são transitórios, não falta de acesso. Voltam como
+ * `bloqueado` (com a janela) ou `pendente` quando o bloqueio expirou.
+ * Idempotente: depois de reclassificados não casam mais com o filtro.
+ */
+export function reabrirBloqueiosSvrs(
+  db: AppDatabase,
+  agoraIso: string,
+  bloqueadoAte: string | null,
+): number {
+  const result = db
+    .update(dfeChaveJobs)
+    .set({
+      status: bloqueadoAte ? 'bloqueado' : 'pendente',
+      nextRetryAt: bloqueadoAte,
+      updatedAt: agoraIso,
+    })
+    .where(
+      and(
+        inArray(dfeChaveJobs.status, ['sem_acesso', 'nao_distribuivel']),
+        or(
+          sql`${dfeChaveJobs.lastError} LIKE '%IP não autorizado%'`,
+          sql`${dfeChaveJobs.lastError} LIKE '%múltiplas consultas%'`,
+          sql`${dfeChaveJobs.lastError} LIKE '%bloqueado por excesso%'`,
+        ),
+      ),
+    )
+    .run()
+  return Number(result.changes ?? 0)
 }
 
 /** Reabre um job terminal para nova consulta manual. */

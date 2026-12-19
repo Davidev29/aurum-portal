@@ -50,7 +50,7 @@ export function signPdfInWorker(payload: PdfSignWorkerInput): Promise<SignWorker
         signedAt: message.signedAt,
       })
     })
-    worker.once('error', (error) => {
+    worker.once('error', (error: Error) => {
       clearTimeout(timeout)
       logger.warn('pdf.sign_worker_failed', { message: error.message })
       reject(error)

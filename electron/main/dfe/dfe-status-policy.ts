@@ -43,11 +43,17 @@ export function statusAposEvento(
 /**
  * Status efetivo na persistência de um documento:
  * - terminal (CANCELADO/DENEGADO) nunca regride (re-coleta não “descancela” a nota);
- * - `COLETANDO` é o status de uma chave já coletada (documento previsto
- *   do SIGA, aguardando o XML no portal) e pode evoluir para RESUMO/
- *   AGUARDANDO_CIENCIA quando o ingest traz o XML;
- * - RESUMO nunca rebaixa um documento já mais completo/manifestado.
+ * - a completude é MONOTÔNICA: `COLETANDO < RESUMO < AGUARDANDO_CIENCIA < COMPLETO`.
+ *   Uma re-coleta de chaves do SIGA não pode rebaixar para COLETANDO um documento
+ *   que já tem XML completo (era o que fazia a nota baixada "desaparecer").
  */
+const RANK_COMPLETUDE: Record<string, number> = {
+  COLETANDO: 0,
+  RESUMO: 1,
+  AGUARDANDO_CIENCIA: 2,
+  COMPLETO: 3,
+}
+
 export function resolverStatusPersistido(
   existente: string | null | undefined,
   recebido: string | null | undefined,
@@ -56,10 +62,9 @@ export function resolverStatusPersistido(
   const novo = recebido ?? null
   if (!atual) return novo ?? 'RESUMO'
   if (DFE_STATUS_TERMINAIS.has(atual)) return atual
-  if (atual === 'COLETANDO') {
-    return novo ?? atual
-  }
   if (!novo) return atual
-  if (novo === 'RESUMO' && atual !== 'RESUMO') return atual
+  const rankAtual = RANK_COMPLETUDE[atual]
+  const rankNovo = RANK_COMPLETUDE[novo]
+  if (rankAtual !== undefined && rankNovo !== undefined && rankNovo < rankAtual) return atual
   return novo
 }

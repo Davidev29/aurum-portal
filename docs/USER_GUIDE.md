@@ -55,9 +55,10 @@ A interface atual não expõe um botão de bloqueio manual: a proteção continu
 1. Abra **Clientes** e clique em **Novo cliente**.
 2. Escolha **Pessoa jurídica** ou **Pessoa física**.
 3. Informe razão social/nome completo e CPF/CNPJ. O documento é validado localmente.
-4. Preencha e-mail, telefone, tags e observações, se necessário.
-5. Marque a declaração de autorização do titular (LGPD).
-6. Clique em **Cadastrar cliente**.
+4. Em Pessoa jurídica, clique em **Buscar dados**: a Brasil API preenche razão social, contato e endereço (CEP, logradouro, número, complemento, bairro, município, código IBGE e UF). A **UF** é o estado que o módulo fiscal usa para escolher o portal estadual na coleta das notas de saída.
+5. Preencha e-mail, telefone, tags e observações, se necessário.
+6. Marque a declaração de autorização do titular (LGPD).
+7. Clique em **Cadastrar cliente**.
 
 O CPF/CNPJ é único. Se precisar corrigir um documento, edite o cadastro; não crie duplicata.
 

@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, lt, lte, notInArray, or, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNotNull, isNull, lt, lte, notInArray, or, sql } from 'drizzle-orm'
 import { randomUUID } from 'node:crypto'
 import type { AppDatabase } from '../../db/database'
 import { dfePortalJobs } from '../../db/schema'
@@ -65,7 +65,9 @@ export interface EnqueuePortalJobInput {
 
 /**
  * Enfileira uma chave no portal. Idempotente por (empresa, chave): a segunda
- * chamada devolve o id existente com `inserted: false` (INSERT OR IGNORE).
+ * chamada devolve o id existente com `inserted: false`. Exceção: job em
+ * `erro`/`captcha` é REABERTO (nova evidência da chave merece nova tentativa);
+ * terminais (`importado`, `ja_arquivado`, `cancelado`) nunca reabrem.
  */
 export function enqueue(
   db: AppDatabase,
@@ -98,24 +100,55 @@ export function enqueue(
     .run()
   if (Number(result.changes ?? 0) > 0) return { id, inserted: true }
   const existing = db
-    .select({ id: dfePortalJobs.id })
+    .select({ id: dfePortalJobs.id, status: dfePortalJobs.status })
     .from(dfePortalJobs)
     .where(
       and(eq(dfePortalJobs.companyId, input.companyId), eq(dfePortalJobs.chaveAcesso, chaveAcesso)),
     )
     .get()
-  return { id: existing?.id ?? id, inserted: false }
+  if (!existing) return { id, inserted: false }
+  if (existing.status === 'erro' || existing.status === 'captcha') {
+    db.update(dfePortalJobs)
+      .set({
+        status: 'pendente',
+        attempts: 0,
+        nextRetryAt: null,
+        lastError: null,
+        httpStatus: null,
+        lockedAt: null,
+        lockedUntil: null,
+        sourceRef: input.sourceRef ?? null,
+        updatedAt: now,
+      })
+      .where(eq(dfePortalJobs.id, existing.id))
+      .run()
+    // Reaberto = trabalho novo para a fila.
+    return { id: existing.id, inserted: true }
+  }
+  return { id: existing.id, inserted: false }
 }
 
-/** Jobs prontos: pendentes sem lock e com retry vencido (ou nunca tentados). */
+/**
+ * Jobs prontos: pendentes sem lock e com retry vencido (ou nunca tentados) e
+ * também erro/captcha com retry agendado já vencido — o backoff gravado pelo
+ * executor precisa realmente voltar à fila. `erro` sem retry (teto de
+ * tentativas) e `baixando`/terminais nunca entram.
+ */
 export function listDue(db: AppDatabase, nowIso: string, limit: number): DfePortalJob[] {
   return db
     .select()
     .from(dfePortalJobs)
     .where(
-      and(
-        eq(dfePortalJobs.status, 'pendente'),
-        or(isNull(dfePortalJobs.nextRetryAt), lte(dfePortalJobs.nextRetryAt, nowIso)),
+      or(
+        and(
+          eq(dfePortalJobs.status, 'pendente'),
+          or(isNull(dfePortalJobs.nextRetryAt), lte(dfePortalJobs.nextRetryAt, nowIso)),
+        ),
+        and(
+          inArray(dfePortalJobs.status, ['erro', 'captcha']),
+          isNotNull(dfePortalJobs.nextRetryAt),
+          lte(dfePortalJobs.nextRetryAt, nowIso),
+        ),
       ),
     )
     .orderBy(asc(dfePortalJobs.nextRetryAt), asc(dfePortalJobs.createdAt))
@@ -130,8 +163,9 @@ export function get(db: AppDatabase, id: string): DfePortalJob | null {
 }
 
 /**
- * Compare-and-set do lease: só assume o job quem o encontra 'pendente' e com
- * lock ausente/vencido. Um segundo claim concorrente devolve false.
+ * Compare-and-set do lease: só assume o job quem o encontra aguardando
+ * (pendente, ou erro/captcha com retry vencido) e com lock ausente/vencido.
+ * Um segundo claim concorrente devolve false.
  */
 export function claim(db: AppDatabase, id: string, nowIso: string, leaseMs: number): boolean {
   const lockedUntil = new Date(Date.parse(nowIso) + leaseMs).toISOString()
@@ -146,7 +180,7 @@ export function claim(db: AppDatabase, id: string, nowIso: string, leaseMs: numb
     .where(
       and(
         eq(dfePortalJobs.id, id),
-        eq(dfePortalJobs.status, 'pendente'),
+        inArray(dfePortalJobs.status, ['pendente', 'erro', 'captcha']),
         or(isNull(dfePortalJobs.lockedUntil), lte(dfePortalJobs.lockedUntil, nowIso)),
       ),
     )

@@ -283,6 +283,62 @@ describe('NFS-e tomadas — cursor NSU persistido (v37)', () => {
     expect(urlChamada).not.toContain('cnpjConsulta=')
   })
 
+  it('(d4) adapter real: 404 sem LoteDFe é fim do lote mesmo com código não previsto', async () => {
+    const fetchImpl = (async () => ({
+      ok: false,
+      status: 404,
+      text: async () => JSON.stringify({ Codigo: 'E9999', Mensagem: 'NSU inexistente' }),
+    })) as unknown as typeof fetch
+    const adapter = new SefinNacionalAdapter('producao', fetchImpl)
+    const res = await adapter.consultarTomadas({
+      tomadorDocumento: CNPJ,
+      cnpjConsulta: CNPJ,
+      nsu: 201,
+    })
+    expect(res.status).toBe(200)
+    expect(res.tomadas).toHaveLength(0)
+    expect(res.raw).toMatchObject({
+      semDados: true,
+      httpStatusOriginal: 404,
+      codigo: 'E9999',
+    })
+  })
+
+  it('(d6) adapter real: 200 com corpo não-JSON não vira "sem documentos"', async () => {
+    const fetchImpl = (async () => ({
+      ok: true,
+      status: 200,
+      text: async () => '<html><body>Login</body></html>',
+    })) as unknown as typeof fetch
+    const adapter = new SefinNacionalAdapter('producao', fetchImpl)
+    const res = await adapter.consultarTomadas({
+      tomadorDocumento: CNPJ,
+      cnpjConsulta: CNPJ,
+      nsu: 201,
+    })
+    expect(res.status).toBe(502)
+    expect(res.tomadas).toHaveLength(0)
+    expect(res.raw).toMatchObject({ motivo: 'resposta-nao-json' })
+  })
+
+  it('(d5) adapter real: 404 com LoteDFe vazio também é fim do lote', async () => {
+    const fetchImpl = (async () => ({
+      ok: false,
+      status: 404,
+      text: async () =>
+        JSON.stringify({ LoteDFe: [], Mensagem: 'Nenhum documento encontrado para o NSU' }),
+    })) as unknown as typeof fetch
+    const adapter = new SefinNacionalAdapter('producao', fetchImpl)
+    const res = await adapter.consultarTomadas({
+      tomadorDocumento: CNPJ,
+      cnpjConsulta: CNPJ,
+      nsu: 201,
+    })
+    expect(res.status).toBe(200)
+    expect(res.tomadas).toHaveLength(0)
+    expect(res.raw).toMatchObject({ semDados: true, httpStatusOriginal: 404 })
+  })
+
   it('teto explícito trunca a página pelo maior NSU consumido, sinaliza hasMore e retoma do cursor', async () => {
     const { db, close, client, deps } = setup()
     try {

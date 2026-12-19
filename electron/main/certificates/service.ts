@@ -717,6 +717,14 @@ export class CertificateService {
     let name = decision.name ?? `Cliente ${digits}`
     let email: string | null = null
     let phone: string | null = null
+    let uf: string | null = null
+    let cep: string | null = null
+    let logradouro: string | null = null
+    let numero: string | null = null
+    let complemento: string | null = null
+    let bairro: string | null = null
+    let municipio: string | null = null
+    let codigoMunicipioIbge: string | null = null
 
     if (decision.consultBrasilApi) {
       const company = await fetchCompanyByCnpj(digits, this.lookupCompany())
@@ -729,6 +737,14 @@ export class CertificateService {
       name = company?.name?.trim() || name
       email = company?.email?.trim() || null
       phone = company?.phone?.trim() || null
+      uf = company?.uf?.trim().toUpperCase() || null
+      cep = company?.cep?.replace(/\D/g, '') || null
+      logradouro = company?.logradouro?.trim() || null
+      numero = company?.numero?.trim() || null
+      complemento = company?.complemento?.trim() || null
+      bairro = company?.bairro?.trim() || null
+      municipio = company?.municipio?.trim() || null
+      codigoMunicipioIbge = company?.codigoMunicipioIbge?.trim() || null
     }
 
     try {
@@ -738,6 +754,14 @@ export class CertificateService {
         document: digits,
         email,
         phone,
+        uf,
+        cep,
+        logradouro,
+        numero,
+        complemento,
+        bairro,
+        municipio,
+        codigoMunicipioIbge,
         consent: true,
       })
       return client.id

@@ -1,7 +1,14 @@
 import { createHash } from 'node:crypto'
 import type { AppDatabase } from '../db/database'
-import * as portalJobsRepo from './repositories/dfe-portal-jobs'
-import { parseSigaXlsx, type SigaChaveExtraida, type SigaIndicadoresLinha } from './dfe-siga-xlsx'
+import * as chaveJobsRepo from './repositories/dfe-chave-jobs'
+import * as docRepo from './repositories/dfe-documents'
+import { ingestEmittedBatch, extractZipEntries, type DfeSaidaInputFile } from './dfe-saida-ingest'
+import {
+  parseSigaItens,
+  parseSigaXlsx,
+  type SigaChaveExtraida,
+  type SigaIndicadoresLinha,
+} from './dfe-siga-xlsx'
 
 /**
  * Orquestração da coleta de saída 100% via SIGA/SEFAZ-CE (sem DT-e/SIGET):
@@ -9,8 +16,8 @@ import { parseSigaXlsx, type SigaChaveExtraida, type SigaIndicadoresLinha } from
  *   fonte SIGA (sessão background invisível, ver `SigaXlsxFonte`)
  *     -> XLSX analítico por modelo (55 NF-e / 65 NFC-e), visão Emissor
  *     -> parse fail-closed (chaves com DV válido, emitente ∈ empresa)
- *     -> fila existente `dfe_portal_jobs` (origem 'siga-xlsx'), drenada pelo
- *        worker do portal CE mTLS e ingeriada como SAÍDA.
+ *     -> fila durável `dfe_chave_jobs` (origem 'siga-xlsx'), drenada pelo
+ *        worker fiscal com o certificado da empresa e ingerida como SAÍDA/ENTRADA.
  *
  * A fonte real (login por certificado no SIGA, solicitar a exportação,
  * aguardar em Downloads e baixar o XLSX) exige calibração dos endpoints da
@@ -29,9 +36,19 @@ export class SigaFonteNaoCalibradaError extends Error {
   }
 }
 
+export type SigaTipoOperacao = 'SAIDA' | 'ENTRADA'
+
 export interface SigaXlsxArquivo {
   bytes: Buffer
   nomeArquivo: string
+  /**
+   * Listagem por documento devolvida pelo SIGA em JSON (endpoint `itens`),
+   * usada quando a exportação XLSX não está disponível. Vazio/ausente =
+   * arquivo XLSX normal em `bytes`.
+   */
+  itens?: Array<Record<string, unknown>>
+  /** Aviso de coleta parcial (ex.: página N falhou) para a auditoria. */
+  aviso?: string
 }
 
 export interface SigaXlsxFonte {
@@ -42,7 +59,38 @@ export interface SigaXlsxFonte {
     modelo: '55' | '65'
     periodoIni?: string
     periodoFim?: string
+    /** Mantém a sessão aberta entre chamadas da mesma empresa. */
+    manterAberta?: boolean
+    /** Formato pedido ao endpoint de downloads (XML tenta o lote fiscal). */
+    formatoArquivo?: 'XLSX' | 'XML'
+    /** Direção da consulta: SAIDA (emitidas) ou ENTRADA (destinadas). */
+    tipoOperacao?: SigaTipoOperacao
   }): Promise<SigaXlsxArquivo[]>
+  /** Fecha a sessão mantida aberta por `manterAberta` (idempotente). */
+  encerrar?(companyId: string): Promise<void> | void
+}
+
+/**
+ * Classifica o arquivo baixado do SIGA pelos bytes (nunca pela extensão):
+ * XLSX é um ZIP com `[Content_Types].xml`/`xl/`; um lote fiscal é ZIP de XMLs
+ * ou XML solto. Assim o mesmo código aceita o formato que o backend suportar.
+ */
+export function classificarArquivoSiga(bytes: Buffer): 'xml' | 'xlsx' | 'outro' {
+  if (!bytes || bytes.length === 0) return 'outro'
+  const inicio = bytes.subarray(0, 64).toString('utf8').trimStart()
+  if (inicio.startsWith('<')) return 'xml'
+  if (bytes[0] === 0x50 && bytes[1] === 0x4b) {
+    try {
+      const entries = extractZipEntries(bytes)
+      const temContentTypes = entries.some((e) => e.name === '[Content_Types].xml')
+      const xmlsFiscais = entries.filter((e) => /\.xml$/i.test(e.name) && !e.name.startsWith('xl/'))
+      if (!temContentTypes && xmlsFiscais.length > 0) return 'xml'
+      if (temContentTypes || entries.some((e) => e.name.startsWith('xl/'))) return 'xlsx'
+    } catch {
+      return 'outro'
+    }
+  }
+  return 'outro'
 }
 
 export interface ColetaSigaModeloResumo {
@@ -55,6 +103,10 @@ export interface ColetaSigaModeloResumo {
   denegadas: number
   duplicadas: number
   rejeitadas: number
+  /** XMLs fiscais importados do lote baixado (formato XML suportado). */
+  xmlsImportados: number
+  /** XMLs do lote recusados pela ingestão (assinatura, posse, etc.). */
+  xmlsRejeitados: number
   /** Chaves válidas por localização (todas as extraídas, antes do enqueue). */
   chaves: Array<SigaChaveExtraida>
   diagnosticos: string[]
@@ -80,6 +132,20 @@ export interface ExecutarColetaSigaInput {
   modelos: Array<'55' | '65'>
   periodoIni?: string
   periodoFim?: string
+  /** Mantém a sessão SIGA aberta entre coletas da mesma empresa. */
+  manterSessao?: boolean
+  /** Formato pedido ao SIGA; XML tenta o lote fiscal (fallback XLSX na fonte). */
+  formatoArquivo?: 'XLSX' | 'XML'
+  /** Direção: SAIDA (default) ou ENTRADA (NFC-e destinada aos clientes). */
+  tipoOperacao?: SigaTipoOperacao
+  /** Raiz do acervo para importar XMLs devolvidos pelo SIGA. */
+  rootPath?: string
+  /** Seam de teste: ingestão do lote XML (default ingestEmittedBatch). */
+  ingerirXml?: (files: DfeSaidaInputFile[]) => Promise<{
+    importados: number
+    atualizados: number
+    rejeitados: number | unknown[]
+  }>
 }
 
 export async function executarColetaSiga(
@@ -96,72 +162,145 @@ export async function executarColetaSiga(
   let indicadores: SigaIndicadoresLinha[] | undefined
   let totalEnfileiradas = 0
 
-  for (const modelo of modelos) {
-    const resumo: ColetaSigaModeloResumo = {
-      modelo,
-      layout: null,
-      chavesUnicas: 0,
-      enfileiradas: 0,
-      jaExistiam: 0,
-      canceladas: 0,
-      denegadas: 0,
-      duplicadas: 0,
-      rejeitadas: 0,
-      chaves: [],
-      diagnosticos: [],
-    }
-    const arquivos = await input.fonte.obter({
-      companyId: input.companyId,
-      cnpj: input.cnpj,
-      modelo,
-      periodoIni: input.periodoIni,
-      periodoFim: input.periodoFim,
-    })
-    for (const arquivo of arquivos) {
-      const parse = parseSigaXlsx({
-        bytes: arquivo.bytes,
-        nomeArquivo: arquivo.nomeArquivo,
-        cnpjsPermitidos: input.cnpjsPermitidos,
-        anoReferencia,
+  try {
+    for (const modelo of modelos) {
+      const resumo: ColetaSigaModeloResumo = {
+        modelo,
+        layout: null,
+        chavesUnicas: 0,
+        enfileiradas: 0,
+        jaExistiam: 0,
+        canceladas: 0,
+        denegadas: 0,
+        duplicadas: 0,
+        rejeitadas: 0,
+        xmlsImportados: 0,
+        xmlsRejeitados: 0,
+        chaves: [],
+        diagnosticos: [],
+      }
+      const arquivos = await input.fonte.obter({
+        companyId: input.companyId,
+        cnpj: input.cnpj,
+        modelo,
         periodoIni: input.periodoIni,
         periodoFim: input.periodoFim,
-        modelosAceitos: [modelo],
+        manterAberta: input.manterSessao === true,
+        formatoArquivo: input.formatoArquivo,
+        tipoOperacao: input.tipoOperacao,
       })
-      resumo.layout = parse.layout
-      resumo.duplicadas += parse.duplicadas
-      resumo.rejeitadas += parse.rejeitadas.length
-      resumo.diagnosticos.push(...parse.diagnosticos)
-      if (parse.layout === 'indicadores') {
-        // Resumo agregado: vira oráculo de conciliação, nunca fonte de chaves.
-        indicadores = [...(indicadores ?? []), ...(parse.indicadores ?? [])]
-        continue
-      }
-      const sourceRef = `siga:${modelo}:${parse.arquivo.sha256.slice(0, 12)}`
-      resumo.chavesUnicas += parse.chavesUnicas.length
-      for (const chave of parse.chavesUnicas) {
-        resumo.chaves.push(chave)
-        if (chave.situacao === 'denegada') {
-          // Denegada não tem XML autorizado: conta p/ conciliação, não baixa.
-          resumo.denegadas += 1
+      for (const arquivo of arquivos) {
+        // Lote fiscal (XML/ZIP) devolvido pelo SIGA: entra no acervo pelo
+        // mesmo caminho validado da importação de emitidas (assinatura,
+        // posse, idempotência) e não passa pelo parser de planilha.
+        const classe = arquivo.itens ? 'outro' : classificarArquivoSiga(arquivo.bytes)
+        if (classe === 'xml') {
+          if (input.tipoOperacao === 'ENTRADA') {
+            // Ingestão de emitidas não vale para entrada; o XML de entrada
+            // segue pelo fluxo DF-e/SVRS a partir da chave.
+            resumo.diagnosticos.push('xml-de-entrada-nao-ingerido-pelo-siga')
+            continue
+          }
+          if (!input.ingerirXml && !input.rootPath) {
+            resumo.diagnosticos.push('xml-do-siga-sem-raiz-de-armazenamento')
+            continue
+          }
+          const ingerir =
+            input.ingerirXml ??
+            ((files: DfeSaidaInputFile[]) =>
+              ingestEmittedBatch(input.db, input.rootPath!, input.companyId, files, {
+                consultaCnpj: input.cnpj,
+              }))
+          try {
+            const ing = await ingerir([{ name: arquivo.nomeArquivo, data: arquivo.bytes }])
+            resumo.xmlsImportados += ing.importados + ing.atualizados
+            resumo.xmlsRejeitados += Array.isArray(ing.rejeitados)
+              ? ing.rejeitados.length
+              : Number(ing.rejeitados ?? 0)
+          } catch (err) {
+            resumo.diagnosticos.push(
+              `xml-do-siga-falhou: ${err instanceof Error ? err.message.slice(0, 160) : 'erro'}`,
+            )
+          }
           continue
         }
-        if (chave.situacao === 'cancelada') resumo.canceladas += 1
-        const { inserted } = portalJobsRepo.enqueue(input.db, {
-          companyId: input.companyId,
-          cnpj: input.cnpj,
-          chaveAcesso: chave.chaveAcesso,
-          origem: 'siga-xlsx',
-          sourceRef,
-        })
-        if (inserted) {
-          resumo.enfileiradas += 1
-          totalEnfileiradas += 1
-        } else {
-          resumo.jaExistiam += 1
+        const parse = arquivo.itens
+          ? parseSigaItens({
+              itens: arquivo.itens,
+              cnpjsPermitidos: input.cnpjsPermitidos,
+              periodoIni: input.periodoIni,
+              periodoFim: input.periodoFim,
+              modelosAceitos: [modelo],
+              direcao: input.tipoOperacao,
+            })
+          : parseSigaXlsx({
+              bytes: arquivo.bytes,
+              nomeArquivo: arquivo.nomeArquivo,
+              cnpjsPermitidos: input.cnpjsPermitidos,
+              anoReferencia,
+              periodoIni: input.periodoIni,
+              periodoFim: input.periodoFim,
+              modelosAceitos: [modelo],
+              direcao: input.tipoOperacao,
+            })
+        if (arquivo.aviso) resumo.diagnosticos.push(arquivo.aviso)
+        resumo.layout = parse.layout
+        resumo.duplicadas += parse.duplicadas
+        resumo.rejeitadas += parse.rejeitadas.length
+        resumo.diagnosticos.push(...parse.diagnosticos)
+        if (parse.layout === 'indicadores') {
+          // Resumo agregado: vira oráculo de conciliação, nunca fonte de chaves.
+          indicadores = [...(indicadores ?? []), ...(parse.indicadores ?? [])]
+          continue
+        }
+        resumo.chavesUnicas += parse.chavesUnicas.length
+        for (const chave of parse.chavesUnicas) {
+          resumo.chaves.push(chave)
+          if (chave.situacao === 'denegada') {
+            // Denegada não tem XML autorizado: conta p/ conciliação, não baixa.
+            resumo.denegadas += 1
+            continue
+          }
+          if (chave.situacao === 'cancelada') resumo.canceladas += 1
+          // Já arquivado com XML: não reenfileira. Uma empresa com milhares de
+          // notas por mês não pode gerar milhares de jobs por uma chave que já
+          // está no acervo (resumo ainda pendente continua na fila).
+          const arquivado = docRepo.getByChave(input.db, input.companyId, chave.chaveAcesso)
+          if (
+            arquivado?.xmlPath &&
+            !['RESUMO', 'AGUARDANDO_CIENCIA', 'COLETANDO'].includes(arquivado.status)
+          ) {
+            resumo.jaExistiam += 1
+            continue
+          }
+          // Fonte primária do XML é o DF-e por chave (consChNFe), não o
+          // portal com captcha. A fila de chaves é durável e idempotente.
+          const { enfileiradas, reabertas } = chaveJobsRepo.enqueue(input.db, {
+            companyId: input.companyId,
+            cnpj: input.cnpj,
+            chaves: [chave.chaveAcesso],
+            origem: input.tipoOperacao === 'ENTRADA' ? 'siga-xlsx-entrada' : 'siga-xlsx',
+          })
+          if (enfileiradas + reabertas > 0) {
+            resumo.enfileiradas += 1
+            totalEnfileiradas += 1
+          } else {
+            resumo.jaExistiam += 1
+          }
         }
       }
+      resumos.push(resumo)
     }
-    resumos.push(resumo)
+  } finally {
+    // Sessão compartilhada entre competências: o runner encerra ao final do
+    // lote da empresa (`manterSessao`); fora dele, fecha sempre.
+    if (input.manterSessao !== true) {
+      try {
+        await input.fonte.encerrar?.(input.companyId)
+      } catch {
+        /* sessão já encerrada */
+      }
+    }
   }
 
   return {

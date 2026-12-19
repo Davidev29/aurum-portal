@@ -77,41 +77,8 @@ export function isCstatConsumoIndevido(servico: DfeServicoDistribuicaoId, cStat:
   return SERVICOS_DISTRIBUICAO[servico].cstatConsumoIndevido.includes(cStat)
 }
 
-/** Sigla UF → código IBGE (2 dígitos). Fallback '35' (SP) quando desconhecida. */
-const UF_IBGE: Record<string, string> = {
-  AC: '12',
-  AL: '27',
-  AP: '16',
-  AM: '13',
-  BA: '29',
-  CE: '23',
-  DF: '53',
-  ES: '32',
-  GO: '52',
-  MA: '21',
-  MT: '51',
-  MS: '50',
-  MG: '31',
-  PA: '15',
-  PB: '25',
-  PR: '41',
-  PE: '26',
-  PI: '22',
-  RJ: '33',
-  RN: '24',
-  RS: '43',
-  RO: '11',
-  RR: '14',
-  SC: '42',
-  SP: '35',
-  SE: '28',
-  TO: '17',
-}
-
-export function ufCodigoIbge(uf: string | null | undefined): string {
-  const sig = (uf ?? '').trim().toUpperCase()
-  return UF_IBGE[sig] ?? '35'
-}
+// Mapa único de UF → código IBGE (compartilhado com a distribuição de NF-e).
+export { ufCodigoIbge } from './dfe-uf'
 
 function padNsu(nsu: string): string {
   return nsu.padStart(15, '0')

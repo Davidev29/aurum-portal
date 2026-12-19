@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { createDatabase } from '../../electron/main/db/database'
 import { createClient } from '../../electron/main/db/repositories/clients'
+import * as docRepo from '../../electron/main/dfe/repositories/dfe-documents'
 import {
   SigaFonteNaoCalibradaError,
   executarColetaSiga,
@@ -9,10 +10,11 @@ import {
 import {
   chaveNFeDVValido,
   dvEsperadoChave,
+  parseSigaItens,
   parseSigaXlsx,
   SigaXlsxError,
 } from '../../electron/main/dfe/dfe-siga-xlsx'
-import * as portalJobsRepo from '../../electron/main/dfe/repositories/dfe-portal-jobs'
+import * as chaveJobsRepo from '../../electron/main/dfe/repositories/dfe-chave-jobs'
 
 const CNPJ = '11222333000181'
 const OUTRO_CNPJ = '99888777000166'
@@ -345,7 +347,7 @@ describe('executarColetaSiga', () => {
         periodoFim: '2026-12',
       }),
     ).rejects.toBeInstanceOf(SigaFonteNaoCalibradaError)
-    expect(portalJobsRepo.counts(db).pendente).toBe(0)
+    expect(chaveJobsRepo.counts(db).pendentes).toBe(0)
   })
 
   it('enfileira autorizada+cancelada (denegada não baixa) e é idempotente', async () => {
@@ -367,12 +369,38 @@ describe('executarColetaSiga', () => {
       enfileiradas: 2,
       denegadas: 1,
     })
-    expect(portalJobsRepo.counts(db).pendente).toBe(2)
+    expect(chaveJobsRepo.counts(db).pendentes).toBe(2)
 
     const segunda = await executarColetaSiga(input)
     expect(segunda.totalEnfileiradas).toBe(0)
     expect(segunda.modelos.find((m) => m.modelo === '55')?.jaExistiam).toBe(2)
-    expect(portalJobsRepo.counts(db).pendente).toBe(2)
+    expect(chaveJobsRepo.counts(db).pendentes).toBe(2)
+  })
+
+  it('chave já arquivada com XML não gera job de novo (volume de milhares/mês)', async () => {
+    const { db, companyId } = setup()
+    docRepo.upsert(db, {
+      companyId,
+      chaveAcesso: K_AUT,
+      modelo: '55',
+      tipo: 'NF-e',
+      status: 'COMPLETO',
+      xmlPath: 'cliente/nota.xml',
+      xmlHash: 'hash',
+    })
+    const resumo = await executarColetaSiga({
+      db,
+      fonte: fonteFake(),
+      companyId,
+      cnpj: CNPJ,
+      cnpjsPermitidos: [CNPJ],
+      modelos: ['55'],
+      periodoIni: '2026-01',
+      periodoFim: '2026-12',
+    })
+    // K_AUT já tem XML; só K_CAN (cancelada) entra na fila.
+    expect(resumo.totalEnfileiradas).toBe(1)
+    expect(resumo.modelos[0]?.jaExistiam).toBe(1)
   })
 
   it('XLSX de Indicadores vira oráculo e não enfileira chave alguma', async () => {
@@ -391,6 +419,106 @@ describe('executarColetaSiga', () => {
     })
     expect(resumo.totalEnfileiradas).toBe(0)
     expect(resumo.indicadores?.[0]?.qtdAutorizadas).toBe(197)
-    expect(portalJobsRepo.counts(db).pendente).toBe(0)
+    expect(chaveJobsRepo.counts(db).pendentes).toBe(0)
+  })
+
+  it('listagem JSON por documento (itens) também enfileira as chaves', async () => {
+    const { db, companyId } = setup()
+    const resumo = await executarColetaSiga({
+      db,
+      fonte: {
+        obter: async () => [
+          {
+            bytes: Buffer.alloc(0),
+            nomeArquivo: 'itens.json',
+            itens: [{ chaveAcesso: K_AUT }, { chave: K_CAN }],
+          },
+        ],
+      },
+      companyId,
+      cnpj: CNPJ,
+      cnpjsPermitidos: [CNPJ],
+      modelos: ['55'],
+      periodoIni: '2026-01',
+      periodoFim: '2026-12',
+    })
+    expect(resumo.totalEnfileiradas).toBe(2)
+    expect(resumo.modelos[0]).toMatchObject({ layout: 'analitico', chavesUnicas: 2 })
+    expect(chaveJobsRepo.counts(db).pendentes).toBe(2)
+  })
+})
+
+describe('parseSigaItens', () => {
+  const K_AUT = montarChave(CNPJ, '55', '2612', '000000021')
+  const K_CAN = montarChave(CNPJ, '55', '2612', '000000022')
+  const K_OUTRA = montarChave(OUTRO_CNPJ, '55', '2612', '000000023')
+
+  it('extrai chaves de JSON aninhado, deduplica e valida emitente/período', () => {
+    const parse = parseSigaItens({
+      itens: [
+        { dados: { chaveAcesso: K_AUT, situacao: 'Autorizada', valor: '10,00' } },
+        { documento: { chave: K_CAN, status: 'Cancelada' } },
+        { chave: K_OUTRA },
+        { chave: K_AUT },
+        { chave: montarChave(CNPJ, '55', '2501', '000000024') },
+      ],
+      cnpjsPermitidos: [CNPJ],
+      periodoIni: '2026-01',
+      periodoFim: '2026-12',
+    })
+    expect(parse.layout).toBe('analitico')
+    expect(parse.chavesUnicas.map((c) => c.chaveAcesso).sort()).toEqual([K_AUT, K_CAN].sort())
+    expect(parse.chavesUnicas.find((c) => c.chaveAcesso === K_CAN)?.situacao).toBe('cancelada')
+    expect(parse.duplicadas).toBe(1)
+    expect(parse.rejeitadas.map((r) => r.motivo)).toEqual(
+      expect.arrayContaining(['emitente-divergente', 'fora-do-periodo']),
+    )
+  })
+
+  it('ENTRADA não aplica o gate do emitente (fornecedor); SAIDA aplica', () => {
+    const chaveFornecedor = montarChave(OUTRO_CNPJ, '55', '2612', '000000031')
+    const entrada = parseSigaItens({
+      itens: [{ chaveAcesso: chaveFornecedor }],
+      cnpjsPermitidos: [CNPJ],
+      direcao: 'ENTRADA',
+    })
+    expect(entrada.chavesUnicas).toHaveLength(1)
+    const saida = parseSigaItens({
+      itens: [{ chaveAcesso: chaveFornecedor }],
+      cnpjsPermitidos: [CNPJ],
+    })
+    expect(saida.chavesUnicas).toHaveLength(0)
+    expect(saida.rejeitadas.map((r) => r.motivo)).toContain('emitente-divergente')
+  })
+
+  it('JSON sem chaves devolve diagnóstico em vez de exceção', () => {
+    const parse = parseSigaItens({
+      itens: [{ chave: 'nao-e-chave' }],
+      cnpjsPermitidos: [CNPJ],
+    })
+    expect(parse.chavesUnicas).toHaveLength(0)
+    expect(parse.diagnosticos).toContain('json-sem-chaves')
+  })
+
+  it('shape real da SPA: chaveAcesso + vlrDocumento viram chave e valor', () => {
+    const parse = parseSigaItens({
+      itens: [
+        {
+          chaveAcesso: K_AUT,
+          numDocumentoFiscal: '21',
+          datEmissao: '2026-12-10T10:00:00',
+          vlrDocumento: '10,00',
+          vlrIcms: '1,00',
+          contribuinteEnvolvido: { cpfCnpj: '99888777000166', nome: 'TOMADOR' },
+        },
+      ],
+      cnpjsPermitidos: [CNPJ],
+    })
+    expect(parse.chavesUnicas).toHaveLength(1)
+    expect(parse.chavesUnicas[0]).toMatchObject({
+      chaveAcesso: K_AUT,
+      valorCentavos: 1000,
+      situacao: 'desconhecida',
+    })
   })
 })

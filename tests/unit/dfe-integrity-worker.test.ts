@@ -853,7 +853,8 @@ describe('DF-e Worker Bot de Coleta e Integridade', () => {
       const dom = new DOMParser().parseFromString(extractedEvento, 'text/xml')
       const sigEl = dom.getElementsByTagName('Signature').item(0)!
       const verifier = new SignedXml({ publicCert: pem.certPem })
-      verifier.loadSignature(sigEl)
+      // xml-crypto declara o DOM do navegador; em runtime recebe o nó do xmldom.
+      verifier.loadSignature(sigEl as unknown as Node)
       expect(verifier.checkSignature(extractedEvento)).toBe(true)
 
       // Teste fallback cStat 596 (ciência fora do prazo de 10 dias -> confirmação 210200):

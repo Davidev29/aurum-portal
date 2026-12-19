@@ -572,6 +572,15 @@ if (!singleInstance) {
             }
           },
           bootDelayMs: 60_000,
+          // Saída só por SIGA + SVRS (decisão 18/dez/2026): o portal CE com
+          // captcha não é processado; a fila antiga é migrada para chaves.
+          enablePortalCe: false,
+          // Mesmo worker serial, mesmo A1: drena a fila de NF-e por chave
+          // (DF-e) e a verificação diária de status antes de dormir.
+          enableChaveRecovery: true,
+          maxChavesPerTick: 1,
+          enableStatusCheck: true,
+          maxStatusPerTick: 20,
         })
         // Coleta automática de chaves de saída (SAÍDA/EMISSOR) do SIGA:
         // por empresa elegível, baixa o XLSX analítico, enfileira as chaves
@@ -586,6 +595,9 @@ if (!singleInstance) {
           sessions: manager ?? undefined,
           bootDelayMs: 60_000,
           tickMs: 6 * 60 * 60_000,
+          // Teto por tick com rotação: não saturar o SIGA com ~60 empresas.
+          maxEmpresas: 6,
+          rootPath: getSettings(db).filesRoot?.path,
         })
       }
 
