@@ -72,8 +72,15 @@ function ThemeSync({ children }: { children: React.ReactNode }) {
       }
 
       // Troca de tema de fato: a janela dissolve (ver ::view-transition-* no globals.css).
-      ;(document as DocumentWithViewTransition).startViewTransition(() => {
+      const transition = (document as DocumentWithViewTransition).startViewTransition(() => {
         root.classList.toggle('dark', dark)
+      })
+      // A transição pode ser abortada pelo navegador (ex.: redimensionamento
+      // da janela durante o dissolve): `ready` rejeita com InvalidStateError e,
+      // sem catch, vira unhandledRejection no overlay do Next. O callback de
+      // update já aplicou a troca de tema — só o efeito visual é cancelado.
+      transition.ready.catch(() => {
+        /* dissolve abortado: tema já trocado, nada a refazer */
       })
     }
 
