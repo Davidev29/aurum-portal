@@ -64,6 +64,10 @@ import {
   deliveryReconcileSchema,
   purgePlanSchema,
   purgeResultSchema,
+  recognitionRankTemplatesSchema,
+  recognitionRankTemplatesResultSchema,
+  recognitionSimilarCasesSchema,
+  recognitionSimilarCasesResultSchema,
   templatesCreateSchema,
   templatesDeleteSchema,
   templatesExtractPreviewResultSchema,
@@ -145,6 +149,8 @@ import {
   resolveTemplateSource,
 } from './template-source'
 import type { FilesContainer } from './container'
+import { TemplateIndex } from '../lexical/template-index'
+import { CaseIndex } from '../lexical/case-index'
 import { EMPTY_ROOT_ADOPTION_PLAN, type ClientFoldersService } from './client-folders'
 import type { FileAuditEventInput } from './audit'
 import { buildPurgePlan, executePurgePlan } from './purge'
@@ -644,6 +650,8 @@ export function assertFilesPathRevealed(absolutePath: string): void {
 /** Registra os handlers novos usando o `handle()` existente (Zod + envelope). */
 export function registerFilesHandlers(deps: FilesHandlerDeps): void {
   const { db, container, handle } = deps
+  const templateIndex = new TemplateIndex(db)
+  const caseIndex = new CaseIndex()
 
   // -------------------------------------------------------------------------
   // files:*
@@ -1108,6 +1116,7 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
       correlationId: template.id,
       actorType: 'operator',
     })
+    templateIndex.invalidate()
     deps.broadcast(IPC.events.templatesChanged, undefined)
     return template
   })
@@ -1156,6 +1165,7 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
       correlationId: id,
       actorType: 'operator',
     })
+    templateIndex.invalidate()
     deps.broadcast(IPC.events.templatesChanged, undefined)
     return { deleted: true as const, sourceRemoved }
   })
@@ -1242,6 +1252,7 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
       correlationId: template.id,
       actorType: 'operator',
     })
+    templateIndex.invalidate()
     deps.broadcast(IPC.events.templatesChanged, undefined)
     return template
   }
@@ -1259,6 +1270,7 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
       correlationId: templateId,
       actorType: 'operator',
     })
+    templateIndex.invalidate()
     deps.broadcast(IPC.events.templatesChanged, undefined)
     return result
   })
@@ -1289,6 +1301,62 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
       return templatesExtractPreviewResultSchema.parse({ values: hits, confidence })
     },
   )
+
+  // -------------------------------------------------------------------------
+  // recognition:* (motor lexical — conselho, nunca decide)
+  // -------------------------------------------------------------------------
+  handle(IPC.recognition.rankTemplates, recognitionRankTemplatesSchema, async ({ stagingPath }) => {
+    assertEnabled(deps)
+    const safePath = assertSafeRelativePath(stagingPath)
+    const flag = (process.env.AURUMBIT_RECOGNITION_LEXICAL ?? 'off').toLowerCase()
+    const enabled = flag === 'shadow' || flag === 'advisory'
+    const start = Date.now()
+    if (!enabled) {
+      return recognitionRankTemplatesResultSchema.parse({
+        enabled: false,
+        templates: [],
+        tookMs: Date.now() - start,
+      })
+    }
+    // Obtém páginas via cache de passada única (sem cruzar IPC).
+    let pages: import('../documents/anchor-suggestions').PageText[] = []
+    try {
+      pages = await container.adapter.extractPages!({ stagingPath: safePath })
+    } catch {
+      pages = []
+    }
+    const ranked = pages.length > 0 ? templateIndex.rank(pages, 50) : []
+    const tookMs = Date.now() - start
+    if (process.env.AURUMBIT_DEV_URL) {
+      // Log opcional: só contagens e tempo, nunca texto.
+      console.debug('recognition.rank', { count: ranked.length, tookMs })
+    }
+    return recognitionRankTemplatesResultSchema.parse({
+      enabled: true,
+      templates: ranked,
+      tookMs,
+    })
+  })
+
+  handle(IPC.recognition.similarCases, recognitionSimilarCasesSchema, async ({ signature }) => {
+    assertEnabled(deps)
+    const flag = (process.env.AURUMBIT_RECOGNITION_LEXICAL ?? 'off').toLowerCase()
+    const enabled = flag === 'advisory' // F6 só em advisory (go/no-go)
+    const start = Date.now()
+    if (!enabled) {
+      return recognitionSimilarCasesResultSchema.parse({
+        enabled: false,
+        cases: [],
+        tookMs: Date.now() - start,
+      })
+    }
+    const ranked = caseIndex.similar(signature, 3)
+    return recognitionSimilarCasesResultSchema.parse({
+      enabled: true,
+      cases: ranked.map((r) => ({ caseId: r.caseId, score: r.score, matched: r.matched })),
+      tookMs: Date.now() - start,
+    })
+  })
 
   // -------------------------------------------------------------------------
   // jobs:*
@@ -1528,6 +1596,7 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
     if (job && job.status !== 'done' && job.status !== 'dead') {
       progress(deps, { jobId: job.id, stage: 'failed' })
     }
+    container.adapter.invalidate?.(safeSource ?? undefined)
     deps.broadcast(IPC.events.filesChanged, undefined)
     return jobsDiscardResultSchema.parse({ discarded: true, archivedFileDeleted })
   })

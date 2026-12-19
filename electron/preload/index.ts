@@ -266,6 +266,10 @@ const api: Omit<AurumBitPortalApi, 'dfe'> & { dfe: DfeWithObservability } = {
     suggestAnchors: (input) => call('templates:suggestAnchors', input),
     extractPreview: (input) => call('templates:extractPreview', input),
   },
+  recognition: {
+    rankTemplates: (input) => call('recognition:rankTemplates', input),
+    similarCases: (input) => call('recognition:similarCases', input),
+  },
   jobs: {
     submit: (input) => call('jobs:submit', input),
     commit: (input) => call('jobs:commit', input),

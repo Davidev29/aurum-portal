@@ -14,6 +14,7 @@ export type DocumentsApi = {
   reconcileStatus: NonNullable<AurumBitPortalApi['obligations']['reconcileStatus']>
 }
 export type MandatesApi = NonNullable<AurumBitPortalApi['mandates']>
+export type RecognitionApi = NonNullable<AurumBitPortalApi['recognition']>
 
 /** Forma estrutural do plano de purga (A3 publicará o canal em `IPC.files`). */
 export interface PurgePlanView {
@@ -77,6 +78,9 @@ export function documentsApi(): DocumentsApi {
 }
 export function mandatesApi(): MandatesApi {
   return requireApi(aurumBitPortal().mandates, 'mandates')
+}
+export function recognitionApi(): RecognitionApi {
+  return requireApi(aurumBitPortal().recognition, 'recognition')
 }
 
 /**

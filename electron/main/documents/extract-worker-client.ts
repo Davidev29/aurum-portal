@@ -197,8 +197,16 @@ export interface SuggestInput {
 /** Seam determinístico: o pipeline nunca depende de PDF real nos testes. */
 export interface ExtractionAdapter {
   extract(input: ExtractInput): Promise<AnchorHit[]>
+  /** Páginas já extraídas (sem âncoras) — usado pelo cache de passada única. */
+  extractPages?(input: { stagingPath: string }): Promise<PageText[]>
+  /** Extração completa devolvendo hits E páginas (usado pelo cache). */
+  extractWithPages?(input: ExtractInput): Promise<{ hits: AnchorHit[]; pages: PageText[] }>
   suggest?(input: SuggestInput): Promise<AnchorSuggestion[]>
   inspect?(input: { stagingPath: string }): Promise<{ pageCount: number }>
+  /** Invalidação do cache de passada única (cancelar/descartar). */
+  invalidate?(stagingPath?: string): void
+  /** Cancela extrações em andamento. */
+  cancelAll?(): void
 }
 
 export type FakeBehavior = 'success' | 'low-confidence' | 'timeout' | 'encrypted'
@@ -278,12 +286,71 @@ export class FakeExtractionAdapter implements ExtractionAdapter {
     }
     const configured = this.hitsByHash[hash]
     if (configured) return configured.map((hit) => ({ ...hit }))
-    return this.defaultHits(input.anchors, behavior === 'low-confidence' ? 55 : 96)
+    return this.defaultHits(input.anchors, behavior === 'low-confidence' ? 55 : 95)
   }
 
   async suggest(input: SuggestInput): Promise<AnchorSuggestion[]> {
     const hash = this.hash(input.stagingPath)
     return (this.suggestionsByHash[hash] ?? []).map((suggestion) => ({ ...suggestion }))
+  }
+
+  async extractWithPages(input: ExtractInput): Promise<{ hits: AnchorHit[]; pages: PageText[] }> {
+    const hits = await this.extract(input)
+    const byPage = new Map<
+      number,
+      { text: string; bbox: (typeof input.anchors)[number]['bbox'] }[]
+    >()
+    for (let i = 0; i < input.anchors.length; i += 1) {
+      const anchor = input.anchors[i]!
+      const hit = hits[i]
+      const page = anchor.page ?? 1
+      const list = byPage.get(page) ?? []
+      const value = hit?.value ?? anchor.anchorText ?? ''
+      const anchorText = anchor.anchorText ?? anchor.fieldName
+      const bbox = anchor.bbox
+      if (anchor.strategy === 'label-right') {
+        list.push({
+          text: anchorText,
+          bbox: { x: Math.max(0, bbox.x - 0.12), y: bbox.y, width: 0.1, height: bbox.height },
+        })
+        list.push({
+          text: value,
+          bbox: { x: bbox.x, y: bbox.y, width: Math.max(0.1, bbox.width), height: bbox.height },
+        })
+      } else if (anchor.strategy === 'label-below') {
+        list.push({
+          text: anchorText,
+          bbox: {
+            x: bbox.x,
+            y: Math.max(0, bbox.y - 0.06),
+            width: bbox.width,
+            height: bbox.height,
+          },
+        })
+        list.push({
+          text: value,
+          bbox: {
+            x: bbox.x,
+            y: bbox.y + bbox.height + 0.02,
+            width: bbox.width,
+            height: bbox.height,
+          },
+        })
+      } else {
+        list.push({ text: value || anchorText, bbox })
+      }
+      byPage.set(page, list)
+    }
+    const pages: PageText[] = [...byPage.entries()].map(([page, items]) => ({
+      page,
+      items: items.map((item) => ({ text: item.text, bbox: item.bbox })),
+    }))
+    if (pages.length === 0) pages.push({ page: 1, items: [] })
+    return { hits, pages }
+  }
+
+  async extractPages(_input: { stagingPath: string }): Promise<PageText[]> {
+    return [{ page: 1, items: [] }]
   }
 
   async inspect(): Promise<{ pageCount: number }> {
@@ -362,6 +429,16 @@ export class PdfjsExtractionAdapter implements ExtractionAdapter {
   async extract(input: ExtractInput): Promise<AnchorHit[]> {
     const result = await this.run(input.stagingPath, 'extract', input.anchors, input.page)
     return result.hits
+  }
+
+  async extractWithPages(input: ExtractInput): Promise<{ hits: AnchorHit[]; pages: PageText[] }> {
+    const result = await this.run(input.stagingPath, 'extract', input.anchors, input.page)
+    return { hits: result.hits, pages: result.pages }
+  }
+
+  async extractPages(input: { stagingPath: string }): Promise<PageText[]> {
+    const result = await this.run(input.stagingPath, 'extract', [], undefined)
+    return result.pages
   }
 
   async suggest(input: SuggestInput): Promise<AnchorSuggestion[]> {

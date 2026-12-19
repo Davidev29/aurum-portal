@@ -12,6 +12,7 @@ import {
   type SuggestInput,
   type WorkerClientOptions,
 } from '../documents/extract-worker-client'
+import { ExtractionCache } from '../lexical/extraction-cache'
 import type { DocumentAutomationDeps } from '../documents/automation'
 import type { DocumentWatcherDeps } from '../documents/watcher'
 import type { ProtocolDelivery, ProtocolDeliveryInput, ProtocolDeps } from '../documents/protocol'
@@ -71,12 +72,31 @@ class LazyPdfjsAdapter implements ExtractionAdapter {
     return this.run((adapter) => adapter.extract(input))
   }
 
+  extractWithPages(input: ExtractInput) {
+    return this.run((adapter) => {
+      if (adapter.extractWithPages) return adapter.extractWithPages(input)
+      return adapter.extract(input).then((hits) => ({ hits, pages: [] as any }))
+    })
+  }
+
+  extractPages(input: { stagingPath: string }) {
+    return this.run((adapter) => {
+      if (adapter.extractPages) return adapter.extractPages(input)
+      return Promise.resolve([] as any)
+    })
+  }
+
   suggest(input: SuggestInput) {
     return this.run((adapter) => adapter.suggest(input))
   }
 
   inspect(input: { stagingPath: string }) {
     return this.run((adapter) => adapter.inspect(input))
+  }
+
+  invalidate(stagingPath?: string): void {
+    // Lazy adapters are created per call; nothing to invalidate here.
+    void stagingPath
   }
 
   cancelAll(): void {
@@ -234,7 +254,8 @@ export function createFilesContainer(input: FilesContainerInput): FilesContainer
     input.autoProtocolResolver ??
     ((clientId: string, obligationId: string) =>
       isAutoProtocolEnabled(db, clientId, obligationId, getSettings().autoProtocolEnabledDefault))
-  const adapter = input.adapter ?? new LazyPdfjsAdapter(getSettings, input.workerOptions ?? {})
+  const baseAdapter = input.adapter ?? new LazyPdfjsAdapter(getSettings, input.workerOptions ?? {})
+  const adapter = new ExtractionCache(baseAdapter, { maxBytes: 8 * 1024 * 1024 })
   const timestamp = now ?? (() => new Date().toISOString())
 
   const automation: DocumentAutomationDeps = {

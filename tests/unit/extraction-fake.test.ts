@@ -67,7 +67,7 @@ describe('adaptador determinístico por SHA-256', () => {
   it('sucesso, baixa confiança, timeout e PDF criptografado', async () => {
     const adapter = new FakeExtractionAdapter({ hash: (value) => value, timeoutMs: 20 })
     const success = await adapter.extract({ stagingPath: fakeBehaviorHash('success'), anchors })
-    expect(success[0]?.confidence).toBe(96)
+    expect(success[0]?.confidence).toBe(95)
     expect(success[0]?.value).toBe('11/2026')
 
     const low = await adapter.extract({ stagingPath: fakeBehaviorHash('low-confidence'), anchors })

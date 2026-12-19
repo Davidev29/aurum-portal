@@ -48,6 +48,10 @@ export interface ConferenceQueueItem {
   archivedItem?: DocumentPanelItem
   manualClassification?: boolean
   manualData?: ManualDocumentData
+  /** Sugestão lexical de moldes (F4) — informativa, nunca preenche templateId. */
+  templateSuggestions?: Array<{ templateId: string; score: number; matched: string[] }>
+  /** Sugestão lexical de clientes (F4) — informativa, nunca preenche clientId. */
+  clientSuggestions?: Array<{ id: string; name: string; score: number; matched: string[] }>
 }
 
 export interface ConferenceQueueGroup {

@@ -188,6 +188,7 @@ const ALL_CHANNELS = [
   IPC.templates.preview,
   IPC.templates.suggestAnchors,
   IPC.templates.extractPreview,
+  IPC.recognition.rankTemplates,
   IPC.jobs.submit,
   IPC.jobs.commit,
   IPC.jobs.status,

@@ -324,6 +324,11 @@ export const IPC = {
     suggestAnchors: 'templates:suggestAnchors',
     extractPreview: 'templates:extractPreview',
   },
+  /** Motor lexical (conselho) — F3/F6. */
+  recognition: {
+    rankTemplates: 'recognition:rankTemplates',
+    similarCases: 'recognition:similarCases',
+  },
   nfse: {
     coletas: {
       list: 'nfse:coletas:list',
@@ -1671,6 +1676,38 @@ export const templatesExtractPreviewResultSchema = z.object({
   confidence: z.number().int().min(0).max(100),
 })
 
+export const recognitionRankTemplatesSchema = z.object({
+  stagingPath: safeRelativePathSchema,
+})
+
+export const recognitionRankTemplatesResultSchema = z.object({
+  enabled: z.boolean(),
+  templates: z.array(
+    z.object({
+      templateId: idSchema,
+      score: z.number(),
+      matched: z.array(z.string().max(200)),
+    }),
+  ),
+  tookMs: z.number().int().min(0),
+})
+
+export const recognitionSimilarCasesSchema = z.object({
+  signature: z.string().trim().min(1).max(2000),
+})
+
+export const recognitionSimilarCasesResultSchema = z.object({
+  enabled: z.boolean(),
+  cases: z.array(
+    z.object({
+      caseId: z.string(),
+      score: z.number(),
+      matched: z.array(z.string().max(200)),
+    }),
+  ),
+  tookMs: z.number().int().min(0),
+})
+
 export const jobsSubmitSchema = z.object({
   kind: z.enum(FILE_JOB_KINDS),
   clientId: idSchema,
@@ -2604,6 +2641,15 @@ export interface AurumBitPortalApi {
       values: AnchorHit[]
       confidence: number
     }>
+  }
+  /** Motor lexical (conselho) — F3/F6. Opcional até o preload ser estendido. */
+  recognition?: {
+    rankTemplates(
+      input: z.input<typeof recognitionRankTemplatesSchema>,
+    ): Promise<z.infer<typeof recognitionRankTemplatesResultSchema>>
+    similarCases?(
+      input: z.input<typeof recognitionSimilarCasesSchema>,
+    ): Promise<z.infer<typeof recognitionSimilarCasesResultSchema>>
   }
   jobs?: {
     submit(input: z.input<typeof jobsSubmitSchema>): Promise<ArchivePreview | JobStatus>

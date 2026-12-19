@@ -18,6 +18,7 @@ permalink: aurumbit-portal/reconhecimento-documentos
 - [sem-clientes] Sem nenhum cliente cadastrado, o layout ainda é reconhecido: a mensagem diz que nenhum cliente está cadastrado (e mostra o CNPJ lido), nunca "Não parametrizado".
 - [robustez] Falha de um lote de extração cai para extração do grupo e depois âncora a âncora; layouts idênticos extraem uma vez; ordem de avaliação é determinística (score, âncoras lidas, especificidade, nome).
 - [testes] `tests/unit/document-recognition.test.ts`, `tests/unit/conference-queue.test.ts`, `tests/unit/document-templates-multi-layout.test.ts`.
+- [motor-lexical-implementado] Implementação F1–F6 iniciada em 19/12/2026: núcleo puro em `shared/lexical/` (normalização, tokens, trigramas, BM25 com evidência, desempate escore→nome→id, orçamento); `ExtractionCache` em `electron/main/lexical/extraction-cache.ts` envolvendo o adaptador com TTL/LRU/invalidação; `TemplateIndex` e `CaseIndex` em `electron/main/lexical/`; IPC aditivo `recognition:rankTemplates`/`recognition:similarCases` em `shared/contracts.ts`; flag `AURUMBIT_RECOGNITION_LEXICAL=off|shadow|advisory` (padrão `off`); sugestões informativas na Conferência e apoio ao Robô. Invariantes de decisão preservadas; testes `tests/unit/extraction-cache.test.ts`, `tests/unit/lexical-*.test.ts` e `tests/unit/lexical-robot.test.ts`.
 
 - relates_to [[Renderer e Telas]]
 - relates_to [[Banco de Dados e Migrações]]

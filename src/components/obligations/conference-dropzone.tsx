@@ -18,6 +18,7 @@ import {
   friendlyFileError,
   jobsApi,
   parseCompetenceBr,
+  recognitionApi,
   templatesApi,
 } from '@/lib/files-api'
 import { useInvalidateFiles, useTemplatesList } from '@/lib/files-queries'
@@ -45,6 +46,7 @@ import {
   recognizeDocument,
   type RecognitionOutcome,
 } from '@/lib/document-recognition'
+import { suggestClients } from '@shared/lexical'
 import {
   canProtocolQueueItem,
   CONFERENCE_QUEUE_STORAGE_KEY,
@@ -552,6 +554,8 @@ export function ConferenceDropzone() {
       backendDuplicate: false,
       errorCode: undefined,
       progress: undefined,
+      templateSuggestions: undefined,
+      clientSuggestions: undefined,
       ...(!itemsRef.current.find((item) => item.id === id)?.archivedItem
         ? { jobId: undefined }
         : {}),
@@ -597,11 +601,25 @@ export function ConferenceDropzone() {
       return
     }
     if (!isCurrent(id, run) || outcome.kind === 'cancelled') return
+
+    // Motor lexical (conselho): nunca altera o outcome nem preenche templateId/clientId.
+    let lexicalEnabled = false
+    let templateSuggestions:
+      Array<{ templateId: string; score: number; matched: string[] }> | undefined
+    try {
+      const ranked = await recognitionApi().rankTemplates({ stagingPath })
+      lexicalEnabled = ranked.enabled
+      templateSuggestions = ranked.enabled ? ranked.templates : undefined
+    } catch {
+      lexicalEnabled = false
+    }
+
     if (outcome.kind !== 'layout-matched') {
       patch(id, {
         status: 'attention',
         progress: undefined,
         errorCode: describeRecognition(outcome) ?? undefined,
+        templateSuggestions,
       })
       hitsByItemRef.current.delete(id)
       return
@@ -703,6 +721,21 @@ export function ConferenceDropzone() {
         // A prévia local continua disponível; o botão tenta preparar novamente.
       }
     }
+    let clientSuggestions:
+      Array<{ id: string; name: string; score: number; matched: string[] }> | undefined
+    if (lexicalEnabled && outcome.client.kind !== 'found') {
+      const query = best.clientNameValue ?? best.extractedCnpj ?? ''
+      clientSuggestions = suggestClients(
+        query,
+        (clients ?? []).map((client) => ({
+          id: client.id,
+          name: client.name,
+          document: client.document,
+          status: client.status,
+        })),
+      )
+    }
+
     hitsByItemRef.current.set(id, best.hits)
     // Verde = reconhecido (molde + cliente + obrigação + competência + razão social),
     // independente de mandato/auto-protocolo/protocolo oficial. Esses definem
@@ -723,6 +756,7 @@ export function ConferenceDropzone() {
         item.id === id
           ? {
               ...candidate,
+              clientSuggestions,
               confidence: preparedConfidence ?? candidate.confidence,
               status: currentItem.archivedItem
                 ? 'protocol-review'
@@ -1994,6 +2028,25 @@ export function ConferenceDropzone() {
                                 >
                                   {item.errorCode ?? 'Requer atenção'}
                                 </p>
+                                {item.templateSuggestions && item.templateSuggestions.length > 0 ? (
+                                  <p className="mt-0.5 break-words text-[10px] leading-tight text-[var(--pv-muted)]">
+                                    Sugestão de molde:{' '}
+                                    {item.templateSuggestions
+                                      .map((s) => {
+                                        const t = (templates ?? []).find(
+                                          (x) => x.id === s.templateId,
+                                        )
+                                        return `${t?.name ?? s.templateId} (casou: ${s.matched.join(', ')})`
+                                      })
+                                      .join('; ')}
+                                  </p>
+                                ) : null}
+                                {item.clientSuggestions && item.clientSuggestions.length > 0 ? (
+                                  <p className="mt-0.5 break-words text-[10px] leading-tight text-[var(--pv-muted)]">
+                                    Clientes prováveis:{' '}
+                                    {item.clientSuggestions.map((c) => c.name).join(', ')}
+                                  </p>
+                                ) : null}
                                 {isLinkStartNeededMessage(item.errorCode) &&
                                 item.clientId &&
                                 item.obligationId ? (
