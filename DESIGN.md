@@ -110,7 +110,9 @@ nem arco-íris.
 - Foco: `outline: 2px solid var(--pv-accent-solid); outline-offset: 2px` (camada
   `base`). Inputs ganham também `box-shadow: var(--pv-ring)`
   (`rgba(94,106,210,.35)` / `rgba(130,143,255,.38)`).
-- Overlay de modais: `rgba(16,16,20,.44)` claro / `rgba(5,5,8,.62)` escuro + `backdrop-blur-sm`.
+- Overlay de modais (scrim): `--pv-glass-scrim` = `rgba(16,16,20,.4)` claro /
+  `rgba(5,5,8,.55)` escuro + `backdrop-filter: blur(10px) saturate(1.15)`
+  (`.expo-glass-effect`; a camada full-screen é exclusiva de modais).
 - Skeleton shimmer: `rgba(255,255,255,.55)` claro / `.06` escuro.
 
 ### Canvas — textura + liquid glass (ambos os temas, 2026-11-13)
@@ -405,9 +407,11 @@ diferente não se aplica entre origens). Regras globais de elemento vivem em
   especular de 1px no topo) — nunca replicar isso em área interna de conteúdo.
 - O vidro (`.pv-glass`) é reservado às superfícies de **função** (navegação e
   barras de ação fixas): logo acima do canvas texturizado, abaixo dos painéis.
-  Exceção registrada na §13: overlays de modal (`.expo-glass-effect` no overlay)
-  e superfícies flutuantes portais (dropdown/popover/menu de contexto) também
-  recebem o efeito de vidro de nível superior.
+  O vidro de nível superior vive na **própria superfície flutuante**
+  (`.pv-glass-surface`: menus, popovers, painéis e modais) e nos **controles**
+  da camada de comando (`.pv-glass-control`: header, ações de modal); o modal
+  usa só um scrim com blur contido (`.expo-glass-effect`). Nunca uma camada de
+  vidro full-screen atrás de menus (ver §14).
 - No claro, sombras de baixa opacidade (≤ 0,13) em camadas (`--pv-shadow[...]`).
 - Cards elevam **só** sombra/borda — nunca `translateY` permanente. O card de
   acesso (`pv-access-card`) nem sequer usa isso: a elevação é **tonal**
@@ -438,8 +442,11 @@ diferente não se aplica entre origens). Regras globais de elemento vivem em
   ações sólidas, nunca nome de portal em peso ≥ 600, nunca badge para o que é
   texto quiet (origem/automação).
 - Não usar branco sobre `--pv-accent` translúcido — sempre `--pv-on-accent` sobre `--pv-accent-solid`.
-- Não dar `backdrop-filter` a painéis, cards, tabelas ou dialogs (vidro só nas
-  superfícies de função via `.pv-glass`); não usar mesh fora de lavanda→índigo;
+- Não dar `backdrop-filter` a cards ou tabelas; vidro só nas superfícies de
+  função (`.pv-glass`), nas superfícies flutuantes (`.pv-glass-surface`), nos
+  controles (`.pv-glass-control`) e no scrim do modal (`.expo-glass-effect`);
+  nunca criar camada de vidro full-screen atrás de menus; não usar mesh fora de
+  lavanda→índigo;
   não animar grain/mesh/véu (sempre estáticos); não remover o hairline estrutural
   da sidebar/header (o especular é enfeite, não fronteira).
 
@@ -492,9 +499,11 @@ Ao estender o sistema:
 5. **Animação nova:** declarar keyframes no `globals.css` com `prefers-reduced-motion`
    respeitado; usar `pv-anim-*` existentes antes de criar novos.
 6. **Novo asset de tema:** sincronizar `:root` e `.dark` — os dois temas são obrigatórios.
-7. **Canvas/vidro:** nunca adicionar `backdrop-filter` a painéis, cards, tabelas
-   ou dialogs; vidro só nas superfícies de função (sidebar/header/barras fixas)
-   via `.pv-glass`. Grain/mesh são estáticos — não animar. Hex literais de
+7. **Canvas/vidro:** nunca adicionar `backdrop-filter` a cards ou tabelas;
+   vidro só nas superfícies de função (`.pv-glass`), flutuantes
+   (`.pv-glass-surface`), controles (`.pv-glass-control`) e no scrim do modal
+   (`.expo-glass-effect`) — nunca uma camada full-screen atrás de menus.
+   Grain/mesh são estáticos — não animar. Hex literais de
    textura vivem só em `globals.css` (tokens `--pv-mesh`, `--pv-veil-*`,
    `--pv-grain-*`, `--pv-glass-*`); nunca `#000` no canvas nem mesh fora de
    lavanda→índigo (um único acento cromático).
@@ -668,9 +677,75 @@ Regra: nenhum componente usa z-[9999] ou z-50 literal. Todo position: fixed que 
 
 ---
 
-*Versão do design system: 1.8.0 — revisado em 18/12/2026 (e-mail: espera do consentimento cancelável,
-timeout de 120 s, configuração OAuth inline e popover de instruções; encoding das §§ 10–12
-reparado). Anteriores: 1.6.0 em 28/11/2026 (skeleton de tela unificado `ScreenSkeleton` em todas
+## 14. Correção da arquitetura do expo-glass-effect (2026-12-19)
+
+- **Bug raiz:** `PopoverContent` e `DropdownMenuContent` renderizavam o overlay de vidro
+  como irmão do conteúdo dentro de `*Primitive.Portal`. O `Portal` do Radix usa
+  `asChild` e exige **um único filho React**: o segundo filho derrubava a árvore com
+  `Primitive.div failed to slot onto its children`. Na prática, abrir o popup do Bot DF-e
+  (ou qualquer dropdown) quebrava a interface inteira. Além disso, o overlay aplicava
+  `backdrop-blur(24px)` na tela toda atrás de cada menu — alto custo de composição e app
+  embaçado.
+- **Arquitetura corrigida:** o vidro é o material da **própria superfície flutuante**,
+  não uma camada atrás dela.
+  - `.pv-glass-surface` (fill translúcido + `blur(18px) saturate(1.6)` + especular interno
+    de 1px + sombra em camadas) em `DropdownMenuContent`/`DropdownMenuSubContent`,
+    `PopoverContent`, menus de contexto (DF-e e Disk Explorer), painel da Central de avisos,
+    `DialogContent` e `AlertDialogContent`.
+  - `.pv-glass-control` (fill translúcido + especular + borda clara, com hover e
+    `data-state=open` no acento) nos controles do header (Bot DF-e, tema, avisos, chip de
+    sessões) e no botão secundário do `AlertDialog`.
+  - `.expo-glass-effect` ficou restrito ao **scrim do modal**: blur contido de 10px; o
+    dim vem de `.pv-overlay` (`--pv-glass-scrim`). Menus/popovers/painéis não montam
+    camada full-screen.
+- **Tokens novos (claro e escuro):** `--pv-glass-surface-*`, `--pv-glass-control-*`,
+  `--pv-glass-scrim` / `--pv-glass-scrim-blur`.
+- **Motion:** `pv-dialog-in/out` não animam mais `filter: blur` — `filter` no mesmo
+  elemento desativa o `backdrop-filter` do vidro e o fill `both` retinha uma camada de
+  composição para sempre. A entrada continua por opacity/scale/translate.
+- **Regressão:** `tests/e2e/glass-surfaces.spec.ts` captura home, popup do Bot, Central de
+  avisos, dropdown e modal (claro, escuro e 768px) e falha se uma camada de vidro
+  full-screen reaparecer ou se uma superfície flutuante perder o material.
+
+---
+
+## 15. Relatório de documentos fiscais (2026-12-19)
+
+- **Onde:** Central de notas fiscais → botão "Relatório" no header → modal `DfeRelatoriosDialog`
+  (`src/components/dfe/dfe-relatorios-dialog.tsx`), montado só enquanto aberto (estado limpo a cada abertura).
+- **Superfície:** o modal é o `DialogContent` existente — `.pv-glass-surface` (material na própria
+  superfície) sobre o scrim `.expo-glass-effect`, centralizado, `max-w-3xl`, altura máxima de 92vh com
+  rolagem interna. Nenhum token ou camada de vidro nova.
+- **Formulário:** uma coluna com empresa (`DfeCombobox`), período (chips de presets + intervalo
+  personalizado + dias específicos), modelos (chips com contagem, vazio = todos), direção (segmentado
+  Todas/Entradas/Saídas com a explicação tomador/destinatário × prestador/emitente), switches
+  (sem XML, canceladas, detalhar operações) e ordem. Rodapé fixo com resumo vivo (`N operações ·
+  valor · sem XML · mínimo ≈ P páginas`) e as ações Cancelar/Gerar.
+- **Resultado:** o mesmo modal troca para o estado pronto (badges de operações/páginas/recebidas/
+  emitidas/sem XML/valor, prévia do PDF em iframe, aviso quando a lista detalhada é truncada) com
+  "Gerar outro" e "Salvar PDF".
+- **Acessibilidade:** grupos com `role="group"` e `aria-label`, chips com `aria-pressed`, campos com
+  `label` associado, resumo em `aria-live="polite"`, foco movido para o resultado após a geração,
+  fechamento bloqueado enquanto o PDF é montado.
+- **Documento gerado (analítico, sem embutir as notas):** capa com filtros e indicadores, painel visual de
+  gráficos (quem mais comprou/vendeu por valor, movimento mensal, composição por modelo e completude),
+  resumo geral (operações por modelo, evolução mensal, situação e principais contrapartes) e uma seção por
+  modelo (NF-e, NFC-e, CT-e, CT-e OS, MDF-e, GTV-e, NFS-e) com as mesmas quebras + lista de operações
+  opcional (chave de acesso inclusa). Notas sem XML continuam contadas pela chave, e o rodapé carimba
+  "Página X de Y" com o total real.
+- **Gráficos:** vetoriais desenhados com pdf-lib (`dfe-relatorios-graficos.ts`), sem biblioteca de gráficos:
+  barras horizontais, colunas empilhadas, rosca por polígonos (o Y do `drawSvgPath` é invertido) e barra
+  segmentada. Cada gráfico responde a uma pergunta diferente; rankings mostram o topo + o agregado restante
+  e o total, nunca escondem o resto.
+
+---
+
+*Versão do design system: 1.10.0 — revisado em 19/12/2026 (relatório fiscal da Central: modal de vidro
+reaproveitando `DialogContent`, formulário em coluna única, prévia do PDF no resultado). Anteriores:
+1.9.0 em 19/12/2026 (expo-glass-effect corrigido: material na superfície flutuante em vez de camada
+full-screen; Portal do Radix exige um único filho; scrim de modal com blur contido). 1.8.0 em 18/12/2026 (e-mail:
+espera do consentimento cancelável, timeout de 120 s, configuração OAuth inline e popover de
+instruções; encoding das §§ 10–12 reparado); 1.6.0 em 28/11/2026 (skeleton de tela unificado `ScreenSkeleton` em todas
 as rotas de menu; shimmer reaproveitado; `role=status`/`aria-busy`; cache quente preservado);
 1.5.0 em 13/11/2026 (canvas escuro elevado `#17171F` + ladder re-medida; textura mesh+grain nos
 dois temas; "liquid glass" iOS 26 em repouso; `.pv-glass` na sidebar/header/sessão/barra fixa;
