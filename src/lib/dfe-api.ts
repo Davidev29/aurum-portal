@@ -209,6 +209,77 @@ export interface DfePartyOptionResult {
   document: string | null
 }
 
+/** Entrada do relatório fiscal customizado (Central de documentos fiscais). */
+export interface DfeRelatorioFiltroInput {
+  companyId: string
+  fromDate?: string | null
+  toDate?: string | null
+  /** Dias específicos (AAAA-MM-DD); quando presente, substitui from/to. */
+  dates?: string[] | null
+  /** Ids de modelo (`55`,`65`,`57`,`67`,`58`,`64`,`nfse`); vazio = todos. */
+  modelos?: string[] | null
+  direcao?: 'ENTRADA' | 'SAIDA' | 'ALL' | null
+  incluirCanceladas?: boolean
+  incluirSemXml?: boolean
+  ordem?: 'asc' | 'desc'
+  /** Lista linha a linha das operações no fim de cada seção (default true). */
+  detalharOperacoes?: boolean
+  /** Painel visual com gráficos dos dados (default true). */
+  incluirGraficos?: boolean
+}
+
+export interface DfeRelatorioModeloOpcao {
+  modelo: string
+  label: string
+  sigla: string
+  nome: string
+  documentos: number
+  entrada: number
+  saida: number
+  semDirecao: number
+  semXml: number
+  valorCentavos: number
+}
+
+export interface DfeRelatorioOpcoesView {
+  company: { id: string; name: string; document: string | null; uf: string | null } | null
+  periodo: { fromDate: string | null; toDate: string | null; dates: string[]; label: string }
+  direcao: { entrada: number; saida: number; semDirecao: number; todas: number }
+  modelos: DfeRelatorioModeloOpcao[]
+  total: number
+  semXml: number
+  valorCentavos: number
+  dataMin: string | null
+  dataMax: string | null
+  estimativaPaginas: number
+}
+
+export interface DfeRelatorioResultadoView {
+  pdfBase64: string
+  filename: string
+  pageCount: number
+  documentos: number
+  emitidas: number
+  recebidas: number
+  semXml: number
+  truncado: boolean
+  omitidos: number
+  valorCentavos: number
+  porModelo: Array<{
+    modelo: string
+    label: string
+    documentos: number
+    entrada: number
+    saida: number
+    semXml: number
+    valorCentavos: number
+  }>
+  geradoEm: string
+  periodoLabel: string
+  direcaoLabel: string
+  modelosLabel: string
+}
+
 /** Evento absorvido de uma nota (cancelamento, CC-e, manifestação…). */
 export interface DfeEventItem {
   id: string
@@ -630,6 +701,28 @@ export async function dfePartyOptions(
     }
   }
   return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')).slice(0, limit)
+}
+
+/** Contagens por modelo/direção que alimentam o modal de relatórios. */
+export async function dfeRelatorioOpcoes(
+  input: DfeRelatorioFiltroInput,
+): Promise<DfeRelatorioOpcoesView> {
+  const api = dfeApi()
+  if (typeof api.relatorios?.options !== 'function') {
+    throw new Error('Geração de relatórios indisponível nesta janela.')
+  }
+  return (await api.relatorios.options(input)) as DfeRelatorioOpcoesView
+}
+
+/** Gera o PDF do relatório no processo principal e devolve o arquivo em base64. */
+export async function dfeRelatorioGerar(
+  input: DfeRelatorioFiltroInput,
+): Promise<DfeRelatorioResultadoView> {
+  const api = dfeApi()
+  if (typeof api.relatorios?.generate !== 'function') {
+    throw new Error('Geração de relatórios indisponível nesta janela.')
+  }
+  return (await api.relatorios.generate(input)) as DfeRelatorioResultadoView
 }
 
 export async function dfeDocumentsCounts(

@@ -971,7 +971,7 @@ function ensureSpace(ctx: LayoutCtx, h: number, drawHeader: () => void): void {
   }
 }
 
-async function generateChaveBarcodePng(chave: string): Promise<Uint8Array | null> {
+export async function generateChaveBarcodePng(chave: string): Promise<Uint8Array | null> {
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const mod = (await import('bwip-js')) as any

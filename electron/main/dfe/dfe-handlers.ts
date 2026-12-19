@@ -39,6 +39,7 @@ import { createSigaSessaoFonte } from './dfe-siga-sessao-fonte'
 import { isCompleteDfeXml, readStoredXml } from './dfe-storage'
 import { generateDfePdf, reconstructDfeXml } from './dfe-pdf'
 import { getDfeWorkerStatus, runDfeIntegritySweepNow } from './dfe-integrity-worker'
+import { gerarRelatorioFiscal, opcoesRelatorio } from './dfe-relatorios'
 
 export interface DfeHandle {
   <TInput, TResult>(
@@ -1446,4 +1447,40 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
       })
     },
   )
+
+  // Relatórios customizados do acervo: as opções alimentam o modal (contagens
+  // por modelo/direção no período) e a geração devolve o PDF composto em
+  // base64. Somente leitura: nada é coletado, movido ou gravado.
+  const relatorioFiltroSchema = z.object({
+    companyId: z.string().min(1),
+    fromDate: z.string().max(10).optional().nullable(),
+    toDate: z.string().max(10).optional().nullable(),
+    dates: z.array(z.string().max(10)).max(366).optional().nullable(),
+    modelos: z.array(z.string().max(8)).max(10).optional().nullable(),
+    direcao: z.enum(['ENTRADA', 'SAIDA', 'ALL']).optional().nullable(),
+    incluirCanceladas: z.boolean().optional(),
+    incluirSemXml: z.boolean().optional(),
+    ordem: z.enum(['asc', 'desc']).optional(),
+    detalharOperacoes: z.boolean().optional(),
+    incluirGraficos: z.boolean().optional(),
+  })
+
+  handle(IPC.dfe.relatorios.options, relatorioFiltroSchema.optional(), async (input) => {
+    assertEnabled(deps)
+    if (!input?.companyId) throw new AppError('VALIDATION', 'Selecione a empresa do relatório')
+    return opcoesRelatorio({
+      db,
+      settings: deps.getSettings(),
+      filtro: input,
+    })
+  })
+
+  handle(IPC.dfe.relatorios.generate, relatorioFiltroSchema, async (input) => {
+    assertEnabled(deps)
+    return gerarRelatorioFiscal({
+      db,
+      settings: deps.getSettings(),
+      filtro: input,
+    })
+  })
 }

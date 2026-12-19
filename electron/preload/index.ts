@@ -346,6 +346,10 @@ const api: Omit<AurumBitPortalApi, 'dfe'> & { dfe: DfeWithObservability } = {
       cancel: (id) => call('dfe:portal:cancel', { id }),
       runNow: (input) => call('dfe:portal:runNow', input),
     },
+    relatorios: {
+      options: (input) => call('dfe:relatorios:options', input),
+      generate: (input) => call('dfe:relatorios:generate', input),
+    },
   },
   email: {
     presets: () => call('email:presets'),

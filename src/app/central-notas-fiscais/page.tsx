@@ -92,6 +92,10 @@ const DfeRecoveryDialog = dynamic(
   () => import('@/components/dfe/dfe-recovery-dialog').then((m) => m.DfeRecoveryDialog),
   { ssr: false },
 )
+const DfeRelatoriosDialog = dynamic(
+  () => import('@/components/dfe/dfe-relatorios-dialog').then((m) => m.DfeRelatoriosDialog),
+  { ssr: false },
+)
 
 /**
  * Verifica se o preload expõe um namespace (DF-e ou NFS-e). Síncrono via
@@ -170,6 +174,7 @@ export default function CentralNotasFiscaisPage() {
   // emitente (NT 2014.002) — importação manual dos XMLs.
   const [saidasBusy, setSaidasBusy] = React.useState<'importar' | null>(null)
   const [recoveryOpen, setRecoveryOpen] = React.useState(false)
+  const [relatorioOpen, setRelatorioOpen] = React.useState(false)
   const [buscaOpen, setBuscaOpen] = React.useState(false)
   const queryClient = useQueryClient()
   const refreshDfeQueries = React.useCallback(() => {
@@ -440,6 +445,18 @@ export default function CentralNotasFiscaisPage() {
                 <KeyRound className="h-4 w-4" />
                 <span>Recuperar</span>
               </Button>
+
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={dfeAvailable !== true}
+                onClick={() => setRelatorioOpen(true)}
+                title="Gerar relatório customizado do acervo (empresa, período, modelos, entrada/saída)"
+                className="shrink-0"
+              >
+                <FileText className="h-4 w-4" />
+                <span>Relatório</span>
+              </Button>
             </>
           ) : null}
 
@@ -663,6 +680,14 @@ export default function CentralNotasFiscaisPage() {
         onOpenChange={setRecoveryOpen}
         initialCompanyId={clientId}
       />
+      {relatorioOpen ? (
+        <DfeRelatoriosDialog
+          key={`relatorio-${clientId || 'todas'}`}
+          open
+          onOpenChange={setRelatorioOpen}
+          initialCompanyId={clientId}
+        />
+      ) : null}
       <DfeBuscaNotasDialog
         open={buscaOpen}
         onOpenChange={setBuscaOpen}

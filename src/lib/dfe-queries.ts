@@ -463,3 +463,25 @@ export function useDfeRealtimeBridge(onProgress?: (ev: dfeApi.DfeProgressEvent) 
     }
   }, [qc])
 }
+
+/** Opções do relatório fiscal (contagens por modelo/direção no período). */
+export function useDfeRelatorioOpcoes(
+  input: dfeApi.DfeRelatorioFiltroInput | null,
+  enabled = true,
+) {
+  const inputKey = input ? JSON.stringify(input) : 'none'
+  return useQuery({
+    queryKey: ['dfe', 'relatorios', 'opcoes', inputKey] as const,
+    queryFn: () => dfeApi.dfeRelatorioOpcoes(input as dfeApi.DfeRelatorioFiltroInput),
+    enabled: enabled && Boolean(input?.companyId),
+    staleTime: 15_000,
+    placeholderData: keepPreviousData,
+  })
+}
+
+/** Gera o PDF do relatório no main e devolve o arquivo pronto. */
+export function useGerarRelatorioDfe() {
+  return useMutation({
+    mutationFn: (input: dfeApi.DfeRelatorioFiltroInput) => dfeApi.dfeRelatorioGerar(input),
+  })
+}

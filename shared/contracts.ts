@@ -393,6 +393,11 @@ export const IPC = {
       cancel: 'dfe:portal:cancel',
       runNow: 'dfe:portal:runNow',
     },
+    // Relatórios customizados do acervo (DF-e + NFS-e), montados no main.
+    relatorios: {
+      options: 'dfe:relatorios:options',
+      generate: 'dfe:relatorios:generate',
+    },
   },
   jobs: {
     submit: 'jobs:submit',
@@ -2900,6 +2905,11 @@ export interface AurumBitPortalApi {
       }): Promise<{ id: string; inserted: boolean }>
       cancel(id: string): Promise<boolean>
       runNow(input?: { maxPerTick?: number }): Promise<unknown>
+    }
+    /** Relatórios customizados do acervo (DF-e + NFS-e) montados no main. */
+    relatorios?: {
+      options(input: unknown): Promise<unknown>
+      generate(input: unknown): Promise<unknown>
     }
   }
   email: {
