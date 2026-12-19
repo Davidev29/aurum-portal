@@ -38,7 +38,6 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
-import { ExpoGlassOverlay } from '@/components/ui/expo-glass-overlay'
 import {
   Dialog,
   DialogContent,
@@ -1038,11 +1037,10 @@ export function DiskExplorer({ enabled, tree }: { enabled: boolean; tree: Folder
       {menu
         ? createPortal(
             <>
-              <ExpoGlassOverlay />
               <div
                 role="menu"
                 aria-label={menu.entry ? `Ações de ${menu.entry.name}` : 'Ações da pasta'}
-                className="pv-floating fixed z-50 min-w-60 rounded-xl border border-[var(--pv-border)] bg-[var(--pv-panel)] p-1.5 shadow-[var(--pv-shadow-lg)]"
+                className="pv-floating pv-glass-surface fixed z-50 min-w-60 rounded-xl border p-1.5"
                 style={{ left: menu.x, top: menu.y }}
               >
                 {menu.entry?.kind === 'dir' ? (

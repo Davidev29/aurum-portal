@@ -9,7 +9,6 @@ import { aurumBitPortal, errorMessage } from '@/lib/api'
 import { useNotifications, useObligationsInvalidate } from '@/lib/obligations-queries'
 import { cn, formatDateTime } from '@/lib/utils'
 import { formatDateBr } from '@shared/holidays'
-import { ExpoGlassOverlay } from '@/components/ui/expo-glass-overlay'
 
 /**
  * Central de avisos do aplicativo: obrigações cujo vencimento se aproxima
@@ -124,7 +123,7 @@ export function NotificationCenter() {
         }
         aria-expanded={isOpen}
         aria-controls="pv-notification-panel"
-        className="pv-icon-btn relative flex h-10 w-10 items-center justify-center rounded-full border border-[var(--pv-border)] bg-[var(--pv-panel-2)] text-[var(--pv-muted)] transition-colors hover:text-[var(--pv-text)] focus-visible:ring-2 focus-visible:ring-brand-600/30"
+        className="pv-icon-btn pv-glass-control relative flex h-10 w-10 items-center justify-center rounded-full border text-[var(--pv-muted)] transition-colors hover:text-[var(--pv-text)] focus-visible:ring-2 focus-visible:ring-brand-600/30"
       >
         <Bell className="h-4 w-4" aria-hidden="true" />
         {unreadCount > 0 ? (
@@ -140,8 +139,6 @@ export function NotificationCenter() {
       {mounted &&
         createPortal(
           <>
-            {/* expo-glass-effect (nível superior): vidro translúcido sobre o fundo. */}
-            <ExpoGlassOverlay />
             {panelState !== 'closed' ? (
               <div
                 ref={panelRef}
@@ -150,7 +147,7 @@ export function NotificationCenter() {
                 aria-label="Central de avisos"
                 aria-modal="false"
                 className={cn(
-                  'fixed right-4 top-[72px] z-[var(--pv-z-notification)] mt-2 flex w-[380px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-[var(--pv-radius-panel)] border border-[var(--pv-border)] bg-[var(--pv-panel)] shadow-[var(--pv-shadow-float)] ring-1 ring-[var(--pv-border-strong)]',
+                  'pv-glass-surface fixed right-4 top-[72px] z-[var(--pv-z-notification)] mt-2 flex w-[380px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-[var(--pv-radius-panel)] border',
                   isClosing ? 'pv-notif-panel--closing' : 'pv-notif-panel',
                 )}
               >

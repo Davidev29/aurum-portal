@@ -154,6 +154,23 @@
   --pv-glass-blur: 20px;
   --pv-glass-saturate: 1.5;
   --pv-glass-specular: rgba(255, 255, 255, 0.8);
+
+  /* Vidro de nível superior (materiais) — superfícies flutuantes, controles e
+   * scrim de modal. O material vive na PRÓPRIA superfície (menus, popovers,
+   * painéis, modais); nunca como camada full-screen atrás deles. */
+  --pv-glass-surface-fill: rgba(252, 252, 253, 0.78);
+  --pv-glass-surface-border: rgba(255, 255, 255, 0.66);
+  --pv-glass-surface-specular: rgba(255, 255, 255, 0.92);
+  --pv-glass-surface-shadow:
+    0 1px 1px rgba(18, 18, 26, 0.05), 0 10px 30px rgba(18, 18, 26, 0.12),
+    0 28px 64px rgba(18, 18, 26, 0.16);
+  --pv-glass-control-fill: rgba(255, 255, 255, 0.5);
+  --pv-glass-control-fill-hover: rgba(255, 255, 255, 0.74);
+  --pv-glass-control-border: rgba(255, 255, 255, 0.62);
+  --pv-glass-control-specular: rgba(255, 255, 255, 0.9);
+  --pv-glass-control-shadow: 0 1px 2px rgba(18, 18, 26, 0.08);
+  --pv-glass-scrim: rgba(16, 16, 20, 0.4);
+  --pv-glass-scrim-blur: 10px;
 }
 
 .dark {
@@ -248,6 +265,19 @@
   --pv-glass-fallback: rgba(31, 31, 39, 0.94);
   --pv-glass-saturate: 1.6;
   --pv-glass-specular: rgba(255, 255, 255, 0.1);
+
+  /* Vidro de nível superior — versão noturna (vidro fumê, especular discreto) */
+  --pv-glass-surface-fill: rgba(31, 31, 39, 0.8);
+  --pv-glass-surface-border: rgba(255, 255, 255, 0.1);
+  --pv-glass-surface-specular: rgba(255, 255, 255, 0.08);
+  --pv-glass-surface-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.4), 0 10px 28px rgba(0, 0, 0, 0.5), 0 32px 72px rgba(0, 0, 0, 0.6);
+  --pv-glass-control-fill: rgba(255, 255, 255, 0.06);
+  --pv-glass-control-fill-hover: rgba(255, 255, 255, 0.1);
+  --pv-glass-control-border: rgba(255, 255, 255, 0.12);
+  --pv-glass-control-specular: rgba(255, 255, 255, 0.1);
+  --pv-glass-control-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --pv-glass-scrim: rgba(5, 5, 8, 0.55);
 }
 
 @layer base {
@@ -692,17 +722,18 @@ body::after {
 /* Centralização do modal: vem da propriedade `translate` do Tailwind
    (-translate-x-1/2 -translate-y-1/2 em DialogContent). Não incluir
    translate(-50%, -50%) aqui — no Tailwind v4 `translate` e `transform`
-   se somam e o modal fica descentralizado (duplo deslocamento). */
+   se somam e o modal fica descentralizado (duplo deslocamento).
+   Sem `filter` nos keyframes: filter no mesmo elemento desativa o
+   backdrop-filter do material de vidro (e retém uma camada de composição
+   para sempre por causa do fill `both`). */
 @keyframes pv-dialog-in {
   from {
     opacity: 0;
     transform: scale(0.96) translateY(14px);
-    filter: blur(6px);
   }
   to {
     opacity: 1;
     transform: scale(1) translateY(0);
-    filter: blur(0);
   }
 }
 
@@ -710,12 +741,10 @@ body::after {
   from {
     opacity: 1;
     transform: scale(1) translateY(0);
-    filter: blur(0);
   }
   to {
     opacity: 0;
     transform: scale(0.96) translateY(14px);
-    filter: blur(6px);
   }
 }
 
@@ -1260,6 +1289,10 @@ body::after {
 }
 
 /* Dialog & Overlay — estados Radix */
+.pv-overlay {
+  background: var(--pv-glass-scrim);
+}
+
 .pv-overlay[data-state='open'] {
   animation: pv-fade-in 260ms var(--pv-ease-out-expo) both;
 }
@@ -1276,23 +1309,71 @@ body::after {
   animation: pv-dialog-out 240ms var(--pv-ease-in-out) both;
 }
 
-/* expo-glass-effect (nível superior) — vidro translúcido + backdrop blur,
-   usado no overlay dos modais (sobreposição real). */
+/* expo-glass-effect (nível superior) — scrim do modal: dim + blur contido.
+   Usado SÓ no overlay de Dialog/AlertDialog. Menus, popovers e painéis não
+   montam camada full-screen: o vidro vive na própria superfície
+   (.pv-glass-surface), o que mantém o custo de composição local e evita
+   embaçar o aplicativo inteiro atrás de um menu. */
 .expo-glass-effect {
   position: absolute;
   inset: 0;
-  background: var(--pv-overlay);
-  -webkit-backdrop-filter: blur(24px) saturate(1.4);
-  backdrop-filter: blur(24px) saturate(1.4);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+  -webkit-backdrop-filter: blur(var(--pv-glass-scrim-blur)) saturate(1.15);
+  backdrop-filter: blur(var(--pv-glass-scrim-blur)) saturate(1.15);
 }
 
-/* Vidro sutil sobre o painel do modal (mantém o fundo do painel). */
-.pv-dialog-glass {
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.32);
+/* Material de vidro das superfícies flutuantes: menus, popovers, painéis e
+ * modais. Translucidez calibrada para manter AA do texto sobre qualquer
+ * fundo; o especular interno de 1px dá a borda de luz do vidro. */
+.pv-glass-surface {
+  background: var(--pv-glass-surface-fill);
+  -webkit-backdrop-filter: blur(18px) saturate(1.6);
+  backdrop-filter: blur(18px) saturate(1.6);
+  border-color: var(--pv-glass-surface-border);
+  box-shadow:
+    inset 0 1px 0 var(--pv-glass-surface-specular),
+    var(--pv-glass-surface-shadow);
+}
+
+/* Controle de vidro: botões/chips da camada de comando (header, ações de
+ * modal). Material sem blur pesado quando já repousa sobre outra superfície
+ * de vidro; o especular + fill translúcido fazem a leitura de "vidro". */
+.pv-glass-control {
+  background: var(--pv-glass-control-fill);
+  border-color: var(--pv-glass-control-border);
+  box-shadow:
+    inset 0 1px 0 var(--pv-glass-control-specular),
+    var(--pv-glass-control-shadow);
+  -webkit-backdrop-filter: blur(12px) saturate(1.4);
+  backdrop-filter: blur(12px) saturate(1.4);
+  transition:
+    background-color var(--pv-dur-fast) ease,
+    border-color var(--pv-dur-fast) ease,
+    box-shadow var(--pv-dur-fast) ease,
+    scale var(--pv-dur-micro) var(--pv-ease-out-expo);
+}
+
+.pv-glass-control:hover {
+  background: var(--pv-glass-control-fill-hover);
+}
+
+/* Gatilho aberto (popover/dropdown/menu) mantém o acento da ação ativa. */
+.pv-glass-control[data-state='open'] {
+  background: var(--pv-accent-soft);
+  border-color: var(--pv-accent-soft-border);
+}
+
+.pv-glass-control:active {
+  scale: 0.97;
+}
+
+@supports not ((backdrop-filter: blur(2px)) or (-webkit-backdrop-filter: blur(2px))) {
+  .pv-glass-surface {
+    background: var(--pv-panel);
+  }
+
+  .pv-glass-control {
+    background: var(--pv-panel-2);
+  }
 }
 
 /* Tabs — painel entra com slide suave */

@@ -4,7 +4,6 @@ import * as React from 'react'
 import { createPortal } from 'react-dom'
 import { Copy, Download, Eye, FileCode2, Loader2 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
-import { ExpoGlassOverlay } from '@/components/ui/expo-glass-overlay'
 import type { DfeResolvedRow } from './dfe-pdf-preview-dialog'
 import { formatChave44, modeloLabel } from './dfe-pdf-preview-dialog'
 
@@ -109,7 +108,7 @@ export function DfeRowContextMenu({
       ref={ref}
       role="menu"
       aria-label={`Ações do documento ${row.chaveAcesso}`}
-      className="pv-floating fixed z-[var(--pv-z-floating)] w-72 overflow-hidden rounded-[var(--pv-radius)] border border-[var(--pv-border-strong)] bg-[var(--pv-panel)] p-1.5 text-[var(--pv-text)] shadow-[var(--pv-shadow-float)]"
+      className="pv-floating pv-glass-surface fixed z-[var(--pv-z-floating)] w-72 overflow-hidden rounded-[var(--pv-radius)] border p-1.5 text-[var(--pv-text)]"
       style={{ left, top, width: MENU_W }}
     >
       <div className="border-b border-[var(--pv-border-subtle)] px-2.5 pb-2 pt-1.5">
@@ -211,12 +210,5 @@ export function DfeRowContextMenu({
     </div>
   )
 
-  return createPortal(
-    <>
-      {/* expo-glass-effect (nível superior): vidro translúcido sobre o fundo. */}
-      <ExpoGlassOverlay />
-      {menuNode}
-    </>,
-    document.body,
-  )
+  return createPortal(menuNode, document.body)
 }

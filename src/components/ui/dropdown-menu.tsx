@@ -4,7 +4,6 @@ import * as React from 'react'
 import * as DropdownMenuPrimitive from '@radix-ui/react-dropdown-menu'
 import { Check, ChevronRight, Circle } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { ExpoGlassOverlay } from '@/components/ui/expo-glass-overlay'
 
 export const DropdownMenu = DropdownMenuPrimitive.Root
 export const DropdownMenuTrigger = DropdownMenuPrimitive.Trigger
@@ -19,13 +18,11 @@ export function DropdownMenuContent({
 }: React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Content>) {
   return (
     <DropdownMenuPrimitive.Portal>
-      {/* expo-glass-effect (nível superior): vidro translúcido sobre o fundo. */}
-      <ExpoGlassOverlay />
       <DropdownMenuPrimitive.Content
         sideOffset={sideOffset}
         align={align}
         className={cn(
-          'pv-floating z-50 min-w-56 overflow-hidden rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-1.5 text-[var(--pv-text)] shadow-[var(--pv-shadow-lg)]',
+          'pv-floating pv-glass-surface z-50 min-w-56 overflow-hidden rounded-[var(--pv-radius)] border p-1.5 text-[var(--pv-text)]',
           className,
         )}
         {...props}
@@ -133,17 +130,13 @@ export function DropdownMenuSubContent({
   ...props
 }: React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.SubContent>) {
   return (
-    <>
-      {/* expo-glass-effect (nível superior): vidro translúcido sobre o fundo. */}
-      <ExpoGlassOverlay />
-      <DropdownMenuPrimitive.SubContent
-        className={cn(
-          'pv-floating z-50 min-w-44 overflow-hidden rounded-2xl border border-[var(--pv-border)] bg-[var(--pv-panel)] p-1.5 shadow-[var(--pv-shadow-lg)]',
-          className,
-        )}
-        {...props}
-      />
-    </>
+    <DropdownMenuPrimitive.SubContent
+      className={cn(
+        'pv-floating pv-glass-surface z-50 min-w-44 overflow-hidden rounded-2xl border p-1.5',
+        className,
+      )}
+      {...props}
+    />
   )
 }
 

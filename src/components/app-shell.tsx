@@ -309,7 +309,7 @@ export function AppShellChrome({
             {openSessions > 0 ? (
               <Link
                 href="/sessions"
-                className="pv-pressable inline-flex h-9 items-center gap-2 rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel)] px-2.5 text-sm font-bold tabular-nums text-[var(--pv-success)] shadow-sm hover:brightness-[1.02] sm:px-3.5"
+                className="pv-pressable pv-glass-control inline-flex h-9 items-center gap-2 rounded-[var(--pv-radius-control)] border px-2.5 text-sm font-bold tabular-nums text-[var(--pv-success)] sm:px-3.5"
                 aria-label={`${openSessions} sessão(ões) aberta(s)`}
               >
                 <span

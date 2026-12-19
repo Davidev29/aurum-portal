@@ -231,7 +231,7 @@ export function DfeBotCenter() {
           style={beatStyle}
           aria-label={`Bot DF-e: ${beatLabel}`}
           title={`Bot DF-e — ${beatLabel}`}
-          className="pv-bot-button pv-icon-btn group relative flex h-[43px] w-[43px] shrink-0 items-center justify-center rounded-full border border-[var(--pv-border)] bg-[var(--pv-panel-2)] text-[var(--pv-accent)] transition-colors hover:border-[var(--pv-accent-soft-border)] hover:bg-[var(--pv-accent-soft)] data-[state=open]:border-[var(--pv-accent-soft-border)] data-[state=open]:bg-[var(--pv-accent-soft)] focus-visible:ring-2 focus-visible:ring-brand-600/30"
+          className="pv-bot-button pv-icon-btn pv-glass-control group relative flex h-[43px] w-[43px] shrink-0 items-center justify-center rounded-full border text-[var(--pv-accent)] transition-colors hover:border-[var(--pv-accent-soft-border)] hover:bg-[var(--pv-accent-soft)] data-[state=open]:border-[var(--pv-accent-soft-border)] data-[state=open]:bg-[var(--pv-accent-soft)] focus-visible:ring-2 focus-visible:ring-brand-600/30"
         >
           <span className="pv-bot-heart" aria-hidden="true">
             <span className="pv-bot-heart__ring" />

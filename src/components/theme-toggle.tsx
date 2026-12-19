@@ -61,7 +61,7 @@ export function ThemeToggle() {
       disabled={isLoading || !settings || saving}
       aria-label={label}
       title={label}
-      className="pv-icon-btn flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--pv-border)] bg-[var(--pv-panel-2)] text-[var(--pv-muted)] transition-colors hover:text-[var(--pv-text)] focus-visible:ring-2 focus-visible:ring-brand-600/30 disabled:cursor-not-allowed disabled:opacity-50"
+      className="pv-icon-btn pv-glass-control flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-[var(--pv-muted)] transition-colors hover:text-[var(--pv-text)] focus-visible:ring-2 focus-visible:ring-brand-600/30 disabled:cursor-not-allowed disabled:opacity-50"
     >
       {isDark ? (
         <Sun className="h-4 w-4" aria-hidden="true" />
