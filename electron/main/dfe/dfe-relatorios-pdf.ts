@@ -296,17 +296,20 @@ function desenharTabela(s: Sheet, opts: TabelaOpcoes): void {
         font: s.bold,
         color: C_MUTED,
       })
-      s.y -= 12
+      s.y -= 15
     } else {
-      ensureSpace(s, opts.subtitulo ? 68 : 58)
+      ensureSpace(s, opts.subtitulo ? 80 : 64)
       drawText(s, opts.titulo, MARGIN, s.y, { size: 11, font: s.bold })
-      s.y -= 13
+      s.y -= 15
       if (opts.subtitulo) {
         for (const linha of wrapText(opts.subtitulo, s.font, 8, CONTENT_W).slice(0, 2)) {
           drawText(s, linha, MARGIN, s.y, { size: 8, color: C_MUTED })
           s.y -= 10
         }
       }
+      // Folga entre o texto e a faixa do cabeçalho: a faixa é desenhada DEPOIS
+      // e não pode cobrir a última linha do título/subtítulo.
+      s.y -= 5
     }
     s.page.drawRectangle({
       x: MARGIN,
@@ -1098,6 +1101,7 @@ export async function montarRelatorioPdf(input: RelatorioPdfInput): Promise<Rela
   desenharCapa(capaSheet, input, gruposResumo, total, totalPaginas)
 
   // "Página X de Y" com o total real, carimbado depois de tudo pronto.
+  // Fica logo abaixo da faixa de topo (capa/divisores) para nunca cobri-la.
   const pages = pdf.getPages()
   const totalFinal = pages.length
   const empresaCurta = safeText(input.empresa.name).slice(0, 46)
@@ -1108,7 +1112,7 @@ export async function montarRelatorioPdf(input: RelatorioPdfInput): Promise<Rela
     const largura = font.widthOfTextAtSize(texto, size)
     page.drawText(texto, {
       x: width - MARGIN - largura,
-      y: height - 7,
+      y: height - 13,
       size,
       font,
       color: C_MUTED,
