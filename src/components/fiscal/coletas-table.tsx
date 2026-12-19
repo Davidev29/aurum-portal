@@ -1,6 +1,7 @@
 'use client'
 
 import * as React from 'react'
+import { ChevronDown, ChevronUp } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { NfseStateBadge } from '@/components/nfse/nfse-state-badge'
@@ -12,13 +13,25 @@ import {
   type ColetaFiltro,
   type ColetaRow,
 } from '@/lib/coletas-types'
+import {
+  compareText,
+  nextSortDirection,
+  sortRows,
+  type SortDirection,
+  type SortableColumn,
+} from '@/lib/fiscal-table-sort'
+import { useFlipRows } from '@/lib/use-flip-rows'
+
+/**
+ * Coluna ordenável: `SortableColumn` + rótulo do cabeçalho.
+ */
+type SortableColumnWithLabel<C> = SortableColumn<C> & { label: string }
 
 /**
  * Tabela apresentacional da coleta NFS-e.
  *
- * Não busca dados nem chama hooks: recebe linhas e callbacks. É usada pela
- * gestão (`/nfse/coletas`) e pela aba NFS-e da Central de notas (somente
- * leitura), garantindo uma única implementação da tabela.
+ * Não busca dados: recebe linhas e callbacks. Cabeçalhos ordenáveis
+ * (ciclo asc → desc) e animação FLIP da reordenação das linhas.
  */
 export function ColetasTable({
   rows,
@@ -46,6 +59,71 @@ export function ColetasTable({
   /** Exibe a coluna Empresa (listagem global da Central). */
   showCompany?: boolean
 }) {
+  const [sortState, setSortState] = React.useState<{
+    columnId: string | null
+    direction: SortDirection | null
+  }>({ columnId: null, direction: null })
+
+  const allSortColumns: SortableColumnWithLabel<ColetaRow>[] = [
+    {
+      id: 'numero',
+      label: 'Número',
+      compare: (a, b) => compareText(a.numero, b.numero),
+    },
+    {
+      id: 'empresa',
+      label: 'Empresa',
+      compare: (a, b) => compareText(a.clientName ?? a.clientId, b.clientName ?? b.clientId),
+    },
+    {
+      id: 'emitente',
+      label: 'Emitente',
+      compare: (a, b) => compareText(a.emitenteNome, b.emitenteNome),
+    },
+    {
+      id: 'competencia',
+      label: 'Competência',
+      compare: (a, b) => compareText(a.competencia, b.competencia),
+    },
+    {
+      id: 'direcao',
+      label: 'Direção',
+      compare: (a, b) =>
+        compareText(DIRECAO_LABEL[direcaoDaColeta(a)], DIRECAO_LABEL[direcaoDaColeta(b)]),
+    },
+    {
+      id: 'situacao',
+      label: 'Situação',
+      compare: (a, b) => compareText(a.situacao, b.situacao),
+    },
+    {
+      id: 'origem',
+      label: 'Origem',
+      compare: (a, b) => compareText(a.origem, b.origem),
+    },
+    {
+      id: 'chave',
+      label: 'Chave',
+      compare: (a, b) => compareText(a.chaveAcesso, b.chaveAcesso),
+    },
+  ]
+  const sortColumns: SortableColumnWithLabel<ColetaRow>[] = allSortColumns.filter(
+    (col) => col.id !== 'empresa' || showCompany,
+  )
+
+  const handleSortClick = (columnId: string) => {
+    setSortState((prev) => {
+      const direction = nextSortDirection(prev.columnId === columnId ? prev.direction : null)
+      return { columnId, direction }
+    })
+  }
+
+  const sortKey = sortState.columnId ? `${sortState.columnId}:${sortState.direction}` : null
+  useFlipRows(sortKey)
+
+  const sortColumn = sortColumns.find((col) => col.id === sortState.columnId) ?? null
+  const visibleRows = sortRows(rows, sortColumn, sortState.direction)
+
   return (
     <div className="overflow-hidden rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)]">
       <div className="flex flex-wrap items-center gap-2 border-b border-[var(--pv-border)] bg-[var(--pv-panel-2)] px-4 py-2">
@@ -60,22 +138,41 @@ export function ColetasTable({
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b border-[var(--pv-border)] text-left text-xs text-[var(--pv-muted)]">
-            <th className="px-4 py-3 font-medium">Número</th>
-            {showCompany ? <th className="px-4 py-3 font-medium">Empresa</th> : null}
-            <th className="px-4 py-3 font-medium">Emitente</th>
-            <th className="px-4 py-3 font-medium">Competência</th>
-            <th className="px-4 py-3 font-medium">Direção</th>
-            <th className="px-4 py-3 font-medium">Situação</th>
-            <th className="px-4 py-3 font-medium">Origem</th>
-            <th className="px-4 py-3 font-medium">Chave</th>
+            {sortColumns.map((col) => {
+              const active = sortState.columnId === col.id
+              const isDescending = sortState.direction === 'desc'
+              const Icon = active ? (isDescending ? ChevronDown : ChevronUp) : null
+              return (
+                <th
+                  key={col.id}
+                  className="cursor-pointer px-4 py-3 font-medium focus-visible:ring-2 focus-visible:ring-brand-500"
+                  onClick={() => handleSortClick(col.id)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault()
+                      handleSortClick(col.id)
+                    }
+                  }}
+                  tabIndex={0}
+                  aria-sort={active ? (isDescending ? 'descending' : 'ascending') : 'none'}
+                >
+                  {col.label}
+                  {Icon ? <Icon size={14} aria-hidden="true" /> : null}
+                </th>
+              )
+            })}
             <th className="px-4 py-3 text-right font-medium">Visualizar / PDF / XML</th>
           </tr>
         </thead>
         <tbody>
-          {rows.map((coleta) => {
+          {visibleRows.map((coleta) => {
             const direcao = direcaoDaColeta(coleta)
             return (
-              <tr key={coleta.id} className="border-b border-[var(--pv-border)]/60">
+              <tr
+                key={coleta.id}
+                data-flip-id={coleta.id}
+                className="border-b border-[var(--pv-border)]/60"
+              >
                 <td className="px-4 py-3 font-mono text-xs">{coleta.numero ?? '—'}</td>
                 {showCompany ? (
                   <td className="px-4 py-3">{coleta.clientName ?? coleta.clientId ?? '—'}</td>

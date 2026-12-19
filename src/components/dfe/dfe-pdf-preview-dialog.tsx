@@ -399,8 +399,9 @@ function buildDanfeHtmlDocument(doc: DfeResolvedRow, xmlContent?: string | null)
 }
 
 /**
- * Tempo mínimo da animação orgânica: a nota só aparece quando está de fato
- * visível (iframe carregado) — e nunca num piscar curto demais para perceber.
+ * Tempo mínimo da animação orgânica (XML): o painel XML não tem o evento
+ * load do iframe, então o tempo mínimo garante que a transição seja
+ * perceptível — nunca num piscar curto demais para perceber.
  */
 const PREVIEW_MIN_MS = 1100
 
@@ -504,24 +505,18 @@ export function DfePdfPreviewDialog({
     return buildDanfeHtmlDocument(doc, xmlData?.xml ?? pdfData?.xml)
   }, [doc, xmlData?.xml, pdfData?.xml])
 
-  // A animação só sai quando a nota está VISÍVEL: iframe do PDF disparou
-  // load (conteúdo pintado) E o tempo mínimo orgânico foi cumprido. Antes
-  // disso, o iframe fica invisível por baixo da animação — nada de tela em
-  // branco entre o fim do carregamento e a DANFE aparecer.
+  // A animação do PDF só sai quando os dados do PDF estão carregados (o blob
+  // URL só existe depois do fetch completo) E o iframe do PDF disparou
+  // load (conteúdo pintado). O XML mantém a regra do tempo mínimo orgânico.
   const [iframeProntoKey, setIframeProntoKey] = React.useState<string | null>(null)
-  const [tempoPdfKey, setTempoPdfKey] = React.useState<string | null>(null)
   const [tempoXmlKey, setTempoXmlKey] = React.useState<string | null>(null)
   const chaveVisualPdf = `${docId ?? ''}:pdf`
   const chaveVisualXml = `${docId ?? ''}:xml`
   React.useEffect(() => {
-    const t = window.setTimeout(() => setTempoPdfKey(chaveVisualPdf), PREVIEW_MIN_MS)
-    return () => window.clearTimeout(t)
-  }, [chaveVisualPdf])
-  React.useEffect(() => {
     const t = window.setTimeout(() => setTempoXmlKey(chaveVisualXml), PREVIEW_MIN_MS)
     return () => window.clearTimeout(t)
   }, [chaveVisualXml])
-  const pdfVisivel = iframeProntoKey === chaveVisualPdf && tempoPdfKey === chaveVisualPdf
+  const pdfVisivel = iframeProntoKey === chaveVisualPdf
   const xmlVisivel = tempoXmlKey === chaveVisualXml
 
   if (!doc) return null
@@ -761,14 +756,6 @@ export function DfePdfPreviewDialog({
                         className={`h-full min-h-[320px] w-full border-0 bg-white transition-opacity duration-150 ${pdfVisivel ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
                       />
                     )}
-                    {!pdfVisivel ? (
-                      <div className="absolute inset-0 z-10 p-3">
-                        <PreviewLoadingAnimation
-                          label="Gerando pré-visualização da DANFE…"
-                          className="h-full"
-                        />
-                      </div>
-                    ) : null}
                   </>
                 )
               ) : xmlLoading || !xmlVisivel ? (

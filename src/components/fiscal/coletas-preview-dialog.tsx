@@ -45,7 +45,7 @@ import {
 
 type FormatoColeta = 'pdf' | 'xml'
 
-/** Tempo mínimo da animação orgânica (mesmo regime do modal DF-e). */
+/** Tempo mínimo da animação orgânica do XML (mesmo regime do modal DF-e). */
 const PREVIEW_MIN_MS = 1100
 
 /** Mesma linguagem visual do modal DF-e: selo de direção nunca é só cor. */
@@ -271,23 +271,19 @@ export function ColetasPreviewDialog({
     setZoom(Math.min(200, Math.max(50, next)))
   }, [fitWidth, canvasWidth, tab])
 
-  // A animação só sai quando a nota está VISÍVEL: iframe do PDF disparou load
-  // e o tempo mínimo orgânico foi cumprido (mesmo regime do DF-e). Antes
-  // disso o iframe fica invisível sob a animação — sem vão em branco.
+  // A nota do PDF só fica VISÍVEL quando os dados do PDF estão carregados
+  // (o iframe só é montado quando o previewUrl existe) e o load do iframe
+  // disparou. Não há mais o tempo mínimo do PDF; o XML mantém a regra de
+  // tempo mínimo (mesmo regime do DF-e).
   const [iframeProntoKey, setIframeProntoKey] = React.useState<string | null>(null)
-  const [tempoPdfKey, setTempoPdfKey] = React.useState<string | null>(null)
   const [tempoXmlKey, setTempoXmlKey] = React.useState<string | null>(null)
   const chaveVisualPdf = `${coletaId ?? ''}:pdf:${atual?.name ?? ''}`
   const chaveVisualXml = `${coletaId ?? ''}:xml:${atual?.name ?? ''}`
   React.useEffect(() => {
-    const t = window.setTimeout(() => setTempoPdfKey(chaveVisualPdf), PREVIEW_MIN_MS)
-    return () => window.clearTimeout(t)
-  }, [chaveVisualPdf])
-  React.useEffect(() => {
     const t = window.setTimeout(() => setTempoXmlKey(chaveVisualXml), PREVIEW_MIN_MS)
     return () => window.clearTimeout(t)
   }, [chaveVisualXml])
-  const pdfVisivel = iframeProntoKey === chaveVisualPdf && tempoPdfKey === chaveVisualPdf
+  const pdfVisivel = iframeProntoKey === chaveVisualPdf
   const xmlVisivel = tempoXmlKey === chaveVisualXml
 
   if (!coleta) return null
@@ -486,23 +482,13 @@ export function ColetasPreviewDialog({
                 />
               ) : atual && tab === 'pdf' ? (
                 previewUrl ? (
-                  <>
-                    <iframe
-                      title={`DANFSe ${coleta.chaveAcesso}`}
-                      src={previewUrl}
-                      onLoad={() => setIframeProntoKey(chaveVisualPdf)}
-                      style={{ zoom: zoom / 100 }}
-                      className={`h-full min-h-[320px] w-full border-0 bg-white transition-opacity duration-150 ${pdfVisivel ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
-                    />
-                    {!pdfVisivel ? (
-                      <div className="absolute inset-0 z-10 p-3">
-                        <PreviewLoadingAnimation
-                          label="Gerando pré-visualização da DANFSe…"
-                          className="h-full"
-                        />
-                      </div>
-                    ) : null}
-                  </>
+                  <iframe
+                    title={`DANFSe ${coleta.chaveAcesso}`}
+                    src={previewUrl}
+                    onLoad={() => setIframeProntoKey(chaveVisualPdf)}
+                    style={{ zoom: zoom / 100 }}
+                    className={`h-full min-h-[320px] w-full border-0 bg-white transition-opacity duration-150 ${pdfVisivel ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
+                  />
                 ) : (
                   <div className="flex h-full min-h-[240px] items-center justify-center text-sm text-[var(--pv-muted)]">
                     {erro ?? 'PDF não pôde ser exibido.'}

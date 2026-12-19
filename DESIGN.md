@@ -405,6 +405,9 @@ diferente não se aplica entre origens). Regras globais de elemento vivem em
   especular de 1px no topo) — nunca replicar isso em área interna de conteúdo.
 - O vidro (`.pv-glass`) é reservado às superfícies de **função** (navegação e
   barras de ação fixas): logo acima do canvas texturizado, abaixo dos painéis.
+  Exceção registrada na §13: overlays de modal (`.expo-glass-effect` no overlay)
+  e superfícies flutuantes portais (dropdown/popover/menu de contexto) também
+  recebem o efeito de vidro de nível superior.
 - No claro, sombras de baixa opacidade (≤ 0,13) em camadas (`--pv-shadow[...]`).
 - Cards elevam **só** sombra/borda — nunca `translateY` permanente. O card de
   acesso (`pv-access-card`) nem sequer usa isso: a elevação é **tonal**
@@ -615,7 +618,57 @@ Regra: nenhum componente usa z-[9999] ou z-50 literal. Todo position: fixed que 
 
 ---
 
-*Versão do design system: 1.7.0 — revisado em 15/12/2026 (e-mail: espera do consentimento cancelável,
+## 13. Redesenho do módulo de notas fiscais + expo-glass-effect (2026-12-18)
+
+- **Quadrinhos de loading** (pré-visualizações DF-e/NFS-e, `src/components/ui/preview-loading-animation.tsx`):
+  6 painéis (`pv-comic-panel`) em cascata com delays 0/300/600/900/1200/1500 ms;
+  `pv-comic-fill` (2.8s) e `pv-comic-sweep` (4.6s) com easing suave (`var(--pv-ease-in-out)`);
+  `pv-comic-sparkle` 2.2s; aurora 7s; grid com `gap-3`. Estrutura de 6 painéis e classes
+  `pv-comic-panel`, `pv-comic-fill`, `pv-comic-sparkle` preservadas.
+- **PDF condicional** (`src/components/dfe/dfe-pdf-preview-dialog.tsx`,
+  `src/components/fiscal/coletas-preview-dialog.tsx`): o iframe só é montado quando os dados
+  do PDF estão carregados; a exibição exige o evento `load` (`iframeProntoKey`);
+  sem o tempo mínimo `PREVIEW_MIN_MS` (1100 ms) para o PDF — o tempo mínimo permanece
+  para o XML (`tempoXmlKey` + `PREVIEW_MIN_MS`).
+- **Ordenação clicável** (`src/components/dfe/dfe-documents-table.tsx`,
+  `src/components/fiscal/coletas-table.tsx`):
+  - DF-e: EMPRESA CONSULTADA, EMITENTE, DESTINATÁRIO, VALOR, CFOP, CHAVE DE ACESSO
+    (checkbox e AÇÕES fora).
+  - NFS-e: Número, Empresa (só quando `showCompany`), Emitente, Competência, Direção,
+    Situação, Origem, Chave (coluna de ações fora).
+  - Ciclo de direção: nova coluna → asc; mesma coluna → asc → desc → asc
+    (`nextSortDirection`). `aria-sort` no `<th>` ativo (`ascending`/`descending`);
+    chevron ChevronUp (asc) / ChevronDown (desc) só na coluna ativa.
+  - Comparadores/ordenação em `src/lib/fiscal-table-sort.ts` (`sortRows`, `nextSortDirection`,
+    `compareText`, `compareNumber`, `parseCurrencyValue`, tipos `SortDirection`/`SortableColumn`).
+  - `parseCurrencyValue` trata moeda pt-BR (`R$ 1.234,56` → 1234.56; ponto=milhar, vírgula=decimal),
+    usada na ordenação da coluna VALOR do DF-e.
+  - Os cabeçalhos de ordenação são focáveis (`tabIndex={0}`) e respondem a Enter/Space
+    além do clique; `aria-sort` no `<th>` ativo.
+  - Reordenação animada (FLIP) via `src/lib/use-flip-rows.ts`; linhas carregam
+    `data-flip-id` (id estável da linha).
+- **Modais fluidos** (`src/components/ui/dialog.tsx`, `src/components/ui/alert-dialog.tsx`):
+  keyframes `pv-dialog-in`/`pv-dialog-out` suavizados (scale 0.96, translateY 14px, blur 6px);
+  abertura 340ms / fechamento 240ms com `--pv-ease-in-out`; overlay `.pv-overlay` com fade
+  260ms `--pv-ease-out-expo`; conteúdo ganha a classe `pv-dialog-glass`.
+- **expo-glass-effect (nível superior)**: pacote `expo-glass-effect` (npm) não roda no web;
+  o wrapper web `src/components/ui/expo-glass-effect.tsx` (`ExpoGlassEffect`, classe CSS
+  `.expo-glass-effect`: backdrop blur 24px, translucência via `--pv-overlay`, borda fina,
+  shadow) e a classe `.pv-dialog-glass` (vidro sutil sobre o painel do modal) foram criados.
+  Aplicado a: overlay dos modais (`dialog.tsx`, `alert-dialog.tsx`) e a superfícies
+  flutuantes portais via `src/components/ui/expo-glass-overlay.tsx` (`ExpoGlassOverlay`,
+  camada full-screen `pointer-events-none fixed inset-0` com `ExpoGlassEffect` dentro,
+  atrás do conteúdo): `DropdownMenuContent`, `PopoverContent` (inclui popup do Bot e
+  combobox), `DropdownMenuSubContent`, menu de contexto da linha DF-e (`DfeRowContextMenu`),
+  menu de contexto do Disk Explorer e o painel da Central de avisos
+  (`notification-center.tsx`). Desvio documentado: a regra "vidro só em superfícies de função"
+  (§6 e comentário em `globals.css`) foi relaxada para os overlays de modal e dos
+  menus flutuantes, conforme o pedido de "sobreposição real" / "efeito de vidro de nível
+  superior".
+
+---
+
+*Versão do design system: 1.8.0 — revisado em 18/12/2026 (e-mail: espera do consentimento cancelável,
 timeout de 120 s, configuração OAuth inline e popover de instruções; encoding das §§ 10–12
 reparado). Anteriores: 1.6.0 em 28/11/2026 (skeleton de tela unificado `ScreenSkeleton` em todas
 as rotas de menu; shimmer reaproveitado; `role=status`/`aria-busy`; cache quente preservado);

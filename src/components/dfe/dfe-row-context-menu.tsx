@@ -4,6 +4,7 @@ import * as React from 'react'
 import { createPortal } from 'react-dom'
 import { Copy, Download, Eye, FileCode2, Loader2 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
+import { ExpoGlassOverlay } from '@/components/ui/expo-glass-overlay'
 import type { DfeResolvedRow } from './dfe-pdf-preview-dialog'
 import { formatChave44, modeloLabel } from './dfe-pdf-preview-dialog'
 
@@ -210,5 +211,12 @@ export function DfeRowContextMenu({
     </div>
   )
 
-  return createPortal(menuNode, document.body)
+  return createPortal(
+    <>
+      {/* expo-glass-effect (nível superior): vidro translúcido sobre o fundo. */}
+      <ExpoGlassOverlay />
+      {menuNode}
+    </>,
+    document.body,
+  )
 }

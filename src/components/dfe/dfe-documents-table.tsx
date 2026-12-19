@@ -4,8 +4,10 @@ import * as React from 'react'
 import {
   Calendar,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   ChevronsLeft,
   ChevronsRight,
   Copy,
@@ -54,8 +56,67 @@ import {
   type DfeResolvedRow,
 } from './dfe-pdf-preview-dialog'
 import { formatCnpjFull } from '@/lib/dfe-format'
+import { useFlipRows } from '@/lib/use-flip-rows'
+import {
+  compareNumber,
+  compareText,
+  nextSortDirection,
+  parseCurrencyValue,
+  sortRows,
+} from '@/lib/fiscal-table-sort'
+import type { SortDirection, SortableColumn } from '@/lib/fiscal-table-sort'
 
 export type DfeDocRow = DfeDocumentItem
+
+/** Coluna ordenável com o rótulo do cabeçalho correspondente. */
+interface SortableColumnWithLabel extends SortableColumn<DfeResolvedRow> {
+  label: string
+}
+
+/** Classes de cabeçalho por id da coluna ordenável (alinhamento original). */
+const sortableHeaderClassById: Record<string, string> = {
+  empresa: 'px-2',
+  emitente: 'px-2',
+  destinatario: 'px-2',
+  valor: 'px-2 text-right',
+  cfop: 'px-2 text-center',
+  chave: 'px-2',
+}
+
+/** Colunas ordenáveis da tabela de listagem (comparadores sobre DfeResolvedRow). */
+const sortColumns: SortableColumnWithLabel[] = [
+  {
+    id: 'empresa',
+    label: 'EMPRESA CONSULTADA',
+    compare: (a, b) => compareText(a.resolvedEmpresaNome, b.resolvedEmpresaNome),
+  },
+  {
+    id: 'emitente',
+    label: 'EMITENTE',
+    compare: (a, b) => compareText(a.resolvedEmitenteNome, b.resolvedEmitenteNome),
+  },
+  {
+    id: 'destinatario',
+    label: 'DESTINATÁRIO',
+    compare: (a, b) => compareText(a.resolvedDestinatarioNome, b.resolvedDestinatarioNome),
+  },
+  {
+    id: 'valor',
+    label: 'VALOR',
+    compare: (a, b) =>
+      compareNumber(parseCurrencyValue(a.valorTotal), parseCurrencyValue(b.valorTotal)),
+  },
+  {
+    id: 'cfop',
+    label: 'CFOP',
+    compare: (a, b) => compareText(a.resolvedCfop, b.resolvedCfop),
+  },
+  {
+    id: 'chave',
+    label: 'CHAVE DE ACESSO',
+    compare: (a, b) => compareText(a.chaveAcesso, b.chaveAcesso),
+  },
+]
 
 export interface DfeDocumentsTableProps {
   /** 'all' ou '' lista documentos de todas as empresas cadastradas. */
@@ -167,6 +228,17 @@ export function DfeDocumentsTable({
   const [previewDoc, setPreviewDoc] = React.useState<DfeResolvedRow | null>(null)
   const [conferenciaOpen, setConferenciaOpen] = React.useState(false)
   const [contextMenu, setContextMenu] = React.useState<DfeRowContextMenuState | null>(null)
+
+  // Estado da ordenação da tabela de listagem: clique no cabeçalho alterna
+  // asc -> desc -> asc (ciclo) sobre as linhas visíveis (a página atual).
+  const [sortState, setSortState] = React.useState<{
+    columnId: string | null
+    direction: SortDirection | null
+  }>({ columnId: null, direction: null })
+
+  // Chave de ordenação que dispara a animação FLIP (muda ao trocar coluna/direção).
+  const sortKey = sortState.columnId ? `${sortState.columnId}:${sortState.direction}` : null
+  useFlipRows(sortKey)
 
   // Paginação server-side: filtros, ordenação e totais vivem no backend;
   // a tela recebe somente a página atual (lazy loading por página).
@@ -377,6 +449,11 @@ export function DfeDocumentsTable({
   const startIndex = (safePage - 1) * pageSize
   const paginatedRows = resolvedRows
 
+  // Ordenação client-side sobre as linhas que estão sendo exibidas (a página atual).
+  const sortColumnId = sortState.columnId
+  const sortColumn = sortColumnId ? (sortColumns.find((c) => c.id === sortColumnId) ?? null) : null
+  const visibleRows = sortRows(paginatedRows, sortColumn, sortState.direction)
+
   // Progresso real só das linhas que ainda podem receber XML nesta página.
   // Parado (nenhuma em coleta) não há polling; ativo, atualiza a cada 4 s.
   const chavesEmColeta = React.useMemo(
@@ -526,6 +603,17 @@ export function DfeDocumentsTable({
   const handleRowDoubleClick = (event: React.MouseEvent, row: DfeResolvedRow) => {
     if (isInteractiveTarget(event.target)) return
     setPreviewDoc(row)
+  }
+
+  // Clique no cabeçalho de coluna ordenável: coluna nova -> asc;
+  // mesma coluna: asc -> desc -> asc (ciclo via nextSortDirection).
+  const handleSortClick = (columnId: string) => {
+    setSortState((prev) => {
+      if (prev.columnId !== columnId) {
+        return { columnId, direction: 'asc' }
+      }
+      return { columnId, direction: nextSortDirection(prev.direction) }
+    })
   }
 
   const handleDownloadSinglePdf = async (row: DfeResolvedRow) => {
@@ -996,18 +1084,43 @@ export function DfeDocumentsTable({
                   className="h-4 w-4 cursor-pointer rounded border-[var(--pv-border-strong)] accent-[var(--pv-accent-solid)]"
                 />
               </TableHead>
-              <TableHead className="px-2">EMPRESA CONSULTADA</TableHead>
-              <TableHead className="px-2">EMITENTE</TableHead>
-              <TableHead className="px-2">DESTINATÁRIO</TableHead>
-              <TableHead className="px-2 text-right">VALOR</TableHead>
-              <TableHead className="px-2 text-center">CFOP</TableHead>
-              <TableHead className="px-2">CHAVE DE ACESSO</TableHead>
+              {sortColumns.map((column) => {
+                const isActive = sortState.columnId === column.id
+                const ariaSort = isActive
+                  ? sortState.direction === 'desc'
+                    ? 'descending'
+                    : 'ascending'
+                  : undefined
+                return (
+                  <TableHead
+                    key={column.id}
+                    className={`${sortableHeaderClassById[column.id] ?? 'px-2'} cursor-pointer select-none focus-visible:ring-2 focus-visible:ring-brand-500`}
+                    onClick={() => handleSortClick(column.id)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault()
+                        handleSortClick(column.id)
+                      }
+                    }}
+                    tabIndex={0}
+                    aria-sort={ariaSort}
+                  >
+                    {column.label}
+                    {isActive &&
+                      (sortState.direction === 'desc' ? (
+                        <ChevronDown className="ml-1 h-3.5 w-3.5" aria-hidden />
+                      ) : (
+                        <ChevronUp className="ml-1 h-3.5 w-3.5" aria-hidden />
+                      ))}
+                  </TableHead>
+                )
+              })}
               <TableHead className="px-2 text-right">AÇÕES</TableHead>
             </TableRow>
           </TableHeader>
 
           <TableBody>
-            {paginatedRows.length === 0 ? (
+            {visibleRows.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={8} className="py-12 text-center">
                   <div className="mx-auto flex max-w-md flex-col items-center justify-center gap-2">
@@ -1051,7 +1164,7 @@ export function DfeDocumentsTable({
                 </TableCell>
               </TableRow>
             ) : (
-              paginatedRows.map((row) => {
+              visibleRows.map((row) => {
                 const isSelected = selectedIds.has(row.id)
                 const emissaoDate = row.dataEmissao
                   ? new Date(row.dataEmissao).toLocaleDateString('pt-BR')
@@ -1070,6 +1183,7 @@ export function DfeDocumentsTable({
                   <TableRow
                     key={row.id}
                     data-doc-id={row.id}
+                    data-flip-id={row.id}
                     onClick={(event) => handleRowClick(event, row)}
                     onContextMenu={(event) => handleRowContextMenu(event, row)}
                     onDoubleClick={(event) => handleRowDoubleClick(event, row)}

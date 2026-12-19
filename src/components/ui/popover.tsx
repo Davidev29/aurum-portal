@@ -3,6 +3,7 @@
 import * as React from 'react'
 import * as PopoverPrimitive from '@radix-ui/react-popover'
 import { cn } from '@/lib/utils'
+import { ExpoGlassOverlay } from '@/components/ui/expo-glass-overlay'
 
 export const Popover = PopoverPrimitive.Root
 export const PopoverTrigger = PopoverPrimitive.Trigger
@@ -17,6 +18,8 @@ export function PopoverContent({
 }: React.ComponentPropsWithoutRef<typeof PopoverPrimitive.Content>) {
   return (
     <PopoverPrimitive.Portal>
+      {/* expo-glass-effect (nível superior): vidro translúcido sobre o fundo. */}
+      <ExpoGlassOverlay />
       <PopoverPrimitive.Content
         align={align}
         sideOffset={sideOffset}

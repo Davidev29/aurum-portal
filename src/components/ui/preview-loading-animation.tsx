@@ -13,11 +13,11 @@ import { Sparkle, Sparkles } from 'lucide-react'
  */
 const PAINEIS = [
   { span: 'col-span-2', delay: 0 },
-  { span: '', delay: 140 },
-  { span: '', delay: 280 },
-  { span: '', delay: 420 },
-  { span: 'col-span-2', delay: 560 },
-  { span: '', delay: 700 },
+  { span: '', delay: 300 },
+  { span: '', delay: 600 },
+  { span: '', delay: 900 },
+  { span: 'col-span-2', delay: 1200 },
+  { span: '', delay: 1500 },
 ] as const
 
 export function PreviewLoadingAnimation({
@@ -68,7 +68,7 @@ export function PreviewLoadingAnimation({
         style={{ animationDelay: '900ms' }}
       />
 
-      <div aria-hidden className="relative grid w-full max-w-md grid-cols-3 gap-2">
+      <div aria-hidden className="relative grid w-full max-w-md grid-cols-3 gap-3">
         {PAINEIS.map((painel, i) => (
           <div key={i} className={`pv-comic-panel aspect-[4/3] ${painel.span}`}>
             <div

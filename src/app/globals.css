@@ -696,8 +696,8 @@ body::after {
 @keyframes pv-dialog-in {
   from {
     opacity: 0;
-    transform: scale(0.94) translateY(10px);
-    filter: blur(1px);
+    transform: scale(0.96) translateY(14px);
+    filter: blur(6px);
   }
   to {
     opacity: 1;
@@ -710,10 +710,12 @@ body::after {
   from {
     opacity: 1;
     transform: scale(1) translateY(0);
+    filter: blur(0);
   }
   to {
     opacity: 0;
-    transform: scale(0.94) translateY(10px);
+    transform: scale(0.96) translateY(14px);
+    filter: blur(6px);
   }
 }
 
@@ -1259,19 +1261,38 @@ body::after {
 
 /* Dialog & Overlay — estados Radix */
 .pv-overlay[data-state='open'] {
-  animation: pv-fade-in 220ms ease-out both;
+  animation: pv-fade-in 260ms var(--pv-ease-out-expo) both;
 }
 
 .pv-overlay[data-state='closed'] {
-  animation: pv-fade-out 180ms ease-in both;
+  animation: pv-fade-out 200ms var(--pv-ease-in-out) both;
 }
 
 .pv-dialog[data-state='open'] {
-  animation: pv-dialog-in var(--pv-dur-modal) var(--pv-ease-spring) both;
+  animation: pv-dialog-in var(--pv-dur-modal) var(--pv-ease-in-out) both;
 }
 
 .pv-dialog[data-state='closed'] {
-  animation: pv-dialog-out 180ms ease-in both;
+  animation: pv-dialog-out 240ms var(--pv-ease-in-out) both;
+}
+
+/* expo-glass-effect (nível superior) — vidro translúcido + backdrop blur,
+   usado no overlay dos modais (sobreposição real). */
+.expo-glass-effect {
+  position: absolute;
+  inset: 0;
+  background: var(--pv-overlay);
+  -webkit-backdrop-filter: blur(24px) saturate(1.4);
+  backdrop-filter: blur(24px) saturate(1.4);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+}
+
+/* Vidro sutil sobre o painel do modal (mantém o fundo do painel). */
+.pv-dialog-glass {
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.32);
 }
 
 /* Tabs — painel entra com slide suave */
@@ -2377,11 +2398,7 @@ body::after {
     opacity: 0.22;
     transform: translateY(34%) scale(0.94);
   }
-  45% {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-  85% {
+  50% {
     opacity: 1;
     transform: translateY(0) scale(1);
   }
@@ -2451,18 +2468,18 @@ body::after {
   );
   background-size: 280% 280%;
   animation:
-    pv-comic-fill 1.9s var(--pv-ease-in-out) infinite,
-    pv-comic-sweep 3.4s ease-in-out infinite;
+    pv-comic-fill 2.8s var(--pv-ease-in-out) infinite,
+    pv-comic-sweep 4.6s var(--pv-ease-in-out) infinite;
   will-change: transform, opacity;
 }
 
 .pv-comic-sparkle {
-  animation: pv-comic-sparkle 1.7s ease-in-out infinite;
+  animation: pv-comic-sparkle 2.2s var(--pv-ease-in-out) infinite;
   will-change: transform, opacity;
 }
 
 .pv-comic-aurora {
-  animation: pv-comic-drift 5s ease-in-out infinite;
+  animation: pv-comic-drift 7s var(--pv-ease-in-out) infinite;
   will-change: transform;
 }
 

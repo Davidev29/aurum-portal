@@ -9,6 +9,7 @@ import { aurumBitPortal, errorMessage } from '@/lib/api'
 import { useNotifications, useObligationsInvalidate } from '@/lib/obligations-queries'
 import { cn, formatDateTime } from '@/lib/utils'
 import { formatDateBr } from '@shared/holidays'
+import { ExpoGlassOverlay } from '@/components/ui/expo-glass-overlay'
 
 /**
  * Central de avisos do aplicativo: obrigações cujo vencimento se aproxima
@@ -138,123 +139,127 @@ export function NotificationCenter() {
 
       {mounted &&
         createPortal(
-          panelState !== 'closed' ? (
-            <div
-              ref={panelRef}
-              id="pv-notification-panel"
-              role="dialog"
-              aria-label="Central de avisos"
-              aria-modal="false"
-              className={cn(
-                'fixed right-4 top-[72px] z-[var(--pv-z-notification)] mt-2 flex w-[380px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-[var(--pv-radius-panel)] border border-[var(--pv-border)] bg-[var(--pv-panel)] shadow-[var(--pv-shadow-float)] ring-1 ring-[var(--pv-border-strong)]',
-                isClosing ? 'pv-notif-panel--closing' : 'pv-notif-panel',
-              )}
-            >
-              <div className="flex items-center justify-between gap-2 border-b border-[var(--pv-border)] px-4 py-3">
-                <div className="flex items-center gap-2">
-                  <h2 className="text-sm font-bold tracking-tight">Central de avisos</h2>
-                  {unreadCount > 0 ? (
-                    <span className="rounded-full bg-[var(--pv-warning-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--pv-warning)]">
-                      {unreadCount} não lido(s)
-                    </span>
-                  ) : null}
-                </div>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => void markAllRead()}
-                    disabled={busy || unreadCount === 0}
-                    title="Marcar todas como lidas"
-                    aria-label="Marcar todas como lidas"
-                    className="pv-icon-btn flex h-8 w-8 items-center justify-center rounded-lg text-[var(--pv-muted)] hover:bg-[var(--pv-panel-2)] hover:text-[var(--pv-text)] disabled:cursor-not-allowed disabled:opacity-40"
-                  >
-                    <CheckCheck className="h-4 w-4" aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void clearRead()}
-                    disabled={busy}
-                    title="Remover avisos lidos"
-                    aria-label="Remover avisos lidos"
-                    className="pv-icon-btn flex h-8 w-8 items-center justify-center rounded-lg text-[var(--pv-muted)] hover:bg-[var(--pv-panel-2)] hover:text-[var(--pv-text)] disabled:cursor-not-allowed disabled:opacity-40"
-                  >
-                    <Trash2 className="h-4 w-4" aria-hidden="true" />
-                  </button>
-                </div>
-              </div>
-
-              <div className="max-h-[420px] overflow-y-auto overscroll-contain pv-scroll">
-                {isLoading ? (
-                  <p className="px-4 py-6 text-center text-xs text-[var(--pv-muted)]">
-                    Carregando…
-                  </p>
-                ) : notifications.length === 0 ? (
-                  <div className="flex flex-col items-center gap-2 px-4 py-8 text-center">
-                    <BellOff className="h-6 w-6 text-[var(--pv-faint)]" aria-hidden="true" />
-                    <p className="text-sm font-medium text-[var(--pv-muted)]">
-                      Nenhum aviso pendente.
-                    </p>
-                  </div>
-                ) : (
-                  <ul className="divide-y divide-[var(--pv-border)]">
-                    {notifications.map((notification, index) => (
-                      <li
-                        key={notification.id}
-                        className="pv-notif-item"
-                        style={{ animationDelay: `${index * 35}ms` }}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => void markRead(notification.id)}
-                          title={notification.read ? 'Aviso já lido' : 'Marcar como lido'}
-                          className={cn(
-                            'flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-[var(--pv-panel-2)]',
-                            !notification.read && 'bg-[var(--pv-accent-soft)]/40',
-                          )}
-                        >
-                          <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--pv-warning-soft)] text-[var(--pv-warning)]">
-                            <CalendarClock className="h-4 w-4" aria-hidden="true" />
-                          </span>
-                          <span className="min-w-0 flex-1">
-                            <span className="flex items-center justify-between gap-2">
-                              <span className="truncate text-xs font-bold text-[var(--pv-text)]">
-                                {notification.title}
-                              </span>
-                              {!notification.read ? (
-                                <span
-                                  className="h-2 w-2 shrink-0 rounded-full bg-[var(--pv-accent)]"
-                                  aria-hidden="true"
-                                />
-                              ) : null}
-                            </span>
-                            <span className="mt-0.5 block text-[11px] leading-snug text-[var(--pv-muted)]">
-                              {notification.message}
-                            </span>
-                            <span className="mt-1 block text-[10px] font-medium text-[var(--pv-faint)]">
-                              {notification.dueDate
-                                ? `Vencimento: ${formatDateBr(notification.dueDate)} · `
-                                : ''}
-                              Aviso de {formatDateTime(notification.createdAt)}
-                            </span>
-                          </span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
+          <>
+            {/* expo-glass-effect (nível superior): vidro translúcido sobre o fundo. */}
+            <ExpoGlassOverlay />
+            {panelState !== 'closed' ? (
+              <div
+                ref={panelRef}
+                id="pv-notification-panel"
+                role="dialog"
+                aria-label="Central de avisos"
+                aria-modal="false"
+                className={cn(
+                  'fixed right-4 top-[72px] z-[var(--pv-z-notification)] mt-2 flex w-[380px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-[var(--pv-radius-panel)] border border-[var(--pv-border)] bg-[var(--pv-panel)] shadow-[var(--pv-shadow-float)] ring-1 ring-[var(--pv-border-strong)]',
+                  isClosing ? 'pv-notif-panel--closing' : 'pv-notif-panel',
                 )}
-              </div>
+              >
+                <div className="flex items-center justify-between gap-2 border-b border-[var(--pv-border)] px-4 py-3">
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-sm font-bold tracking-tight">Central de avisos</h2>
+                    {unreadCount > 0 ? (
+                      <span className="rounded-full bg-[var(--pv-warning-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--pv-warning)]">
+                        {unreadCount} não lido(s)
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => void markAllRead()}
+                      disabled={busy || unreadCount === 0}
+                      title="Marcar todas como lidas"
+                      aria-label="Marcar todas como lidas"
+                      className="pv-icon-btn flex h-8 w-8 items-center justify-center rounded-lg text-[var(--pv-muted)] hover:bg-[var(--pv-panel-2)] hover:text-[var(--pv-text)] disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <CheckCheck className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void clearRead()}
+                      disabled={busy}
+                      title="Remover avisos lidos"
+                      aria-label="Remover avisos lidos"
+                      className="pv-icon-btn flex h-8 w-8 items-center justify-center rounded-lg text-[var(--pv-muted)] hover:bg-[var(--pv-panel-2)] hover:text-[var(--pv-text)] disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
 
-              <div className="border-t border-[var(--pv-border)] px-4 py-2.5">
-                <Link
-                  href="/obrigacoes"
-                  onClick={() => requestClose()}
-                  className="text-xs font-semibold text-[var(--pv-accent)] hover:underline"
-                >
-                  Ver módulo de Obrigações →
-                </Link>
+                <div className="max-h-[420px] overflow-y-auto overscroll-contain pv-scroll">
+                  {isLoading ? (
+                    <p className="px-4 py-6 text-center text-xs text-[var(--pv-muted)]">
+                      Carregando…
+                    </p>
+                  ) : notifications.length === 0 ? (
+                    <div className="flex flex-col items-center gap-2 px-4 py-8 text-center">
+                      <BellOff className="h-6 w-6 text-[var(--pv-faint)]" aria-hidden="true" />
+                      <p className="text-sm font-medium text-[var(--pv-muted)]">
+                        Nenhum aviso pendente.
+                      </p>
+                    </div>
+                  ) : (
+                    <ul className="divide-y divide-[var(--pv-border)]">
+                      {notifications.map((notification, index) => (
+                        <li
+                          key={notification.id}
+                          className="pv-notif-item"
+                          style={{ animationDelay: `${index * 35}ms` }}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => void markRead(notification.id)}
+                            title={notification.read ? 'Aviso já lido' : 'Marcar como lido'}
+                            className={cn(
+                              'flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-[var(--pv-panel-2)]',
+                              !notification.read && 'bg-[var(--pv-accent-soft)]/40',
+                            )}
+                          >
+                            <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--pv-warning-soft)] text-[var(--pv-warning)]">
+                              <CalendarClock className="h-4 w-4" aria-hidden="true" />
+                            </span>
+                            <span className="min-w-0 flex-1">
+                              <span className="flex items-center justify-between gap-2">
+                                <span className="truncate text-xs font-bold text-[var(--pv-text)]">
+                                  {notification.title}
+                                </span>
+                                {!notification.read ? (
+                                  <span
+                                    className="h-2 w-2 shrink-0 rounded-full bg-[var(--pv-accent)]"
+                                    aria-hidden="true"
+                                  />
+                                ) : null}
+                              </span>
+                              <span className="mt-0.5 block text-[11px] leading-snug text-[var(--pv-muted)]">
+                                {notification.message}
+                              </span>
+                              <span className="mt-1 block text-[10px] font-medium text-[var(--pv-faint)]">
+                                {notification.dueDate
+                                  ? `Vencimento: ${formatDateBr(notification.dueDate)} · `
+                                  : ''}
+                                Aviso de {formatDateTime(notification.createdAt)}
+                              </span>
+                            </span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                <div className="border-t border-[var(--pv-border)] px-4 py-2.5">
+                  <Link
+                    href="/obrigacoes"
+                    onClick={() => requestClose()}
+                    className="text-xs font-semibold text-[var(--pv-accent)] hover:underline"
+                  >
+                    Ver módulo de Obrigações →
+                  </Link>
+                </div>
               </div>
-            </div>
-          ) : null,
+            ) : null}
+          </>,
           document.body,
         )}
     </div>

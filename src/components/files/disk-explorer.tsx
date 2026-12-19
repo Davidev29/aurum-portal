@@ -38,6 +38,7 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
+import { ExpoGlassOverlay } from '@/components/ui/expo-glass-overlay'
 import {
   Dialog,
   DialogContent,
@@ -1036,191 +1037,196 @@ export function DiskExplorer({ enabled, tree }: { enabled: boolean; tree: Folder
 
       {menu
         ? createPortal(
-            <div
-              role="menu"
-              aria-label={menu.entry ? `Ações de ${menu.entry.name}` : 'Ações da pasta'}
-              className="pv-floating fixed z-50 min-w-60 rounded-xl border border-[var(--pv-border)] bg-[var(--pv-panel)] p-1.5 shadow-[var(--pv-shadow-lg)]"
-              style={{ left: menu.x, top: menu.y }}
-            >
-              {menu.entry?.kind === 'dir' ? (
-                <button
-                  role="menuitem"
-                  className="w-full rounded-lg px-3 py-2 text-left text-xs hover:bg-[var(--pv-panel-2)]"
-                  onClick={() => {
-                    navigate(menu.entry!.relativePath)
-                    setMenu(null)
-                  }}
-                >
-                  <FolderOpen className="mr-2 inline h-3.5 w-3.5" aria-hidden="true" /> Abrir pasta
-                  (Enter)
-                </button>
-              ) : null}
-              {menu.entry?.kind === 'file' ? (
-                <>
-                  <button
-                    role="menuitem"
-                    className="w-full rounded-lg px-3 py-2 text-left text-xs hover:bg-[var(--pv-panel-2)]"
-                    onClick={() => {
-                      const current = menu.entry!
-                      setMenu(null)
-                      void doPreview(current)
-                    }}
-                  >
-                    <Eye className="mr-2 inline h-3.5 w-3.5" aria-hidden="true" /> Visualizar no
-                    sistema
-                  </button>
-                  <button
-                    role="menuitem"
-                    disabled={!menu.entry.fileId}
-                    title={
-                      menu.entry.fileId
-                        ? 'Parametrizar documento'
-                        : 'Disponível apenas para arquivos indexados'
-                    }
-                    className="w-full rounded-lg px-3 py-2 text-left text-xs hover:bg-[var(--pv-panel-2)] disabled:opacity-40"
-                    onClick={() => {
-                      const current = menu.entry!
-                      setMenu(null)
-                      setParamObligationId('')
-                      setParamCompetence('')
-                      setParameterizeEntry(current)
-                    }}
-                  >
-                    <Settings2 className="mr-2 inline h-3.5 w-3.5" aria-hidden="true" />{' '}
-                    Parametrizar documento
-                  </button>
-                </>
-              ) : null}
-              {menu.entry || selected.size > 0 ? (
-                <>
-                  <button
-                    role="menuitem"
-                    className="w-full rounded-lg px-3 py-2 text-left text-xs hover:bg-[var(--pv-panel-2)]"
-                    onClick={() => {
-                      const paths = menu.entry ? [menu.entry.relativePath] : [...selected]
-                      setClipboard({ paths, mode: 'copy' })
-                      setMenu(null)
-                      toast.info(`${paths.length} copiado(s). Use Colar na pasta de destino.`)
-                    }}
-                  >
-                    <Copy className="mr-2 inline h-3.5 w-3.5" aria-hidden="true" /> Copiar (Ctrl+C)
-                  </button>
-                  <button
-                    role="menuitem"
-                    disabled={!allowed}
-                    className="w-full rounded-lg px-3 py-2 text-left text-xs hover:bg-[var(--pv-panel-2)] disabled:opacity-40"
-                    onClick={() => {
-                      const paths = menu.entry ? [menu.entry.relativePath] : [...selected]
-                      setClipboard({ paths, mode: 'move' })
-                      setMenu(null)
-                      toast.info(`${paths.length} recortado(s). Use Colar para mover.`)
-                    }}
-                  >
-                    <Scissors className="mr-2 inline h-3.5 w-3.5" aria-hidden="true" /> Cortar
-                    (Ctrl+X)
-                  </button>
-                </>
-              ) : null}
-              <button
-                role="menuitem"
-                disabled={!clipboard?.paths.length || !allowed}
-                className="w-full rounded-lg px-3 py-2 text-left text-xs hover:bg-[var(--pv-panel-2)] disabled:opacity-40"
-                onClick={() => {
-                  setMenu(null)
-                  void doPaste()
-                }}
+            <>
+              <ExpoGlassOverlay />
+              <div
+                role="menu"
+                aria-label={menu.entry ? `Ações de ${menu.entry.name}` : 'Ações da pasta'}
+                className="pv-floating fixed z-50 min-w-60 rounded-xl border border-[var(--pv-border)] bg-[var(--pv-panel)] p-1.5 shadow-[var(--pv-shadow-lg)]"
+                style={{ left: menu.x, top: menu.y }}
               >
-                <ClipboardPaste className="mr-2 inline h-3.5 w-3.5" aria-hidden="true" /> Colar
-                (Ctrl+V)
-              </button>
-              <button
-                role="menuitem"
-                disabled={!allowed && !menu.entry}
-                className="w-full rounded-lg px-3 py-2 text-left text-xs hover:bg-[var(--pv-panel-2)] disabled:opacity-40"
-                onClick={() => {
-                  setCreating('')
-                  setMenu(null)
-                }}
-              >
-                <FolderPlus className="mr-2 inline h-3.5 w-3.5" aria-hidden="true" /> Nova pasta
-              </button>
-              {menu.entry ? (
-                <>
+                {menu.entry?.kind === 'dir' ? (
                   <button
                     role="menuitem"
                     className="w-full rounded-lg px-3 py-2 text-left text-xs hover:bg-[var(--pv-panel-2)]"
                     onClick={() => {
-                      setRenaming(menu.entry)
+                      navigate(menu.entry!.relativePath)
                       setMenu(null)
                     }}
                   >
-                    <Pencil className="mr-2 inline h-3.5 w-3.5" aria-hidden="true" /> Renomear (F2)
+                    <FolderOpen className="mr-2 inline h-3.5 w-3.5" aria-hidden="true" /> Abrir
+                    pasta (Enter)
                   </button>
-                  {menu.entry.kind === 'file' ? (
+                ) : null}
+                {menu.entry?.kind === 'file' ? (
+                  <>
                     <button
                       role="menuitem"
                       className="w-full rounded-lg px-3 py-2 text-left text-xs hover:bg-[var(--pv-panel-2)]"
                       onClick={() => {
                         const current = menu.entry!
                         setMenu(null)
-                        void doDownload(current)
+                        void doPreview(current)
                       }}
                     >
-                      <Download className="mr-2 inline h-3.5 w-3.5" aria-hidden="true" /> Baixar /
-                      Exportar
+                      <Eye className="mr-2 inline h-3.5 w-3.5" aria-hidden="true" /> Visualizar no
+                      sistema
                     </button>
-                  ) : null}
-                  <button
-                    role="menuitem"
-                    className="w-full rounded-lg px-3 py-2 text-left text-xs hover:bg-[var(--pv-panel-2)]"
-                    onClick={() => {
-                      const current = menu.entry!
-                      setMenu(null)
-                      void doProperties(current)
-                    }}
-                  >
-                    <Info className="mr-2 inline h-3.5 w-3.5" aria-hidden="true" /> Propriedades
-                  </button>
-                  <button
-                    role="menuitem"
-                    className="w-full rounded-lg px-3 py-2 text-left text-xs text-[var(--pv-danger)] hover:bg-[var(--pv-danger-soft)]"
-                    onClick={() => {
-                      const targets = menu.entry ? [menu.entry] : selectedEntries
-                      setDeleting(targets.length ? targets : menu.entry ? [menu.entry] : null)
-                      setMenu(null)
-                    }}
-                  >
-                    <Trash2 className="mr-2 inline h-3.5 w-3.5" aria-hidden="true" /> Excluir
-                    (Delete)
-                  </button>
-                </>
-              ) : selectedEntries.length > 0 ? (
-                <>
-                  <button
-                    role="menuitem"
-                    className="w-full rounded-lg px-3 py-2 text-left text-xs hover:bg-[var(--pv-panel-2)]"
-                    onClick={() => {
-                      setMenu(null)
-                      void doDownload(selectedEntries)
-                    }}
-                  >
-                    <Download className="mr-2 inline h-3.5 w-3.5" aria-hidden="true" /> Baixar{' '}
-                    {selectedEntries.length} arquivo(s)
-                  </button>
-                  <button
-                    role="menuitem"
-                    className="w-full rounded-lg px-3 py-2 text-left text-xs text-[var(--pv-danger)] hover:bg-[var(--pv-danger-soft)]"
-                    onClick={() => {
-                      setDeleting(selectedEntries)
-                      setMenu(null)
-                    }}
-                  >
-                    <Trash2 className="mr-2 inline h-3.5 w-3.5" aria-hidden="true" /> Excluir
-                    seleção
-                  </button>
-                </>
-              ) : null}
-            </div>,
+                    <button
+                      role="menuitem"
+                      disabled={!menu.entry.fileId}
+                      title={
+                        menu.entry.fileId
+                          ? 'Parametrizar documento'
+                          : 'Disponível apenas para arquivos indexados'
+                      }
+                      className="w-full rounded-lg px-3 py-2 text-left text-xs hover:bg-[var(--pv-panel-2)] disabled:opacity-40"
+                      onClick={() => {
+                        const current = menu.entry!
+                        setMenu(null)
+                        setParamObligationId('')
+                        setParamCompetence('')
+                        setParameterizeEntry(current)
+                      }}
+                    >
+                      <Settings2 className="mr-2 inline h-3.5 w-3.5" aria-hidden="true" />{' '}
+                      Parametrizar documento
+                    </button>
+                  </>
+                ) : null}
+                {menu.entry || selected.size > 0 ? (
+                  <>
+                    <button
+                      role="menuitem"
+                      className="w-full rounded-lg px-3 py-2 text-left text-xs hover:bg-[var(--pv-panel-2)]"
+                      onClick={() => {
+                        const paths = menu.entry ? [menu.entry.relativePath] : [...selected]
+                        setClipboard({ paths, mode: 'copy' })
+                        setMenu(null)
+                        toast.info(`${paths.length} copiado(s). Use Colar na pasta de destino.`)
+                      }}
+                    >
+                      <Copy className="mr-2 inline h-3.5 w-3.5" aria-hidden="true" /> Copiar
+                      (Ctrl+C)
+                    </button>
+                    <button
+                      role="menuitem"
+                      disabled={!allowed}
+                      className="w-full rounded-lg px-3 py-2 text-left text-xs hover:bg-[var(--pv-panel-2)] disabled:opacity-40"
+                      onClick={() => {
+                        const paths = menu.entry ? [menu.entry.relativePath] : [...selected]
+                        setClipboard({ paths, mode: 'move' })
+                        setMenu(null)
+                        toast.info(`${paths.length} recortado(s). Use Colar para mover.`)
+                      }}
+                    >
+                      <Scissors className="mr-2 inline h-3.5 w-3.5" aria-hidden="true" /> Cortar
+                      (Ctrl+X)
+                    </button>
+                  </>
+                ) : null}
+                <button
+                  role="menuitem"
+                  disabled={!clipboard?.paths.length || !allowed}
+                  className="w-full rounded-lg px-3 py-2 text-left text-xs hover:bg-[var(--pv-panel-2)] disabled:opacity-40"
+                  onClick={() => {
+                    setMenu(null)
+                    void doPaste()
+                  }}
+                >
+                  <ClipboardPaste className="mr-2 inline h-3.5 w-3.5" aria-hidden="true" /> Colar
+                  (Ctrl+V)
+                </button>
+                <button
+                  role="menuitem"
+                  disabled={!allowed && !menu.entry}
+                  className="w-full rounded-lg px-3 py-2 text-left text-xs hover:bg-[var(--pv-panel-2)] disabled:opacity-40"
+                  onClick={() => {
+                    setCreating('')
+                    setMenu(null)
+                  }}
+                >
+                  <FolderPlus className="mr-2 inline h-3.5 w-3.5" aria-hidden="true" /> Nova pasta
+                </button>
+                {menu.entry ? (
+                  <>
+                    <button
+                      role="menuitem"
+                      className="w-full rounded-lg px-3 py-2 text-left text-xs hover:bg-[var(--pv-panel-2)]"
+                      onClick={() => {
+                        setRenaming(menu.entry)
+                        setMenu(null)
+                      }}
+                    >
+                      <Pencil className="mr-2 inline h-3.5 w-3.5" aria-hidden="true" /> Renomear
+                      (F2)
+                    </button>
+                    {menu.entry.kind === 'file' ? (
+                      <button
+                        role="menuitem"
+                        className="w-full rounded-lg px-3 py-2 text-left text-xs hover:bg-[var(--pv-panel-2)]"
+                        onClick={() => {
+                          const current = menu.entry!
+                          setMenu(null)
+                          void doDownload(current)
+                        }}
+                      >
+                        <Download className="mr-2 inline h-3.5 w-3.5" aria-hidden="true" /> Baixar /
+                        Exportar
+                      </button>
+                    ) : null}
+                    <button
+                      role="menuitem"
+                      className="w-full rounded-lg px-3 py-2 text-left text-xs hover:bg-[var(--pv-panel-2)]"
+                      onClick={() => {
+                        const current = menu.entry!
+                        setMenu(null)
+                        void doProperties(current)
+                      }}
+                    >
+                      <Info className="mr-2 inline h-3.5 w-3.5" aria-hidden="true" /> Propriedades
+                    </button>
+                    <button
+                      role="menuitem"
+                      className="w-full rounded-lg px-3 py-2 text-left text-xs text-[var(--pv-danger)] hover:bg-[var(--pv-danger-soft)]"
+                      onClick={() => {
+                        const targets = menu.entry ? [menu.entry] : selectedEntries
+                        setDeleting(targets.length ? targets : menu.entry ? [menu.entry] : null)
+                        setMenu(null)
+                      }}
+                    >
+                      <Trash2 className="mr-2 inline h-3.5 w-3.5" aria-hidden="true" /> Excluir
+                      (Delete)
+                    </button>
+                  </>
+                ) : selectedEntries.length > 0 ? (
+                  <>
+                    <button
+                      role="menuitem"
+                      className="w-full rounded-lg px-3 py-2 text-left text-xs hover:bg-[var(--pv-panel-2)]"
+                      onClick={() => {
+                        setMenu(null)
+                        void doDownload(selectedEntries)
+                      }}
+                    >
+                      <Download className="mr-2 inline h-3.5 w-3.5" aria-hidden="true" /> Baixar{' '}
+                      {selectedEntries.length} arquivo(s)
+                    </button>
+                    <button
+                      role="menuitem"
+                      className="w-full rounded-lg px-3 py-2 text-left text-xs text-[var(--pv-danger)] hover:bg-[var(--pv-danger-soft)]"
+                      onClick={() => {
+                        setDeleting(selectedEntries)
+                        setMenu(null)
+                      }}
+                    >
+                      <Trash2 className="mr-2 inline h-3.5 w-3.5" aria-hidden="true" /> Excluir
+                      seleção
+                    </button>
+                  </>
+                ) : null}
+              </div>
+            </>,
             document.body,
           )
         : null}
