@@ -22,6 +22,7 @@ permalink: aurumbit-portal/nfse
 - [central] Central de notas exibe a NFS-e coletada como modelo somente leitura; importar/remover/regenerar PDF ficam em /nfse/coletas.
 - [busca] A busca da Central aceita empresa, período (competencia/periodoInicio/periodoFim repassados ao ADN) e página; a coleta manual por empresa emite nfse:changed como a ronda do Worker, então os contadores das abas reagem sem reabrir a tela.
 - [produção] Fail-closed: exige transporte mTLS real e flags de produção. Homologação simulada - não usar em produção ainda.
+- [erros-adn] (17/dez/2026) 404 do ADN na distribuição (`/contribuintes/DFe/{NSU}`) é fim do lote: o adapter trata QUALQUER 404 com `LoteDFe` ausente OU VAZIO como `semDados`, preservando `httpStatusOriginal`/`codigo` em `raw` (antes só aceitava E2220/E2230/E2240 e `LoteDFe: []` escapava). Recusas não-2xx carregam `Codigo`/`Mensagem` do ADN na mensagem (`HTTP <status> (<codigo>): <mensagem>`) e vão para o log (`nfse.coleta_recusada`, `nfse.coleta_transporte_falhou`, `nfse.coleta_empresa_falhou`). Coleta concluída limpa `last_error`/backoff/error_count do cursor `nfse_nsu_control`. Evidência: RR Frios (cursor NSU 201) respondia 404 e aparecia como "Busca de tomadas recusada: HTTP 404". Confirmado ao vivo em 17/dez 20:24: após a correção, o cursor da RR Frios ficou com `last_error` nulo.
 - [docs] NFSE_PADRAO_ATUAL.md, NFSE_GUARDRAILS.md, INTEGRACAO_PORTAL_NACIONAL.md; ADRs 0011-0020.
 
 - relates_to [[AurumBit Portal - Visão Geral]]
