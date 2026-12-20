@@ -150,10 +150,16 @@ describe('planejarAcaoSiga', () => {
     ).toEqual({ tipo: 'clicar-certificado' })
   })
 
-  it('seleção, contribuinte e downloads seguem o alvo', () => {
-    expect(planejarAcaoSiga(estado(), plano)).toEqual({
+  it('seleção com contribuinte clica; seleção vazia apenas aguarda', () => {
+    expect(
+      planejarAcaoSiga(estado({ contribuintes: [`${CNPJ_FORMATADO} - RR FRIOS LTDA`] }), plano),
+    ).toEqual({
       tipo: 'selecionar-contribuinte',
       cnpj: CNPJ_FORMATADO,
+    })
+    expect(planejarAcaoSiga(estado(), plano)).toEqual({
+      tipo: 'aguardar',
+      motivo: 'selecao-vazia',
     })
     const naEmpresa = estado({
       path: '/ui/contribuinte/54.509.552/0001-59/informacoes-fiscais/nfe',
@@ -224,11 +230,90 @@ describe('conduzirSiga', () => {
     expect(resultado.trace).toEqual([
       'sso:clicar-certificado',
       'broker:aguardar',
-      'selecao:selecionar-contribuinte',
+      'selecao:aguardar',
       'contribuinte:abrir-downloads',
       'downloads:pronto',
     ])
-    expect(acoes).toEqual(['clicar-certificado', 'acao', 'acao'])
+    expect(acoes).toEqual(['clicar-certificado', 'acao'])
+  })
+
+  it('seleção vazia e estável conclui "não é contribuinte" sem forçar navegação', async () => {
+    let agora = 0
+    const acoes: string[] = []
+    const resultado = await conduzirSiga(
+      {
+        agora: () => agora,
+        sleep: async () => {
+          agora += 1000
+        },
+        semContribuinteMs: 3_000,
+        execute: async (script: string) => {
+          if (script.includes('temCallback')) return estado() // seleção sempre vazia
+          acoes.push('acao')
+          return 'ok'
+        },
+      },
+      { cnpjFormatado: CNPJ_FORMATADO, cnpjDigitos: CNPJ, alvo: 'downloads' },
+    )
+    expect(resultado.ok).toBe(false)
+    expect(resultado.semContribuinte).toBe(true)
+    expect(resultado.motivo).toBe('nao-contribuinte')
+    // Nunca força a rota /ui/contribuinte/<cnpj> de uma unidade inexistente.
+    expect(acoes).toEqual([])
+  })
+
+  it('lista com itens mas sem o CNPJ alvo: encerra após 3 tentativas, sem estourar o teto', async () => {
+    const resultado = await conduzirSiga(
+      {
+        sleep: async () => {},
+        execute: async (script: string) => {
+          if (script.includes('temCallback')) {
+            return estado({ contribuintes: ['11.222.333/0001-81 - OUTRA EMPRESA'] })
+          }
+          return 'ok'
+        },
+      },
+      { cnpjFormatado: CNPJ_FORMATADO, cnpjDigitos: CNPJ, alvo: 'downloads' },
+    )
+    expect(resultado.ok).toBe(false)
+    expect(resultado.semContribuinte).toBe(true)
+    expect(resultado.motivo).toBe('nao-contribuinte')
+    // Muito menos que o teto de 40 ações: o veredito vem cedo.
+    expect(resultado.trace.length).toBeLessThan(10)
+  })
+
+  it('lista que preenche antes da janela retoma o fluxo normal', async () => {
+    let agora = 0
+    let percepcoes = 0
+    const sequencia: SigaEstadoPagina[] = [
+      estado(),
+      estado(),
+      estado({ contribuintes: [`${CNPJ_FORMATADO} - RR FRIOS LTDA`] }),
+      estado({
+        path: '/ui/contribuinte/54.509.552/0001-59/downloads-assincronos',
+        fase: 'downloads',
+        cnpjAtual: CNPJ,
+      }),
+    ]
+    const resultado = await conduzirSiga(
+      {
+        agora: () => agora,
+        sleep: async () => {
+          agora += 1000
+        },
+        semContribuinteMs: 3_000,
+        execute: async (script: string) => {
+          if (script.includes('temCallback')) {
+            return sequencia[Math.min(percepcoes++, sequencia.length - 1)]
+          }
+          return 'ok'
+        },
+      },
+      { cnpjFormatado: CNPJ_FORMATADO, cnpjDigitos: CNPJ, alvo: 'downloads' },
+    )
+    expect(resultado.ok).toBe(true)
+    expect(resultado.fase).toBe('downloads')
+    expect(resultado.semContribuinte).toBeUndefined()
   })
 
   it('desiste respeitando o teto de tempo sem revelar nada', async () => {

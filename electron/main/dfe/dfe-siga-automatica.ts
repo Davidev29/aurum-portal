@@ -5,6 +5,7 @@ import { listClients } from '../db/repositories/clients'
 import { logger } from '../logger'
 import * as documentsRepo from './repositories/dfe-documents'
 import { executarColetaSiga, type SigaXlsxFonte } from './dfe-siga-coleta'
+import { SigaNaoContribuinteError } from './dfe-siga-sessao-fonte'
 import { listDfeLinkedCertificateCandidates, resolveDfeAnchorCnpj } from './dfe-transport'
 import type { SigaChaveExtraida } from './dfe-siga-xlsx'
 
@@ -55,6 +56,8 @@ export interface SigaEmpresaResumo {
   enfileiradas: number
   coletando: number
   denegados: number
+  /** A empresa não aparece como contribuinte no SIGA: nada a coletar. */
+  naoContribuinte?: boolean
   /** Motivo da falha da empresa (null = coleta concluída). */
   erro: string | null
   modelos: SigaEmpresaModeloResumo[]
@@ -67,6 +70,8 @@ export interface SigaAutomaticaTickResult {
   denegados: number
   /** Quantidade de empresas que falharam nesta rodada. */
   erros: number
+  /** Empresas que não são contribuintes no SIGA (não é falha). */
+  semContribuinte: number
   status: 'ok' | 'não-calibrada' | 'sem-empresas'
   /** Contagens por empresa processada (alimenta o dock da busca). */
   porEmpresa: SigaEmpresaResumo[]
@@ -176,6 +181,7 @@ export async function runSigaAutomaticoTick(
       coletando: 0,
       denegados: 0,
       erros: 0,
+      semContribuinte: 0,
       status: 'não-calibrada',
       porEmpresa: [],
     }
@@ -190,6 +196,7 @@ export async function runSigaAutomaticoTick(
     coletando: 0,
     denegados: 0,
     erros: 0,
+    semContribuinte: 0,
     status: 'ok',
     porEmpresa: [],
   }
@@ -242,15 +249,23 @@ export async function runSigaAutomaticoTick(
         }
       }
     } catch (err) {
-      // Falha por empresa não derruba o tick, mas fica registrada no log e no
-      // resumo devolvido (antes só existia console.warn, invisível no app).
-      const mensagem = err instanceof Error ? err.message : String(err)
-      daEmpresa.erro = mensagem.slice(0, 300)
-      resultado.erros += 1
-      logger.warn('dfe.siga_automatica.failed', {
-        companyId,
-        message: mensagem.slice(0, 500),
-      })
+      // Não é contribuinte no SIGA: veredito, não falha. A empresa é pulada e
+      // o tick segue; a UI mostra o motivo informativo em vez de erro.
+      if (err instanceof SigaNaoContribuinteError) {
+        daEmpresa.naoContribuinte = true
+        resultado.semContribuinte += 1
+        logger.info('dfe.siga_automatica.nao_contribuinte', { companyId })
+      } else {
+        // Falha por empresa não derruba o tick, mas fica registrada no log e no
+        // resumo devolvido (antes só existia console.warn, invisível no app).
+        const mensagem = err instanceof Error ? err.message : String(err)
+        daEmpresa.erro = mensagem.slice(0, 300)
+        resultado.erros += 1
+        logger.warn('dfe.siga_automatica.failed', {
+          companyId,
+          message: mensagem.slice(0, 500),
+        })
+      }
     } finally {
       resultado.porEmpresa.push(daEmpresa)
       // Uma linha por empresa: contagens e diagnóstico (nunca chave/token).

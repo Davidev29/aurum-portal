@@ -217,6 +217,9 @@ export function planejarAcaoSiga(estado: SigaEstadoPagina, input: SigaPlanoInput
 
   if (estado.fase === 'sso' && estado.botoesCertificado) return { tipo: 'clicar-certificado' }
   if (estado.fase === 'selecao') {
+    // Lista vazia ainda pode estar carregando: espera. Quem conclui "não é
+    // contribuinte" é o ciclo fechado, depois de uma janela estável sem itens.
+    if (estado.contribuintes.length === 0) return { tipo: 'aguardar', motivo: 'selecao-vazia' }
     return { tipo: 'selecionar-contribuinte', cnpj: input.cnpjFormatado }
   }
   if (naEmpresa) {
@@ -390,6 +393,11 @@ export interface SigaDriverDeps {
   timeoutMs?: number
   pollMs?: number
   maxAcoes?: number
+  /**
+   * Janela estável com a seleção de contribuintes VAZIA para concluir que o
+   * certificado não representa nenhum contribuinte no SIGA (default 15 s).
+   */
+  semContribuinteMs?: number
   /** Recebe o traço a cada passo (log/auditoria do chamador). */
   onPasso?: (passo: { fase: SigaFase; acao: SigaAcao['tipo']; motivo?: string }) => void
 }
@@ -406,6 +414,11 @@ export interface SigaDriverResultado {
   competencias: string[]
   trace: string[]
   motivo?: string
+  /**
+   * Veredito determinístico: a seleção de contribuintes ficou vazia e estável.
+   * Não é falha de rede/sessão; o chamador deve encerrar a empresa e seguir.
+   */
+  semContribuinte?: boolean
 }
 
 const sleepPadraoDriver = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
@@ -423,10 +436,17 @@ export async function conduzirSiga(
   const timeoutMs = deps.timeoutMs ?? 90_000
   const pollMs = deps.pollMs ?? 1_000
   const maxAcoes = deps.maxAcoes ?? 40
+  const semContribuinteMs = deps.semContribuinteMs ?? 15_000
   const limite = agora() + timeoutMs
   const trace: string[] = []
   let competencias: string[] = []
   let acoes = 0
+  // Início da janela em que a seleção de contribuintes está vazia. Só vira
+  // veredito depois de estável: página recém-carregada pode preencher a lista.
+  let selecaoVaziaDesde: number | null = null
+  // Tentativas de entrar pela seleção sem alcançar a empresa: a lista pode ter
+  // itens e mesmo assim não oferecer este contribuinte. Depois de 3, encerra.
+  let tentativasSelecao = 0
 
   const perceber = async (): Promise<SigaEstadoPagina> => {
     try {
@@ -453,7 +473,39 @@ export async function conduzirSiga(
     if (acao.tipo === 'desistir') {
       return { ok: false, fase: estado.fase, competencias, trace, motivo: acao.motivo }
     }
+    if (estado.fase !== 'selecao') tentativasSelecao = 0
+    // Lista com itens, mas o alvo nunca é alcançado: repetir a navegação só
+    // gasta ações até o teto. Trata como o mesmo veredito da lista vazia.
+    if (acao.tipo === 'selecionar-contribuinte' && tentativasSelecao >= 3) {
+      return {
+        ok: false,
+        fase: estado.fase,
+        competencias,
+        trace,
+        motivo: 'nao-contribuinte',
+        semContribuinte: true,
+      }
+    }
+    // Seleção vazia e estável: o certificado não representa nenhum
+    // contribuinte no SIGA. Encerra a empresa em vez de navegar à força para
+    // uma unidade que não existe e estourar o tempo.
+    if (estado.fase === 'selecao' && estado.contribuintes.length === 0) {
+      if (selecaoVaziaDesde === null) selecaoVaziaDesde = agora()
+      else if (agora() - selecaoVaziaDesde >= semContribuinteMs) {
+        return {
+          ok: false,
+          fase: estado.fase,
+          competencias,
+          trace,
+          motivo: 'nao-contribuinte',
+          semContribuinte: true,
+        }
+      }
+    } else {
+      selecaoVaziaDesde = null
+    }
     if (acao.tipo !== 'aguardar') {
+      if (acao.tipo === 'selecionar-contribuinte') tentativasSelecao += 1
       const script = scriptAcaoSiga(acao, input.cnpjDigitos)
       if (script) {
         try {

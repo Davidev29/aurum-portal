@@ -1,6 +1,8 @@
-import { and, eq, inArray } from 'drizzle-orm'
+import { and, desc, eq, inArray, lte, sql } from 'drizzle-orm'
 import type { AppDatabase } from '../../db/database'
+import { getClient } from '../../db/repositories/clients'
 import { dfeChaveJobs, dfePortalJobs, dfeStatusChecks } from '../../db/schema'
+import { dueWhere } from './dfe-chave-jobs'
 
 /**
  * Progresso de coleta por chave, para a UI mostrar o que está acontecendo de
@@ -189,4 +191,114 @@ export function progressoPorChaves(
   }
 
   return [...saida.values()]
+}
+
+/**
+ * Nota candidata do momento: o job que a fila de chaves está processando AGORA
+ * (status `consultando`) ou, se nada está em voo, o próximo que o worker vai
+ * pegar (mesma ordem FIFO de `listDue`). A UI mostra essa legenda para o
+ * usuário ver progresso real, não só um spinner.
+ *
+ * `posicao`/`naFila` contam a fila devida no instante da consulta; a chave é
+ * mascarada na UI, nunca logada inteira.
+ */
+export interface DfeColetaCandidato {
+  chaveAcesso: string
+  empresa: string
+  /** Modelo pela chave (55/65/57/58/67). */
+  modelo: string
+  numero: string | null
+  serie: string | null
+  fase: DfeColetaFase
+  detalhe: string | null
+  tentativas: number
+  proximaEm: string | null
+  atualizadoEm: string | null
+  /** 1 = é o job em execução ou o próximo da fila. */
+  posicao: number
+  /** Tamanho da fila devida (inclui o candidato em execução). */
+  naFila: number
+  /** Há um job com claim ativo neste instante. */
+  executando: boolean
+}
+
+/** Campos número/série só existem no layout NF-e/NFC-e. */
+function numeroSerieDaChave(
+  chave: string,
+  modelo: string,
+): { numero: string | null; serie: string | null } {
+  if (modelo !== '55' && modelo !== '65') return { numero: null, serie: null }
+  const serie = String(Number(chave.slice(22, 25)))
+  const numero = String(Number(chave.slice(25, 34)))
+  return { numero, serie }
+}
+
+export function candidatoDaFila(
+  db: AppDatabase,
+  companyId: string | null | undefined,
+  agoraIso: string,
+): DfeColetaCandidato | null {
+  const escopo = companyId && companyId !== 'all' ? companyId : null
+  const ativo = db
+    .select()
+    .from(dfeChaveJobs)
+    .where(
+      escopo
+        ? and(eq(dfeChaveJobs.companyId, escopo), eq(dfeChaveJobs.status, 'consultando'))
+        : eq(dfeChaveJobs.status, 'consultando'),
+    )
+    .orderBy(desc(dfeChaveJobs.updatedAt))
+    .get()
+  const proximo = ativo
+    ? null
+    : db
+        .select()
+        .from(dfeChaveJobs)
+        .where(
+          escopo ? and(eq(dfeChaveJobs.companyId, escopo), dueWhere(agoraIso)) : dueWhere(agoraIso),
+        )
+        .orderBy(dfeChaveJobs.createdAt)
+        .limit(1)
+        .get()
+  const job = ativo ?? proximo
+  if (!job) return null
+  const fila =
+    db
+      .select({ n: sql<number>`count(*)` })
+      .from(dfeChaveJobs)
+      .where(
+        escopo ? and(eq(dfeChaveJobs.companyId, escopo), dueWhere(agoraIso)) : dueWhere(agoraIso),
+      )
+      .get()?.n ?? 0
+  const antes = ativo
+    ? 0
+    : (db
+        .select({ n: sql<number>`count(*)` })
+        .from(dfeChaveJobs)
+        .where(
+          escopo
+            ? and(
+                eq(dfeChaveJobs.companyId, escopo),
+                dueWhere(agoraIso),
+                lte(dfeChaveJobs.createdAt, job.createdAt),
+              )
+            : and(dueWhere(agoraIso), lte(dfeChaveJobs.createdAt, job.createdAt)),
+        )
+        .get()?.n ?? 0)
+  const modelo = job.chaveAcesso.slice(20, 22)
+  const empresa = getClient(db, job.companyId)?.name ?? ''
+  return {
+    chaveAcesso: job.chaveAcesso,
+    empresa,
+    modelo,
+    ...numeroSerieDaChave(job.chaveAcesso, modelo),
+    fase: faseDaChave(job.status, job.nextRetryAt ?? null),
+    detalhe: job.lastError ?? (job.cstat ? `cStat ${job.cstat}` : null),
+    tentativas: job.attempts ?? 0,
+    proximaEm: job.nextRetryAt ?? null,
+    atualizadoEm: job.updatedAt ?? null,
+    posicao: ativo ? 1 : Math.max(1, antes),
+    naFila: fila + (ativo ? 1 : 0),
+    executando: Boolean(ativo),
+  }
 }

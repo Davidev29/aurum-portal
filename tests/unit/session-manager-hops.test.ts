@@ -214,4 +214,36 @@ describe('sessão headless de worker (background)', () => {
     expect(record.revealedByUser).toBe(true)
     expect(record.win.show).toHaveBeenCalled()
   })
+
+  it('orçamento de reinício duro: 2 automáticos por partição/hora; operador não é limitado', async () => {
+    const instance = manager() as any
+    const clearStorageData = vi.fn(async () => undefined)
+    const clearCache = vi.fn(async () => undefined)
+    const record = fakeRecord({
+      id: 'worker',
+      background: true,
+      partition: 'persist:client:worker',
+    })
+    record.view.webContents.session = { clearStorageData, clearCache }
+    instance.sessions.set('worker', record)
+
+    await instance.limparArmazenamento('worker')
+    await instance.limparArmazenamento('worker')
+    await expect(instance.limparArmazenamento('worker')).rejects.toMatchObject({
+      code: 'CONFLICT',
+    })
+    expect(clearStorageData).toHaveBeenCalledTimes(2)
+    expect(record.view.webContents.reload).toHaveBeenCalledTimes(2)
+
+    const operador = fakeRecord({
+      id: 'operador',
+      background: false,
+      partition: 'persist:client:operador',
+    })
+    const clearOperador = vi.fn(async () => undefined)
+    operador.view.webContents.session = { clearStorageData: clearOperador, clearCache }
+    instance.sessions.set('operador', operador)
+    for (let i = 0; i < 3; i += 1) await instance.limparArmazenamento('operador')
+    expect(clearOperador).toHaveBeenCalledTimes(3)
+  })
 })

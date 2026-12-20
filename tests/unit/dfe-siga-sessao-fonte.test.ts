@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
   casarSolicitacao,
+  classificarFalhaSiga,
   createSigaSessaoFonte,
   mascararSegredos,
+  SigaNaoContribuinteError,
+  SigaSessaoError,
 } from '../../electron/main/dfe/dfe-siga-sessao-fonte'
 
 const CNPJ = '54509552000159'
@@ -28,6 +31,13 @@ class FakeSessions {
   ultimoPeriodo: string | null = null
   ultimoModelo: string | null = null
   statusPorChamada: Array<'authenticated' | 'manual'>
+  /** Só existe quando o teste quer simular o reinício duro da partição. */
+  limparArmazenamento?: (id: string) => Promise<void>
+  limpezas: string[] = []
+  /** Expiração informada do Bearer; null = desconhecida. */
+  authorizationExp: number | null = null
+  /** Primeira chamada de POST responde 401 (simula 401 atrasado). */
+  post401UmaVez: boolean
 
   constructor(
     opts: {
@@ -39,6 +49,7 @@ class FakeSessions {
       itensOk?: boolean
       xmlPostRejected?: boolean
       statusPorChamada?: Array<'authenticated' | 'manual'>
+      post401UmaVez?: boolean
     } = {},
   ) {
     this.postOk = opts.postOk ?? true
@@ -49,6 +60,7 @@ class FakeSessions {
     this.itensOk = opts.itensOk ?? false
     this.xmlPostRejected = opts.xmlPostRejected ?? false
     this.statusPorChamada = [...(opts.statusPorChamada ?? [])]
+    this.post401UmaVez = opts.post401UmaVez ?? false
   }
 
   async open(request: Record<string, unknown>) {
@@ -65,8 +77,12 @@ class FakeSessions {
   authorizationFor(_id: string): string | null {
     return this.authorization
   }
+  authorizationExpiraEm(_id: string): number | null {
+    return this.authorizationExp
+  }
   async executeInSession(_id: string, script: string): Promise<unknown> {
     this.scripts.push(script)
+    if (script.includes('Boolean(window.__pvSigaToken)')) return false
     if (script.includes('temCallback')) {
       // Percepção da camada adaptativa: já estamos na página de Downloads.
       this.perceptionCalls += 1
@@ -88,6 +104,17 @@ class FakeSessions {
       return { stage: 'navegando' }
     }
     if (script.includes("method: 'POST'")) {
+      if (this.post401UmaVez) {
+        this.post401UmaVez = false
+        return {
+          stage: 'solicitar',
+          status: 401,
+          ok: false,
+          comAuth: true,
+          wwwAuth: null,
+          body: '',
+        }
+      }
       const periodo = script.match(/dat-referencia[^\d]{0,10}(\d{4}-\d{2})/)
       if (periodo) this.ultimoPeriodo = periodo[1]!
       const modelo = script.match(/documentos-fiscais\/'?\s*\+\s*"([^"]+)"/)
@@ -179,6 +206,9 @@ function setup(
     xmlPostRejected?: boolean
     statusPorChamada?: Array<'authenticated' | 'manual'>
     now?: Date
+    tokenWaitMs?: number
+    tokenWaitAfterResetMs?: number
+    post401UmaVez?: boolean
   } = {},
 ) {
   const sessions = new FakeSessions(overrides)
@@ -193,6 +223,8 @@ function setup(
     downloadPollMs: 1,
     authTimeoutMs: 50,
     downloadTimeoutMs: 50,
+    tokenWaitMs: overrides.tokenWaitMs ?? 5,
+    tokenWaitAfterResetMs: overrides.tokenWaitAfterResetMs ?? 5,
   })
   return { sessions, fonte }
 }
@@ -335,6 +367,39 @@ describe('SigaXlsxFonte por sessão invisível', () => {
     ).toBe(false)
   })
 
+  it('sessão manual em worker se recupera sozinha: limpa a partição e reautentica', async () => {
+    const { sessions, fonte } = setup({ statusPorChamada: ['manual', 'authenticated'] })
+    sessions.limparArmazenamento = async (id: string) => {
+      sessions.limpezas.push(id)
+    }
+    const arquivos = await fonte.obter({ companyId: 'c1', cnpj: CNPJ, modelo: '55' })
+    expect(arquivos).toHaveLength(1)
+    // Reiniciou a partição em vez de desistir e reabrir às cegas.
+    expect(sessions.limpezas).toEqual(['sessao-1'])
+    expect(sessions.abertas).toHaveLength(1)
+  })
+
+  it('sem Bearer após reiniciar a partição falha como sessão, nunca gasta chamada na API', async () => {
+    const { sessions, fonte } = setup({})
+    sessions.authorization = null
+    sessions.limparArmazenamento = async (id: string) => {
+      sessions.limpezas.push(id)
+    }
+    await expect(fonte.obter({ companyId: 'c1', cnpj: CNPJ, modelo: '55' })).rejects.toMatchObject({
+      code: 'siga-sessao-sem-token',
+    })
+    expect(sessions.scripts.some((s) => s.includes("method: 'POST'"))).toBe(false)
+  })
+
+  it('401 atrasado com token já renovado não recarrega a página de novo', async () => {
+    const { sessions, fonte } = setup({ post401UmaVez: true })
+    // Token com folga: outra lane já renovou quando o 401 chega.
+    sessions.authorizationExp = Date.now() + 10 * 60_000
+    const arquivos = await fonte.obter({ companyId: 'c1', cnpj: CNPJ, modelo: '55' })
+    expect(arquivos).toHaveLength(1)
+    expect(sessions.scripts.filter((s) => s.includes('location.reload'))).toHaveLength(0)
+  })
+
   it('sem período usa o mês corrente no dat-referencia da exportação', async () => {
     const { sessions, fonte } = setup({ now: new Date(2026, 4, 10) })
     await fonte.obter({ companyId: 'c1', cnpj: CNPJ, modelo: '55' })
@@ -433,5 +498,60 @@ describe('SigaXlsxFonte por sessão invisível', () => {
       code: 'siga-exportacao-e-itens-falharam',
       message: expect.stringContaining('Listagem por documento: HTTP 400'),
     })
+  })
+
+  it('orçamento de reinício esgotado falha como sessão retentável, sem laço de login', async () => {
+    const { sessions, fonte } = setup({ status: 'manual' })
+    let tentativas = 0
+    sessions.limparArmazenamento = async () => {
+      tentativas += 1
+      throw new Error('Orçamento de reinício automático da partição esgotado')
+    }
+    await expect(fonte.obter({ companyId: 'c1', cnpj: CNPJ, modelo: '55' })).rejects.toMatchObject({
+      code: 'siga-sessao-nao-autenticada',
+    })
+    // Uma tentativa por sessão reaberta (no máximo 2), sem laço de login.
+    expect(tentativas).toBe(2)
+    expect(sessions.abertas).toHaveLength(2)
+  })
+})
+
+describe('classificação estável de falhas SIGA', () => {
+  it('código explícito vence o texto genérico de sessão', () => {
+    expect(
+      classificarFalhaSiga(
+        new SigaSessaoError(
+          'siga-sessao-nao-autenticada',
+          'Sessão SIGA terminou em "manual" (certificado, captcha ou desafio do portal).',
+        ),
+      ),
+    ).toBe('SESSAO')
+    expect(
+      classificarFalhaSiga(new SigaSessaoError('siga-certificado-ausente', 'certificado')),
+    ).toBe('CERTIFICADO')
+    expect(classificarFalhaSiga(new SigaNaoContribuinteError())).toBe('CONTRATO')
+  })
+
+  it('separa contrato, captcha, throttle e transitório por código/texto', () => {
+    expect(classificarFalhaSiga(new Error('planilha XLSX com layout inesperado'))).toBe('CONTRATO')
+    expect(classificarFalhaSiga(new Error('captcha exigido pelo portal'))).toBe('CAPTCHA')
+    expect(classificarFalhaSiga(new Error('HTTP 429 consumo indevido'))).toBe('THROTTLE')
+    expect(classificarFalhaSiga(new Error('HTTP 503 temporário'))).toBe('TRANSIENTE')
+    expect(
+      classificarFalhaSiga(
+        new SigaSessaoError('siga-solicitacao-falhou', 'A solicitação terminou em "erro".'),
+      ),
+    ).toBe('TRANSIENTE')
+  })
+
+  it('HTTP explícito na mensagem de código transitório vence a classe padrão', () => {
+    expect(
+      classificarFalhaSiga(
+        new SigaSessaoError('siga-solicitacao-falhou', 'HTTP 401 Bearer ausente'),
+      ),
+    ).toBe('SESSAO')
+    expect(classificarFalhaSiga(new SigaSessaoError('siga-solicitacao-falhou', 'HTTP 429'))).toBe(
+      'THROTTLE',
+    )
   })
 })

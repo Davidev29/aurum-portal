@@ -655,6 +655,43 @@ export async function dfeDocumentsColetaProgresso(
   }
 }
 
+/** Nota candidata do momento: job em execução ou o próximo da fila de chaves. */
+export interface DfeColetaCandidato {
+  chaveAcesso: string
+  empresa: string
+  modelo: string
+  numero: string | null
+  serie: string | null
+  fase: DfeColetaProgresso['fase']
+  detalhe: string | null
+  tentativas: number
+  proximaEm: string | null
+  atualizadoEm: string | null
+  /** 1 = job em execução ou primeiro da fila. */
+  posicao: number
+  /** Tamanho da fila devida no instante da consulta. */
+  naFila: number
+  executando: boolean
+}
+
+/**
+ * Legenda do progresso real. Devolve null quando o preload antigo não tem o
+ * canal ou não há nada devido: a faixa some, nunca inventa candidato.
+ */
+export async function dfeDocumentsColetaCandidato(
+  companyId: string | null | undefined,
+): Promise<DfeColetaCandidato | null> {
+  const api = dfeApi()
+  if (typeof api.documents.coletaCandidato !== 'function') return null
+  try {
+    return (await api.documents.coletaCandidato({
+      companyId: companyId ?? null,
+    })) as DfeColetaCandidato | null
+  } catch {
+    return null
+  }
+}
+
 export async function dfePartyOptions(
   pole: 'emitente' | 'destinatario',
   search?: string | null,
@@ -1291,12 +1328,16 @@ export interface DfeSigaRunNowResult {
   denegados: number
   /** Empresas que falharam nesta rodada (motivo em porEmpresa[].erro). */
   erros?: number
+  /** Empresas que não são contribuintes no SIGA (não é falha). */
+  semContribuinte?: number
   status: string
   porEmpresa: Array<{
     companyId: string
     enfileiradas: number
     coletando: number
     denegados: number
+    /** A empresa não aparece como contribuinte no SIGA: nada a coletar. */
+    naoContribuinte?: boolean
     erro?: string | null
     modelos?: Array<{
       modelo: '55' | '65'

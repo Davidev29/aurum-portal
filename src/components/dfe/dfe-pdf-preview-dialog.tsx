@@ -4,6 +4,7 @@ import * as React from 'react'
 import {
   Check,
   ChevronDown,
+  ChevronRight,
   Copy,
   Download,
   Eye,
@@ -29,7 +30,7 @@ import {
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { PreviewLoadingAnimation } from '@/components/ui/preview-loading-animation'
-import { DfeImpostosPanel } from './dfe-impostos-panel'
+import { DfeImpostosDialog } from './dfe-impostos-dialog'
 import { useDfeDocumentEvents, useDfeDocumentPdf, useDfeDocumentXml } from '@/lib/dfe-queries'
 import type { DfeDocumentItem } from '@/lib/dfe-api'
 import { dfeEventoLabel, dfeEventoStatusDisplay, formatCnpjFull } from '@/lib/dfe-format'
@@ -613,436 +614,437 @@ export function DfePdfPreviewDialog({
   const showingPdfFallback = activeMode === 'pdf' && !pdfLoading && !pdfBlobUrl
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex h-[min(92vh,860px)] w-[calc(100vw-2rem)] max-w-6xl flex-col gap-0 overflow-hidden p-0">
-        <DialogHeader className="shrink-0 gap-1 border-b border-[var(--pv-border)] px-5 py-3 pr-14">
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="default">{modeloLabel(doc.modelo)}</Badge>
-            <Badge variant={dfeDirectionBadgeVariant(doc.resolvedDirection)}>
-              {dfeDirectionLabel(doc.resolvedDirection)}
-            </Badge>
-            <Badge variant={statusInfo.variant}>{statusInfo.label}</Badge>
-            <span className="text-[11px] font-medium text-[var(--pv-muted)]">
-              Nº {numeroNota} · Série {serieNota}
-            </span>
-          </div>
-          <DialogTitle className="mt-0.5 flex items-center gap-2 text-base">
-            <FileText className="h-4 w-4 text-[var(--pv-accent)]" />
-            Visualização do Documento Fiscal
-          </DialogTitle>
-          <DialogDescription className="text-xs">
-            Conferência do documento fiscal.
-          </DialogDescription>
-        </DialogHeader>
+    <>
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent className="flex h-[min(92vh,860px)] w-[calc(100vw-2rem)] max-w-6xl flex-col gap-0 overflow-hidden p-0">
+          <DialogHeader className="shrink-0 gap-1 border-b border-[var(--pv-border)] px-5 py-3 pr-14">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="default">{modeloLabel(doc.modelo)}</Badge>
+              <Badge variant={dfeDirectionBadgeVariant(doc.resolvedDirection)}>
+                {dfeDirectionLabel(doc.resolvedDirection)}
+              </Badge>
+              <Badge variant={statusInfo.variant}>{statusInfo.label}</Badge>
+              <span className="text-[11px] font-medium text-[var(--pv-muted)]">
+                Nº {numeroNota} · Série {serieNota}
+              </span>
+            </div>
+            <DialogTitle className="mt-0.5 flex items-center gap-2 text-base">
+              <FileText className="h-4 w-4 text-[var(--pv-accent)]" />
+              Visualização do Documento Fiscal
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Conferência do documento fiscal.
+            </DialogDescription>
+          </DialogHeader>
 
-        <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_minmax(0,35%)] lg:grid-cols-[minmax(0,1fr)_320px] lg:grid-rows-1 xl:grid-cols-[minmax(0,1fr)_340px]">
-          {/* Visualizador à esquerda */}
-          <section
-            aria-label="Visualizador do documento fiscal"
-            className="flex min-h-0 min-w-0 flex-col lg:border-r lg:border-[var(--pv-border)]"
-          >
-            <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-[var(--pv-border)] bg-[var(--pv-panel)] px-2">
-              <div className="flex min-w-0 items-center gap-1">
-                <Button
-                  size="sm"
-                  variant={activeMode === 'pdf' ? 'default' : 'secondary'}
-                  className="h-7 px-2 text-[11px]"
-                  onClick={() => setActiveMode('pdf')}
+          <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_minmax(0,35%)] lg:grid-cols-[minmax(0,1fr)_320px] lg:grid-rows-1 xl:grid-cols-[minmax(0,1fr)_340px]">
+            {/* Visualizador à esquerda */}
+            <section
+              aria-label="Visualizador do documento fiscal"
+              className="flex min-h-0 min-w-0 flex-col lg:border-r lg:border-[var(--pv-border)]"
+            >
+              <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-[var(--pv-border)] bg-[var(--pv-panel)] px-2">
+                <div className="flex min-w-0 items-center gap-1">
+                  <Button
+                    size="sm"
+                    variant={activeMode === 'pdf' ? 'default' : 'secondary'}
+                    className="h-7 px-2 text-[11px]"
+                    onClick={() => setActiveMode('pdf')}
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                    PDF
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant={activeMode === 'xml' ? 'default' : 'secondary'}
+                    className="h-7 px-2 text-[11px]"
+                    onClick={() => setActiveMode('xml')}
+                  >
+                    <FileCode2 className="h-3.5 w-3.5" />
+                    XML
+                  </Button>
+                  {showingPdfFallback ? (
+                    <span className="hidden truncate text-[10px] text-[var(--pv-muted)] sm:inline">
+                      PDF indisponível — resumo DANFE
+                    </span>
+                  ) : null}
+                </div>
+
+                <div
+                  className="flex items-center gap-0.5"
+                  role="group"
+                  aria-label="Controles de zoom"
                 >
-                  <Eye className="h-3.5 w-3.5" />
-                  PDF
-                </Button>
-                <Button
-                  size="sm"
-                  variant={activeMode === 'xml' ? 'default' : 'secondary'}
-                  className="h-7 px-2 text-[11px]"
-                  onClick={() => setActiveMode('xml')}
-                >
-                  <FileCode2 className="h-3.5 w-3.5" />
-                  XML
-                </Button>
-                {showingPdfFallback ? (
-                  <span className="hidden truncate text-[10px] text-[var(--pv-muted)] sm:inline">
-                    PDF indisponível — resumo DANFE
-                  </span>
-                ) : null}
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    disabled={zoom <= 50 || !isPdfMode}
+                    onClick={() => {
+                      setFitWidth(false)
+                      setZoom((value) => Math.max(50, value - 25))
+                    }}
+                    aria-label="Diminuir zoom"
+                    title="Diminuir zoom"
+                  >
+                    <Minus className="h-3.5 w-3.5" />
+                  </Button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFitWidth(false)
+                      setZoom(100)
+                    }}
+                    className="min-w-12 rounded-md px-1.5 py-1 text-[11px] font-semibold tabular-nums text-[var(--pv-text)] hover:bg-[var(--pv-panel-2)] focus-visible:ring-2 focus-visible:ring-brand-500"
+                    aria-label={`Zoom ${zoom}%. Restaurar 100%`}
+                    title="Restaurar 100%"
+                  >
+                    {zoom}%
+                  </button>
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    disabled={zoom >= 200 || !isPdfMode}
+                    onClick={() => {
+                      setFitWidth(false)
+                      setZoom((value) => Math.min(200, value + 25))
+                    }}
+                    aria-label="Aumentar zoom"
+                    title="Aumentar zoom"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    size="icon-xs"
+                    variant={fitWidth ? 'secondary' : 'ghost'}
+                    disabled={!isPdfMode}
+                    aria-pressed={fitWidth}
+                    onClick={() => setFitWidth((value) => !value)}
+                    aria-label="Ajustar à largura"
+                    title={isPdfMode ? 'Ajustar à largura' : 'Indisponível fora do PDF'}
+                  >
+                    <Maximize2 className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
               </div>
 
               <div
-                className="flex items-center gap-0.5"
-                role="group"
-                aria-label="Controles de zoom"
+                ref={canvasRef}
+                className="pv-scroll relative min-h-0 flex-1 overflow-auto overscroll-contain bg-[var(--pv-inset)] p-3"
               >
-                <Button
-                  size="icon-xs"
-                  variant="ghost"
-                  disabled={zoom <= 50 || !isPdfMode}
-                  onClick={() => {
-                    setFitWidth(false)
-                    setZoom((value) => Math.max(50, value - 25))
-                  }}
-                  aria-label="Diminuir zoom"
-                  title="Diminuir zoom"
-                >
-                  <Minus className="h-3.5 w-3.5" />
-                </Button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFitWidth(false)
-                    setZoom(100)
-                  }}
-                  className="min-w-12 rounded-md px-1.5 py-1 text-[11px] font-semibold tabular-nums text-[var(--pv-text)] hover:bg-[var(--pv-panel-2)] focus-visible:ring-2 focus-visible:ring-brand-500"
-                  aria-label={`Zoom ${zoom}%. Restaurar 100%`}
-                  title="Restaurar 100%"
-                >
-                  {zoom}%
-                </button>
-                <Button
-                  size="icon-xs"
-                  variant="ghost"
-                  disabled={zoom >= 200 || !isPdfMode}
-                  onClick={() => {
-                    setFitWidth(false)
-                    setZoom((value) => Math.min(200, value + 25))
-                  }}
-                  aria-label="Aumentar zoom"
-                  title="Aumentar zoom"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                </Button>
-                <Button
-                  size="icon-xs"
-                  variant={fitWidth ? 'secondary' : 'ghost'}
-                  disabled={!isPdfMode}
-                  aria-pressed={fitWidth}
-                  onClick={() => setFitWidth((value) => !value)}
-                  aria-label="Ajustar à largura"
-                  title={isPdfMode ? 'Ajustar à largura' : 'Indisponível fora do PDF'}
-                >
-                  <Maximize2 className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-            </div>
-
-            <div
-              ref={canvasRef}
-              className="pv-scroll relative min-h-0 flex-1 overflow-auto overscroll-contain bg-[var(--pv-inset)] p-3"
-            >
-              {activeMode === 'pdf' ? (
-                pdfLoading ? (
+                {activeMode === 'pdf' ? (
+                  pdfLoading ? (
+                    <PreviewLoadingAnimation
+                      label="Gerando pré-visualização da DANFE…"
+                      className="h-full"
+                    />
+                  ) : (
+                    <>
+                      {pdfBlobUrl ? (
+                        <iframe
+                          ref={iframeRef}
+                          src={pdfBlobUrl}
+                          title={`DANFE ${doc.chaveAcesso}`}
+                          onLoad={() => setIframeProntoKey(chaveVisualPdf)}
+                          style={{ zoom: zoom / 100 }}
+                          className={`h-full min-h-[320px] w-full border-0 bg-white transition-opacity duration-150 ${pdfVisivel ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
+                        />
+                      ) : (
+                        <iframe
+                          ref={iframeRef}
+                          srcDoc={danfeSrcDoc}
+                          title={`DANFE ${doc.chaveAcesso}`}
+                          onLoad={() => setIframeProntoKey(chaveVisualPdf)}
+                          style={{ zoom: zoom / 100 }}
+                          className={`h-full min-h-[320px] w-full border-0 bg-white transition-opacity duration-150 ${pdfVisivel ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
+                        />
+                      )}
+                    </>
+                  )
+                ) : xmlLoading || !xmlVisivel ? (
                   <PreviewLoadingAnimation
-                    label="Gerando pré-visualização da DANFE…"
+                    label="Gerando pré-visualização do XML…"
                     className="h-full"
                   />
                 ) : (
-                  <>
-                    {pdfBlobUrl ? (
-                      <iframe
-                        ref={iframeRef}
-                        src={pdfBlobUrl}
-                        title={`DANFE ${doc.chaveAcesso}`}
-                        onLoad={() => setIframeProntoKey(chaveVisualPdf)}
-                        style={{ zoom: zoom / 100 }}
-                        className={`h-full min-h-[320px] w-full border-0 bg-white transition-opacity duration-150 ${pdfVisivel ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
-                      />
-                    ) : (
-                      <iframe
-                        ref={iframeRef}
-                        srcDoc={danfeSrcDoc}
-                        title={`DANFE ${doc.chaveAcesso}`}
-                        onLoad={() => setIframeProntoKey(chaveVisualPdf)}
-                        style={{ zoom: zoom / 100 }}
-                        className={`h-full min-h-[320px] w-full border-0 bg-white transition-opacity duration-150 ${pdfVisivel ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
-                      />
-                    )}
-                  </>
-                )
-              ) : xmlLoading || !xmlVisivel ? (
-                <PreviewLoadingAnimation
-                  label="Gerando pré-visualização do XML…"
-                  className="h-full"
-                />
-              ) : (
-                <pre
-                  className="min-h-[240px] overflow-auto rounded-lg bg-[var(--pv-panel)] p-4 font-mono leading-relaxed text-[var(--pv-text)]"
-                  style={{ fontSize: `${(12 * zoom) / 100}px` }}
+                  <pre
+                    className="min-h-[240px] overflow-auto rounded-lg bg-[var(--pv-panel)] p-4 font-mono leading-relaxed text-[var(--pv-text)]"
+                    style={{ fontSize: `${(12 * zoom) / 100}px` }}
+                  >
+                    {xmlData?.xml || 'XML não localizado para este registro.'}
+                  </pre>
+                )}
+              </div>
+            </section>
+
+            {/* Detalhes à direita do visualizador */}
+            <aside
+              aria-label="Detalhes da nota fiscal"
+              className="pv-scroll min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain border-t border-[var(--pv-border)] bg-[var(--pv-panel)] p-4 lg:border-t-0"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--pv-faint)]">
+                  Status da nota
+                </span>
+                <Badge variant={statusInfo.variant}>{statusInfo.label}</Badge>
+              </div>
+
+              <div className="mt-2.5 flex items-baseline justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--pv-faint)]">
+                    Valor total
+                  </p>
+                  <p className="pv-num truncate text-xl font-bold text-[var(--pv-text)]">
+                    {formatCurrencyBrl(doc.valorTotal)}
+                  </p>
+                </div>
+                <Badge
+                  variant={doc.resolvedCfop === '—' ? 'outline' : 'secondary'}
+                  className="shrink-0 font-mono"
                 >
-                  {xmlData?.xml || 'XML não localizado para este registro.'}
-                </pre>
-              )}
-            </div>
-          </section>
-
-          {/* Detalhes à direita do visualizador */}
-          <aside
-            aria-label="Detalhes da nota fiscal"
-            className="pv-scroll min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain border-t border-[var(--pv-border)] bg-[var(--pv-panel)] p-4 lg:border-t-0"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--pv-faint)]">
-                Status da nota
-              </span>
-              <Badge variant={statusInfo.variant}>{statusInfo.label}</Badge>
-            </div>
-
-            <div className="mt-2.5 flex items-baseline justify-between gap-2">
-              <div className="min-w-0">
-                <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--pv-faint)]">
-                  Valor total
-                </p>
-                <p className="pv-num truncate text-xl font-bold text-[var(--pv-text)]">
-                  {formatCurrencyBrl(doc.valorTotal)}
-                </p>
+                  CFOP {doc.resolvedCfop}
+                </Badge>
               </div>
-              <Badge
-                variant={doc.resolvedCfop === '—' ? 'outline' : 'secondary'}
-                className="shrink-0 font-mono"
-              >
-                CFOP {doc.resolvedCfop}
-              </Badge>
-            </div>
 
-            <dl className="mt-3 space-y-2.5 border-t border-[var(--pv-border-subtle)] pt-3">
-              <Detail label="Data de emissão" value={emissionLabel} />
-              <div className="min-w-0">
-                <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--pv-faint)]">
-                  Chave de acesso
-                </dt>
-                <dd className="mt-0.5 flex items-start gap-1.5">
-                  <code className="min-w-0 flex-1 break-all font-mono text-[11px] leading-relaxed text-[var(--pv-text)]">
-                    {formatChave44(doc.chaveAcesso)}
-                  </code>
-                  <button
-                    type="button"
-                    onClick={() => void handleCopyKey()}
-                    className="shrink-0 rounded p-1 text-[var(--pv-muted)] hover:text-[var(--pv-text)] focus-visible:ring-2 focus-visible:ring-brand-500"
-                    aria-label="Copiar chave de acesso"
-                    title="Copiar chave de acesso"
-                  >
-                    {copiedKey ? (
-                      <Check className="h-3.5 w-3.5 text-[var(--pv-success)]" />
-                    ) : (
-                      <Copy className="h-3.5 w-3.5" />
-                    )}
-                  </button>
-                </dd>
-              </div>
-            </dl>
-
-            <div className="mt-3 border-t border-[var(--pv-border-subtle)] pt-3">
-              <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--pv-faint)]">
-                Identificação fiscal
-              </p>
-              <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-2">
-                <Detail label="Modelo" value={modeloLabel(doc.modelo)} />
-                <Detail label="Direção" value={dfeDirectionLabel(doc.resolvedDirection)} />
-                <Detail label="Número / Série" value={`${numeroNota} / ${serieNota}`} />
-                <Detail label="NSU" value={doc.nsu || '—'} mono />
-                <Detail label="CFOP" value={doc.resolvedCfop} mono />
-                <Detail label="Status SEFAZ" value={doc.status} mono />
+              <dl className="mt-3 space-y-2.5 border-t border-[var(--pv-border-subtle)] pt-3">
+                <Detail label="Data de emissão" value={emissionLabel} />
+                <div className="min-w-0">
+                  <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--pv-faint)]">
+                    Chave de acesso
+                  </dt>
+                  <dd className="mt-0.5 flex items-start gap-1.5">
+                    <code className="min-w-0 flex-1 break-all font-mono text-[11px] leading-relaxed text-[var(--pv-text)]">
+                      {formatChave44(doc.chaveAcesso)}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyKey()}
+                      className="shrink-0 rounded p-1 text-[var(--pv-muted)] hover:text-[var(--pv-text)] focus-visible:ring-2 focus-visible:ring-brand-500"
+                      aria-label="Copiar chave de acesso"
+                      title="Copiar chave de acesso"
+                    >
+                      {copiedKey ? (
+                        <Check className="h-3.5 w-3.5 text-[var(--pv-success)]" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  </dd>
+                </div>
               </dl>
-              {doc.naturezaOperacao ? (
-                <div className="mt-2">
-                  <Detail label="Natureza da operação" value={doc.naturezaOperacao} />
-                </div>
-              ) : null}
-            </div>
 
-            {/* Impostos: mesma fonte do DANFE, exibidos por item e por total. */}
-            <div className="mt-3 border-t border-[var(--pv-border-subtle)] pt-3">
-              <button
-                type="button"
-                onClick={() => setImpostosAberto((v) => !v)}
-                aria-expanded={impostosAberto}
-                aria-controls="dfe-impostos-panel"
-                className="flex w-full items-center justify-between gap-2 rounded-md px-1 py-1 text-left hover:bg-[var(--pv-panel-2)] focus-visible:ring-2 focus-visible:ring-brand-500"
-                title={impostosAberto ? 'Ocultar impostos da nota' : 'Visualizar impostos da nota'}
-              >
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <ReceiptText className="h-3.5 w-3.5 shrink-0 text-[var(--pv-accent)]" />
-                  <span className="truncate text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--pv-faint)]">
-                    Visualizar impostos
-                  </span>
-                </span>
-                <ChevronDown
-                  className={`h-3.5 w-3.5 shrink-0 text-[var(--pv-muted)] transition-transform motion-reduce:transition-none ${impostosAberto ? 'rotate-180' : ''}`}
-                />
-              </button>
-              {impostosAberto && (
-                <div id="dfe-impostos-panel" className="mt-2.5">
-                  <DfeImpostosPanel documentId={doc.id} modelo={doc.modelo} />
-                </div>
-              )}
-            </div>
-
-            <div className="mt-3 border-t border-[var(--pv-border-subtle)] pt-3">
-              <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--pv-faint)]">
-                Partes
-              </p>
-              <dl className="mt-2 space-y-2.5">
-                <Party
-                  label="Emitente"
-                  name={doc.resolvedEmitenteNome}
-                  cnpj={doc.resolvedEmitenteCnpj}
-                />
-                <Party
-                  label="Destinatário"
-                  name={doc.resolvedDestinatarioNome}
-                  cnpj={doc.resolvedDestinatarioCnpj}
-                />
-                <Party
-                  label={`Tomador (${doc.resolvedTomadorRole})`}
-                  name={doc.resolvedTomadorNome}
-                  cnpj={doc.resolvedTomadorCnpj}
-                />
-              </dl>
-            </div>
-
-            <div className="mt-3 border-t border-[var(--pv-border-subtle)] pt-3">
-              <button
-                type="button"
-                onClick={() => setEventosAberto((v) => !v)}
-                aria-expanded={eventosAberto}
-                aria-controls="dfe-eventos-lista"
-                className="flex w-full items-center justify-between gap-2 rounded-md px-1 py-1 text-left hover:bg-[var(--pv-panel-2)] focus-visible:ring-2 focus-visible:ring-brand-500"
-                title={eventosAberto ? 'Recolher eventos da nota' : 'Mostrar eventos da nota'}
-              >
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <History className="h-3.5 w-3.5 shrink-0 text-[var(--pv-accent)]" />
-                  <span className="truncate text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--pv-faint)]">
-                    Eventos da nota
-                  </span>
-                  {eventosData?.length ? (
-                    <Badge variant="secondary">{eventosData.length}</Badge>
-                  ) : null}
-                </span>
-                <ChevronDown
-                  className={`h-4 w-4 shrink-0 text-[var(--pv-muted)] transition-transform ${eventosAberto ? 'rotate-180' : ''}`}
-                  aria-hidden
-                />
-              </button>
-              {eventosAberto ? (
-                eventosLoading ? (
-                  <p className="mt-2 px-1 text-xs text-[var(--pv-muted)]" role="status">
-                    Carregando eventos…
-                  </p>
-                ) : eventosData && eventosData.length > 0 ? (
-                  <ol
-                    id="dfe-eventos-lista"
-                    aria-label="Eventos da nota fiscal"
-                    className="mt-2 space-y-2"
-                  >
-                    {eventosData.map((evento) => {
-                      const statusEvento = dfeEventoStatusDisplay(evento.status)
-                      return (
-                        <li
-                          key={evento.id}
-                          className="rounded-md border border-[var(--pv-border)] bg-[var(--pv-panel-2)] p-2"
-                        >
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-xs font-semibold text-[var(--pv-text)]">
-                              {dfeEventoLabel(evento.tpEvento, evento.descricaoEvento)}
-                            </span>
-                            <Badge variant={statusEvento.variant}>{statusEvento.label}</Badge>
-                            {evento.efeito === 'cancelado' ? (
-                              <Badge variant="danger">Cancelou a nota</Badge>
-                            ) : null}
-                          </div>
-                          <p className="mt-1 text-[10px] text-[var(--pv-muted)]">
-                            {formatDfeEmission(evento.dataEvento)} · Seq. {evento.nSeqEvento ?? '—'}
-                            {evento.nsu ? ` · NSU ${evento.nsu}` : ''}
-                          </p>
-                          {evento.descricaoEvento ? (
-                            <p className="mt-1 text-[11px] text-[var(--pv-text)]">
-                              {evento.descricaoEvento}
-                            </p>
-                          ) : null}
-                          {evento.temXml ? (
-                            <p className="mt-0.5 text-[10px] text-[var(--pv-muted)]">
-                              XML do evento preservado no acervo.
-                            </p>
-                          ) : null}
-                        </li>
-                      )
-                    })}
-                  </ol>
-                ) : (
-                  <p id="dfe-eventos-lista" className="mt-2 px-1 text-xs text-[var(--pv-muted)]">
-                    Nenhum evento registrado para esta nota.
-                  </p>
-                )
-              ) : null}
-            </div>
-
-            <div className="mt-3 border-t border-[var(--pv-border-subtle)] pt-3">
-              <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--pv-faint)]">
-                Integridade
-              </p>
-              <div className="mt-1.5 flex items-start gap-1.5">
-                <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--pv-success)]" />
-                <div className="min-w-0 flex-1">
-                  <p className="text-[11px] font-medium text-[var(--pv-success)]">
-                    Verificado no repositório local
-                  </p>
-                  <p
-                    className="mt-0.5 break-all font-mono text-[10px] text-[var(--pv-muted)]"
-                    title={doc.xmlHash || undefined}
-                  >
-                    {doc.xmlHash
-                      ? `SHA-256 ${doc.xmlHash.slice(0, 16)}…${doc.xmlHash.slice(-8)}`
-                      : 'SHA-256 não registrado'}
-                  </p>
-                </div>
-                {doc.xmlHash ? (
-                  <button
-                    type="button"
-                    onClick={() => void handleCopyHash()}
-                    className="shrink-0 rounded p-1 text-[var(--pv-muted)] hover:text-[var(--pv-text)] focus-visible:ring-2 focus-visible:ring-brand-500"
-                    aria-label="Copiar SHA-256"
-                    title="Copiar SHA-256"
-                  >
-                    <Copy className="h-3.5 w-3.5" />
-                  </button>
+              <div className="mt-3 border-t border-[var(--pv-border-subtle)] pt-3">
+                <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--pv-faint)]">
+                  Identificação fiscal
+                </p>
+                <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-2">
+                  <Detail label="Modelo" value={modeloLabel(doc.modelo)} />
+                  <Detail label="Direção" value={dfeDirectionLabel(doc.resolvedDirection)} />
+                  <Detail label="Número / Série" value={`${numeroNota} / ${serieNota}`} />
+                  <Detail label="NSU" value={doc.nsu || '—'} mono />
+                  <Detail label="CFOP" value={doc.resolvedCfop} mono />
+                  <Detail label="Status SEFAZ" value={doc.status} mono />
+                </dl>
+                {doc.naturezaOperacao ? (
+                  <div className="mt-2">
+                    <Detail label="Natureza da operação" value={doc.naturezaOperacao} />
+                  </div>
                 ) : null}
               </div>
-            </div>
-          </aside>
-        </div>
 
-        <DialogFooter className="mx-0 mb-0 shrink-0 gap-2 border-t border-[var(--pv-border)] bg-[var(--pv-panel-2)] px-5 py-3 sm:justify-between">
-          <div className="flex min-w-0 items-center gap-1.5 text-xs text-[var(--pv-muted)]">
-            <ShieldCheck className="h-4 w-4 shrink-0 text-[var(--pv-success)]" />
-            <span className="truncate">
-              Arquivo auditado no repositório local
-              {doc.xmlHash ? ` · SHA-256: ${doc.xmlHash.slice(0, 12)}…` : ''}
-            </span>
+              {/* Impostos: mesma fonte do DANFE, abertos em modal com seções. */}
+              <div className="mt-3 border-t border-[var(--pv-border-subtle)] pt-3">
+                <button
+                  type="button"
+                  onClick={() => setImpostosAberto(true)}
+                  aria-haspopup="dialog"
+                  className="flex w-full items-center justify-between gap-2 rounded-md px-1 py-1 text-left hover:bg-[var(--pv-panel-2)] focus-visible:ring-2 focus-visible:ring-brand-500"
+                  title="Visualizar impostos da nota"
+                >
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <ReceiptText className="h-3.5 w-3.5 shrink-0 text-[var(--pv-accent)]" />
+                    <span className="truncate text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--pv-faint)]">
+                      Visualizar impostos
+                    </span>
+                  </span>
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--pv-muted)]" />
+                </button>
+              </div>
+
+              <div className="mt-3 border-t border-[var(--pv-border-subtle)] pt-3">
+                <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--pv-faint)]">
+                  Partes
+                </p>
+                <dl className="mt-2 space-y-2.5">
+                  <Party
+                    label="Emitente"
+                    name={doc.resolvedEmitenteNome}
+                    cnpj={doc.resolvedEmitenteCnpj}
+                  />
+                  <Party
+                    label="Destinatário"
+                    name={doc.resolvedDestinatarioNome}
+                    cnpj={doc.resolvedDestinatarioCnpj}
+                  />
+                  <Party
+                    label={`Tomador (${doc.resolvedTomadorRole})`}
+                    name={doc.resolvedTomadorNome}
+                    cnpj={doc.resolvedTomadorCnpj}
+                  />
+                </dl>
+              </div>
+
+              <div className="mt-3 border-t border-[var(--pv-border-subtle)] pt-3">
+                <button
+                  type="button"
+                  onClick={() => setEventosAberto((v) => !v)}
+                  aria-expanded={eventosAberto}
+                  aria-controls="dfe-eventos-lista"
+                  className="flex w-full items-center justify-between gap-2 rounded-md px-1 py-1 text-left hover:bg-[var(--pv-panel-2)] focus-visible:ring-2 focus-visible:ring-brand-500"
+                  title={eventosAberto ? 'Recolher eventos da nota' : 'Mostrar eventos da nota'}
+                >
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <History className="h-3.5 w-3.5 shrink-0 text-[var(--pv-accent)]" />
+                    <span className="truncate text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--pv-faint)]">
+                      Eventos da nota
+                    </span>
+                    {eventosData?.length ? (
+                      <Badge variant="secondary">{eventosData.length}</Badge>
+                    ) : null}
+                  </span>
+                  <ChevronDown
+                    className={`h-4 w-4 shrink-0 text-[var(--pv-muted)] transition-transform ${eventosAberto ? 'rotate-180' : ''}`}
+                    aria-hidden
+                  />
+                </button>
+                {eventosAberto ? (
+                  eventosLoading ? (
+                    <p className="mt-2 px-1 text-xs text-[var(--pv-muted)]" role="status">
+                      Carregando eventos…
+                    </p>
+                  ) : eventosData && eventosData.length > 0 ? (
+                    <ol
+                      id="dfe-eventos-lista"
+                      aria-label="Eventos da nota fiscal"
+                      className="mt-2 space-y-2"
+                    >
+                      {eventosData.map((evento) => {
+                        const statusEvento = dfeEventoStatusDisplay(evento.status)
+                        return (
+                          <li
+                            key={evento.id}
+                            className="rounded-md border border-[var(--pv-border)] bg-[var(--pv-panel-2)] p-2"
+                          >
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-xs font-semibold text-[var(--pv-text)]">
+                                {dfeEventoLabel(evento.tpEvento, evento.descricaoEvento)}
+                              </span>
+                              <Badge variant={statusEvento.variant}>{statusEvento.label}</Badge>
+                              {evento.efeito === 'cancelado' ? (
+                                <Badge variant="danger">Cancelou a nota</Badge>
+                              ) : null}
+                            </div>
+                            <p className="mt-1 text-[10px] text-[var(--pv-muted)]">
+                              {formatDfeEmission(evento.dataEvento)} · Seq.{' '}
+                              {evento.nSeqEvento ?? '—'}
+                              {evento.nsu ? ` · NSU ${evento.nsu}` : ''}
+                            </p>
+                            {evento.descricaoEvento ? (
+                              <p className="mt-1 text-[11px] text-[var(--pv-text)]">
+                                {evento.descricaoEvento}
+                              </p>
+                            ) : null}
+                            {evento.temXml ? (
+                              <p className="mt-0.5 text-[10px] text-[var(--pv-muted)]">
+                                XML do evento preservado no acervo.
+                              </p>
+                            ) : null}
+                          </li>
+                        )
+                      })}
+                    </ol>
+                  ) : (
+                    <p id="dfe-eventos-lista" className="mt-2 px-1 text-xs text-[var(--pv-muted)]">
+                      Nenhum evento registrado para esta nota.
+                    </p>
+                  )
+                ) : null}
+              </div>
+
+              <div className="mt-3 border-t border-[var(--pv-border-subtle)] pt-3">
+                <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--pv-faint)]">
+                  Integridade
+                </p>
+                <div className="mt-1.5 flex items-start gap-1.5">
+                  <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--pv-success)]" />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[11px] font-medium text-[var(--pv-success)]">
+                      Verificado no repositório local
+                    </p>
+                    <p
+                      className="mt-0.5 break-all font-mono text-[10px] text-[var(--pv-muted)]"
+                      title={doc.xmlHash || undefined}
+                    >
+                      {doc.xmlHash
+                        ? `SHA-256 ${doc.xmlHash.slice(0, 16)}…${doc.xmlHash.slice(-8)}`
+                        : 'SHA-256 não registrado'}
+                    </p>
+                  </div>
+                  {doc.xmlHash ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyHash()}
+                      className="shrink-0 rounded p-1 text-[var(--pv-muted)] hover:text-[var(--pv-text)] focus-visible:ring-2 focus-visible:ring-brand-500"
+                      aria-label="Copiar SHA-256"
+                      title="Copiar SHA-256"
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            </aside>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button variant="secondary" size="sm" onClick={handleDownloadXml}>
-              <FileCode2 className="h-4 w-4" />
-              Baixar XML
-            </Button>
-            <Button variant="secondary" size="sm" onClick={handleDownloadOrPrintPdf}>
-              {pdfBlobUrl ? (
-                <>
-                  <Download className="h-4 w-4" />
-                  Baixar PDF (DANFE)
-                </>
-              ) : (
-                <>
-                  <Printer className="h-4 w-4" />
-                  Imprimir / Salvar PDF
-                </>
-              )}
-            </Button>
-            <Button size="sm" onClick={() => onOpenChange(false)}>
-              Fechar
-            </Button>
-          </div>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+
+          <DialogFooter className="mx-0 mb-0 shrink-0 gap-2 border-t border-[var(--pv-border)] bg-[var(--pv-panel-2)] px-5 py-3 sm:justify-between">
+            <div className="flex min-w-0 items-center gap-1.5 text-xs text-[var(--pv-muted)]">
+              <ShieldCheck className="h-4 w-4 shrink-0 text-[var(--pv-success)]" />
+              <span className="truncate">
+                Arquivo auditado no repositório local
+                {doc.xmlHash ? ` · SHA-256: ${doc.xmlHash.slice(0, 12)}…` : ''}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="secondary" size="sm" onClick={handleDownloadXml}>
+                <FileCode2 className="h-4 w-4" />
+                Baixar XML
+              </Button>
+              <Button variant="secondary" size="sm" onClick={handleDownloadOrPrintPdf}>
+                {pdfBlobUrl ? (
+                  <>
+                    <Download className="h-4 w-4" />
+                    Baixar PDF (DANFE)
+                  </>
+                ) : (
+                  <>
+                    <Printer className="h-4 w-4" />
+                    Imprimir / Salvar PDF
+                  </>
+                )}
+              </Button>
+              <Button size="sm" onClick={() => onOpenChange(false)}>
+                Fechar
+              </Button>
+            </div>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <DfeImpostosDialog
+        open={impostosAberto}
+        onOpenChange={setImpostosAberto}
+        documentId={doc.id}
+        modelo={doc.modelo}
+      />
+    </>
   )
 }
 

@@ -15,6 +15,12 @@ export interface ColetaCompetenciasDeps {
     processados: number
     chaves: number
     erros: number
+    /** Linhas adiadas pelo orçamento durável de recuperação de sessão. */
+    adiadas?: number
+    /** Linhas encerradas como `sem-dados` (empresa não é contribuinte no SIGA). */
+    semDados?: number
+    /** Próximo prazo devido devolvido pelo runner (fila/recuperação). */
+    proximaEm?: string | null
     porEmpresa: Array<{ companyId: string; erro: string | null }>
   }>
 }
@@ -75,6 +81,36 @@ export function criarColetaCompetencias(deps: ColetaCompetenciasDeps): Especiali
 
       if (resumo.chaves > 0) {
         return { tipo: 'progresso', proximoEm: em(contexto.agora, 30 * MINUTO) }
+      }
+
+      // Empresa em orçamento de recuperação: o runner não abriu sessão e
+      // adiou as linhas para um prazo. O orquestrador acorda exatamente nele —
+      // nunca transforma uma espera de 5 min em estacionamento de 24 h.
+      if ((resumo.adiadas ?? 0) > 0) {
+        const alvo = resumo.proximaEm ? Date.parse(resumo.proximaEm) : Number.NaN
+        const minimo = contexto.agora.getTime() + MINUTO
+        return {
+          tipo: 'aguardar',
+          motivo: 'recuperacao-em-espera',
+          proximoEm: new Date(
+            Number.isFinite(alvo) ? Math.max(alvo, minimo) : minimo,
+          ).toISOString(),
+        }
+      }
+
+      // Nada devido AGORA, mas há retomada agendada (linha em backoff, mês
+      // parcial para amanhã ou recuperação): acorda no prazo exato, nunca
+      // estaciona 24 h e perde o ciclo de 5/15/60 min.
+      if (resumo.proximaEm) {
+        const alvoMs = Date.parse(resumo.proximaEm)
+        if (Number.isFinite(alvoMs)) {
+          const minimo = contexto.agora.getTime() + MINUTO
+          return {
+            tipo: 'aguardar',
+            motivo: 'proxima-retomada',
+            proximoEm: new Date(Math.max(alvoMs, minimo)).toISOString(),
+          }
+        }
       }
 
       return {

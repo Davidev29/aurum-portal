@@ -300,10 +300,35 @@ export function counts(db: AppDatabase, companyId?: string | null): DfeChaveJobC
 }
 
 /**
- * Jobs prontos para rodar: pendentes ou erros com retry vencido.
+ * Predicado dos jobs prontos para rodar: pendentes ou erros com retry vencido.
  * `maxAttempts` impede que um erro TERMINAL (nextRetryAt nulo) volte para a fila
- * a cada execução para sempre.
+ * a cada execução para sempre. Exportado para que o progresso da UI conte
+ * exatamente a mesma fila que o worker vai drenar (nunca uma cópia da regra).
  */
+export function dueWhere(nowIso: string, maxAttempts = 5) {
+  return or(
+    eq(dfeChaveJobs.status, 'pendente'),
+    and(
+      eq(dfeChaveJobs.status, 'erro'),
+      lt(dfeChaveJobs.attempts, maxAttempts),
+      or(isNull(dfeChaveJobs.nextRetryAt), lte(dfeChaveJobs.nextRetryAt, nowIso)),
+    ),
+    // Estados de espera longa (resumo aguardando manifestação, sem acesso
+    // 641, modelo não distribuível): tentam de novo com backoff, com teto
+    // maior, mas nunca viram loop infinito.
+    and(
+      inArray(dfeChaveJobs.status, [
+        'aguardando_ciencia',
+        'sem_acesso',
+        'nao_distribuivel',
+        'bloqueado',
+      ]),
+      lt(dfeChaveJobs.attempts, maxAttempts * 6),
+      or(isNull(dfeChaveJobs.nextRetryAt), lte(dfeChaveJobs.nextRetryAt, nowIso)),
+    ),
+  )
+}
+
 export function listDue(
   db: AppDatabase,
   nowIso: string,
@@ -313,29 +338,7 @@ export function listDue(
   return db
     .select()
     .from(dfeChaveJobs)
-    .where(
-      or(
-        eq(dfeChaveJobs.status, 'pendente'),
-        and(
-          eq(dfeChaveJobs.status, 'erro'),
-          lt(dfeChaveJobs.attempts, maxAttempts),
-          or(isNull(dfeChaveJobs.nextRetryAt), lte(dfeChaveJobs.nextRetryAt, nowIso)),
-        ),
-        // Estados de espera longa (resumo aguardando manifestação, sem acesso
-        // 641, modelo não distribuível): tentam de novo com backoff, com teto
-        // maior, mas nunca viram loop infinito.
-        and(
-          inArray(dfeChaveJobs.status, [
-            'aguardando_ciencia',
-            'sem_acesso',
-            'nao_distribuivel',
-            'bloqueado',
-          ]),
-          lt(dfeChaveJobs.attempts, maxAttempts * 6),
-          or(isNull(dfeChaveJobs.nextRetryAt), lte(dfeChaveJobs.nextRetryAt, nowIso)),
-        ),
-      ),
-    )
+    .where(dueWhere(nowIso, maxAttempts))
     .orderBy(asc(dfeChaveJobs.createdAt))
     .limit(limit)
     .all()

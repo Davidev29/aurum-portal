@@ -45,9 +45,17 @@ export interface SigaSessaoManager {
   /** Bearer observado na partição da sessão (memória do main; opcional). */
   authorizationFor?(id: string): string | null
   /** Descarta o Bearer capturado antes de forçar renovação (opcional). */
-  esquecerAuthorization?(id: string): void
+  esquecerAuthorization?(id: string, geracao?: number): void
   /** Expiração (ms) do Bearer capturado (opcional). */
   authorizationExpiraEm?(id: string): number | null
+  /** Geração do Bearer atual: um 401 só invalida o token que ele usou (opcional). */
+  authorizationGeneration?(id: string): number | null
+  /** Contadores de diagnóstico da captura de Bearer (opcional; nunca valores). */
+  authorizationDiagnosticsFor?(id: string): {
+    apiRequests: number
+    apiWithAuth: number
+    tokenEndpoint: number
+  } | null
   /**
    * Reinício duro da autenticação da sessão (limpa cookies/storage da partição
    * e recarrega). Usado só quando o SSO persistido está morto e a reautenticação
@@ -71,6 +79,10 @@ export interface SigaSessaoFonteDeps {
   /** Tempo máximo aguardando o XLSX ficar pronto (default 5 min por mês). */
   downloadTimeoutMs?: number
   downloadPollMs?: number
+  /** Espera pelo Bearer depois de recarregar a página (default 8 s). */
+  tokenWaitMs?: number
+  /** Espera pelo Bearer depois de limpar a partição (default 12 s). */
+  tokenWaitAfterResetMs?: number
   /** Teto de meses por chamada (default 36). */
   maxMeses?: number
   /** Teto de páginas da listagem por documento (itens, size 100). */
@@ -85,6 +97,84 @@ export class SigaSessaoError extends Error {
     this.code = code
     this.name = 'SigaSessaoError'
   }
+}
+
+/**
+ * A empresa não aparece na seleção de contribuintes do SIGA (lista vazia e
+ * estável). Não é falha de rede, token ou certificado: não adianta retentar o
+ * mesmo mês; o chamador encerra a empresa e segue para a próxima.
+ */
+export class SigaNaoContribuinteError extends SigaSessaoError {
+  constructor() {
+    super(
+      'siga-nao-contribuinte',
+      'A empresa não aparece como contribuinte no SIGA (seleção vazia para este certificado).',
+    )
+    this.name = 'SigaNaoContribuinteError'
+  }
+}
+
+/**
+ * Classe estável de uma falha da coleta SIGA (nunca carrega segredo). Decide a
+ * política durável de recuperação: SESSAO/CERTIFICADO escalam a cascata
+ * L1→L4; CONTRATO, THROTTLE, CAPTCHA e TRANSIENTE têm prazo próprio e não
+ * limpam a partição.
+ */
+export type SigaFalhaClasse =
+  'SESSAO' | 'CERTIFICADO' | 'CAPTCHA' | 'THROTTLE' | 'CONTRATO' | 'TRANSIENTE' | 'DESCONHECIDO'
+
+/** Códigos do SIGA que são fila/porta instável, não quebra de sessão ou contrato. */
+const CODIGOS_TRANSITORIOS = new Set([
+  'siga-download-timeout',
+  'siga-solicitacao-duplicada',
+  'siga-solicitacao-sumiu',
+  'siga-solicitacao-falhou',
+])
+
+/**
+ * Classifica a falha pelo tipo/código primeiro e pelo texto depois.
+ * Determinística: a mesma entrada vira sempre a mesma classe.
+ */
+export function classificarFalhaSiga(erro: unknown): SigaFalhaClasse {
+  const texto = (erro instanceof Error ? erro.message : String(erro ?? '')).toLowerCase()
+  if (erro instanceof SigaSessaoError) {
+    // Código explícito vence o texto: a mensagem genérica de sessão cita
+    // "certificado, captcha ou desafio" e não pode virar CAPTCHA/CERTIFICADO.
+    switch (erro.code) {
+      case 'siga-certificado-ausente':
+        return 'CERTIFICADO'
+      case 'siga-nao-contribuinte':
+        return 'CONTRATO'
+      case 'siga-sessao-sem-token':
+      case 'siga-sessao-nao-autenticada':
+      case 'siga-sessao-timeout':
+      case 'siga-contribuinte-nao-abriu':
+        return 'SESSAO'
+    }
+    if (CODIGOS_TRANSITORIOS.has(erro.code)) {
+      // HTTP explícito na mensagem ainda vence (401/429/5xx têm política própria).
+      if (/http\s*40[13]|bearer ausente|bearer inv/.test(texto)) return 'SESSAO'
+      if (/http\s*429|consumo indevido/.test(texto)) return 'THROTTLE'
+      if (/http\s*5\d\d/.test(texto)) return 'TRANSIENTE'
+      return 'TRANSIENTE'
+    }
+  }
+  if (/http\s*40[13]|bearer ausente|bearer inv[aá]lido/.test(texto)) return 'SESSAO'
+  if (/http\s*429|consumo indevido|m[uú]ltiplas consultas/.test(texto)) return 'THROTTLE'
+  if (
+    /http\s*5\d\d|etimedout|econnreset|enotfound|timeout|socket hang up|rede inst[aá]vel/.test(
+      texto,
+    )
+  ) {
+    return 'TRANSIENTE'
+  }
+  if (/captcha|rob[oô]/.test(texto)) return 'CAPTCHA'
+  if (/certificad|e-cnpj/.test(texto)) return 'CERTIFICADO'
+  if (/sess[aã]o|login|autentic|bearer|sso|token/.test(texto)) return 'SESSAO'
+  if (/planilha|xlsx|layout|cab[eç]alho|parse|schema|contrato|exporta[cç][aã]o/.test(texto)) {
+    return 'CONTRATO'
+  }
+  return 'DESCONHECIDO'
 }
 
 /**
@@ -107,8 +197,43 @@ const VARIANTES_ITENS = [
  * nunca cria, altera ou vaza credencial.
  */
 export const SIGA_TOKEN_HOOK_SCRIPT = String.raw`(() => {
-  if (window.__pvSigaTokenHook) return;
-  window.__pvSigaTokenHook = true;
+  // Só o frame principal: o refresh do Keycloak em iframe oculto não é nosso.
+  if (window.top !== window) return;
+  if (window.__pvSigaTokenHookV2) return;
+  window.__pvSigaTokenHookV2 = true;
+  // Slot ÚNICO, não-enumerável e só em memória: some na navegação e nunca vai
+  // a storage, cookie, window.name ou histórico.
+  let atual = null;
+  let atualExp = 0;
+  try {
+    Object.defineProperty(window, '__pvSigaToken', {
+      configurable: true,
+      enumerable: false,
+      get: () => atual,
+      set: (v) => { atual = typeof v === 'string' && /^Bearer\s+\S+/i.test(v) ? v : null; },
+    });
+  } catch {}
+  try {
+    window.addEventListener('pagehide', () => { atual = null; atualExp = 0; });
+  } catch {}
+  const expDoToken = (valor) => {
+    try {
+      const partes = String(valor || '').replace(/^Bearer\s+/i, '').split('.');
+      if (partes.length !== 3) return null;
+      const b64 = partes[1].replace(/-/g, '+').replace(/_/g, '/');
+      const payload = JSON.parse(atob(b64 + '==='.slice((b64.length + 3) % 4)));
+      return typeof payload.exp === 'number' ? payload.exp * 1000 : null;
+    } catch { return null; }
+  };
+  // Só guarda JWT vivo e nunca regride para um token mais velho.
+  const guardarToken = (valor) => {
+    const v = typeof valor === 'string' ? valor.trim() : '';
+    if (!/^Bearer\s+\S+/i.test(v)) return;
+    const exp = expDoToken(v);
+    if (exp === null || exp <= Date.now() || exp <= atualExp) return;
+    atual = v;
+    atualExp = exp;
+  };
   // Só aceita o Bearer de chamadas da PRÓPRIA origem para /api/v1: nunca
   // reutiliza token de outra audiência/host que a página venha a contactar.
   const aceitar = (url) => {
@@ -118,9 +243,26 @@ export const SIGA_TOKEN_HOOK_SCRIPT = String.raw`(() => {
     } catch { return false; }
   };
   const guardar = (valor, url) => {
-    const v = typeof valor === 'string' ? valor.trim() : '';
     if (!aceitar(url)) return;
-    if (/^Bearer\s+\S+/i.test(v)) window.__pvSigaToken = v;
+    guardarToken(valor);
+  };
+  // O access_token também nasce na resposta do endpoint de token do Keycloak
+  // (refresh/silent SSO). Observar a RESPOSTA dá o Bearer antes de a SPA usá-lo
+  // em /api/v1 — sem esperar a corrida da primeira chamada.
+  const ehEndpointDeToken = (url) => {
+    try {
+      const u = new URL(String(url || ''), location.href);
+      return u.hostname === 'sso.sefaz.ce.gov.br' &&
+        u.pathname.endsWith('/protocol/openid-connect/token');
+    } catch { return false; }
+  };
+  const guardarResposta = (texto) => {
+    try {
+      const dados = JSON.parse(texto);
+      if (dados && typeof dados.access_token === 'string' && dados.access_token) {
+        guardarToken('Bearer ' + dados.access_token);
+      }
+    } catch {}
   };
   try {
     const fetchOriginal = window.fetch;
@@ -134,14 +276,35 @@ export const SIGA_TOKEN_HOOK_SCRIPT = String.raw`(() => {
           if (typeof headers.get === 'function') guardar(headers.get('Authorization'), url);
           else guardar(headers.Authorization || headers.authorization, url);
         }
-      } catch {}
-      return fetchOriginal.apply(this, args);
+        if (ehEndpointDeToken(url)) {
+          const promessa = fetchOriginal.apply(this, args);
+          try {
+            // Lê uma CÓPIA da resposta: a SPA recebe a original intacta e a
+            // mesma promise (nada é aguardado no caminho dela).
+            promessa.then((res) => {
+              try { res.clone().text().then(guardarResposta, () => {}); } catch {}
+            }, () => {});
+          } catch {}
+          return promessa;
+        }
+        return fetchOriginal.apply(this, args);
+      } catch {
+        return fetchOriginal.apply(this, args);
+      }
     };
   } catch {}
   try {
     const openOriginal = XMLHttpRequest.prototype.open;
     XMLHttpRequest.prototype.open = function (metodo, url) {
       try { this.__pvSigaUrl = url; } catch {}
+      if (ehEndpointDeToken(url) && !this.__pvSigaTokenObs) {
+        try {
+          this.__pvSigaTokenObs = true;
+          this.addEventListener('load', function () {
+            try { guardarResposta(this.responseText); } catch {}
+          });
+        } catch {}
+      }
       return openOriginal.apply(this, arguments);
     };
     const setOriginal = XMLHttpRequest.prototype.setRequestHeader;
@@ -160,7 +323,18 @@ export const SIGA_TOKEN_HOOK_SCRIPT = String.raw`(() => {
  * só como fallback do hook.
  */
 function authHeaderJs(token: string | null): string {
-  return `const token = ${token ? JSON.stringify(token) : 'null'} || window.__pvSigaToken || null;
+  return `const expiraMs = (v) => {
+  try {
+    const partes = String(v || '').replace(/^Bearer\\s+/i, '').split('.');
+    if (partes.length !== 3) return 0;
+    const b64 = partes[1].replace(/-/g, '+').replace(/_/g, '/');
+    const dados = JSON.parse(atob(b64 + '==='.slice((b64.length + 3) % 4)));
+    return typeof dados.exp === 'number' ? dados.exp * 1000 : 0;
+  } catch { return 0; }
+};
+// Fallback da página só se ainda estiver vivo: token vencido não é repetido.
+const daPagina = window.__pvSigaToken && expiraMs(window.__pvSigaToken) > Date.now() ? window.__pvSigaToken : null;
+const token = ${token ? JSON.stringify(token) : 'null'} || daPagina || null;
 const auth = token ? { Authorization: token } : {};
 // O Angular HttpClient manda X-XSRF-TOKEN lendo o cookie XSRF-TOKEN; o fetch
 // cru não faz isso sozinho.
@@ -179,6 +353,8 @@ const sleepPadrao = (ms: number): Promise<void> => new Promise((r) => setTimeout
 
 /** Quantas sessões novas a condução pode abrir na mesma empresa. */
 const TENTATIVAS_SESSAO = 2
+/** Quantas vezes uma sessão manual/erro é reiniciada antes de desistir dela. */
+const MAX_RECUPERACOES_SESSAO = 2
 
 /**
  * Erro transitório (sessão/entrada/lista/download) merece uma segunda sessão.
@@ -207,6 +383,13 @@ export function mascararSegredos(texto: string): string {
         /Bearer\s+(?:[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|[A-Za-z0-9._~+/=-]{20,})/gi,
         'Bearer [REDACTED]',
       )
+      // JSON de token (ex.: corpo do endpoint do Keycloak) antes da regra solta.
+      .replace(
+        /(["']?(?:access_token|refresh_token|id_token|session_code)["']?\s*:\s*["']?)[^"'&\s,}]+/gi,
+        '$1[REDACTED]',
+      )
+      // JWT solto, sem o prefixo Bearer.
+      .replace(/\b[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}\b/g, '[REDACTED]')
       .replace(
         /((?:access_token|refresh_token|id_token|session_code|JSESSIONID|token|code)=)[^&;\s"']+/gi,
         '$1[REDACTED]',
@@ -563,6 +746,8 @@ export function createSigaSessaoFonte(deps: SigaSessaoFonteDeps): SigaXlsxFonte 
   const downloadPollMs = deps.downloadPollMs ?? 5_000
   const maxMeses = deps.maxMeses ?? 36
   const maxPaginasItens = deps.maxPaginasItens ?? 50
+  const tokenWaitMs = deps.tokenWaitMs ?? 8_000
+  const tokenWaitAfterResetMs = deps.tokenWaitAfterResetMs ?? 12_000
   const now = deps.now ?? (() => new Date())
   const sleep = deps.sleep ?? sleepPadrao
 
@@ -573,7 +758,10 @@ export function createSigaSessaoFonte(deps: SigaSessaoFonteDeps): SigaXlsxFonte 
    * à página de Downloads. Uma vez por coleta (o chamador controla).
    */
   async function renovarPagina(sessionId: string, cnpjDigitos: string): Promise<void> {
-    deps.sessions.esquecerAuthorization?.(sessionId)
+    // Só descarta o token que está sendo substituído: se outra lane renovou
+    // entre a decisão e aqui, a geração mudou e o token novo é preservado.
+    const geracao = deps.sessions.authorizationGeneration?.(sessionId) ?? undefined
+    deps.sessions.esquecerAuthorization?.(sessionId, geracao)
     try {
       await deps.sessions.executeInSession(sessionId, 'location.reload(); "recarregando"', 3_000)
     } catch {
@@ -603,62 +791,127 @@ export function createSigaSessaoFonte(deps: SigaSessaoFonteDeps): SigaXlsxFonte 
     }
   }
 
-  /** Renova proativamente quando o Bearer está a menos de 5 min de expirar. */
+  /**
+   * Renova proativamente quando o Bearer está perto de expirar.
+   *
+   * Margem de 60 s (não 5 min fixos): o access token do Keycloak vive ~5 min,
+   * então uma margem de 5 min faria reload em TODA chamada. Depois de renovar,
+   * espera o novo Bearer: repetir a chamada sem token seria um 401 garantido.
+   */
   async function renovarSeNecessario(sessionId: string, cnpjDigitos: string): Promise<void> {
     const exp = deps.sessions.authorizationExpiraEm?.(sessionId) ?? null
-    if (exp !== null && exp <= Date.now() + 5 * 60_000) {
-      await renovarPagina(sessionId, cnpjDigitos)
+    if (exp === null || exp > Date.now() + 60_000) return
+    await renovarComProva(sessionId, cnpjDigitos)
+  }
+
+  /** Renova a página UMA vez e só segue com Bearer comprovado. */
+  async function renovarComProva(sessionId: string, cnpjDigitos: string): Promise<void> {
+    // Outra lane já renovou (token com folga)? Não recarrega por um 401
+    // atrasado: só comprova o Bearer e segue.
+    const exp = deps.sessions.authorizationExpiraEm?.(sessionId) ?? null
+    const folgado = exp !== null && exp > Date.now() + 60_000
+    if (!folgado) await renovarPagina(sessionId, cnpjDigitos)
+    if (await esperarBearer(sessionId, tokenWaitMs)) return
+    logger.warn('dfe.siga.sem_token', diagnosticoToken(sessionId))
+    throw new SigaSessaoError(
+      'siga-sessao-sem-token',
+      'A sessão SIGA não emitiu Bearer após a renovação; a coleta será retentada.',
+    )
+  }
+
+  /** Bearer utilizável: capturado no main ou observado pela página (fallback). */
+  async function temBearer(sessionId: string): Promise<boolean> {
+    if (deps.sessions.authorizationFor?.(sessionId)) return true
+    try {
+      return Boolean(
+        await deps.sessions.executeInSession(sessionId, 'Boolean(window.__pvSigaToken)', 2_000),
+      )
+    } catch {
+      return false
+    }
+  }
+
+  /** Espera o Bearer aparecer sem martelar a página. */
+  async function esperarBearer(sessionId: string, ms: number): Promise<boolean> {
+    const limite = Date.now() + ms
+    for (;;) {
+      if (await temBearer(sessionId)) return true
+      if (Date.now() >= limite) return false
+      await sleep(250)
+    }
+  }
+
+  /** Diagnóstico sem segredo: só contadores e expiração. */
+  function diagnosticoToken(sessionId: string): Record<string, unknown> {
+    const d = deps.sessions.authorizationDiagnosticsFor?.(sessionId) ?? null
+    return {
+      apiRequests: d?.apiRequests ?? null,
+      apiWithAuth: d?.apiWithAuth ?? null,
+      tokenEndpoint: d?.tokenEndpoint ?? null,
+      expiraEm: deps.sessions.authorizationExpiraEm?.(sessionId) ?? null,
     }
   }
 
   /**
-   * Garante um Bearer utilizável antes do mês: renova se perto de expirar e,
-   * se não houver token, recarrega, refaz a condução uma vez e espera a captura.
+   * Garante um Bearer utilizável antes do mês.
+   *
+   * Ordem determinística: chega à página de Downloads (é ela que dispara a
+   * chamada autenticada da SPA), recarrega a rota para reinicializar o adapter
+   * Keycloak, e espera o Bearer (captura no main ou resposta do endpoint de
+   * token observada pelo hook). Só então reinicia a partição isolada. Nunca
+   * chama a API sem token.
    */
   async function garantirToken(sessionId: string, cnpjDigitos: string): Promise<void> {
-    if (deps.sessions.authorizationFor?.(sessionId)) {
+    if (await temBearer(sessionId)) {
       await renovarSeNecessario(sessionId, cnpjDigitos)
       return
     }
-    try {
-      await deps.sessions.executeInSession(sessionId, 'location.reload(); "recarregando"', 3_000)
-    } catch {
-      /* reload destrói o contexto */
-    }
-    await sleep(Math.min(authPollMs, 3_000))
+    // 1) Rota de Downloads primeiro: é ela que dispara GET /api/v1/solicitacoes.
     try {
       await garantirContribuinte(sessionId, formatDocument(cnpjDigitos), cnpjDigitos)
     } catch {
-      /* a falha real aparece na chamada seguinte */
+      /* a falha real aparece na espera seguinte */
     }
-    const limite = Date.now() + 8_000
-    while (!deps.sessions.authorizationFor?.(sessionId) && Date.now() < limite) {
-      await sleep(250)
-    }
-    // Último recurso automático: se nem o reload nem a recondução emitiram
-    // Bearer, a sessão SSO persistida está morta. Limpa a partição isolada
-    // (cliente+certificado) e refaz o login por certificado do zero.
-    if (!deps.sessions.authorizationFor?.(sessionId) && deps.sessions.limparArmazenamento) {
+    // 2) Reload NA rota certa: reinicializa o Keycloak e remonta a SPA. Se cair
+    // no SSO, `renovarPagina` reconduz pelo certificado antes de qualquer
+    // reinício duro da partição.
+    await renovarPagina(sessionId, cnpjDigitos)
+    if (await esperarBearer(sessionId, tokenWaitMs)) return
+    // 3) Último recurso: partição isolada envenenada. Limpa e refaz o login.
+    if (deps.sessions.limparArmazenamento) {
+      let limpou = false
       try {
         await deps.sessions.limparArmazenamento(sessionId)
-      } catch {
-        /* sem permissão de limpar: segue com o erro original */
+        limpou = true
+      } catch (err) {
+        logger.warn('dfe.siga.reinicio_recusado', {
+          motivo: mascararSegredos(err instanceof Error ? err.message : String(err)).slice(0, 200),
+        })
       }
-      await sleep(Math.min(Math.max(authPollMs, 1_000), 5_000))
-      try {
-        await garantirContribuinte(sessionId, formatDocument(cnpjDigitos), cnpjDigitos)
-      } catch {
-        /* a falha real aparece na chamada seguinte */
-      }
-      const limite2 = Date.now() + 12_000
-      while (!deps.sessions.authorizationFor?.(sessionId) && Date.now() < limite2) {
-        await sleep(250)
+      // Sem limpeza não há por que repetir o login no mesmo estado: falha como
+      // sessão e deixa o backoff durável (L3/L4) conduzir a próxima tentativa.
+      if (limpou) {
+        await sleep(Math.min(Math.max(authPollMs, 1_000), 5_000))
+        try {
+          await garantirContribuinte(sessionId, formatDocument(cnpjDigitos), cnpjDigitos)
+        } catch {
+          /* a falha real aparece na espera seguinte */
+        }
+        if (await esperarBearer(sessionId, tokenWaitAfterResetMs)) return
       }
     }
+    logger.warn('dfe.siga.sem_token', diagnosticoToken(sessionId))
+    // Sem Bearer não há chamada que possa dar certo: falha como sessão
+    // (retentável), nunca como 401 garantido na API.
+    throw new SigaSessaoError(
+      'siga-sessao-sem-token',
+      'A sessão SIGA não emitiu Bearer após reiniciar a partição; a coleta será retentada.',
+    )
   }
 
-  async function esperarAutenticada(sessionId: string): Promise<void> {
+  async function esperarAutenticada(sessionId: string, cnpjDigitos: string): Promise<void> {
     const limite = Date.now() + authTimeoutMs
+    let recuperacoes = 0
     for (;;) {
       // Aviso modal do SIGA bloqueia a navegação: usa a MESMA política
       // conservadora do driver (só diálogo, só rótulo seguro, nunca termo).
@@ -679,10 +932,53 @@ export function createSigaSessaoFonte(deps: SigaSessaoFonteDeps): SigaXlsxFonte 
       }
       const sessao = deps.sessions.list().find((s) => s.id === sessionId)
       if (sessao?.status === 'authenticated') return
-      if (sessao?.status === 'manual' || sessao?.status === 'error') {
+      const travada = sessao?.status === 'manual' || sessao?.status === 'error'
+      // Sessão travada em worker oculto: ninguém vai clicar por ela. Reinicia
+      // a partição isolada (cookies/SSO velhos) e refaz o login por certificado
+      // sozinho, sem revelar nada e sem pedir nada ao usuário.
+      if (travada && recuperacoes < MAX_RECUPERACOES_SESSAO && deps.sessions.limparArmazenamento) {
+        recuperacoes += 1
+        logger.info('dfe.siga.sessao_reinicio', {
+          tentativa: recuperacoes,
+          estado: sessao?.status,
+        })
+        deps.sessions.esquecerAuthorization?.(sessionId)
+        try {
+          await deps.sessions.limparArmazenamento(sessionId)
+        } catch (err) {
+          // Orçamento de reinício esgotado ou partição indisponível: não gasta
+          // novo login no mesmo estado; o backoff durável decide a retomada.
+          logger.warn('dfe.siga.sessao_reinicio_recusado', {
+            motivo: mascararSegredos(err instanceof Error ? err.message : String(err)).slice(
+              0,
+              200,
+            ),
+          })
+          throw new SigaSessaoError(
+            'siga-sessao-nao-autenticada',
+            `Sessão SIGA em "${sessao?.status}" sem permissão de reinício; a coleta será retentada.`,
+          )
+        }
+        await sleep(Math.min(Math.max(authPollMs, 500), 3_000))
+        try {
+          await garantirContribuinte(
+            sessionId,
+            cnpjDigitos ? formatDocument(cnpjDigitos) : '',
+            cnpjDigitos,
+          )
+        } catch {
+          /* a falha real aparece na chamada seguinte */
+        }
+        // Bearer capturado é prova de sessão utilizável, mesmo se a linha de
+        // status atrasar a atualização.
+        if (deps.sessions.authorizationFor?.(sessionId)) return
+        await sleep(authPollMs)
+        continue
+      }
+      if (travada) {
         throw new SigaSessaoError(
           'siga-sessao-nao-autenticada',
-          `Sessão SIGA terminou em "${sessao.status}" (certificado, captcha ou desafio do portal).`,
+          `Sessão SIGA terminou em "${sessao?.status}" (certificado, captcha ou desafio do portal).`,
         )
       }
       if (Date.now() >= limite) {
@@ -716,6 +1012,7 @@ export function createSigaSessaoFonte(deps: SigaSessaoFonteDeps): SigaXlsxFonte 
       { cnpjFormatado, cnpjDigitos, alvo: 'downloads' },
     )
     if (!resultado.ok) {
+      if (resultado.semContribuinte) throw new SigaNaoContribuinteError()
       throw new SigaSessaoError(
         'siga-contribuinte-nao-abriu',
         `A sessão SIGA não chegou à página de Downloads (${resultado.motivo ?? 'sem progresso'}): ${resultado.trace
@@ -777,7 +1074,7 @@ export function createSigaSessaoFonte(deps: SigaSessaoFonteDeps): SigaXlsxFonte 
       if (res?.status === 401 && !renovada) {
         // Bearer expirou no meio do range: renova UMA vez e repete.
         renovada = true
-        await renovarPagina(input.sessionId, input.cnpj)
+        await renovarComProva(input.sessionId, input.cnpj)
         res = await consultar(v.paginaBase, v.tamanho)
       } else if (!res?.ok && res?.status === undefined) {
         // Contexto pode ter sido destruído pela navegação: uma retentativa
@@ -804,7 +1101,7 @@ export function createSigaSessaoFonte(deps: SigaSessaoFonteDeps): SigaXlsxFonte 
       let res = await consultar(variante.paginaBase + n, variante.tamanho)
       if (res?.status === 401 && !renovada) {
         renovada = true
-        await renovarPagina(input.sessionId, input.cnpj)
+        await renovarComProva(input.sessionId, input.cnpj)
         res = await consultar(variante.paginaBase + n, variante.tamanho)
       }
       if (!res?.ok) {
@@ -895,7 +1192,7 @@ export function createSigaSessaoFonte(deps: SigaSessaoFonteDeps): SigaXlsxFonte 
         if (listaAntes?.ok !== false) break
         // 401 = token ainda não observado/vencido: re-semeia e tenta de novo.
         if (listaAntes.status === 401 && tentativa === 0) {
-          await renovarPagina(sessionId, cnpj)
+          await renovarComProva(sessionId, cnpj)
           continue
         }
         throw new SigaSessaoError(
@@ -940,7 +1237,7 @@ export function createSigaSessaoFonte(deps: SigaSessaoFonteDeps): SigaXlsxFonte 
         let solicitacao = await solicitar(formato)
         // Bearer expirou no meio do range: renova UMA vez e repete o POST.
         if (solicitacao?.status === 401) {
-          await renovarPagina(sessionId, cnpj)
+          await renovarComProva(sessionId, cnpj)
           solicitacao = await solicitar(formato)
         }
         // XML pode não ser aceito para a visão/modelo: cai para XLSX na mesma
@@ -1054,7 +1351,7 @@ export function createSigaSessaoFonte(deps: SigaSessaoFonteDeps): SigaXlsxFonte 
         if (atualizada?.ok === false) {
           if (atualizada.status === 401 && !renovada) {
             renovada = true
-            await renovarPagina(sessionId, cnpj)
+            await renovarComProva(sessionId, cnpj)
           }
           continue
         }
@@ -1151,7 +1448,7 @@ export function createSigaSessaoFonte(deps: SigaSessaoFonteDeps): SigaXlsxFonte 
           if (manter) sessoesMantidas.set(companyId, sessao)
         }
         try {
-          await esperarAutenticada(sessao.sessionId)
+          await esperarAutenticada(sessao.sessionId, cnpjDigitos)
           const competencias = await garantirContribuinte(
             sessao.sessionId,
             cnpjFormatado,

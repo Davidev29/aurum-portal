@@ -121,6 +121,46 @@ describe('especialista coleta-competencias', () => {
     })
   })
 
+  it('empresa em recuperação em espera agenda o prazo exato, não 24 h', async () => {
+    const processar = async () => resumo({ adiadas: 2, proximaEm: '2026-12-19T12:05:00.000Z' })
+    const desfecho = await criarColetaCompetencias({ processar }).agir(fatos(), contexto())
+    expect(desfecho).toEqual({
+      tipo: 'aguardar',
+      motivo: 'recuperacao-em-espera',
+      proximoEm: '2026-12-19T12:05:00.000Z',
+    })
+  })
+
+  it('sem-dados encerrado pelo runner estaciona por 24 h como sem-dados', async () => {
+    const processar = async () => resumo({ semDados: 3 })
+    const desfecho = await criarColetaCompetencias({ processar }).agir(fatos(), contexto())
+    expect(desfecho).toEqual({
+      tipo: 'estacionar',
+      motivo: 'sem-dados',
+      recheckEm: '2026-12-20T12:00:00.000Z',
+    })
+  })
+
+  it('nada devido mas com retomada futura agenda o prazo exato, não 24 h', async () => {
+    const processar = async () => resumo({ processados: 0, proximaEm: '2026-12-19T12:05:00.000Z' })
+    const desfecho = await criarColetaCompetencias({ processar }).agir(fatos(), contexto())
+    expect(desfecho).toEqual({
+      tipo: 'aguardar',
+      motivo: 'proxima-retomada',
+      proximoEm: '2026-12-19T12:05:00.000Z',
+    })
+  })
+
+  it('retomada no passado nunca vira laço quente: piso de 1 min', async () => {
+    const processar = async () => resumo({ proximaEm: '2026-12-19T11:00:00.000Z' })
+    const desfecho = await criarColetaCompetencias({ processar }).agir(fatos(), contexto())
+    expect(desfecho).toEqual({
+      tipo: 'aguardar',
+      motivo: 'proxima-retomada',
+      proximoEm: '2026-12-19T12:01:00.000Z',
+    })
+  })
+
   it('agenda a partir de contexto.agora, nunca do relógio real', async () => {
     const outroAgora = new Date('2026-01-02T03:04:05.000Z')
     const desfecho = await criarColetaCompetencias({ processar: async () => resumo() }).agir(

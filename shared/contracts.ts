@@ -354,6 +354,7 @@ export const IPC = {
       listPage: 'dfe:documents:listPage',
       listIds: 'dfe:documents:listIds',
       coletaProgresso: 'dfe:documents:coletaProgresso',
+      coletaCandidato: 'dfe:documents:coletaCandidato',
       partyOptions: 'dfe:documents:partyOptions',
       counts: 'dfe:documents:counts',
       get: 'dfe:documents:get',
@@ -2777,6 +2778,21 @@ export interface AurumBitPortalApi {
           atualizadoEm: string | null
         }>
       >
+      coletaCandidato(input?: { companyId?: string | null }): Promise<{
+        chaveAcesso: string
+        empresa: string
+        modelo: string
+        numero: string | null
+        serie: string | null
+        fase: string
+        detalhe: string | null
+        tentativas: number
+        proximaEm: string | null
+        atualizadoEm: string | null
+        posicao: number
+        naFila: number
+        executando: boolean
+      } | null>
       partyOptions(input?: unknown): Promise<unknown>
       counts(companyId?: string | null): Promise<unknown>
       get(id: string): Promise<unknown>

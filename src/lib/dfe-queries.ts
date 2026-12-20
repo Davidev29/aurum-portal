@@ -85,6 +85,22 @@ export function useDfeColetaProgresso(
   })
 }
 
+/**
+ * Nota candidata do momento (em execução ou próxima da fila). Polla a cada 4 s
+ * só enquanto `enabled`: é a legenda do progresso, não um histórico.
+ */
+export function useDfeColetaCandidato(companyId: string | null | undefined, enabled = true) {
+  return useQuery({
+    queryKey: ['dfe', 'coletaCandidato', companyId || 'all'] as const,
+    queryFn: () => dfeApi.dfeDocumentsColetaCandidato(companyId),
+    enabled,
+    refetchInterval: enabled ? 4_000 : false,
+    refetchIntervalInBackground: false,
+    staleTime: 0,
+    gcTime: 60_000,
+  })
+}
+
 export function useDfePartyOptions(
   pole: 'emitente' | 'destinatario',
   search: string | null | undefined,

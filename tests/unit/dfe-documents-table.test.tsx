@@ -62,6 +62,7 @@ vi.mock('../../src/lib/dfe-queries', () => ({
   }),
   useDfePartyOptions: () => ({ data: undefined }),
   useDfeColetaProgresso: () => ({ data: [] }),
+  useDfeColetaCandidato: () => ({ data: null }),
   useDfeDocumentPdf: () => ({ data: undefined }),
   useDfeDocumentXml: () => ({ data: undefined }),
   useDfeDocumentEvents: () => ({ data: undefined }),

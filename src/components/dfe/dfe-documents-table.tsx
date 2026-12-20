@@ -35,7 +35,12 @@ import {
 } from '@/components/ui/table'
 import { ScreenSkeleton } from '@/components/ui/primitives'
 import { useClients } from '@/lib/queries'
-import { useDfeColetaProgresso, useDfeDocumentsPage, useDfePartyOptions } from '@/lib/dfe-queries'
+import {
+  useDfeColetaCandidato,
+  useDfeColetaProgresso,
+  useDfeDocumentsPage,
+  useDfePartyOptions,
+} from '@/lib/dfe-queries'
 import {
   dfeDocumentPdf,
   dfeDocumentXml,
@@ -46,7 +51,7 @@ import {
 } from '@/lib/dfe-api'
 import { DfeCombobox, partyOptionId, type DfeComboboxOption } from './dfe-combobox'
 import { DfeConferenciaColetaDialog } from './dfe-conferencia-coleta-dialog'
-import { DfeColetaStatus, statusEmColeta } from './dfe-coleta-status'
+import { DfeColetaCandidatoLegenda, DfeColetaStatus, statusEmColeta } from './dfe-coleta-status'
 import { DfeFilterSelect } from './dfe-filter-select'
 import { DfeRowContextMenu, type DfeRowContextMenuState } from './dfe-row-context-menu'
 import {
@@ -463,6 +468,11 @@ export function DfeDocumentsTable({
   const { data: progressoColeta } = useDfeColetaProgresso(
     companyId,
     chavesEmColeta,
+    enabled && chavesEmColeta.length > 0,
+  )
+  // Legenda do momento: qual nota a fila está tratando agora e a posição dela.
+  const { data: candidatoColeta } = useDfeColetaCandidato(
+    companyId,
     enabled && chavesEmColeta.length > 0,
   )
   const progressoPorChave = React.useMemo(() => {
@@ -1042,6 +1052,7 @@ export function DfeDocumentsTable({
           <span className="text-[var(--pv-muted)]">
             O status e a lista se atualizam sozinhos enquanto houver coleta.
           </span>
+          <DfeColetaCandidatoLegenda candidato={candidatoColeta} />
           <Button
             size="sm"
             variant="secondary"

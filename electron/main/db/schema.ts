@@ -2080,6 +2080,24 @@ export const dfeLeases = sqliteTable(
   (table) => [primaryKey({ columns: [table.dimensao, table.chave] })],
 )
 
+/**
+ * Estado durável da recuperação de sessão SIGA por empresa (camadas L1–L4):
+ * sobrevive a reinício do app, guarda backoff, ciclos e época para não
+ * martelar o portal nem perder o orçamento entre ticks.
+ */
+export const dfeSigaRecuperacao = sqliteTable('dfe_siga_recuperacao', {
+  companyId: text('company_id').primaryKey().notNull(),
+  fase: text('fase').notNull().default('sadio'),
+  /** Classe estável da última falha (SESSAO, CERTIFICADO, CAPTCHA, THROTTLE, CONTRATO...). */
+  classe: text('classe'),
+  motivo: text('motivo'),
+  ciclos: integer('ciclos').notNull().default(0),
+  epoca: integer('epoca').notNull().default(0),
+  proximaEm: text('proxima_em').notNull(),
+  ultimoSucessoEm: text('ultimo_sucesso_em'),
+  atualizadoEm: text('atualizado_em').notNull(),
+})
+
 export type DfeColetaCasoRow = typeof dfeColetaCasos.$inferSelect
 export type NewDfeColetaCasoRow = typeof dfeColetaCasos.$inferInsert
 export type DfeColetaEventoRow = typeof dfeColetaEventos.$inferSelect
@@ -2090,3 +2108,5 @@ export type DfeOrcamentoRow = typeof dfeOrcamentos.$inferSelect
 export type NewDfeOrcamentoRow = typeof dfeOrcamentos.$inferInsert
 export type DfeLeaseRow = typeof dfeLeases.$inferSelect
 export type NewDfeLeaseRow = typeof dfeLeases.$inferInsert
+export type DfeSigaRecuperacaoRow = typeof dfeSigaRecuperacao.$inferSelect
+export type NewDfeSigaRecuperacaoRow = typeof dfeSigaRecuperacao.$inferInsert

@@ -545,6 +545,49 @@ export function backfillPortalJobsToChaves(db: AppDatabase, limit = 5): number {
   return criadas
 }
 
+/**
+ * Puxa para a fila de chaves documentos PRÓPRIOS em coleta cujo XML arquivado é
+ * apenas resumo (`resNFe`) e que não têm job nenhum: sem job eles ficariam em
+ * "Coletando" para sempre. O Portal SVRS atende o emitente e devolve o
+ * `nfeProc` completo, então a mesma chave vira uma tentativa durável.
+ *
+ * Só empresas com certificado e-CNPJ vinculado (o portal exige o A1 do
+ * contribuinte) e só quando o emitente da nota é a própria empresa: resumo de
+ * nota de terceiro espera manifestação, não download.
+ */
+export function backfillDocumentosResumoToChaves(db: AppDatabase, limit = 5): number {
+  const rows = db.all<{ company_id: string; cnpj: string; chave_acesso: string }>(sql`
+    SELECT d.company_id, cl.document AS cnpj, d.chave_acesso
+      FROM dfe_documents d
+      JOIN clients cl ON cl.id = d.company_id
+     WHERE d.status = 'COLETANDO'
+       AND d.xml_path IS NOT NULL
+       AND d.emitente_cnpj = cl.document
+       AND NOT EXISTS (
+         SELECT 1 FROM dfe_chave_jobs c
+          WHERE c.company_id = d.company_id AND c.chave_acesso = d.chave_acesso
+       )
+       AND EXISTS (
+         SELECT 1 FROM certificate_clients cc
+           JOIN certificates ce ON ce.id = cc.certificate_id
+          WHERE cc.client_id = d.company_id AND ce.document_type = 'CNPJ'
+       )
+     ORDER BY d.created_at
+     LIMIT ${Math.max(1, Math.min(limit, 100))}
+  `)
+  let criadas = 0
+  for (const row of rows) {
+    const r = enqueue(db, {
+      companyId: row.company_id,
+      cnpj: row.cnpj,
+      chaves: [row.chave_acesso],
+      origem: 'documento-resumo',
+    })
+    if (r.enfileiradas > 0) criadas += 1
+  }
+  return criadas
+}
+
 /** Enfileira chaves coladas/importadas para uma empresa (idempotente). */
 export function enqueueChavesText(
   db: AppDatabase,

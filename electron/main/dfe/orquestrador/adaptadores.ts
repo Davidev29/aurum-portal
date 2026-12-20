@@ -87,6 +87,9 @@ export function criarEspecialistas(deps: AdaptadoresDeps): Especialista[] {
           processados: r.processados,
           chaves: r.chaves,
           erros: r.erros,
+          adiadas: r.adiadas,
+          semDados: r.semDados,
+          proximaEm: r.proximaEm,
           porEmpresa: r.porEmpresa.map((e) => ({ companyId: e.companyId, erro: e.erro })),
         }
       },

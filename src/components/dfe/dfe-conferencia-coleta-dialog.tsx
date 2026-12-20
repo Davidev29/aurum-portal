@@ -11,10 +11,10 @@ import {
 } from '@/components/ui/dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { useDfeColetaProgresso } from '@/lib/dfe-queries'
+import { useDfeColetaCandidato, useDfeColetaProgresso } from '@/lib/dfe-queries'
 import { useDfeChaveCounts } from '@/lib/dfe-recovery-queries'
 import type { DfeColetaProgresso } from '@/lib/dfe-api'
-import { DfeColetaStatus } from './dfe-coleta-status'
+import { DfeColetaCandidatoLegenda, DfeColetaStatus } from './dfe-coleta-status'
 
 /**
  * Central de conferência da coleta: mostra, por nota, a fase REAL vinda das
@@ -93,6 +93,7 @@ export function DfeConferenciaColetaDialog({
     open && !pausado && chaves.length > 0,
   )
   const { data: counts } = useDfeChaveCounts(companyId, open, 2_500)
+  const { data: candidato } = useDfeColetaCandidato(companyId, open && !pausado)
 
   const mapa = React.useMemo(
     () => new Map((progresso ?? []).map((p) => [p.chaveAcesso, p])),
@@ -134,6 +135,9 @@ export function DfeConferenciaColetaDialog({
             <span className="text-[var(--pv-muted)]">
               {companyId && companyId !== 'all' ? 'Empresa filtrada' : 'Todas as empresas'}
             </span>
+          </div>
+          <div className="mt-1.5">
+            <DfeColetaCandidatoLegenda candidato={candidato} />
           </div>
         </DialogHeader>
 

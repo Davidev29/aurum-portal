@@ -5,10 +5,12 @@ import { gzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 import { createDatabase } from '../../electron/main/db/database'
 import { createClient } from '../../electron/main/db/repositories/clients'
+import { certificateClients, certificates, dfeDocuments } from '../../electron/main/db/schema'
 import * as docRepo from '../../electron/main/dfe/repositories/dfe-documents'
 import * as chaveJobsRepo from '../../electron/main/dfe/repositories/dfe-chave-jobs'
 import { parseChavesNfe } from '../../electron/main/dfe/repositories/dfe-chave-jobs'
 import {
+  backfillDocumentosResumoToChaves,
   enqueueChavesText,
   runChaveRecoveryTick,
   type DfeChaveRecoveryDeps,
@@ -269,5 +271,83 @@ describe('recuperação de NF-e por chave — fluxo real', () => {
     const parsed = parseChavesNfe(`${masked}\n${CHAVE_OK}\n123`)
     expect(parsed.validas).toEqual([CHAVE_OK])
     expect(parsed.invalidas).toEqual(['123'])
+  })
+})
+
+describe('reparo de documentos próprios presos com apenas resumo', () => {
+  const CHAVE_RESUMO = '35261112345678000199550030000099991000099990'
+  const CHAVE_TERCEIRO = '35261199887766000111550030000011111000011110'
+
+  function setupResumo() {
+    const { db, close } = createDatabase(':memory:')
+    const dono = createClient(db, { type: 'PJ', name: 'EMPRESA DONA LTDA', document: ALPHA })
+    const now = new Date().toISOString()
+    db.insert(certificates)
+      .values({
+        id: 'cert-1',
+        label: 'CERT DONO',
+        holderName: 'EMPRESA DONA LTDA',
+        document: ALPHA,
+        documentType: 'CNPJ',
+        subjectDn: `CN=EMPRESA DONA LTDA`,
+        issuerDn: 'CN=AC TESTE',
+        serialHex: 'cert-1',
+        thumbprintSha1: 'cert-1-sha1',
+        thumbprintSha256: 'cert-1-sha256',
+        validFrom: '2025-01-01T00:00:00.000Z',
+        validTo: '2030-01-01T00:00:00.000Z',
+        source: 'windows',
+        installed: true,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run()
+    db.insert(certificateClients)
+      .values({ certificateId: 'cert-1', clientId: dono.id, createdAt: now })
+      .run()
+    const documento = (id: string, chave: string, emitente: string, companyId = dono.id) =>
+      db
+        .insert(dfeDocuments)
+        .values({
+          id,
+          companyId,
+          chaveAcesso: chave,
+          modelo: '55',
+          tipo: 'NF-e',
+          status: 'COLETANDO',
+          emitenteCnpj: emitente,
+          xmlPath: `EMPRESA\\DEPARTAMENTOS\\FISCAL\\NF 55\\2026\\2026-12\\SAIDA\\XML\\${id}.xml`,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run()
+    return { db, close, dono, documento }
+  }
+
+  it('enfileira o documento próprio sem job e não duplica na segunda passada', () => {
+    const { db, close, dono, documento } = setupResumo()
+    try {
+      documento('d1', CHAVE_RESUMO, ALPHA)
+      expect(backfillDocumentosResumoToChaves(db, 5)).toBe(1)
+      const job = chaveJobsRepo.getByCompanyChave(db, dono.id, CHAVE_RESUMO)
+      expect(job?.status).toBe('pendente')
+      expect(job?.origem).toBe('documento-resumo')
+      expect(backfillDocumentosResumoToChaves(db, 5)).toBe(0)
+    } finally {
+      close()
+    }
+  })
+
+  it('não enfileira nota de terceiro nem empresa sem e-CNPJ vinculado', () => {
+    const { db, close, documento } = setupResumo()
+    try {
+      const semCert = createClient(db, { type: 'PJ', name: 'SEM CERT', document: '11444777000161' })
+      documento('d2', CHAVE_TERCEIRO, '99887766000111')
+      documento('d3', CHAVE_RESUMO, '11444777000161', semCert.id)
+      expect(backfillDocumentosResumoToChaves(db, 5)).toBe(0)
+      expect(chaveJobsRepo.list(db)).toHaveLength(0)
+    } finally {
+      close()
+    }
   })
 })

@@ -360,6 +360,17 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
     },
   )
 
+  // Nota candidata do momento (job em execução ou próximo da fila de chaves):
+  // a legenda do progresso na UI sai daqui, não de um espelho em memória.
+  handle(
+    IPC.dfe.documents.coletaCandidato,
+    z.object({ companyId: z.string().optional().nullable() }).optional(),
+    async (input) => {
+      assertEnabled(deps)
+      return progressoRepo.candidatoDaFila(db, input?.companyId, new Date().toISOString())
+    },
+  )
+
   handle(
     IPC.dfe.documents.partyOptions,
     z

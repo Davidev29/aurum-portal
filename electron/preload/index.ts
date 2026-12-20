@@ -312,6 +312,7 @@ const api: Omit<AurumBitPortalApi, 'dfe'> & { dfe: DfeWithObservability } = {
       listPage: (input) => call('dfe:documents:listPage', input),
       listIds: (input) => call('dfe:documents:listIds', input),
       coletaProgresso: (input) => call('dfe:documents:coletaProgresso', input),
+      coletaCandidato: (input) => call('dfe:documents:coletaCandidato', input),
       partyOptions: (input) => call('dfe:documents:partyOptions', input),
       counts: (companyId) => call('dfe:documents:counts', { companyId }),
       get: (id) => call('dfe:documents:get', { id }),

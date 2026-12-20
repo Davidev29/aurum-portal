@@ -23,6 +23,7 @@ vi.mock('../../electron/main/dfe/repositories/dfe-documents', () => ({
 }))
 
 import { runSigaAutomaticoTick } from '../../electron/main/dfe/dfe-siga-automatica'
+import { SigaNaoContribuinteError } from '../../electron/main/dfe/dfe-siga-sessao-fonte'
 
 const CNPJ = '54509552000159'
 
@@ -65,6 +66,7 @@ describe('runSigaAutomaticoTick', () => {
       coletando: 0,
       denegados: 0,
       erros: 0,
+      semContribuinte: 0,
       status: 'não-calibrada',
       porEmpresa: [],
     })
@@ -188,6 +190,27 @@ describe('runSigaAutomaticoTick', () => {
     })
     expect(result.porEmpresa[1]).toMatchObject({ companyId: 'c2', erro: null })
     expect(result.porEmpresa[1]?.modelos[0]).toMatchObject({ modelo: '55', enfileiradas: 1 })
+  })
+
+  it('empresa não contribuinte é pulada com veredito informativo, não erro', async () => {
+    mocks.listarClientes.mockReturnValue([
+      { id: 'c1', type: 'PJ', status: 'active', document: CNPJ, uf: 'CE' },
+      { id: 'c2', type: 'PJ', status: 'active', document: CNPJ, uf: 'CE' },
+    ])
+    mocks.listarCandidatos.mockReturnValue([{}])
+    mocks.resolverAnchor.mockReturnValue(CNPJ)
+    mocks.executarColetaSiga
+      .mockRejectedValueOnce(new SigaNaoContribuinteError())
+      .mockResolvedValueOnce({ companyId: 'c2', cnpj: CNPJ, modelos: [], totalEnfileiradas: 0 })
+    const result = await runSigaAutomaticoTick({ db: {} as never, fonte: {} as never })
+    expect(result.semContribuinte).toBe(1)
+    expect(result.erros).toBe(0)
+    expect(result.porEmpresa[0]).toMatchObject({
+      companyId: 'c1',
+      naoContribuinte: true,
+      erro: null,
+    })
+    expect(result.porEmpresa[1]).toMatchObject({ companyId: 'c2', erro: null })
   })
 
   it('maxEmpresas limita o tick (rotação sem histórico)', async () => {

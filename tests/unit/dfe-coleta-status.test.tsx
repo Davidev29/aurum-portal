@@ -2,8 +2,12 @@
 import * as React from 'react'
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { DfeColetaStatus, statusEmColeta } from '../../src/components/dfe/dfe-coleta-status'
-import type { DfeColetaProgresso } from '../../src/lib/dfe-api'
+import {
+  DfeColetaCandidatoLegenda,
+  DfeColetaStatus,
+  statusEmColeta,
+} from '../../src/components/dfe/dfe-coleta-status'
+import type { DfeColetaCandidato, DfeColetaProgresso } from '../../src/lib/dfe-api'
 
 afterEach(cleanup)
 
@@ -63,5 +67,58 @@ describe('DfeColetaStatus', () => {
     expect(statusEmColeta('AGUARDANDO_CIENCIA')).toBe(true)
     expect(statusEmColeta('COMPLETO')).toBe(false)
     expect(statusEmColeta('CANCELADO')).toBe(false)
+  })
+})
+
+describe('DfeColetaCandidatoLegenda', () => {
+  function candidato(patch: Partial<DfeColetaCandidato>): DfeColetaCandidato {
+    return {
+      chaveAcesso: '35261112345678000199550030000012341000012340',
+      empresa: 'TABULEIRO LTDA',
+      modelo: '65',
+      numero: '1234',
+      serie: '3',
+      fase: 'baixando',
+      detalhe: null,
+      tentativas: 1,
+      proximaEm: null,
+      atualizadoEm: null,
+      posicao: 1,
+      naFila: 298,
+      executando: true,
+      ...patch,
+    }
+  }
+
+  it('mostra a nota candidata do momento com posição real na fila', () => {
+    const { container } = render(<DfeColetaCandidatoLegenda candidato={candidato({})} />)
+    expect(screen.getByText('Agora:')).toBeTruthy()
+    expect(screen.getByText('NFC-e 1234')).toBeTruthy()
+    expect(screen.getByText('TABULEIRO LTDA')).toBeTruthy()
+    expect(screen.getByText('· Baixando XML')).toBeTruthy()
+    expect(screen.getByText('· 1/298 na fila')).toBeTruthy()
+    expect(screen.getByText('· tentativa 1')).toBeTruthy()
+    expect(container.querySelector('.animate-spin')).toBeTruthy()
+  })
+
+  it('sem execução vira "Próxima" e não gira o spinner', () => {
+    const { container } = render(
+      <DfeColetaCandidatoLegenda
+        candidato={candidato({
+          executando: false,
+          fase: 'aguardando',
+          proximaEm: new Date().toISOString(),
+        })}
+      />,
+    )
+    expect(screen.getByText('Próxima:')).toBeTruthy()
+    expect(screen.getByText('· Aguardando XML')).toBeTruthy()
+    expect(screen.getByText(/retoma/)).toBeTruthy()
+    expect(container.querySelector('.animate-spin')).toBeNull()
+  })
+
+  it('sem candidato não renderiza nada', () => {
+    const { container } = render(<DfeColetaCandidatoLegenda candidato={null} />)
+    expect(container.textContent).toBe('')
   })
 })

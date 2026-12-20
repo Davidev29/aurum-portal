@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest'
 import { createDatabase } from '../../electron/main/db/database'
 import { createClient } from '../../electron/main/db/repositories/clients'
 import { dfeChaveJobs, dfePortalJobs, dfeStatusChecks } from '../../electron/main/db/schema'
-import { progressoPorChaves } from '../../electron/main/dfe/repositories/dfe-coleta-progresso'
+import {
+  candidatoDaFila,
+  progressoPorChaves,
+} from '../../electron/main/dfe/repositories/dfe-coleta-progresso'
 
 const ALPHA = '11222333000181'
 const K_CHAVE = '35261112345678000199550030000012341000012340'
@@ -177,6 +180,131 @@ describe('progresso de coleta por chave', () => {
       )
       expect(porChave.get(K_CHAVE)?.fase).toBe('aguardando')
       expect(porChave.get(K_PORTAL)?.fase).toBe('erro')
+    } finally {
+      close()
+    }
+  })
+})
+
+describe('nota candidata do momento', () => {
+  const AGORA = '2026-12-19T12:00:00.000Z'
+
+  function job(
+    db: ReturnType<typeof createDatabase>['db'],
+    input: {
+      id: string
+      companyId: string
+      chave: string
+      status: string
+      createdAt: string
+      attempts?: number
+    },
+  ) {
+    db.insert(dfeChaveJobs)
+      .values({
+        id: input.id,
+        companyId: input.companyId,
+        cnpj: ALPHA,
+        chaveAcesso: input.chave,
+        status: input.status,
+        origem: 'teste',
+        attempts: input.attempts ?? 0,
+        createdAt: input.createdAt,
+        updatedAt: input.createdAt,
+      })
+      .run()
+  }
+
+  it('sem fila devolve null (a legenda some, nunca inventa candidato)', () => {
+    const { db, close } = createDatabase(':memory:')
+    try {
+      const client = createClient(db, { type: 'PJ', name: 'ALFA', document: ALPHA })
+      expect(candidatoDaFila(db, client.id, AGORA)).toBeNull()
+    } finally {
+      close()
+    }
+  })
+
+  it('pega o primeiro da fila FIFO e informa posição, total e identidade da nota', () => {
+    const { db, close } = createDatabase(':memory:')
+    try {
+      const client = createClient(db, { type: 'PJ', name: 'ALFA LTDA', document: ALPHA })
+      job(db, {
+        id: 'j1',
+        companyId: client.id,
+        chave: K_CHAVE,
+        status: 'pendente',
+        createdAt: '2026-12-19T10:00:00.000Z',
+      })
+      job(db, {
+        id: 'j2',
+        companyId: client.id,
+        chave: K_PORTAL,
+        status: 'pendente',
+        createdAt: '2026-12-19T11:00:00.000Z',
+      })
+      const c = candidatoDaFila(db, client.id, AGORA)
+      expect(c).toMatchObject({
+        chaveAcesso: K_CHAVE,
+        empresa: 'ALFA LTDA',
+        modelo: '55',
+        numero: '1234',
+        serie: '3',
+        fase: 'na-fila',
+        posicao: 1,
+        naFila: 2,
+        executando: false,
+      })
+    } finally {
+      close()
+    }
+  })
+
+  it('job em execução manda mais que a fila e continua contando a fila devida', () => {
+    const { db, close } = createDatabase(':memory:')
+    try {
+      const client = createClient(db, { type: 'PJ', name: 'ALFA', document: ALPHA })
+      job(db, {
+        id: 'j1',
+        companyId: client.id,
+        chave: K_CHAVE,
+        status: 'pendente',
+        createdAt: '2026-12-19T10:00:00.000Z',
+      })
+      job(db, {
+        id: 'j2',
+        companyId: client.id,
+        chave: K_PORTAL,
+        status: 'consultando',
+        createdAt: '2026-12-19T11:00:00.000Z',
+      })
+      const c = candidatoDaFila(db, client.id, AGORA)
+      expect(c).toMatchObject({
+        chaveAcesso: K_PORTAL,
+        fase: 'consultando',
+        posicao: 1,
+        naFila: 2,
+        executando: true,
+      })
+    } finally {
+      close()
+    }
+  })
+
+  it('respeita o escopo da empresa', () => {
+    const { db, close } = createDatabase(':memory:')
+    try {
+      const alfa = createClient(db, { type: 'PJ', name: 'ALFA', document: ALPHA })
+      const beta = createClient(db, { type: 'PJ', name: 'BETA', document: '11444777000161' })
+      job(db, {
+        id: 'j1',
+        companyId: alfa.id,
+        chave: K_CHAVE,
+        status: 'pendente',
+        createdAt: '2026-12-19T10:00:00.000Z',
+      })
+      expect(candidatoDaFila(db, beta.id, AGORA)).toBeNull()
+      expect(candidatoDaFila(db, alfa.id, AGORA)?.chaveAcesso).toBe(K_CHAVE)
     } finally {
       close()
     }

@@ -390,11 +390,13 @@ async function executar(opcoes?: BuscaNotasOpcoes): Promise<void> {
             ? 'Fonte SIGA não calibrada neste ambiente'
             : res.status === 'sem-empresas'
               ? 'Nenhuma empresa elegível (UF=CE com e-CNPJ vinculado)'
-              : res.erros && res.erros > 0
-                ? `Falha na coleta: ${
-                    res.porEmpresa?.find((item) => item.erro)?.erro ?? `${res.erros} empresa(s)`
-                  }`
-                : `${res.enfileiradas} chave(s) na fila do portal · ${documentos} documento(s)`,
+              : res.semContribuinte && documentos === 0 && !res.enfileiradas
+                ? 'Empresa não é contribuinte no SIGA: nada a coletar'
+                : res.erros && res.erros > 0
+                  ? `Falha na coleta: ${
+                      res.porEmpresa?.find((item) => item.erro)?.erro ?? `${res.erros} empresa(s)`
+                    }`
+                  : `${res.enfileiradas} chave(s) na fila do portal · ${documentos} documento(s)`,
       })
     } catch (err) {
       busca.concluirPasso('saida', { ok: false, mensagem: errorMessage(err) })

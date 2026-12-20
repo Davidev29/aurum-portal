@@ -54,6 +54,7 @@ import {
 } from '../../../shared/network'
 import { SESSION_CHROME_FOOTER_HEIGHT, SESSION_CHROME_HEIGHT } from '../../../shared/constants'
 import { buildPartition, sessionReuseKey } from './partition'
+import { aoObservarToken, podeInvalidar, tokenUtilizavel, type TokenCapturado } from './token-state'
 import { urlIndicatesAuthenticated } from './auth-url'
 import type { SessionContext, SessionContextRegistry } from './context-registry'
 import { shouldFallbackToAgent } from '../recipes/fallback'
@@ -105,6 +106,10 @@ const BLOCKED_DOWNLOAD_EXTENSIONS = new Set([
 ])
 
 const CHROME_UA = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome} Safari/537.36`
+
+/** Orçamento de reinício duro automático (sessão de worker) por partição. */
+const RESET_WINDOW_MS = 60 * 60_000
+const RESET_MAX_BACKGROUND = 2
 
 interface ManagedSession {
   id: string
@@ -285,18 +290,36 @@ function expDoJwt(authorization: string): number | null {
   }
 }
 
+/** Contadores de diagnóstico da captura de Bearer (nunca valores de token). */
+export interface AuthorizationDiagnostics {
+  /** Requisições a /api/v1 vistas da SPA. */
+  apiRequests: number
+  /** Dessas, quantas levaram Authorization. */
+  apiWithAuth: number
+  /** Chamadas ao endpoint de token do Keycloak (renovação tentada pela SPA). */
+  tokenEndpoint: number
+}
+
 export class SessionManager {
   private readonly sessions = new Map<string, ManagedSession>()
   private readonly partitionUsage = new Map<string, number>()
   private readonly configuredPartitions = new Set<string>()
   private readonly wizards = new Map<string, WizardRecord>()
   /** Último Bearer visto por partição (memória; nunca vai ao renderer/log). */
-  private readonly authorizationByPartition = new Map<
-    string,
-    { valor: string; expMs: number | null }
-  >()
+  private readonly authorizationByPartition = new Map<string, TokenCapturado>()
   /** Partições com captura de Authorization já registrada. */
   private readonly authorizationCapture = new Set<string>()
+  /** Contadores por partição da captura de Bearer (sem valores). */
+  private readonly authorizationDiagnostics = new Map<string, AuthorizationDiagnostics>()
+  /** Cadeia de operações destrutivas por partição (limpar/recarregar). */
+  private readonly partitionLocks = new Map<string, Promise<unknown>>()
+  /**
+   * Timestamps dos reinícios duros automáticos por partição. Sessão de worker
+   * não limpa a mesma partição mais de `RESET_MAX_BACKGROUND` vezes por
+   * `RESET_WINDOW_MS`: sem esse teto, N meses devidos numa rodada viram N
+   * limpezas de SSO e a "recuperação" martela o portal em vez de recuar.
+   */
+  private readonly backgroundResets = new Map<string, number[]>()
   private quitting = false
 
   constructor(private readonly deps: SessionManagerDeps) {}
@@ -743,22 +766,45 @@ export class SessionManager {
   private ensureAuthorizationCapture(partition: string): void {
     if (this.authorizationCapture.has(partition)) return
     this.authorizationCapture.add(partition)
+    const diagnostico: AuthorizationDiagnostics = {
+      apiRequests: 0,
+      apiWithAuth: 0,
+      tokenEndpoint: 0,
+    }
+    this.authorizationDiagnostics.set(partition, diagnostico)
     const ses = electronSession.fromPartition(partition)
+    // UM único listener por evento (registrar de novo substitui o anterior).
     ses.webRequest.onBeforeSendHeaders(
-      { urls: ['https://siga.sefaz.ce.gov.br/*'] },
+      { urls: ['https://siga.sefaz.ce.gov.br/*', 'https://sso.sefaz.ce.gov.br/*'] },
       (details, callback) => {
         try {
-          // Sem filtro de resourceType: a SPA pode emitir por fetch, XHR ou
-          // outro tipo; o header Bearer da própria origem é o discriminador.
-          const header = Object.entries(details.requestHeaders).find(
-            ([nome]) => nome.toLowerCase() === 'authorization',
-          )?.[1]
-          if (typeof header === 'string' && /^Bearer\s+\S+/i.test(header.trim())) {
-            const valor = header.trim()
-            const expMs = expDoJwt(valor)
-            // Token já vencido não é guardado (o próximo request traz o novo).
-            if (expMs === null || expMs > Date.now()) {
-              this.authorizationByPartition.set(partition, { valor, expMs })
+          const doSso = details.url.startsWith('https://sso.sefaz.ce.gov.br/')
+          if (doSso) {
+            // Endpoint de token do Keycloak: só conta que a SPA tentou renovar.
+            // Nenhum header ou corpo é lido neste host.
+            if (details.url.includes('/protocol/openid-connect/token')) {
+              diagnostico.tokenEndpoint += 1
+            }
+          } else {
+            // Sem filtro de resourceType: a SPA pode emitir por fetch, XHR ou
+            // outro tipo; o header Bearer da própria origem é o discriminador.
+            const header = Object.entries(details.requestHeaders).find(
+              ([nome]) => nome.toLowerCase() === 'authorization',
+            )?.[1]
+            if (/\/api\/v1\//i.test(details.url)) {
+              diagnostico.apiRequests += 1
+              if (typeof header === 'string' && header.trim()) diagnostico.apiWithAuth += 1
+            }
+            if (typeof header === 'string' && /^Bearer\s+\S+/i.test(header.trim())) {
+              const valor = header.trim()
+              const expMs = expDoJwt(valor)
+              // Token já vencido não é guardado (o próximo request traz o novo).
+              if (expMs === null || expMs > Date.now()) {
+                this.authorizationByPartition.set(
+                  partition,
+                  aoObservarToken(this.authorizationByPartition.get(partition), { valor, expMs }),
+                )
+              }
             }
           }
         } catch {
@@ -780,17 +826,33 @@ export class SessionManager {
     if (!record || record.closed || !record.captureAuthorization) return null
     const capturado = this.authorizationByPartition.get(record.partition)
     if (!capturado) return null
-    if (capturado.expMs !== null && capturado.expMs <= Date.now()) {
+    if (!tokenUtilizavel(capturado, Date.now())) {
       this.authorizationByPartition.delete(record.partition)
       return null
     }
     return capturado.valor
   }
 
-  /** Descarta o Bearer capturado (ex.: antes de forçar a renovação da sessão). */
-  esquecerAuthorization(id: string): void {
+  /** Geração do Bearer atual (um 401 só invalida a geração que usou). */
+  authorizationGeneration(id: string): number | null {
     const record = this.sessions.get(id)
-    if (record) this.authorizationByPartition.delete(record.partition)
+    if (!record || record.closed || !record.captureAuthorization) return null
+    const capturado = this.authorizationByPartition.get(record.partition)
+    return tokenUtilizavel(capturado, Date.now()) ? (capturado?.geracao ?? null) : null
+  }
+
+  /**
+   * Descarta o Bearer capturado (ex.: antes de forçar a renovação da sessão).
+   * Com `geracao`, só descarta se ainda for o MESMO token: um 401 atrasado de
+   * uma lane não apaga o token novo renovado por outra.
+   */
+  esquecerAuthorization(id: string, geracao?: number): boolean {
+    const record = this.sessions.get(id)
+    if (!record) return false
+    const atual = this.authorizationByPartition.get(record.partition)
+    if (!podeInvalidar(atual, geracao)) return false
+    this.authorizationByPartition.delete(record.partition)
+    return true
   }
 
   /** Expiração (ms) do Bearer capturado desta sessão; null = desconhecida/ausente. */
@@ -798,6 +860,18 @@ export class SessionManager {
     const record = this.sessions.get(id)
     if (!record || record.closed || !record.captureAuthorization) return null
     return this.authorizationByPartition.get(record.partition)?.expMs ?? null
+  }
+
+  /**
+   * Diagnóstico (só contadores) da captura de Bearer desta sessão: quantas
+   * chamadas /api/v1 a SPA fez, quantas levaram Authorization e se o endpoint
+   * de token foi acionado. Nunca expõe o token nem o header.
+   */
+  authorizationDiagnosticsFor(id: string): AuthorizationDiagnostics | null {
+    const record = this.sessions.get(id)
+    if (!record || record.closed || !record.captureAuthorization) return null
+    const atual = this.authorizationDiagnostics.get(record.partition)
+    return atual ? { ...atual } : null
   }
 
   private preparePartition(partition: string): Session {
@@ -1701,13 +1775,23 @@ export class SessionManager {
     record.bootSafetyTimer = setTimeout(() => {
       record.bootSafetyTimer = null
       if (record.closed || record.status === 'authenticated') return
-      if (record.requiresHumanAction) return // humano agindo: nao podar o fluxo
-      // A receita legitima pode demorar (postLogin wait de 60s + clique). Nesse
-      // caso apenas adia o veredicto em vez de marcar erro prematuramente.
       const elapsed = Date.now() - Date.parse(record.openedAt)
-      if (record.recipeRunning && elapsed < BOOT_HARD_TIMEOUT_MS) {
-        this.armBootSafetyTimer(record)
-        return
+      // Worker oculto: ninguém vai agir no lugar dele. Não poda por desafio
+      // humano (ninguém o resolveria) e respeita o teto duro, que cobre o
+      // pós-login do SIGA (até 120 s).
+      if (record.background) {
+        if (elapsed < BOOT_HARD_TIMEOUT_MS) {
+          this.armBootSafetyTimer(record)
+          return
+        }
+      } else {
+        if (record.requiresHumanAction) return // humano agindo: nao podar o fluxo
+        // A receita legitima pode demorar (postLogin wait de 60s + clique). Nesse
+        // caso apenas adia o veredicto em vez de marcar erro prematuramente.
+        if (record.recipeRunning && elapsed < BOOT_HARD_TIMEOUT_MS) {
+          this.armBootSafetyTimer(record)
+          return
+        }
       }
       // Teto absoluto: a receita pode ter terminado (ou ainda estar presa), mas
       // o operador precisa de um veredito acionável em vez de loading eterno.
@@ -1721,6 +1805,7 @@ export class SessionManager {
         serviceId: record.serviceId,
         elapsedMs: elapsed,
         hardCapReached: elapsed >= BOOT_HARD_TIMEOUT_MS,
+        background: record.background,
       })
       this.emit()
     }, BOOT_AUTH_TIMEOUT_MS)
@@ -1819,11 +1904,67 @@ export class SessionManager {
    */
   async limparArmazenamento(id: string): Promise<void> {
     const record = this.requireSession(id)
-    const ses = record.view.webContents.session
-    this.authorizationByPartition.delete(record.partition)
-    await ses.clearStorageData()
-    await ses.clearCache()
-    record.view.webContents.reload()
+    // Operação destrutiva da partição: uma por vez, mesmo com duas lanes.
+    await this.withPartitionLock(record.partition, async () => {
+      // Sessão de worker respeita o orçamento durável de reinício; sessão
+      // interativa (pedido do operador) nunca é limitada por ele.
+      if (record.background && !this.consumirOrcamentoReinicio(record.partition)) {
+        logger.warn('sessions.reset_orcamento_esgotado', {
+          serviceId: record.serviceId,
+          limite: RESET_MAX_BACKGROUND,
+          janelaMs: RESET_WINDOW_MS,
+        })
+        throw new AppError(
+          'CONFLICT',
+          'Orçamento de reinício automático da partição esgotado; a recuperação aguarda o próximo ciclo.',
+        )
+      }
+      const ses = record.view.webContents.session
+      this.authorizationByPartition.delete(record.partition)
+      this.resetAuthorizationDiagnostics(record.partition)
+      await ses.clearStorageData()
+      await ses.clearCache()
+      record.view.webContents.reload()
+    })
+  }
+
+  /** Consome uma unidade do orçamento de reinício da partição, se houver. */
+  private consumirOrcamentoReinicio(partition: string): boolean {
+    const agora = Date.now()
+    const desde = agora - RESET_WINDOW_MS
+    const recentes = (this.backgroundResets.get(partition) ?? []).filter((t) => t > desde)
+    if (recentes.length >= RESET_MAX_BACKGROUND) {
+      this.backgroundResets.set(partition, recentes)
+      return false
+    }
+    recentes.push(agora)
+    this.backgroundResets.set(partition, recentes)
+    return true
+  }
+
+  /**
+   * Serializa operações que mexem no mesmo estado da partição (cookies,
+   * storage, recarga). Duas lanes na mesma partição nunca limpam/recarregam
+   * ao mesmo tempo; partições diferentes seguem em paralelo.
+   */
+  private async withPartitionLock<T>(partition: string, fn: () => Promise<T>): Promise<T> {
+    const anterior = this.partitionLocks.get(partition) ?? Promise.resolve()
+    const atual = anterior.catch(() => undefined).then(fn)
+    this.partitionLocks.set(partition, atual)
+    try {
+      return await atual
+    } finally {
+      if (this.partitionLocks.get(partition) === atual) this.partitionLocks.delete(partition)
+    }
+  }
+
+  /** Zera os contadores da partição no mesmo momento em que o Bearer é descartado. */
+  private resetAuthorizationDiagnostics(partition: string): void {
+    const d = this.authorizationDiagnostics.get(partition)
+    if (!d) return
+    d.apiRequests = 0
+    d.apiWithAuth = 0
+    d.tokenEndpoint = 0
   }
 
   navigate(id: string, url: string): void {
@@ -2008,6 +2149,7 @@ export class SessionManager {
       !Array.from(this.sessions.values()).some((s) => !s.closed && s.partition === record.partition)
     ) {
       this.authorizationByPartition.delete(record.partition)
+      this.resetAuthorizationDiagnostics(record.partition)
     }
     const usage = (this.partitionUsage.get(record.partition) ?? 1) - 1
     if (usage <= 0) {

@@ -4,13 +4,16 @@ import { logger } from '../logger'
 import { withCompanyLease, renewCompanyLease } from './dfe-company-lease'
 import { executarColetaSiga, type SigaXlsxFonte } from './dfe-siga-coleta'
 import {
+  classificarFalhaSiga,
   createSigaSessaoFonte,
   mascararSegredos,
   mesesDoPeriodo,
+  SigaNaoContribuinteError,
   type SigaSessaoManager,
 } from './dfe-siga-sessao-fonte'
 import { listDfeLinkedCertificateCandidates, resolveDfeAnchorCnpj } from './dfe-transport'
 import * as competenciasRepo from './repositories/dfe-siga-competencias'
+import * as recuperacaoRepo from './repositories/dfe-siga-recuperacao'
 
 /**
  * Orquestração durável da coleta SIGA por competência.
@@ -116,6 +119,10 @@ export interface SigaCompetenciasEmpresaResumo {
   meses: number
   chaves: number
   enfileiradas: number
+  /** Linhas encerradas por não ser contribuinte no SIGA. */
+  semDados: number
+  /** Linhas adiadas pelo orçamento durável de recuperação de sessão. */
+  adiadas: number
   erro: string | null
 }
 
@@ -124,6 +131,16 @@ export interface SigaCompetenciasRunnerResultado {
   concluidos: number
   parciais: number
   erros: number
+  /** Competências encerradas como `sem-dados` (empresa não é contribuinte). */
+  semDados: number
+  /** Competências adiadas pelo orçamento de recuperação (sem nova tentativa). */
+  adiadas: number
+  /**
+   * Próximo instante em que há trabalho devido (recuperação, backoff de linha
+   * ou teto de lote). O worker agenda o próximo tick por aqui — sem isso um
+   * backoff de 5 min só valeria no tick seguinte (6 h).
+   */
+  proximaEm: string | null
   chaves: number
   enfileiradas: number
   porEmpresa: SigaCompetenciasEmpresaResumo[]
@@ -165,9 +182,17 @@ export async function processarCompetenciasSiga(
     concluidos: 0,
     parciais: 0,
     erros: 0,
+    semDados: 0,
+    adiadas: 0,
+    proximaEm: null,
     chaves: 0,
     enfileiradas: 0,
     porEmpresa: [],
+  }
+  let proximaEm: string | null = null
+  const considerarProxima = (iso: string | null | undefined): void => {
+    if (!iso) return
+    if (proximaEm === null || iso < proximaEm) proximaEm = iso
   }
 
   for (const [companyId, jobs] of porEmpresa) {
@@ -176,6 +201,8 @@ export async function processarCompetenciasSiga(
       meses: 0,
       chaves: 0,
       enfileiradas: 0,
+      semDados: 0,
+      adiadas: 0,
       erro: null,
     }
     const cliente = getClient(deps.db, companyId)
@@ -188,12 +215,14 @@ export async function processarCompetenciasSiga(
           ? 'empresa sem CNPJ-âncora'
           : 'fonte SIGA indisponível'
       for (const job of jobs) {
+        const retry = new Date(agoraMs + backoffMs(job.attempts + 1)).toISOString()
         competenciasRepo.finalizar(deps.db, job.id, {
           status: 'erro',
           attempts: job.attempts + 1,
-          nextRetryAt: new Date(agoraMs + backoffMs(job.attempts + 1)).toISOString(),
+          nextRetryAt: retry,
           lastError: motivo,
         })
+        considerarProxima(retry)
       }
       resumoEmpresa.erro = motivo
       resultado.erros += jobs.length
@@ -204,6 +233,28 @@ export async function processarCompetenciasSiga(
     const cnpjsPermitidos = [
       ...new Set([cnpj, (cliente.document ?? '').replace(/\D/g, '')]),
     ].filter((c) => /^\d{14}$/.test(c))
+
+    // Orçamento durável de recuperação: empresa em backoff não abre sessão de
+    // novo; as linhas são adiadas para o prazo sem consumir tentativa.
+    const recuperacao = recuperacaoRepo.podeTentar(deps.db, companyId, nowIso)
+    if (!recuperacao.permitido) {
+      const espera = recuperacao.estado
+      const motivo = `Recuperação de sessão em espera (${espera?.fase ?? 'backoff'}) até ${espera?.proximaEm ?? nowIso}.`
+      const adiadas = competenciasRepo.adiarEmpresa(
+        deps.db,
+        companyId,
+        espera?.proximaEm ?? nowIso,
+        motivo,
+      )
+      resumoEmpresa.adiadas = adiadas
+      resultado.adiadas += adiadas
+      considerarProxima(espera?.proximaEm)
+      resultado.porEmpresa.push(resumoEmpresa)
+      continue
+    }
+
+    let falhaRegistrada = false
+    let recuperacaoProxima: string | null = null
     const executado = await withCompanyLease(
       companyId,
       async () => {
@@ -234,6 +285,7 @@ export async function processarCompetenciasSiga(
             const xmlsImportados = m?.xmlsImportados ?? 0
             // Mês corrente nunca fecha: notas continuam entrando.
             const parcial = job.competencia >= mesCorrente(agora)
+            const retomada = parcial ? amanhaCedo(agora) : null
             competenciasRepo.finalizar(deps.db, job.id, {
               status: parcial
                 ? 'parcial'
@@ -241,29 +293,76 @@ export async function processarCompetenciasSiga(
                   ? 'concluido'
                   : 'sem-dados',
               attempts: 0,
-              nextRetryAt: parcial ? amanhaCedo(agora) : null,
+              nextRetryAt: retomada,
               lastError: null,
               chaves,
               enfileiradas,
               documentadas: (m?.chaves.length ?? 0) + xmlsImportados,
             })
+            considerarProxima(retomada)
             resumoEmpresa.chaves += chaves
             resumoEmpresa.enfileiradas += enfileiradas
             resultado.chaves += chaves
             resultado.enfileiradas += enfileiradas
+            // Sessão funcionou: zera o ciclo de recuperação da empresa.
+            recuperacaoRepo.registrarSucesso(deps.db, { companyId, agoraIso: nowIso })
             if (parcial) resultado.parciais += 1
             else resultado.concluidos += 1
           } catch (err) {
             const mensagem = mascararSegredos(
               err instanceof Error ? err.message : String(err),
             ).slice(0, 300)
+            // Lista de contribuintes vazia = não é contribuinte: encerra a
+            // empresa inteira como sem-dados (terminal) e segue para a
+            // próxima. Retentar o mesmo mês nunca mudaria o veredito.
+            if (err instanceof SigaNaoContribuinteError) {
+              const encerradas = competenciasRepo.finalizarSemDados(deps.db, companyId, mensagem)
+              resumoEmpresa.semDados += encerradas
+              resultado.semDados += encerradas
+              logger.info('dfe.siga_competencias.nao_contribuinte', {
+                companyId,
+                encerradas,
+                message: mensagem,
+              })
+              break
+            }
             const attempts = job.attempts + 1
+            const retryLinha = new Date(agoraMs + backoffMs(attempts)).toISOString()
+            // Uma falha por empresa por rodada alimenta o orçamento durável
+            // (L1→L4), agora pela CLASSE da falha: sessão/certificado escalam a
+            // cascata; contrato/throttle/captcha têm prazo próprio e nunca
+            // limpam a partição. Os meses seguintes não queimam o mesmo ciclo.
+            if (!falhaRegistrada) {
+              falhaRegistrada = true
+              const classe = classificarFalhaSiga(err)
+              const recuperado = recuperacaoRepo.registrarFalha(deps.db, {
+                companyId,
+                motivo: mensagem,
+                classe,
+                agoraIso: nowIso,
+              })
+              recuperacaoProxima = recuperado.proximaEm
+              logger.info('dfe.siga_competencias.recuperacao', {
+                companyId,
+                classe,
+                fase: recuperado.fase,
+                ciclos: recuperado.ciclos,
+                proximaEm: recuperado.proximaEm,
+              })
+            }
+            // A linha não pode vencer antes do portão durável da empresa:
+            // acordar cedo só faria o worker gastar um giro para adiar de novo.
+            const retryEfetivo =
+              recuperacaoProxima && recuperacaoProxima > retryLinha
+                ? recuperacaoProxima
+                : retryLinha
             competenciasRepo.finalizar(deps.db, job.id, {
               status: 'erro',
               attempts,
-              nextRetryAt: new Date(agoraMs + backoffMs(attempts)).toISOString(),
+              nextRetryAt: retryEfetivo,
               lastError: mensagem,
             })
+            considerarProxima(retryEfetivo)
             resumoEmpresa.erro = mensagem
             resultado.erros += 1
             logger.warn('dfe.siga_competencias.falhou', {
@@ -286,16 +385,34 @@ export async function processarCompetenciasSiga(
     }
     if (executado === null) {
       resumoEmpresa.erro = resumoEmpresa.erro ?? 'empresa ocupada por outra coleta'
+      // Lease ocupado por outra execução: volta em breve para não perder a vez.
+      considerarProxima(new Date(agoraMs + 60_000).toISOString())
     }
     resultado.porEmpresa.push(resumoEmpresa)
   }
 
-  if (resultado.processados > 0 || resultado.erros > 0) {
+  // Sobrou fila devida além do teto do lote: o próximo giro é curto.
+  if (due.length >= limite) considerarProxima(new Date(agoraMs + 30_000).toISOString())
+  // Nada devido agora não é "sem dados": linhas em backoff (ou recuperação)
+  // têm prazo futuro e o próximo giro deve acordar exatamente nele.
+  considerarProxima(
+    competenciasRepo.proximaRetomada(
+      deps.db,
+      nowIso,
+      input.companyIds?.length ? input.companyIds : undefined,
+    ),
+  )
+  resultado.proximaEm = proximaEm
+
+  if (resultado.processados > 0 || resultado.erros > 0 || resultado.adiadas > 0) {
     const resumo = {
       processados: resultado.processados,
       concluidos: resultado.concluidos,
       parciais: resultado.parciais,
       erros: resultado.erros,
+      semDados: resultado.semDados,
+      adiadas: resultado.adiadas,
+      proximaEm: resultado.proximaEm,
       chaves: resultado.chaves,
       enfileiradas: resultado.enfileiradas,
     }

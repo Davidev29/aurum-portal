@@ -2,7 +2,7 @@
 
 import * as React from 'react'
 import { AlertTriangle, Ban, CheckCircle2, Clock3, Loader2 } from 'lucide-react'
-import type { DfeColetaProgresso } from '@/lib/dfe-api'
+import type { DfeColetaCandidato, DfeColetaProgresso } from '@/lib/dfe-api'
 
 /**
  * Status de coleta de UMA nota, reativo à fila real (DF-e/SVRS, portal CE e
@@ -123,4 +123,83 @@ export function DfeColetaStatus({
     )
   }
   return <span className="truncate">{status}</span>
+}
+
+const MODELO: Record<string, string> = {
+  '55': 'NF-e',
+  '65': 'NFC-e',
+  '57': 'CT-e',
+  '58': 'MDF-e',
+  '67': 'CT-e OS',
+}
+
+function mascararChave(chave: string): string {
+  return chave.length === 44 ? `${chave.slice(0, 6)}…${chave.slice(-4)}` : chave
+}
+
+/**
+ * Legenda da nota candidata do momento: qual documento a fila de chaves está
+ * processando agora (ou vai pegar em seguida) e em que ponto da fila ele está.
+ * Sem candidato não renderiza nada — nunca inventa progresso.
+ */
+export function DfeColetaCandidatoLegenda({
+  candidato,
+}: {
+  candidato?: DfeColetaCandidato | null
+}) {
+  if (!candidato) return null
+  const modelo = MODELO[candidato.modelo] ?? `Modelo ${candidato.modelo}`
+  const nota = [modelo, candidato.numero].filter(Boolean).join(' ')
+  const rotulo = ROTULO[candidato.fase]
+  const retoma = horaCurta(candidato.proximaEm)
+  const titulo = [
+    mascararChave(candidato.chaveAcesso),
+    candidato.empresa,
+    rotulo,
+    candidato.detalhe,
+    retoma ? `retoma ${retoma}` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  const Icone =
+    candidato.fase === 'erro'
+      ? AlertTriangle
+      : candidato.fase === 'sem-acesso'
+        ? Ban
+        : candidato.fase === 'bloqueado' || candidato.fase === 'aguardando'
+          ? Clock3
+          : Loader2
+  const cor =
+    candidato.fase === 'erro'
+      ? 'text-[var(--pv-danger)]'
+      : candidato.fase === 'sem-acesso'
+        ? 'text-[var(--pv-warning,#b45309)]'
+        : candidato.fase === 'bloqueado' || candidato.fase === 'aguardando'
+          ? 'text-[var(--pv-muted)]'
+          : 'text-[var(--pv-accent)]'
+  return (
+    <span
+      className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-[11px] text-[var(--pv-muted)]"
+      title={titulo}
+      data-coleta-candidato={candidato.fase}
+    >
+      <Icone
+        aria-hidden
+        className={`h-3 w-3 shrink-0 ${cor} ${candidato.executando ? 'animate-spin motion-reduce:animate-none' : ''}`}
+      />
+      <span className="shrink-0 font-semibold text-[var(--pv-text)]">
+        {candidato.executando ? 'Agora' : 'Próxima'}:
+      </span>
+      <span className="shrink-0">{nota}</span>
+      <span className="truncate">{candidato.empresa}</span>
+      <span className="shrink-0">· {rotulo}</span>
+      <span className="shrink-0">
+        · {candidato.posicao}/{candidato.naFila} na fila
+      </span>
+      {candidato.tentativas > 0 && (
+        <span className="shrink-0">· tentativa {candidato.tentativas}</span>
+      )}
+      {retoma && <span className="shrink-0">· retoma {retoma}</span>}
+    </span>
+  )
 }

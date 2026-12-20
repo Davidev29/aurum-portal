@@ -10,6 +10,7 @@ import * as jobRepo from './repositories/dfe-portal-jobs'
 import {
   runChaveRecoveryTick,
   backfillPortalJobsToChaves,
+  backfillDocumentosResumoToChaves,
   type DfeChaveRecoveryResult,
 } from './dfe-chave-recovery'
 import { runDfeStatusTick, type DfeStatusRunnerResult } from './dfe-status-runner'
@@ -144,6 +145,8 @@ export async function runDfePortalTick(deps: DfePortalWorkerDeps): Promise<DfePo
     try {
       // Migra aos poucos o limbo do portal (captcha) para o caminho DF-e.
       backfillPortalJobsToChaves(deps.db, 5)
+      // Devolve à fila documentos próprios presos com apenas resumo no acervo.
+      backfillDocumentosResumoToChaves(deps.db, 5)
       chaves = await runChaveRecoveryTick({
         db: deps.db,
         getSettings: deps.getSettings,

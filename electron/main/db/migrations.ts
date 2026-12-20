@@ -2164,4 +2164,36 @@ CREATE TABLE IF NOT EXISTS dfe_leases (
 );
 `,
   },
+  // v57 - estado durável da recuperação de sessão SIGA (camadas L1-L4).
+  // - fase: onde a empresa está na cascata de recuperação
+  // - ciclos: falhas seguidas (define a fase e o backoff)
+  // - epoca: sobe quando sai de reciclagem/estacionamento por um sucesso
+  // - proxima_em: quando pode tentar de novo (sobrevive a reinício)
+  {
+    version: 57,
+    name: 'dfe_siga_recuperacao',
+    sql: `
+CREATE TABLE IF NOT EXISTS dfe_siga_recuperacao (
+  company_id TEXT PRIMARY KEY NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  fase TEXT NOT NULL DEFAULT 'sadio' CHECK (fase IN ('sadio', 'renovando', 'reiniciando', 'reciclando', 'estacionado')),
+  motivo TEXT,
+  ciclos INTEGER NOT NULL DEFAULT 0,
+  epoca INTEGER NOT NULL DEFAULT 0,
+  proxima_em TEXT NOT NULL,
+  ultimo_sucesso_em TEXT,
+  atualizado_em TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS dfe_siga_recuperacao_fase_idx ON dfe_siga_recuperacao(fase, proxima_em);
+`,
+  },
+  // v58 - classe da falha no estado durável da recuperação SIGA. Só falha de
+  // sessão/certificado escala a cascata L1-L4 (e o backoff de 5 min a 6 h);
+  // contrato, throttle e captcha têm prazo próprio e NUNCA limpam a partição.
+  {
+    version: 58,
+    name: 'dfe_siga_recuperacao_classe',
+    sql: `
+ALTER TABLE dfe_siga_recuperacao ADD COLUMN classe TEXT;
+`,
+  },
 ]

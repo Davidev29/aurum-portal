@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNotNull, isNull, lte, or, sql } from 'drizzle-orm'
+import { and, asc, eq, gt, inArray, isNotNull, isNull, lte, or, sql } from 'drizzle-orm'
 import { randomUUID } from 'node:crypto'
 import type { AppDatabase } from '../../db/database'
 import { dfeSigaCompetencias } from '../../db/schema'
@@ -166,6 +166,35 @@ export function listDue(
 }
 
 /**
+ * Menor `nextRetryAt` futuro entre linhas retomáveis (de uma empresa ou de
+ * todas). É o "próximo trabalho devido" quando NADA está devido agora: o
+ * orquestrador/worker agenda o próximo tick por aqui em vez de estacionar a
+ * empresa por 24 h e perder o backoff de 5/15/60 min.
+ */
+export function proximaRetomada(
+  db: AppDatabase,
+  nowIso: string,
+  companyIds?: string[],
+): string | null {
+  const condicoes = [
+    inArray(dfeSigaCompetencias.status, RETOMAVEIS),
+    isNotNull(dfeSigaCompetencias.nextRetryAt),
+    gt(dfeSigaCompetencias.nextRetryAt, nowIso),
+  ]
+  if (companyIds?.length) {
+    condicoes.push(inArray(dfeSigaCompetencias.companyId, companyIds))
+  }
+  const row = db
+    .select({ nextRetryAt: dfeSigaCompetencias.nextRetryAt })
+    .from(dfeSigaCompetencias)
+    .where(and(...condicoes))
+    .orderBy(asc(dfeSigaCompetencias.nextRetryAt))
+    .limit(1)
+    .get()
+  return row?.nextRetryAt ?? null
+}
+
+/**
  * Compare-and-set do processamento: assume a linha quem a encontra retomável e
  * com lock ausente/vencido. Um segundo worker concorrente recebe false.
  */
@@ -244,8 +273,65 @@ export function finalizar(db: AppDatabase, id: string, patch: FinalizarSigaCompe
     .run()
 }
 
-/** Contagem por status (painel/diagnóstico). */
-export function resumo(
+/**
+ * Empresa que não é contribuinte no SIGA: encerra TODAS as linhas abertas
+ * (pendente, executando, parcial, erro) como `sem-dados` — terminal, sem
+ * retry. Concluídas nunca são tocadas. Devolve quantas linhas encerrou.
+ */
+export function finalizarSemDados(db: AppDatabase, companyId: string, motivo: string): number {
+  const now = new Date().toISOString()
+  const result = db
+    .update(dfeSigaCompetencias)
+    .set({
+      status: 'sem-dados',
+      attempts: 0,
+      nextRetryAt: null,
+      lastError: motivo,
+      lockedAt: null,
+      lockedUntil: null,
+      updatedAt: now,
+    })
+    .where(
+      and(
+        eq(dfeSigaCompetencias.companyId, companyId),
+        inArray(dfeSigaCompetencias.status, ['pendente', 'executando', 'parcial', 'erro']),
+      ),
+    )
+    .run()
+  return Number(result.changes ?? 0)
+}
+
+/**
+ * Adia as linhas abertas da empresa para `proximaEm` SEM consumir tentativa:
+ * é o orçamento durável de recuperação de sessão em espera. Devolve quantas.
+ */
+export function adiarEmpresa(
+  db: AppDatabase,
+  companyId: string,
+  proximaEm: string,
+  motivo: string,
+): number {
+  const now = new Date().toISOString()
+  const result = db
+    .update(dfeSigaCompetencias)
+    .set({
+      nextRetryAt: proximaEm,
+      lastError: motivo,
+      lockedAt: null,
+      lockedUntil: null,
+      updatedAt: now,
+    })
+    .where(
+      and(
+        eq(dfeSigaCompetencias.companyId, companyId),
+        inArray(dfeSigaCompetencias.status, ['pendente', 'executando', 'parcial', 'erro']),
+      ),
+    )
+    .run()
+  return Number(result.changes ?? 0)
+}
+
+/** Contagem por status (painel/diagnóstico). */ export function resumo(
   db: AppDatabase,
   filtro: { companyId?: string } = {},
 ): Record<DfeSigaCompetenciaStatus, number> {

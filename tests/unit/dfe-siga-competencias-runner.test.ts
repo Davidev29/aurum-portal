@@ -8,10 +8,15 @@ import { createClient } from '../../electron/main/db/repositories/clients'
 import { dvEsperadoChave } from '../../electron/main/dfe/dfe-siga-xlsx'
 import type { SigaXlsxArquivo, SigaXlsxFonte } from '../../electron/main/dfe/dfe-siga-coleta'
 import {
+  SigaNaoContribuinteError,
+  SigaSessaoError,
+} from '../../electron/main/dfe/dfe-siga-sessao-fonte'
+import {
   planejarCompetenciasSiga,
   processarCompetenciasSiga,
 } from '../../electron/main/dfe/dfe-siga-competencias-runner'
 import * as repo from '../../electron/main/dfe/repositories/dfe-siga-competencias'
+import * as recuperacaoRepo from '../../electron/main/dfe/repositories/dfe-siga-recuperacao'
 
 const CNPJ = '11222333000181'
 const NOW = () => new Date(2026, 11, 17, 12, 0, 0).getTime()
@@ -46,6 +51,7 @@ class FakeFonte implements SigaXlsxFonte {
   }> = []
   encerradas: string[] = []
   falharEm = new Set<string>()
+  naoContribuinte = new Set<string>()
 
   async obter(input: {
     companyId: string
@@ -65,13 +71,16 @@ class FakeFonte implements SigaXlsxFonte {
     if (input.periodoIni && this.falharEm.has(input.periodoIni)) {
       throw new Error(`falha simulada em ${input.periodoIni}`)
     }
+    if (this.naoContribuinte.has(input.companyId)) {
+      throw new SigaNaoContribuinteError()
+    }
     const competencia = input.periodoIni ?? '2026-12'
     const aamm = `${competencia.slice(2, 4)}${competencia.slice(5, 7)}`
     return [
       {
         bytes: Buffer.alloc(0),
         nomeArquivo: 'itens.json',
-        itens: [{ chaveAcesso: montarChave(CNPJ, aamm, input.modelo) }],
+        itens: [{ chaveAcesso: montarChave(input.cnpj, aamm, input.modelo) }],
       },
     ]
   }
@@ -129,6 +138,120 @@ describe('processarCompetenciasSiga', () => {
     expect(repo.get(db, companyId, '55', '2026-11')?.nextRetryAt).toBeTruthy()
     expect(repo.get(db, companyId, '55', '2026-12')?.status).toBe('parcial')
     expect(fonte.chamadas.map((c) => c.periodoIni)).toEqual(['2026-11', '2026-12'])
+  })
+
+  it('empresa não contribuinte encerra tudo como sem-dados e segue para a próxima', async () => {
+    const { db, companyId } = setup()
+    const outra = createClient(db, { type: 'PJ', name: 'OUTRA', document: '11444777000161' })
+    planejar(db, companyId, '2026-11', '2026-12')
+    planejarCompetenciasSiga(db, {
+      companyId: outra.id,
+      cnpj: '11444777000161',
+      modelos: ['55'],
+      periodoIni: '2026-11',
+      periodoFim: '2026-11',
+    })
+    const fonte = new FakeFonte()
+    fonte.naoContribuinte.add(companyId)
+    const r = await processarCompetenciasSiga({ db, fonte, now: NOW })
+    // As duas linhas da empresa que não é contribuinte viram terminais.
+    expect(r.semDados).toBe(2)
+    expect(r.erros).toBe(0)
+    expect(repo.get(db, companyId, '55', '2026-11')?.status).toBe('sem-dados')
+    expect(repo.get(db, companyId, '55', '2026-12')?.status).toBe('sem-dados')
+    // A próxima empresa continua sendo processada normalmente.
+    expect(fonte.chamadas.some((c) => c.companyId === outra.id)).toBe(true)
+    expect(repo.get(db, outra.id, '55', '2026-11')?.status).toBe('concluido')
+  })
+
+  it('empresa em backoff de recuperação não abre sessão e as linhas são adiadas', async () => {
+    const { db, companyId } = setup()
+    const fonte = new FakeFonte()
+    fonte.falharEm.add('2026-11')
+    planejar(db, companyId, '2026-11', '2026-11')
+    const r1 = await processarCompetenciasSiga({ db, fonte, now: NOW })
+    expect(r1.erros).toBe(1)
+    const estado = recuperacaoRepo.estado(db, companyId)
+    expect(estado?.fase).toBe('renovando')
+    // Torna a linha devida de novo para exercitar o portão (não o backoff do job).
+    const linha = repo.get(db, companyId, '55', '2026-11')!
+    repo.finalizar(db, linha.id, {
+      status: 'erro',
+      attempts: 1,
+      nextRetryAt: new Date(NOW() - 1000).toISOString(),
+      lastError: 'x',
+    })
+    const chamadasAntes = fonte.chamadas.length
+    const r2 = await processarCompetenciasSiga({ db, fonte, now: NOW })
+    expect(r2.adiadas).toBe(1)
+    expect(fonte.chamadas).toHaveLength(chamadasAntes)
+    expect(repo.get(db, companyId, '55', '2026-11')?.nextRetryAt).toBe(estado?.proximaEm)
+    // Vencido o prazo, volta a processar normalmente.
+    const r3 = await processarCompetenciasSiga({
+      db,
+      fonte,
+      now: () => Date.parse(estado!.proximaEm) + 1,
+    })
+    expect(r3.processados).toBe(1)
+  })
+
+  it('sem linha devida agora informa o próximo prazo futuro das linhas em backoff', async () => {
+    const { db, companyId } = setup()
+    const fonte = new FakeFonte()
+    planejar(db, companyId, '2026-11', '2026-11')
+    const linha = repo.get(db, companyId, '55', '2026-11')!
+    const futuro = new Date(NOW() + 5 * 60_000).toISOString()
+    repo.finalizar(db, linha.id, {
+      status: 'erro',
+      attempts: 1,
+      nextRetryAt: futuro,
+      lastError: 'x',
+    })
+    const r = await processarCompetenciasSiga({ db, fonte, now: NOW })
+    expect(r.processados).toBe(0)
+    expect(r.proximaEm).toBe(futuro)
+    expect(repo.proximaRetomada(db, new Date(NOW()).toISOString(), [companyId])).toBe(futuro)
+  })
+
+  it('classifica a falha durável: contrato não escala sessão e agenda 6 h', async () => {
+    const { db, companyId } = setup()
+    const fonte = new FakeFonte()
+    fonte.falharEm.add('2026-11')
+    const erroOriginal = fonte.obter.bind(fonte)
+    fonte.obter = async (input) => {
+      if (input.periodoIni === '2026-11') {
+        throw new Error('planilha XLSX com layout inesperado')
+      }
+      return erroOriginal(input)
+    }
+    planejar(db, companyId, '2026-11', '2026-11')
+    const r = await processarCompetenciasSiga({ db, fonte, now: NOW })
+    expect(r.erros).toBe(1)
+    expect(recuperacaoRepo.estado(db, companyId)).toMatchObject({
+      fase: 'estacionado',
+      classe: 'CONTRATO',
+      ciclos: 0,
+      proximaEm: new Date(NOW() + 6 * 60 * 60_000).toISOString(),
+    })
+    expect(r.proximaEm).toBe(new Date(NOW() + 6 * 60 * 60_000).toISOString())
+  })
+
+  it('classifica manual de sessão como SESSAO (não CAPTCHA pelo texto genérico)', async () => {
+    const { db, companyId } = setup()
+    const fonte = new FakeFonte()
+    fonte.obter = async () => {
+      throw new SigaSessaoError(
+        'siga-sessao-nao-autenticada',
+        'Sessão SIGA terminou em "manual" (certificado, captcha ou desafio do portal).',
+      )
+    }
+    planejar(db, companyId, '2026-11', '2026-11')
+    await processarCompetenciasSiga({ db, fonte, now: NOW })
+    expect(recuperacaoRepo.estado(db, companyId)).toMatchObject({
+      classe: 'SESSAO',
+      fase: 'renovando',
+      ciclos: 1,
+    })
   })
 
   it('concluído nunca reprocessa (idempotente)', async () => {

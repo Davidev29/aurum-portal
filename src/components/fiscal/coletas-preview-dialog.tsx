@@ -4,6 +4,7 @@ import * as React from 'react'
 import {
   Check,
   ChevronDown,
+  ChevronRight,
   Copy,
   Download,
   Eye,
@@ -13,6 +14,7 @@ import {
   Maximize2,
   Minus,
   Plus,
+  ReceiptText,
   ShieldCheck,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -28,6 +30,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { PreviewLoadingAnimation } from '@/components/ui/preview-loading-animation'
 import { NfseStateBadge } from '@/components/nfse/nfse-state-badge'
+import { NfseImpostosDialog } from './nfse-impostos-dialog'
 import { formatCnpjFull } from '@/lib/dfe-format'
 import { baixarArquivoRelativo, lerArquivoRelativo } from '@/lib/coletas-files'
 import { nfseApi } from '@/lib/nfse-api'
@@ -95,6 +98,7 @@ export function ColetasPreviewDialog({
   const [copiedKey, setCopiedKey] = React.useState(false)
   const [copiedHash, setCopiedHash] = React.useState(false)
   const [eventosAberto, setEventosAberto] = React.useState(true)
+  const [impostosAberto, setImpostosAberto] = React.useState(false)
   const [snapshotColeta, setSnapshotColeta] = React.useState<ColetaRow | null>(null)
   const [cache, setCache] = React.useState<{
     coletaId: string | null
@@ -348,419 +352,450 @@ export function ColetasPreviewDialog({
   }
 
   return (
-    <Dialog
-      open={coleta !== null}
-      onOpenChange={(open) => {
-        if (!open) onClose()
-      }}
-    >
-      <DialogContent className="flex h-[min(92vh,860px)] w-[calc(100vw-2rem)] max-w-6xl flex-col gap-0 overflow-hidden p-0">
-        <DialogHeader className="shrink-0 gap-1 border-b border-[var(--pv-border)] px-5 py-3 pr-14">
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="default">NFS-e</Badge>
-            <Badge variant={direcaoBadgeVariant(direcao)}>{DIRECAO_LABEL[direcao]}</Badge>
-            <NfseStateBadge state={coleta.situacao} />
-            <span className="text-[11px] font-medium text-[var(--pv-muted)]">
-              Nº {coleta.numero ?? '—'}
-              {coleta.competencia ? ` · Competência ${coleta.competencia}` : ''}
-            </span>
-          </div>
-          <DialogTitle className="mt-0.5 flex items-center gap-2 text-base">
-            <FileText className="h-4 w-4 text-[var(--pv-accent)]" />
-            {titulo}
-          </DialogTitle>
-          <DialogDescription className="text-xs">
-            Conferência do documento fiscal.{descricaoTipo}
-            {atual?.truncated ? ' Prévia limitada aos primeiros 10 MB.' : ''}
-            {coleta.pdfOrigem === 'oficial' && isPdfTab
-              ? ' DANFSe padrão nacional (ADN).'
-              : coleta.pdfOrigem === 'auxiliar' && isPdfTab
-                ? ' DANFSe auxiliar (gerado localmente a partir do XML).'
-                : ''}
-          </DialogDescription>
-        </DialogHeader>
+    <>
+      <Dialog
+        open={coleta !== null}
+        onOpenChange={(open) => {
+          if (!open) onClose()
+        }}
+      >
+        <DialogContent className="flex h-[min(92vh,860px)] w-[calc(100vw-2rem)] max-w-6xl flex-col gap-0 overflow-hidden p-0">
+          <DialogHeader className="shrink-0 gap-1 border-b border-[var(--pv-border)] px-5 py-3 pr-14">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="default">NFS-e</Badge>
+              <Badge variant={direcaoBadgeVariant(direcao)}>{DIRECAO_LABEL[direcao]}</Badge>
+              <NfseStateBadge state={coleta.situacao} />
+              <span className="text-[11px] font-medium text-[var(--pv-muted)]">
+                Nº {coleta.numero ?? '—'}
+                {coleta.competencia ? ` · Competência ${coleta.competencia}` : ''}
+              </span>
+            </div>
+            <DialogTitle className="mt-0.5 flex items-center gap-2 text-base">
+              <FileText className="h-4 w-4 text-[var(--pv-accent)]" />
+              {titulo}
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Conferência do documento fiscal.{descricaoTipo}
+              {atual?.truncated ? ' Prévia limitada aos primeiros 10 MB.' : ''}
+              {coleta.pdfOrigem === 'oficial' && isPdfTab
+                ? ' DANFSe padrão nacional (ADN).'
+                : coleta.pdfOrigem === 'auxiliar' && isPdfTab
+                  ? ' DANFSe auxiliar (gerado localmente a partir do XML).'
+                  : ''}
+            </DialogDescription>
+          </DialogHeader>
 
-        <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_minmax(0,35%)] lg:grid-cols-[minmax(0,1fr)_320px] lg:grid-rows-1 xl:grid-cols-[minmax(0,1fr)_340px]">
-          {/* Visualizador à esquerda */}
-          <section
-            aria-label="Visualizador da nota de serviço"
-            className="flex min-h-0 min-w-0 flex-col lg:border-r lg:border-[var(--pv-border)]"
-          >
-            <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-[var(--pv-border)] bg-[var(--pv-panel)] px-2">
-              <div className="flex min-w-0 items-center gap-1">
-                <Button
-                  size="sm"
-                  variant={tab === 'pdf' ? 'default' : 'secondary'}
-                  className="h-7 px-2 text-[11px]"
-                  disabled={!coleta.pdfRelativePath && cache.coletaId !== coletaId}
-                  onClick={() => setTab('pdf')}
+          <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_minmax(0,35%)] lg:grid-cols-[minmax(0,1fr)_320px] lg:grid-rows-1 xl:grid-cols-[minmax(0,1fr)_340px]">
+            {/* Visualizador à esquerda */}
+            <section
+              aria-label="Visualizador da nota de serviço"
+              className="flex min-h-0 min-w-0 flex-col lg:border-r lg:border-[var(--pv-border)]"
+            >
+              <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-[var(--pv-border)] bg-[var(--pv-panel)] px-2">
+                <div className="flex min-w-0 items-center gap-1">
+                  <Button
+                    size="sm"
+                    variant={tab === 'pdf' ? 'default' : 'secondary'}
+                    className="h-7 px-2 text-[11px]"
+                    disabled={!coleta.pdfRelativePath && cache.coletaId !== coletaId}
+                    onClick={() => setTab('pdf')}
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                    PDF
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant={tab === 'xml' ? 'default' : 'secondary'}
+                    className="h-7 px-2 text-[11px]"
+                    disabled={!coleta.xmlRelativePath && cache.coletaId !== coletaId}
+                    onClick={() => setTab('xml')}
+                  >
+                    <FileCode2 className="h-3.5 w-3.5" />
+                    XML
+                  </Button>
+                </div>
+
+                <div
+                  className="flex items-center gap-0.5"
+                  role="group"
+                  aria-label="Controles de zoom"
                 >
-                  <Eye className="h-3.5 w-3.5" />
-                  PDF
-                </Button>
-                <Button
-                  size="sm"
-                  variant={tab === 'xml' ? 'default' : 'secondary'}
-                  className="h-7 px-2 text-[11px]"
-                  disabled={!coleta.xmlRelativePath && cache.coletaId !== coletaId}
-                  onClick={() => setTab('xml')}
-                >
-                  <FileCode2 className="h-3.5 w-3.5" />
-                  XML
-                </Button>
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    disabled={zoom <= 50 || !isPdfTab}
+                    onClick={() => {
+                      setFitWidth(false)
+                      setZoom((v) => Math.max(50, v - 25))
+                    }}
+                    aria-label="Diminuir zoom"
+                    title="Diminuir zoom"
+                  >
+                    <Minus className="h-3.5 w-3.5" />
+                  </Button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFitWidth(false)
+                      setZoom(100)
+                    }}
+                    className="min-w-12 rounded-md px-1.5 py-1 text-[11px] font-semibold tabular-nums text-[var(--pv-text)] hover:bg-[var(--pv-panel-2)] focus-visible:ring-2 focus-visible:ring-brand-500"
+                    aria-label={`Zoom ${zoom}%. Restaurar 100%`}
+                    title="Restaurar 100%"
+                  >
+                    {zoom}%
+                  </button>
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    disabled={zoom >= 200 || !isPdfTab}
+                    onClick={() => {
+                      setFitWidth(false)
+                      setZoom((v) => Math.min(200, v + 25))
+                    }}
+                    aria-label="Aumentar zoom"
+                    title="Aumentar zoom"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    size="icon-xs"
+                    variant={fitWidth ? 'secondary' : 'ghost'}
+                    disabled={!isPdfTab}
+                    aria-pressed={fitWidth}
+                    onClick={() => setFitWidth((v) => !v)}
+                    aria-label="Ajustar à largura"
+                    title={isPdfTab ? 'Ajustar à largura' : 'Indisponível fora do PDF'}
+                  >
+                    <Maximize2 className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
               </div>
 
               <div
-                className="flex items-center gap-0.5"
-                role="group"
-                aria-label="Controles de zoom"
+                ref={canvasRef}
+                className="pv-scroll relative min-h-0 flex-1 overflow-auto overscroll-contain bg-[var(--pv-inset)] p-3"
               >
-                <Button
-                  size="icon-xs"
-                  variant="ghost"
-                  disabled={zoom <= 50 || !isPdfTab}
-                  onClick={() => {
-                    setFitWidth(false)
-                    setZoom((v) => Math.max(50, v - 25))
-                  }}
-                  aria-label="Diminuir zoom"
-                  title="Diminuir zoom"
-                >
-                  <Minus className="h-3.5 w-3.5" />
-                </Button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFitWidth(false)
-                    setZoom(100)
-                  }}
-                  className="min-w-12 rounded-md px-1.5 py-1 text-[11px] font-semibold tabular-nums text-[var(--pv-text)] hover:bg-[var(--pv-panel-2)] focus-visible:ring-2 focus-visible:ring-brand-500"
-                  aria-label={`Zoom ${zoom}%. Restaurar 100%`}
-                  title="Restaurar 100%"
-                >
-                  {zoom}%
-                </button>
-                <Button
-                  size="icon-xs"
-                  variant="ghost"
-                  disabled={zoom >= 200 || !isPdfTab}
-                  onClick={() => {
-                    setFitWidth(false)
-                    setZoom((v) => Math.min(200, v + 25))
-                  }}
-                  aria-label="Aumentar zoom"
-                  title="Aumentar zoom"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                </Button>
-                <Button
-                  size="icon-xs"
-                  variant={fitWidth ? 'secondary' : 'ghost'}
-                  disabled={!isPdfTab}
-                  aria-pressed={fitWidth}
-                  onClick={() => setFitWidth((v) => !v)}
-                  aria-label="Ajustar à largura"
-                  title={isPdfTab ? 'Ajustar à largura' : 'Indisponível fora do PDF'}
-                >
-                  <Maximize2 className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-            </div>
-
-            <div
-              ref={canvasRef}
-              className="pv-scroll relative min-h-0 flex-1 overflow-auto overscroll-contain bg-[var(--pv-inset)] p-3"
-            >
-              {carregandoAtual ? (
-                <PreviewLoadingAnimation
-                  label={
-                    tab === 'pdf'
-                      ? 'Gerando pré-visualização da DANFSe…'
-                      : 'Gerando pré-visualização do XML…'
-                  }
-                  className="h-full"
-                />
-              ) : atual && tab === 'pdf' ? (
-                previewUrl ? (
-                  <iframe
-                    title={`DANFSe ${coleta.chaveAcesso}`}
-                    src={previewUrl}
-                    onLoad={() => setIframeProntoKey(chaveVisualPdf)}
-                    style={{ zoom: zoom / 100 }}
-                    className={`h-full min-h-[320px] w-full border-0 bg-white transition-opacity duration-150 ${pdfVisivel ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
+                {carregandoAtual ? (
+                  <PreviewLoadingAnimation
+                    label={
+                      tab === 'pdf'
+                        ? 'Gerando pré-visualização da DANFSe…'
+                        : 'Gerando pré-visualização do XML…'
+                    }
+                    className="h-full"
                   />
+                ) : atual && tab === 'pdf' ? (
+                  previewUrl ? (
+                    <iframe
+                      title={`DANFSe ${coleta.chaveAcesso}`}
+                      src={previewUrl}
+                      onLoad={() => setIframeProntoKey(chaveVisualPdf)}
+                      style={{ zoom: zoom / 100 }}
+                      className={`h-full min-h-[320px] w-full border-0 bg-white transition-opacity duration-150 ${pdfVisivel ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
+                    />
+                  ) : (
+                    <div className="flex h-full min-h-[240px] items-center justify-center text-sm text-[var(--pv-muted)]">
+                      {erro ?? 'PDF não pôde ser exibido.'}
+                    </div>
+                  )
+                ) : atual && tab === 'xml' && !xmlVisivel ? (
+                  <PreviewLoadingAnimation
+                    label="Gerando pré-visualização do XML…"
+                    className="h-full"
+                  />
+                ) : atual && tab === 'xml' ? (
+                  <>
+                    <pre
+                      aria-label={tipo === 'evento' ? 'XML do evento' : 'XML do documento'}
+                      className="min-h-[240px] overflow-auto rounded-lg bg-[var(--pv-panel)] p-4 font-mono leading-relaxed text-[var(--pv-text)]"
+                      style={{ fontSize: `${(12 * zoom) / 100}px` }}
+                    >
+                      {xmlTexto.slice(0, 20000)}
+                    </pre>
+                    {xmlCortado ? (
+                      <p className="mt-2 text-xs text-[var(--pv-muted)]">
+                        Exibindo os primeiros 20.000 caracteres. Baixe o XML para ver o arquivo
+                        completo.
+                      </p>
+                    ) : null}
+                  </>
                 ) : (
                   <div className="flex h-full min-h-[240px] items-center justify-center text-sm text-[var(--pv-muted)]">
-                    {erro ?? 'PDF não pôde ser exibido.'}
+                    {erro ??
+                      (tab === 'pdf'
+                        ? 'PDF ainda não arquivado para esta nota.'
+                        : 'XML ainda não disponível para esta nota.')}
                   </div>
-                )
-              ) : atual && tab === 'xml' && !xmlVisivel ? (
-                <PreviewLoadingAnimation
-                  label="Gerando pré-visualização do XML…"
-                  className="h-full"
-                />
-              ) : atual && tab === 'xml' ? (
-                <>
-                  <pre
-                    aria-label={tipo === 'evento' ? 'XML do evento' : 'XML do documento'}
-                    className="min-h-[240px] overflow-auto rounded-lg bg-[var(--pv-panel)] p-4 font-mono leading-relaxed text-[var(--pv-text)]"
-                    style={{ fontSize: `${(12 * zoom) / 100}px` }}
-                  >
-                    {xmlTexto.slice(0, 20000)}
-                  </pre>
-                  {xmlCortado ? (
-                    <p className="mt-2 text-xs text-[var(--pv-muted)]">
-                      Exibindo os primeiros 20.000 caracteres. Baixe o XML para ver o arquivo
-                      completo.
-                    </p>
-                  ) : null}
-                </>
-              ) : (
-                <div className="flex h-full min-h-[240px] items-center justify-center text-sm text-[var(--pv-muted)]">
-                  {erro ??
-                    (tab === 'pdf'
-                      ? 'PDF ainda não arquivado para esta nota.'
-                      : 'XML ainda não disponível para esta nota.')}
-                </div>
-              )}
-            </div>
-          </section>
-
-          {/* Detalhes à direita do visualizador */}
-          <aside
-            aria-label="Detalhes da nota de serviço"
-            className="pv-scroll min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain border-t border-[var(--pv-border)] bg-[var(--pv-panel)] p-4 lg:border-t-0"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--pv-faint)]">
-                Status da nota
-              </span>
-              <NfseStateBadge state={coleta.situacao} />
-            </div>
-
-            <div className="mt-2.5 flex items-baseline justify-between gap-2">
-              <div className="min-w-0">
-                <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--pv-faint)]">
-                  Valor total
-                </p>
-                <p className="pv-num truncate text-xl font-bold text-[var(--pv-text)]">
-                  {formatValorNfseCentavos(coleta.valorCentavos)}
-                </p>
+                )}
               </div>
-              <Badge variant="secondary" className="shrink-0">
-                {pdfLabel}
-              </Badge>
-            </div>
+            </section>
 
-            <dl className="mt-3 space-y-2.5 border-t border-[var(--pv-border-subtle)] pt-3">
-              <Detail label="Competência" value={coleta.competencia ?? '—'} />
-              <div className="min-w-0">
-                <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--pv-faint)]">
-                  Chave de acesso
-                </dt>
-                <dd className="mt-0.5 flex items-start gap-1.5">
-                  <code className="min-w-0 flex-1 break-all font-mono text-[11px] leading-relaxed text-[var(--pv-text)]">
-                    {coleta.chaveAcesso}
-                  </code>
-                  <button
-                    type="button"
-                    onClick={() => void handleCopyKey()}
-                    className="shrink-0 rounded p-1 text-[var(--pv-muted)] hover:text-[var(--pv-text)] focus-visible:ring-2 focus-visible:ring-brand-500"
-                    aria-label="Copiar chave de acesso"
-                    title="Copiar chave de acesso"
-                  >
-                    {copiedKey ? (
-                      <Check className="h-3.5 w-3.5 text-[var(--pv-success)]" />
-                    ) : (
-                      <Copy className="h-3.5 w-3.5" />
-                    )}
-                  </button>
-                </dd>
-              </div>
-            </dl>
-
-            <div className="mt-3 border-t border-[var(--pv-border-subtle)] pt-3">
-              <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--pv-faint)]">
-                Identificação fiscal
-              </p>
-              <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-2">
-                <Detail label="Modelo" value="NFS-e" />
-                <Detail label="Direção" value={DIRECAO_LABEL[direcao]} />
-                <Detail label="Número" value={coleta.numero ?? '—'} />
-                <Detail label="Competência" value={coleta.competencia ?? '—'} />
-                <Detail
-                  label="Origem"
-                  value={coleta.origem === 'api' ? 'SEFIN (API)' : 'Importado'}
-                />
-                <Detail label="Situação SEFAZ" value={coleta.situacao} mono />
-                <Detail label="Coletada em" value={formatDataHora(coleta.createdAt)} />
-                <Detail label="Documento (PDF)" value={pdfLabel} />
-              </dl>
-            </div>
-
-            <div className="mt-3 border-t border-[var(--pv-border-subtle)] pt-3">
-              <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--pv-faint)]">
-                Partes
-              </p>
-              <dl className="mt-2 space-y-2.5">
-                <Party
-                  label="Prestador (emitente)"
-                  name={coleta.emitenteNome}
-                  cnpj={coleta.emitenteDocumento}
-                />
-                <Party label="Empresa do acervo" name={coleta.clientName} cnpj={null} />
-              </dl>
-            </div>
-
-            <div className="mt-3 border-t border-[var(--pv-border-subtle)] pt-3">
-              <button
-                type="button"
-                onClick={() => setEventosAberto((v) => !v)}
-                aria-expanded={eventosAberto}
-                aria-controls="nfse-eventos-lista"
-                className="flex w-full items-center justify-between gap-2 rounded-md px-1 py-1 text-left hover:bg-[var(--pv-panel-2)] focus-visible:ring-2 focus-visible:ring-brand-500"
-                title={eventosAberto ? 'Recolher eventos da nota' : 'Mostrar eventos da nota'}
-              >
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <History className="h-3.5 w-3.5 shrink-0 text-[var(--pv-accent)]" />
-                  <span className="truncate text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--pv-faint)]">
-                    Eventos da nota
-                  </span>
-                  {eventos.length ? <Badge variant="secondary">{eventos.length}</Badge> : null}
+            {/* Detalhes à direita do visualizador */}
+            <aside
+              aria-label="Detalhes da nota de serviço"
+              className="pv-scroll min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain border-t border-[var(--pv-border)] bg-[var(--pv-panel)] p-4 lg:border-t-0"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--pv-faint)]">
+                  Status da nota
                 </span>
-                <ChevronDown
-                  className={`h-4 w-4 shrink-0 text-[var(--pv-muted)] transition-transform ${eventosAberto ? 'rotate-180' : ''}`}
-                  aria-hidden
-                />
-              </button>
-              {eventosAberto ? (
-                eventosCarregando ? (
-                  <p className="mt-2 px-1 text-xs text-[var(--pv-muted)]" role="status">
-                    Carregando eventos…
-                  </p>
-                ) : eventos.length > 0 ? (
-                  <ol
-                    id="nfse-eventos-lista"
-                    aria-label="Eventos da nota"
-                    className="mt-2 space-y-2"
-                  >
-                    {eventos.map((evento) => {
-                      const statusEvento = nfseEventoStatusDisplay(evento.status)
-                      return (
-                        <li
-                          key={evento.id}
-                          className="rounded-md border border-[var(--pv-border)] bg-[var(--pv-panel-2)] p-2"
-                        >
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-xs font-semibold text-[var(--pv-text)]">
-                              {nfseEventoLabel(evento.tpEvento, evento.descricaoEvento)}
-                            </span>
-                            <Badge variant={statusEvento.variant}>{statusEvento.label}</Badge>
-                            {evento.efeito === 'cancelada' ? (
-                              <Badge variant="danger">Cancelou a nota</Badge>
-                            ) : evento.efeito === 'substituida' ? (
-                              <Badge variant="warning">Substituiu a nota</Badge>
-                            ) : null}
-                          </div>
-                          <p className="mt-1 text-[10px] text-[var(--pv-muted)]">
-                            {formatDataHora(evento.dataEvento)} · Seq. {evento.nSeqEvento ?? '—'}
-                            {evento.nsu ? ` · NSU ${evento.nsu}` : ''}
-                          </p>
-                          {evento.descricaoEvento ? (
-                            <p className="mt-1 text-[11px] text-[var(--pv-text)]">
-                              {evento.descricaoEvento}
-                            </p>
-                          ) : null}
-                          {evento.temXml ? (
-                            <p className="mt-0.5 text-[10px] text-[var(--pv-muted)]">
-                              XML do evento preservado no acervo.
-                            </p>
-                          ) : null}
-                        </li>
-                      )
-                    })}
-                  </ol>
-                ) : (
-                  <p id="nfse-eventos-lista" className="mt-2 px-1 text-xs text-[var(--pv-muted)]">
-                    Nenhum evento registrado para esta nota.
-                  </p>
-                )
-              ) : null}
-            </div>
+                <NfseStateBadge state={coleta.situacao} />
+              </div>
 
-            <div className="mt-3 border-t border-[var(--pv-border-subtle)] pt-3">
-              <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--pv-faint)]">
-                Integridade
-              </p>
-              <div className="mt-1.5 flex items-start gap-1.5">
-                <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--pv-success)]" />
-                <div className="min-w-0 flex-1">
-                  <p className="text-[11px] font-medium text-[var(--pv-success)]">
-                    Verificado no repositório local
+              <div className="mt-2.5 flex items-baseline justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--pv-faint)]">
+                    Valor total
                   </p>
-                  <p
-                    className="mt-0.5 break-all font-mono text-[10px] text-[var(--pv-muted)]"
-                    title={coleta.xmlSha256 ?? undefined}
-                  >
-                    {coleta.xmlSha256
-                      ? `SHA-256 ${coleta.xmlSha256.slice(0, 16)}…${coleta.xmlSha256.slice(-8)}`
-                      : 'SHA-256 não registrado'}
+                  <p className="pv-num truncate text-xl font-bold text-[var(--pv-text)]">
+                    {formatValorNfseCentavos(coleta.valorCentavos)}
                   </p>
                 </div>
-                {coleta.xmlSha256 ? (
-                  <button
-                    type="button"
-                    onClick={() => void handleCopyHash()}
-                    className="shrink-0 rounded p-1 text-[var(--pv-muted)] hover:text-[var(--pv-text)] focus-visible:ring-2 focus-visible:ring-brand-500"
-                    aria-label="Copiar SHA-256"
-                    title="Copiar SHA-256"
-                  >
-                    {copiedHash ? (
-                      <Check className="h-3.5 w-3.5 text-[var(--pv-success)]" />
-                    ) : (
-                      <Copy className="h-3.5 w-3.5" />
-                    )}
-                  </button>
+                <Badge variant="secondary" className="shrink-0">
+                  {pdfLabel}
+                </Badge>
+              </div>
+
+              <dl className="mt-3 space-y-2.5 border-t border-[var(--pv-border-subtle)] pt-3">
+                <Detail label="Competência" value={coleta.competencia ?? '—'} />
+                <div className="min-w-0">
+                  <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--pv-faint)]">
+                    Chave de acesso
+                  </dt>
+                  <dd className="mt-0.5 flex items-start gap-1.5">
+                    <code className="min-w-0 flex-1 break-all font-mono text-[11px] leading-relaxed text-[var(--pv-text)]">
+                      {coleta.chaveAcesso}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyKey()}
+                      className="shrink-0 rounded p-1 text-[var(--pv-muted)] hover:text-[var(--pv-text)] focus-visible:ring-2 focus-visible:ring-brand-500"
+                      aria-label="Copiar chave de acesso"
+                      title="Copiar chave de acesso"
+                    >
+                      {copiedKey ? (
+                        <Check className="h-3.5 w-3.5 text-[var(--pv-success)]" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  </dd>
+                </div>
+              </dl>
+
+              <div className="mt-3 border-t border-[var(--pv-border-subtle)] pt-3">
+                <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--pv-faint)]">
+                  Identificação fiscal
+                </p>
+                <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-2">
+                  <Detail label="Modelo" value="NFS-e" />
+                  <Detail label="Direção" value={DIRECAO_LABEL[direcao]} />
+                  <Detail label="Número" value={coleta.numero ?? '—'} />
+                  <Detail label="Competência" value={coleta.competencia ?? '—'} />
+                  <Detail
+                    label="Origem"
+                    value={coleta.origem === 'api' ? 'SEFIN (API)' : 'Importado'}
+                  />
+                  <Detail label="Situação SEFAZ" value={coleta.situacao} mono />
+                  <Detail label="Coletada em" value={formatDataHora(coleta.createdAt)} />
+                  <Detail label="Documento (PDF)" value={pdfLabel} />
+                </dl>
+              </div>
+
+              <div className="mt-3 border-t border-[var(--pv-border-subtle)] pt-3">
+                <button
+                  type="button"
+                  onClick={() => setImpostosAberto(true)}
+                  aria-haspopup="dialog"
+                  disabled={!coleta.xmlRelativePath}
+                  title={
+                    coleta.xmlRelativePath
+                      ? 'Visualizar impostos da nota'
+                      : 'XML ainda não disponível para esta nota'
+                  }
+                  className="flex w-full items-center justify-between gap-2 rounded-md px-1 py-1 text-left hover:bg-[var(--pv-panel-2)] focus-visible:ring-2 focus-visible:ring-brand-500 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <ReceiptText className="h-3.5 w-3.5 shrink-0 text-[var(--pv-accent)]" />
+                    <span className="truncate text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--pv-faint)]">
+                      Visualizar impostos
+                    </span>
+                  </span>
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--pv-muted)]" />
+                </button>
+              </div>
+
+              <div className="mt-3 border-t border-[var(--pv-border-subtle)] pt-3">
+                <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--pv-faint)]">
+                  Partes
+                </p>
+                <dl className="mt-2 space-y-2.5">
+                  <Party
+                    label="Prestador (emitente)"
+                    name={coleta.emitenteNome}
+                    cnpj={coleta.emitenteDocumento}
+                  />
+                  <Party label="Empresa do acervo" name={coleta.clientName} cnpj={null} />
+                </dl>
+              </div>
+
+              <div className="mt-3 border-t border-[var(--pv-border-subtle)] pt-3">
+                <button
+                  type="button"
+                  onClick={() => setEventosAberto((v) => !v)}
+                  aria-expanded={eventosAberto}
+                  aria-controls="nfse-eventos-lista"
+                  className="flex w-full items-center justify-between gap-2 rounded-md px-1 py-1 text-left hover:bg-[var(--pv-panel-2)] focus-visible:ring-2 focus-visible:ring-brand-500"
+                  title={eventosAberto ? 'Recolher eventos da nota' : 'Mostrar eventos da nota'}
+                >
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <History className="h-3.5 w-3.5 shrink-0 text-[var(--pv-accent)]" />
+                    <span className="truncate text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--pv-faint)]">
+                      Eventos da nota
+                    </span>
+                    {eventos.length ? <Badge variant="secondary">{eventos.length}</Badge> : null}
+                  </span>
+                  <ChevronDown
+                    className={`h-4 w-4 shrink-0 text-[var(--pv-muted)] transition-transform ${eventosAberto ? 'rotate-180' : ''}`}
+                    aria-hidden
+                  />
+                </button>
+                {eventosAberto ? (
+                  eventosCarregando ? (
+                    <p className="mt-2 px-1 text-xs text-[var(--pv-muted)]" role="status">
+                      Carregando eventos…
+                    </p>
+                  ) : eventos.length > 0 ? (
+                    <ol
+                      id="nfse-eventos-lista"
+                      aria-label="Eventos da nota"
+                      className="mt-2 space-y-2"
+                    >
+                      {eventos.map((evento) => {
+                        const statusEvento = nfseEventoStatusDisplay(evento.status)
+                        return (
+                          <li
+                            key={evento.id}
+                            className="rounded-md border border-[var(--pv-border)] bg-[var(--pv-panel-2)] p-2"
+                          >
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-xs font-semibold text-[var(--pv-text)]">
+                                {nfseEventoLabel(evento.tpEvento, evento.descricaoEvento)}
+                              </span>
+                              <Badge variant={statusEvento.variant}>{statusEvento.label}</Badge>
+                              {evento.efeito === 'cancelada' ? (
+                                <Badge variant="danger">Cancelou a nota</Badge>
+                              ) : evento.efeito === 'substituida' ? (
+                                <Badge variant="warning">Substituiu a nota</Badge>
+                              ) : null}
+                            </div>
+                            <p className="mt-1 text-[10px] text-[var(--pv-muted)]">
+                              {formatDataHora(evento.dataEvento)} · Seq. {evento.nSeqEvento ?? '—'}
+                              {evento.nsu ? ` · NSU ${evento.nsu}` : ''}
+                            </p>
+                            {evento.descricaoEvento ? (
+                              <p className="mt-1 text-[11px] text-[var(--pv-text)]">
+                                {evento.descricaoEvento}
+                              </p>
+                            ) : null}
+                            {evento.temXml ? (
+                              <p className="mt-0.5 text-[10px] text-[var(--pv-muted)]">
+                                XML do evento preservado no acervo.
+                              </p>
+                            ) : null}
+                          </li>
+                        )
+                      })}
+                    </ol>
+                  ) : (
+                    <p id="nfse-eventos-lista" className="mt-2 px-1 text-xs text-[var(--pv-muted)]">
+                      Nenhum evento registrado para esta nota.
+                    </p>
+                  )
                 ) : null}
               </div>
-            </div>
-          </aside>
-        </div>
 
-        <DialogFooter className="mx-0 mb-0 shrink-0 gap-2 border-t border-[var(--pv-border)] bg-[var(--pv-panel-2)] px-5 py-3 sm:justify-between">
-          <div className="flex min-w-0 items-center gap-1.5 text-xs text-[var(--pv-muted)]">
-            <ShieldCheck className="h-4 w-4 shrink-0 text-[var(--pv-success)]" />
-            <span className="truncate">
-              Arquivo auditado no repositório local
-              {coleta.xmlSha256 ? ` · SHA-256: ${coleta.xmlSha256.slice(0, 12)}…` : ''}
-            </span>
+              <div className="mt-3 border-t border-[var(--pv-border-subtle)] pt-3">
+                <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--pv-faint)]">
+                  Integridade
+                </p>
+                <div className="mt-1.5 flex items-start gap-1.5">
+                  <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--pv-success)]" />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[11px] font-medium text-[var(--pv-success)]">
+                      Verificado no repositório local
+                    </p>
+                    <p
+                      className="mt-0.5 break-all font-mono text-[10px] text-[var(--pv-muted)]"
+                      title={coleta.xmlSha256 ?? undefined}
+                    >
+                      {coleta.xmlSha256
+                        ? `SHA-256 ${coleta.xmlSha256.slice(0, 16)}…${coleta.xmlSha256.slice(-8)}`
+                        : 'SHA-256 não registrado'}
+                    </p>
+                  </div>
+                  {coleta.xmlSha256 ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyHash()}
+                      className="shrink-0 rounded p-1 text-[var(--pv-muted)] hover:text-[var(--pv-text)] focus-visible:ring-2 focus-visible:ring-brand-500"
+                      aria-label="Copiar SHA-256"
+                      title="Copiar SHA-256"
+                    >
+                      {copiedHash ? (
+                        <Check className="h-3.5 w-3.5 text-[var(--pv-success)]" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            </aside>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={!coleta.xmlRelativePath}
-              onClick={() => void baixar(coleta.xmlRelativePath, 'XML')}
-            >
-              <FileCode2 className="h-4 w-4" />
-              Baixar XML
-            </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={!coleta.pdfRelativePath}
-              onClick={() => void baixar(coleta.pdfRelativePath, 'PDF')}
-            >
-              <Download className="h-4 w-4" />
-              Baixar PDF (DANFSe)
-            </Button>
-            <Button size="sm" onClick={onClose}>
-              Fechar
-            </Button>
-          </div>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+
+          <DialogFooter className="mx-0 mb-0 shrink-0 gap-2 border-t border-[var(--pv-border)] bg-[var(--pv-panel-2)] px-5 py-3 sm:justify-between">
+            <div className="flex min-w-0 items-center gap-1.5 text-xs text-[var(--pv-muted)]">
+              <ShieldCheck className="h-4 w-4 shrink-0 text-[var(--pv-success)]" />
+              <span className="truncate">
+                Arquivo auditado no repositório local
+                {coleta.xmlSha256 ? ` · SHA-256: ${coleta.xmlSha256.slice(0, 12)}…` : ''}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={!coleta.xmlRelativePath}
+                onClick={() => void baixar(coleta.xmlRelativePath, 'XML')}
+              >
+                <FileCode2 className="h-4 w-4" />
+                Baixar XML
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={!coleta.pdfRelativePath}
+                onClick={() => void baixar(coleta.pdfRelativePath, 'PDF')}
+              >
+                <Download className="h-4 w-4" />
+                Baixar PDF (DANFSe)
+              </Button>
+              <Button size="sm" onClick={onClose}>
+                Fechar
+              </Button>
+            </div>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <NfseImpostosDialog
+        open={impostosAberto}
+        onOpenChange={setImpostosAberto}
+        xmlPath={coleta?.xmlRelativePath ?? null}
+        chaveAcesso={coleta?.chaveAcesso ?? ''}
+      />
+    </>
   )
 }
 
