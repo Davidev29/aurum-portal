@@ -26,6 +26,7 @@ permalink: aurumbit-portal/orquestrador-coleta-saida
 - [host] O fluxo assume processo vivo: suspensão/resume, skew de relógio, IP dinâmico, instância única, auto-start e sessão interativa (a janela oculta do SIGA não roda em serviço headless).
 - [provas] Crash injection por checkpoint, concorrência multi-processo, caos estendido, simulação de capacidade, canário real, soak de 72 h com taxa de resolução e mutation testing; anti-greenwashing: soak com tudo estacionado reprova.
 - [pendencias] Decisões do dono em aberto: captcha estacionado × autenticação assistida, host de 24 h, limite do SVRS, promoção de contrato, XLSX bruto, janela de coleta, retenção LGPD, A3 não exportável, certificado compartilhado e reserva humana por e-mail/contador.
+- [fluxo-documentado] (20/dez/2026) O fluxo atual do SIGA até a ingestão do XML está descrito em [Fluxo de coleta de saída pelo SIGA](../docs/FLUXO_COLETA_SAIDA_SIGA.md): worker automático, fila `dfe_siga_competencias`, sessão isolada, parsing fail-closed, `dfe_chave_jobs`, recuperação por classe e modos `off`/`shadow`/`on`.
 
 - relates_to [[Módulo DF-e]]
 - relates_to [[Calibração da fonte SIGA (gaps mapeados)]]
