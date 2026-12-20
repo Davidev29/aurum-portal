@@ -307,7 +307,11 @@ describe('pool de workers DF-e (fake determinístico)', () => {
     let spawns = 0
     const pool = createDfeVerifyPool({
       size: 1,
-      timeoutMs: 50,
+      // O timeout vale para cada tentativa e a 2ª faz verificação real em disco;
+      // 50 ms estourava com a suíte completa paralela (229 arquivos) e derrubava
+      // o teste de forma intermitente. A folga não mata o cenário: o 1º worker
+      // é silencioso e sempre esgota o prazo.
+      timeoutMs: 750,
       workerFactory: () => {
         spawns++
         return new FakePoolWorker(spawns === 1 ? 'silent' : 'ok') as unknown as DfeWorkerLike
