@@ -16,6 +16,8 @@ import type { FileAuditEventInput } from '../files/audit'
 /** Dados mínimos para decidir a baixa (D16) — nunca valores extraídos em claro na auditoria. */
 export interface ProtocolGuardrailInput {
   confidence: number
+  /** Certificado de evidência; quando informado, substitui a média como portão. */
+  evidenceVerified?: boolean
   protocolo: string | null | undefined
   hasConflictingProtocol: boolean
   mandateId: string | null | undefined
@@ -60,7 +62,13 @@ export function evaluateAutoProtocolGuardrails(
   if (protocolRequired && !isOfficialProtocol(input.protocolo)) {
     return { eligible: false, errorCode: null, attentionReason: 'protocol-missing' }
   }
-  if (!Number.isFinite(input.confidence) || input.confidence < AUTO_PROTOCOL_MIN_CONFIDENCE) {
+  if (input.evidenceVerified === false) {
+    return { eligible: false, errorCode: null, attentionReason: 'low-confidence' }
+  }
+  if (
+    input.evidenceVerified === undefined &&
+    (!Number.isFinite(input.confidence) || input.confidence < AUTO_PROTOCOL_MIN_CONFIDENCE)
+  ) {
     return { eligible: false, errorCode: null, attentionReason: 'low-confidence' }
   }
   return { eligible: true, errorCode: null, attentionReason: null }
@@ -243,6 +251,9 @@ export function registerProtocol(
       protocolTemplate?.anchors.some((anchor) => anchor.type === 'protocol') ?? true
     const guardrails = evaluateAutoProtocolGuardrails({
       confidence: file.confidence ?? 0,
+      evidenceVerified: file.evidence
+        ? file.evidence.status === 'verificado' || file.evidence.status === 'auto'
+        : false,
       protocolo: file.protocolo,
       hasConflictingProtocol: Boolean(
         other || duplicate || input.guardrails?.hasConflictingProtocol,

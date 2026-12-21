@@ -26,6 +26,7 @@ import {
 import { createFilesContainer } from '../../electron/main/files/container'
 import type { FileAuditEventInput } from '../../electron/main/files/audit'
 import type { AnchorHit, AppSettings, DocumentAnchor } from '../../shared/types'
+import { buildRecognitionEvidence } from '../../shared/recognition-evidence'
 
 const CNPJ_A = '11222333000181'
 const SHARED_HASH = 'b'.repeat(64)
@@ -62,6 +63,16 @@ const anchors: DocumentAnchor[] = [
     multiline: false,
     confidence: 'high',
   },
+  {
+    page: 1,
+    bbox: { x: 0.1, y: 0.4, width: 0.4, height: 0.05 },
+    anchorText: 'TIPO',
+    fieldName: 'tipo',
+    type: 'documentType',
+    strategy: 'region-text',
+    multiline: false,
+    confidence: 'high',
+  },
 ]
 
 const hits: AnchorHit[] = [
@@ -87,6 +98,14 @@ const hits: AnchorHit[] = [
     confidence: 95,
     method: 'region-text',
     bbox: anchors[2]!.bbox,
+    strategy: 'region-text',
+  },
+  {
+    fieldName: 'tipo',
+    value: 'PGDAS',
+    confidence: 95,
+    method: 'region-text',
+    bbox: anchors[3]!.bbox,
     strategy: 'region-text',
   },
 ]
@@ -232,6 +251,16 @@ describe('container de serviços de arquivos', () => {
 
   it('registerProtocol usa registerDelivery e devolve deliveryId', async () => {
     const s = await setup()
+    const evidence = buildRecognitionEvidence({
+      templateId: s.template.id,
+      provas: {
+        'identity-anchors': 'pass',
+        'cnpj-client': 'pass',
+        'obligation-active': 'pass',
+        'competence-parsed': 'pass',
+      },
+      applicable: ['identity-anchors', 'cnpj-client', 'obligation-active', 'competence-parsed'],
+    })
     const stored = createDocumentFile(s.db, {
       clientId: s.client.id,
       obligationId: s.obligation.id,
@@ -244,6 +273,9 @@ describe('container de serviços de arquivos', () => {
       autoProtocolEligible: true,
       reviewStatus: 'direct',
       status: 'archived',
+      evidenceJson: evidence,
+      evidenceStatus: 'present',
+      engineVersion: evidence.engineVersion,
     })
     const result = registerProtocol(s.container.protocol, {
       fileId: stored.id,

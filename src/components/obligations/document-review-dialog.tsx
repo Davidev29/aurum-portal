@@ -3,8 +3,8 @@
 import * as React from 'react'
 import { toast } from 'sonner'
 import { AlertTriangle, CheckCircle2, FileText, Loader2, Pencil } from 'lucide-react'
-import { aurumBitPortal, errorMessage } from '@/lib/api'
-import { formatCompetenceBr, friendlyFileError, jobsApi, parseCompetenceBr } from '@/lib/files-api'
+import { errorMessage } from '@/lib/api'
+import { formatCompetenceBr, friendlyFileError, parseCompetenceBr } from '@/lib/files-api'
 import { deliveryCompetenceOf } from '@shared/obligation-delivery'
 import { useProtocol } from '@/lib/obligation-documents-queries'
 import { AnchorEditor } from '@/components/files/anchor-editor'
@@ -19,9 +19,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import type { PdfPreviewData, PickedPdfFile } from '@shared/signature'
+import { useDocumentPreview } from './use-document-preview'
+import type { PdfPreviewData } from '@shared/signature'
 import type { AnchorHit, DocumentAnchor, DocumentPanelItem } from '@shared/types'
-import type { StagedDocumentPreview } from '@shared/types'
 
 interface ReviewFields {
   competence: string
@@ -90,72 +90,18 @@ export function DocumentReviewDialog({
   })
   const [history, setHistory] = React.useState<ReviewFields[]>([])
   const inputRefs = React.useRef<Array<HTMLInputElement | null>>([])
-  const [loadedPreview, setLoadedPreview] = React.useState<PdfPreviewData | null>(null)
-  const [loadedPicked, setLoadedPicked] = React.useState<PickedPdfFile | null>(null)
-  const [loadedImageUrl, setLoadedImageUrl] = React.useState<string | null>(null)
-  const [loadedImageName, setLoadedImageName] = React.useState('')
-  const [loadedText, setLoadedText] = React.useState<string | null>(null)
-  const [previewLoading, setPreviewLoading] = React.useState(false)
-  const [previewError, setPreviewError] = React.useState<string | null>(null)
 
   // Documento arquivado: o Main resolve o caminho pelo id e devolve a mesma
   // prévia do staging (PDF por token; imagem/texto por conteúdo).
-  const archivedFileId = item?.fileId
-  React.useEffect(() => {
-    if (!open || preview) return
-    if (!stagingPath && !archivedFileId) return
-    let cancelled = false
-    let pdfToken: string | null = null
-    let imageUrl: string | null = null
-    setLoadedPreview(null)
-    setLoadedPicked(null)
-    setLoadedImageUrl(null)
-    setLoadedText(null)
-    setPreviewError(null)
-    setPreviewLoading(true)
-    const previewArchived = aurumBitPortal().files?.previewDocument
-    const load = stagingPath
-      ? jobsApi().preview({ stagingPath })
-      : previewArchived
-        ? previewArchived({ fileId: archivedFileId! })
-        : Promise.reject(new Error('Prévia de documento arquivado indisponível nesta versão.'))
-    void load
-      .then(async (source: StagedDocumentPreview) => {
-        if (cancelled) return
-        if (source.kind === 'pdf') {
-          pdfToken = source.picked.token
-          const pdfPreview = await aurumBitPortal().pdf.loadPreview(source.picked.token)
-          if (cancelled) return
-          setLoadedPicked(source.picked)
-          setLoadedPreview(pdfPreview)
-        } else if (source.kind === 'image') {
-          imageUrl = URL.createObjectURL(new Blob([source.data], { type: source.mimeType }))
-          if (cancelled) {
-            URL.revokeObjectURL(imageUrl)
-            return
-          }
-          setLoadedImageName(source.fileName)
-          setLoadedImageUrl(imageUrl)
-        } else {
-          setLoadedImageName(source.fileName)
-          setLoadedText(source.text)
-        }
-      })
-      .catch((error: unknown) => {
-        if (!cancelled) setPreviewError(friendlyFileError(error) || errorMessage(error))
-      })
-      .finally(() => {
-        if (!cancelled) setPreviewLoading(false)
-      })
-    return () => {
-      cancelled = true
-      if (pdfToken)
-        void aurumBitPortal()
-          .pdf.release(pdfToken)
-          .catch(() => undefined)
-      if (imageUrl) URL.revokeObjectURL(imageUrl)
-    }
-  }, [open, preview, stagingPath, archivedFileId])
+  const {
+    preview: loadedPreview,
+    picked: loadedPicked,
+    imageUrl: loadedImageUrl,
+    imageName: loadedImageName,
+    text: loadedText,
+    loading: previewLoading,
+    error: previewError,
+  } = useDocumentPreview({ open, fileId: item?.fileId, stagingPath, preview })
 
   React.useEffect(() => {
     if (!item) return

@@ -11,13 +11,14 @@ import {
   ChevronRight,
   ClipboardCheck,
   Coffee,
+  Eye,
   FileText,
   Flag,
   Loader2,
   Plus,
   Search,
 } from 'lucide-react'
-import type { ObligationMonthItem } from '@shared/types'
+import type { DocumentPanelItem, ObligationMonthItem } from '@shared/types'
 import { MONTH_LABELS } from '@shared/obligation-rules'
 import { referenceCompetenceOf } from '@shared/obligation-delivery'
 import {
@@ -49,6 +50,7 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { HolidayPresentationPicker } from '@/components/holiday-presentation-picker'
 import { useDocumentsForMonth } from '@/lib/obligation-documents-queries'
 import { ObligationDocumentsPanel } from './obligation-documents-panel'
+import { ProtocolViewerDialog } from './protocol-viewer-dialog'
 import { FilesSection } from '@/components/files/files-section'
 import {
   Dialog,
@@ -77,6 +79,13 @@ interface DocumentsTarget {
   clientName: string
   obligationLabel: string
   dueStatusLabel: string
+}
+
+interface ProtocolViewerTarget {
+  items: DocumentPanelItem[]
+  clientName: string
+  obligationLabel: string
+  dueDate: string | null
 }
 
 interface MonthCursor {
@@ -143,6 +152,7 @@ export function ObligationsMonthView() {
   const [selectedDay, setSelectedDay] = React.useState<string | null>(null)
   const [pendingKey, setPendingKey] = React.useState<string | null>(null)
   const [documentsTarget, setDocumentsTarget] = React.useState<DocumentsTarget | null>(null)
+  const [protocolViewer, setProtocolViewer] = React.useState<ProtocolViewerTarget | null>(null)
   const filesEnabled = settings?.filesModuleEnabled === true
 
   /* ---------------- Dados derivados ---------------- */
@@ -302,6 +312,17 @@ export function ObligationsMonthView() {
       dueStatusLabel: status,
     })
   }
+
+  /** Protocolos ativos por cliente×obrigação×competência, já carregados no mês. */
+  const protocoledByKey = React.useMemo(() => {
+    const map = new Map<string, DocumentPanelItem[]>()
+    documentsInputs.forEach((input, index) => {
+      const protocoled = documentResults[index]?.data?.protocoled ?? []
+      if (protocoled.length > 0)
+        map.set(`${input.clientId}|${input.obligationId}|${input.competence}`, protocoled)
+    })
+    return map
+  }, [documentsInputs, documentResults])
 
   /* ---------------- Ações ---------------- */
 
@@ -841,6 +862,15 @@ export function ObligationsMonthView() {
         onClose={() => setSelectedDay(null)}
         filesEnabled={filesEnabled}
         onDocuments={openDocuments}
+        protocoledByKey={protocoledByKey}
+        onViewProtocol={(item, docs) =>
+          setProtocolViewer({
+            items: docs,
+            clientName: item.clientName,
+            obligationLabel: `${item.sigla} · ${item.obligationName}`,
+            dueDate: item.dueDate,
+          })
+        }
       />
 
       {documentsTarget ? (
@@ -857,6 +887,17 @@ export function ObligationsMonthView() {
           dueStatusLabel={documentsTarget.dueStatusLabel}
         />
       ) : null}
+
+      <ProtocolViewerDialog
+        open={protocolViewer !== null}
+        onOpenChange={(open) => {
+          if (!open) setProtocolViewer(null)
+        }}
+        items={protocolViewer?.items}
+        clientName={protocolViewer?.clientName}
+        obligationLabel={protocolViewer?.obligationLabel}
+        dueDate={protocolViewer?.dueDate}
+      />
     </div>
   )
 }
@@ -871,6 +912,8 @@ function DayDeliveryDialog({
   onClose,
   filesEnabled,
   onDocuments,
+  protocoledByKey,
+  onViewProtocol,
 }: {
   day: string | null
   items: ObligationMonthItem[]
@@ -886,6 +929,8 @@ function DayDeliveryDialog({
   onClose: () => void
   filesEnabled: boolean
   onDocuments: (item: ObligationMonthItem, status: string) => void
+  protocoledByKey: Map<string, DocumentPanelItem[]>
+  onViewProtocol: (item: ObligationMonthItem, docs: DocumentPanelItem[]) => void
 }) {
   const [attachFor, setAttachFor] = React.useState<ObligationMonthItem | null>(null)
   const deliveredCount = items.filter((item) => item.delivered).length
@@ -1086,49 +1131,77 @@ function DayDeliveryDialog({
               {items.map((item) => {
                 const key = `${item.clientId}|${item.obligationId}|${item.dueDate}`
                 const busy = pendingKey === key
+                const protocoledDocs =
+                  protocoledByKey.get(
+                    `${item.clientId}|${item.obligationId}|${documentCompetenceOf(item)}`,
+                  ) ?? []
                 return (
                   <li key={key}>
-                    <button
-                      type="button"
-                      onClick={() => onToggle(item)}
-                      disabled={busy}
-                      aria-pressed={item.delivered}
-                      title={item.delivered ? 'Desfazer baixa' : 'Dar baixa na entrega'}
-                      className="flex w-full items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-[var(--pv-panel-2)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-600/30 disabled:opacity-60"
-                    >
-                      <span
-                        className={cn(
-                          'flex h-6 w-6 shrink-0 items-center justify-center rounded-md border transition-colors',
-                          item.delivered
-                            ? 'border-[var(--pv-success-solid)] bg-[var(--pv-success-solid)] text-white'
-                            : 'border-[var(--pv-border-strong)] bg-transparent',
-                        )}
-                        aria-hidden="true"
+                    <div className="flex items-center gap-2 px-3 transition-colors hover:bg-[var(--pv-panel-2)]">
+                      <button
+                        type="button"
+                        onClick={() => onToggle(item)}
+                        disabled={busy}
+                        aria-pressed={item.delivered}
+                        aria-label={`${item.delivered ? 'Desfazer baixa' : 'Dar baixa'} de ${item.sigla} · ${item.clientName}`}
+                        title={item.delivered ? 'Desfazer baixa' : 'Dar baixa na entrega'}
+                        className="shrink-0 rounded-md p-1.5 focus-visible:ring-2 focus-visible:ring-brand-600/30 disabled:opacity-60"
                       >
-                        {item.delivered ? <Check className="h-4 w-4" strokeWidth={3} /> : null}
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[13px] font-semibold leading-tight">
-                          {item.clientName}
-                        </span>
-                        <span className="text-[10px] font-medium text-[var(--pv-faint)]">
-                          {formatDocumentMasked(item.clientDocument)}
-                        </span>
-                      </span>
-                      <span className="min-w-0 max-w-56 text-right">
                         <span
                           className={cn(
-                            'block text-[12px] font-extrabold tracking-wide',
-                            item.delivered && 'text-[var(--pv-muted)] line-through',
+                            'flex h-6 w-6 items-center justify-center rounded-md border transition-colors',
+                            item.delivered
+                              ? 'border-[var(--pv-success-solid)] bg-[var(--pv-success-solid)] text-white'
+                              : 'border-[var(--pv-border-strong)] bg-transparent',
                           )}
+                          aria-hidden="true"
                         >
-                          {item.sigla}
+                          {item.delivered ? <Check className="h-4 w-4" strokeWidth={3} /> : null}
                         </span>
-                        <span className="block truncate text-[10px] text-[var(--pv-faint)]">
-                          {item.obligationName} · {item.departmentName}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          protocoledDocs.length > 0
+                            ? onViewProtocol(item, protocoledDocs)
+                            : onDocuments(item, item.delivered ? 'Entregue' : 'Pendente')
+                        }
+                        title={
+                          protocoledDocs.length > 0
+                            ? 'Visualizar protocolo'
+                            : 'Documentos da obrigação'
+                        }
+                        className="flex min-w-0 flex-1 items-center gap-3 py-2.5 text-left focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-600/30"
+                      >
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[13px] font-semibold leading-tight">
+                            {item.clientName}
+                          </span>
+                          <span className="text-[10px] font-medium text-[var(--pv-faint)]">
+                            {formatDocumentMasked(item.clientDocument)}
+                          </span>
                         </span>
-                      </span>
-                    </button>
+                        <span className="min-w-0 max-w-56 text-right">
+                          <span
+                            className={cn(
+                              'block text-[12px] font-extrabold tracking-wide',
+                              item.delivered && 'text-[var(--pv-muted)] line-through',
+                            )}
+                          >
+                            {item.sigla}
+                          </span>
+                          <span className="block truncate text-[10px] text-[var(--pv-faint)]">
+                            {item.obligationName} · {item.departmentName}
+                          </span>
+                        </span>
+                        {protocoledDocs.length > 0 ? (
+                          <Eye
+                            className="h-4 w-4 shrink-0 text-[var(--pv-muted)]"
+                            aria-hidden="true"
+                          />
+                        ) : null}
+                      </button>
+                    </div>
                     {filesEnabled ? (
                       <div className="flex flex-wrap items-center gap-2 border-t border-[var(--pv-border)]/60 px-3 py-1.5">
                         <button

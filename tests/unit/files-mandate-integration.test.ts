@@ -28,6 +28,8 @@ import {
 import { FakeExtractionAdapter } from '../../electron/main/documents/extract-worker-client'
 import { createFilesContainer, createRegisterDelivery } from '../../electron/main/files/container'
 import { getCachedPdf, releaseCachedPdf } from '../../electron/main/pdf/pick'
+import { buildRecognitionEvidence } from '../../shared/recognition-evidence'
+import { listRecentRecognitionLabels } from '../../electron/main/db/repositories/recognition-labels'
 import {
   registerFilesHandlers,
   type FilesHandle,
@@ -150,6 +152,16 @@ function eligibleFile(h: Harness, sha256 = 'a'.repeat(64)) {
   const absolutePath = path.join(h.root, ...relativePath.split('\\'))
   mkdirSync(path.dirname(absolutePath), { recursive: true })
   writeFileSync(absolutePath, '%PDF-1.4 protocolo teste')
+  const evidence = buildRecognitionEvidence({
+    templateId: null,
+    provas: {
+      'identity-anchors': 'pass',
+      'cnpj-client': 'pass',
+      'obligation-active': 'pass',
+      'competence-parsed': 'pass',
+    },
+    applicable: ['identity-anchors', 'cnpj-client', 'obligation-active', 'competence-parsed'],
+  })
   return createDocumentFile(h.db, {
     clientId: h.clientId,
     obligationId: h.obligationId,
@@ -162,6 +174,9 @@ function eligibleFile(h: Harness, sha256 = 'a'.repeat(64)) {
     autoProtocolEligible: true,
     status: 'archived',
     reviewStatus: 'direct',
+    evidenceJson: evidence,
+    evidenceStatus: 'present',
+    engineVersion: evidence.engineVersion,
   })
 }
 
@@ -404,9 +419,33 @@ describe('mandato e auto-protocol integrados ao Main', () => {
       const before = (await h.invoke(IPC.obligations.documents, {
         ...pair,
         competence: '2026-07',
-      })) as { protocoled: Array<{ fileId: string }> }
+      })) as {
+        protocoled: Array<{
+          fileId: string
+          fileName: string
+          protocoledAt: string | null
+          traceCode: string | null
+        }>
+      }
       expect(before.protocoled.map((entry) => entry.fileId).sort()).toEqual(
         [principal.id, complemento.id].sort(),
+      )
+      // O painel mostra nome do arquivo e data do protocolo de cada protocolado.
+      expect(before.protocoled).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            fileId: principal.id,
+            fileName: getDocumentFile(h.db, principal.id)?.storedName,
+          }),
+        ]),
+      )
+      expect(before.protocoled.every((entry) => entry.protocoledAt)).toBe(true)
+      // Cada documento protocolado carrega um código de rastreio AUR único.
+      expect(
+        before.protocoled.every((entry) => /^AUR-[A-Z0-9]{6}-\d{3}$/.test(entry.traceCode ?? '')),
+      ).toBe(true)
+      expect(new Set(before.protocoled.map((entry) => entry.traceCode)).size).toBe(
+        before.protocoled.length,
       )
 
       const replaced = (await h.invoke(IPC.obligations.protocol, {
@@ -423,10 +462,57 @@ describe('mandato e auto-protocol integrados ao Main', () => {
       const after = (await h.invoke(IPC.obligations.documents, {
         ...pair,
         competence: '2026-07',
-      })) as { protocoled: Array<{ fileId: string }> }
+      })) as {
+        protocoled: Array<{ fileId: string; fileName: string; protocoledAt: string | null }>
+      }
       expect(after.protocoled.map((entry) => entry.fileId).sort()).toEqual(
         [principal.id, novo.id].sort(),
       )
+      expect(after.protocoled).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            fileId: novo.id,
+            fileName: getDocumentFile(h.db, novo.id)?.storedName,
+          }),
+        ]),
+      )
+      expect(after.protocoled.every((entry) => entry.protocoledAt)).toBe(true)
+
+      // Ground truth persistido a cada protocolo (alimenta CaseIndex/calibração).
+      const labels = listRecentRecognitionLabels(h.db, 10)
+      expect(labels.length).toBeGreaterThanOrEqual(2)
+      expect(labels.every((label) => label.decision === 'accepted')).toBe(true)
+      expect(labels[0]?.evidenceSnapshotJson).toBeTruthy()
+    } finally {
+      h.close()
+    }
+  })
+
+  it('cada protocolo recebe código de rastreio AUR único e imutável', async () => {
+    const h = harness()
+    const pair = { clientId: h.clientId, obligationId: h.obligationId }
+    upsertMandate(h.db, { ...pair, mandateId: 'MANDATO-1', consentAt: CONSENT_AT })
+    try {
+      const primeiro = eligibleFile(h, '4'.repeat(64))
+      const segundo = eligibleFile(h, '5'.repeat(64))
+      await h.invoke(IPC.obligations.protocol, { fileId: primeiro.id, decision: 'register' })
+      await h.invoke(IPC.obligations.protocol, { fileId: segundo.id, decision: 'register' })
+
+      const registros = (await h.invoke(IPC.files.protocolRecords, { limit: 10 })) as Array<{
+        fileId: string
+        traceCode: string | null
+      }>
+      const codigos = registros.map((registro) => registro.traceCode)
+      expect(codigos.every((codigo) => /^AUR-[A-Z0-9]{6}-\d{3}$/.test(codigo ?? ''))).toBe(true)
+      expect(new Set(codigos).size).toBe(codigos.length)
+
+      // Reabrir a lista ou mover o arquivo não troca o código já emitido.
+      const antes = registros.find((registro) => registro.fileId === primeiro.id)?.traceCode
+      const novamente = (await h.invoke(IPC.files.protocolRecords, { limit: 10 })) as Array<{
+        fileId: string
+        traceCode: string | null
+      }>
+      expect(novamente.find((registro) => registro.fileId === primeiro.id)?.traceCode).toBe(antes)
     } finally {
       h.close()
     }

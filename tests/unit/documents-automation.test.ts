@@ -27,6 +27,7 @@ import {
 import { FakeExtractionAdapter } from '../../electron/main/documents/extract-worker-client'
 import type { FileAuditEventInput } from '../../electron/main/files/audit'
 import { sha256Hex } from '../../electron/main/files/storage'
+import { buildRecognitionEvidence } from '../../shared/recognition-evidence'
 import type { AnchorHit, AppSettings, DocumentAnchor } from '../../shared/types'
 
 const CNPJ_A = '11222333000181'
@@ -34,6 +35,16 @@ const CPF_B = '11144477735'
 const SHARED_HASH = 'b'.repeat(64)
 
 const anchors: DocumentAnchor[] = [
+  {
+    page: 1,
+    bbox: { x: 0.1, y: 0.05, width: 0.4, height: 0.05 },
+    anchorText: 'TIPO',
+    fieldName: 'tipo',
+    type: 'documentType',
+    strategy: 'region-text',
+    multiline: false,
+    confidence: 'high',
+  },
   {
     page: 1,
     bbox: { x: 0.1, y: 0.1, width: 0.4, height: 0.05 },
@@ -125,6 +136,7 @@ async function setup() {
     hash: () => SHARED_HASH,
     hitsByHash: {
       [SHARED_HASH]: [
+        hit('tipo', 'PGDAS'),
         hit('competencia', '11/2026'),
         hit('protocolo', 'PROTO-123456', 94),
         hit('cnpj_cliente', '11.222.333/0001-81'),
@@ -257,6 +269,28 @@ describe('competência canônica e classificação', () => {
     )
   })
 
+  it('evidência em revisão bloqueia auto mesmo com média alta', () => {
+    const evidence = buildRecognitionEvidence({
+      templateId: 't1',
+      provas: { 'identity-anchors': 'pass', 'cnpj-client': 'fail' },
+      applicable: ['identity-anchors', 'cnpj-client'],
+    })
+    const result = classifyAttention({
+      confidence: 99,
+      evidence,
+      hasTemplate: true,
+      layoutValid: true,
+      competence: '2026-11',
+      protocolo: 'PROTO-123456',
+      hasConflictingProtocol: false,
+      mandateId: 'mandate-1',
+      autoProtocolEnabled: true,
+    })
+    expect(result.autoProtocolEligible).toBe(false)
+    expect(result.attentionReason).toBe('low-confidence')
+    expect(result.evidence?.status).toBe('review')
+  })
+
   it('nome final e validação de layout fail-closed', async () => {
     const context = await setup()
     try {
@@ -346,7 +380,7 @@ describe('pipeline prepare/commit', () => {
       })
 
       expect(prepared.confidence).toBe(80)
-      expect(prepared.protocolConfidence).toBe(100)
+      expect(prepared.evidence).toMatchObject({ nivel: 4, status: 'auto' })
       expect(prepared.autoProtocolEligible).toBe(true)
       expect(prepared.attentionReason).toBeNull()
 
@@ -362,7 +396,7 @@ describe('pipeline prepare/commit', () => {
         protocolCompetence: '11/2026',
       })
       expect(wrongClient.confidence).toBe(80)
-      expect(wrongClient.protocolConfidence).toBe(80)
+      expect(wrongClient.evidence?.status).toBe('review')
       expect(wrongClient.autoProtocolEligible).toBe(false)
       expect(wrongClient.attentionReason).toBe('template-mismatch')
     } finally {
@@ -660,7 +694,7 @@ describe('pipeline prepare/commit', () => {
       })
       // Reconhecido (competência + identidade ok), mas direto indisponível sem mandato.
       expect(withoutMandate.competence).toBe('2026-11')
-      expect(withoutMandate.protocolConfidence).toBe(100)
+      expect(withoutMandate.evidence).toMatchObject({ nivel: 4, status: 'verificado' })
       expect(withoutMandate.autoProtocolEligible).toBe(false)
       expect(withoutMandate.attentionReason).toBeNull()
 

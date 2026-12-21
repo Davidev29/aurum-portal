@@ -4,6 +4,14 @@ import path from 'node:path'
 import { FILES_JOB_LEASE_MS, FILES_REVIEW_MIN_CONFIDENCE } from '../../../shared/constants'
 import { archivePreviewSchema } from '../../../shared/contracts'
 import {
+  buildRecognitionEvidence,
+  competenceInRange,
+  withAutoStatus,
+  type ProofId,
+  type ProofState,
+  type RecognitionEvidence,
+} from '../../../shared/recognition-evidence'
+import {
   clientLegalNameMatches,
   extractUniqueCnpj,
   onlyDigits,
@@ -19,6 +27,7 @@ import type {
   ManualDocumentData,
 } from '../../../shared/types'
 import { getClient } from '../db/repositories/clients'
+import { getObligationRow } from '../db/repositories/obligations'
 import {
   acquireJob,
   completeJob,
@@ -47,7 +56,7 @@ import {
   writeUniqueFile,
 } from '../files/storage'
 import type { ExtractionAdapter } from './extract-worker-client'
-import { evaluateAutoProtocolGuardrails } from './protocol'
+import { evaluateAutoProtocolGuardrails, isOfficialProtocol } from './protocol'
 
 type ModuleSettings = Pick<
   AppSettings,
@@ -267,26 +276,39 @@ export interface AttentionInput {
   duplicate?: boolean
   /** Falso quando o molde não tem âncora de protocolo — certificados e declarações. */
   protocolRequired?: boolean
+  /** Certificado de provas; quando presente é o portão (substitui a média). */
+  evidence?: RecognitionEvidence | null
 }
 
 export interface AttentionClassification {
   attentionReason: AttentionReason | null
   autoProtocolEligible: boolean
   confidence: number
+  evidence: RecognitionEvidence | null
+}
+
+function reasonFromEvidence(evidence: RecognitionEvidence): AttentionReason {
+  const provas = evidence.provas
+  if (provas['no-duplicate'] === 'fail') return 'protocol-exists'
+  if (provas['layout-signature'] === 'fail') return 'template-mismatch'
+  if (provas['protocol-official'] === 'fail') return 'protocol-missing'
+  if (provas['competence-parsed'] === 'fail') return 'missing-competence'
+  if (provas['competence-range'] === 'fail') return 'invalid-month'
+  return 'low-confidence'
 }
 
 /** Preenche `attentionReason`/`autoProtocolEligible`/`confidence` (0..100). */
 export function classifyAttention(input: AttentionInput): AttentionClassification {
   const confidence = Math.min(100, Math.max(0, Math.round(input.confidence)))
-  if (input.corrupt) return { attentionReason: 'corrupt', autoProtocolEligible: false, confidence }
-  if (input.encrypted)
-    return { attentionReason: 'encrypted', autoProtocolEligible: false, confidence }
-  if (input.duplicate)
-    return { attentionReason: 'duplicate', autoProtocolEligible: false, confidence }
+  const evidence = input.evidence ?? null
+  const base = { confidence, evidence }
+  if (input.corrupt) return { ...base, attentionReason: 'corrupt', autoProtocolEligible: false }
+  if (input.encrypted) return { ...base, attentionReason: 'encrypted', autoProtocolEligible: false }
+  if (input.duplicate) return { ...base, attentionReason: 'duplicate', autoProtocolEligible: false }
   if (!input.hasTemplate)
-    return { attentionReason: 'no-template', autoProtocolEligible: false, confidence }
+    return { ...base, attentionReason: 'no-template', autoProtocolEligible: false }
   if (!input.layoutValid) {
-    return { attentionReason: 'template-mismatch', autoProtocolEligible: false, confidence }
+    return { ...base, attentionReason: 'template-mismatch', autoProtocolEligible: false }
   }
   if (input.competenceErrorCode) {
     const reasons: Record<string, AttentionReason> = {
@@ -295,28 +317,36 @@ export function classifyAttention(input: AttentionInput): AttentionClassificatio
       INVALID_MONTH: 'invalid-month',
     }
     return {
+      ...base,
       attentionReason: reasons[input.competenceErrorCode] ?? 'missing-competence',
       autoProtocolEligible: false,
-      confidence,
     }
   }
   if (!input.competence) {
-    return { attentionReason: 'missing-competence', autoProtocolEligible: false, confidence }
+    return { ...base, attentionReason: 'missing-competence', autoProtocolEligible: false }
   }
-  if (confidence < FILES_REVIEW_MIN_CONFIDENCE) {
-    return { attentionReason: 'low-confidence', autoProtocolEligible: false, confidence }
+  // Com evidência, o portão é o certificado (provas), não a média.
+  if (!evidence && confidence < FILES_REVIEW_MIN_CONFIDENCE) {
+    return { ...base, attentionReason: 'low-confidence', autoProtocolEligible: false }
+  }
+  if (evidence && evidence.status === 'review') {
+    return { ...base, attentionReason: reasonFromEvidence(evidence), autoProtocolEligible: false }
   }
   const guardrails = evaluateAutoProtocolGuardrails({
     confidence,
+    evidenceVerified: evidence ? evidence.status === 'verificado' : undefined,
     protocolo: input.protocolo,
     hasConflictingProtocol: input.hasConflictingProtocol,
     mandateId: input.mandateId,
     autoProtocolEnabled: input.autoProtocolEnabled,
     protocolRequired: input.protocolRequired ?? true,
   })
-  return guardrails.eligible
-    ? { attentionReason: null, autoProtocolEligible: true, confidence }
-    : { attentionReason: guardrails.attentionReason, autoProtocolEligible: false, confidence }
+  return {
+    attentionReason: guardrails.eligible ? null : guardrails.attentionReason,
+    autoProtocolEligible: guardrails.eligible,
+    confidence,
+    evidence: evidence ? withAutoStatus(evidence, guardrails.eligible) : null,
+  }
 }
 
 /** D10: assinatura + todas as âncoras presentes e únicas; divergência fecha. */
@@ -511,21 +541,6 @@ export async function prepareArchive(
       clientLegalNameMatches(clientNameHit.value, client.name)),
   )
   const clientIdentityValid = cnpjMatchesClient && clientNameMatches
-  const allTemplateFieldsReadStrongly = anchors.every((anchor) => {
-    const hit = hits.find((candidate) => candidate.fieldName === anchor.fieldName)
-    return Boolean(hit?.value.trim() && hit.confidence >= 80)
-  })
-  // Confiança de protocolo = validação composta, não média de OCR cega:
-  // layout fechado, CNPJ válido associado ao cliente, razão social (quando
-  // parametrizada), competência e leitura mínima dos campos essenciais.
-  const verifiedProtocolConfidence =
-    hasTemplate &&
-    layoutValid &&
-    clientIdentityValid &&
-    competence !== null &&
-    allTemplateFieldsReadStrongly
-      ? 100
-      : confidence
   const conflictingProtocol = competence
     ? findPreviouslyProtocolledIdentical(deps.db, {
         clientId: input.clientId,
@@ -540,8 +555,78 @@ export async function prepareArchive(
   // elegíveis ao direto quando o restante (layout, identidade, competência,
   // mandato, auto-protocolo) está válido.
   const hasProtocolAnchor = anchors.some((anchor) => anchor.type === 'protocol')
+
+  // Certificado de provas: nível ordinal de provas independentes. A média de
+  // hits continua como métrica de leitura; ela não promove nada a 100.
+  const identityAnchors = anchors.filter((anchor) => anchor.type === 'documentType')
+  const competenceAnchors = anchors.filter((anchor) => anchor.type === 'competence')
+  const obligationRow = input.obligationId ? getObligationRow(deps.db, input.obligationId) : null
+  const identityRead =
+    identityAnchors.length > 0 &&
+    identityAnchors.every((anchor) =>
+      hits.some((hit) => hit.fieldName === anchor.fieldName && hit.value.trim().length > 0),
+    )
+  const provas: Partial<Record<ProofId, ProofState>> = {
+    'layout-signature': hasTemplate && layoutValid ? 'pass' : 'fail',
+    'identity-anchors': identityRead ? 'pass' : 'fail',
+    'cnpj-valid': cnpjAnchors.length > 0 ? (extractedCnpj ? 'pass' : 'fail') : 'n/a',
+    'cnpj-client': cnpjAnchors.length > 0 ? (cnpjMatchesClient ? 'pass' : 'fail') : 'n/a',
+    'client-name': clientNameAnchors.length > 0 ? (clientNameMatches ? 'pass' : 'fail') : 'n/a',
+    'competence-parsed':
+      competence !== null ? 'pass' : competenceAnchors.length > 0 ? 'fail' : 'n/a',
+    'competence-range':
+      competence !== null ? (competenceInRange(competence) ? 'pass' : 'fail') : 'n/a',
+    'obligation-active': obligationRow?.active ? 'pass' : 'fail',
+    'protocol-official': hasProtocolAnchor
+      ? isOfficialProtocol(protocolo)
+        ? 'pass'
+        : 'fail'
+      : 'n/a',
+    'no-duplicate': hasConflictingProtocol ? 'fail' : 'pass',
+  }
+  const applicable: ProofId[] = [
+    'layout-signature',
+    'identity-anchors',
+    'obligation-active',
+    'no-duplicate',
+  ]
+  if (cnpjAnchors.length > 0) applicable.push('cnpj-valid', 'cnpj-client')
+  if (clientNameAnchors.length > 0) applicable.push('client-name')
+  if (competenceAnchors.length > 0) applicable.push('competence-parsed')
+  if (competence !== null) applicable.push('competence-range')
+  if (hasProtocolAnchor) applicable.push('protocol-official')
+  const evidenceReasons: string[] = []
+  if (!hasTemplate) evidenceReasons.push('Nenhum molde vinculado ao documento.')
+  else if (!layoutValid) evidenceReasons.push('Layout diverge do modelo.')
+  if (!identityRead) evidenceReasons.push('Âncoras de identidade não foram todas lidas.')
+  if (cnpjAnchors.length > 0 && !extractedCnpj) {
+    evidenceReasons.push('CNPJ ausente, inválido ou ambíguo no documento.')
+  }
+  if (cnpjAnchors.length > 0 && !cnpjMatchesClient) {
+    evidenceReasons.push('CNPJ lido não corresponde ao cliente selecionado.')
+  }
+  if (clientNameAnchors.length > 0 && !clientNameMatches) {
+    evidenceReasons.push('Razão social lida diverge do cliente selecionado.')
+  }
+  if (!competence) evidenceReasons.push('Competência não resolvida.')
+  else if (!competenceInRange(competence)) {
+    evidenceReasons.push('Competência fora da faixa (1990-01 até o mês atual).')
+  }
+  if (!obligationRow?.active) evidenceReasons.push('Obrigação selecionada inexistente ou inativa.')
+  if (hasProtocolAnchor && !isOfficialProtocol(protocolo)) {
+    evidenceReasons.push('Protocolo oficial ausente ou inválido.')
+  }
+  if (hasConflictingProtocol) evidenceReasons.push('Documento idêntico já protocolado.')
+  const evidence = buildRecognitionEvidence({
+    templateId: template?.id ?? null,
+    provas,
+    applicable,
+    reasons: evidenceReasons,
+  })
+
   const classification = classifyAttention({
-    confidence: verifiedProtocolConfidence,
+    confidence,
+    evidence,
     hasTemplate,
     layoutValid,
     competence,
@@ -633,7 +718,7 @@ export async function prepareArchive(
     documentType,
     protocolo,
     confidence,
-    protocolConfidence: verifiedProtocolConfidence,
+    evidence: classification.evidence,
     templateVersion: template?.version ?? null,
     sha256,
     warnings: [
@@ -774,7 +859,13 @@ export async function commitArchive(
   const commitRequiresProtocol =
     commitTemplate?.anchors.some((anchor) => anchor.type === 'protocol') ?? true
   const guardrails = evaluateAutoProtocolGuardrails({
-    confidence: preview.protocolConfidence ?? preview.confidence,
+    confidence: preview.confidence,
+    evidenceVerified:
+      preview.evidence?.status === 'verificado' || preview.evidence?.status === 'auto'
+        ? true
+        : preview.evidence
+          ? false
+          : undefined,
     protocolo,
     hasConflictingProtocol: hasConflict,
     mandateId: input.mandateId,
@@ -871,6 +962,9 @@ export async function commitArchive(
       reviewedBy: input.actorId ?? null,
       reviewedAt: deps.now?.() ?? new Date().toISOString(),
       confidence: preview.confidence,
+      evidenceJson: input.manualData ? null : (preview.evidence ?? null),
+      evidenceStatus: input.manualData || !preview.evidence ? 'missing' : 'present',
+      engineVersion: input.manualData ? null : (preview.evidence?.engineVersion ?? null),
       sizeBytes: bytes.length,
       sha256,
       status: 'archived',

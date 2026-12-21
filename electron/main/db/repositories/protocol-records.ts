@@ -1,7 +1,9 @@
-import { randomUUID } from 'node:crypto'
-import { desc, eq } from 'drizzle-orm'
-import { protocolRecords, type ProtocolRecordRow } from '../schema'
+import { randomInt, randomUUID } from 'node:crypto'
+import { desc, eq, sql } from 'drizzle-orm'
+import { formatProtocolTrace, protocolTraceBody } from '../../../../shared/protocol-trace'
+import { protocolRecords, protocolTraceSequence, type ProtocolRecordRow } from '../schema'
 import type { AppDatabase } from '../database'
+import { maybeCreateProtocolAudit } from './protocol-audits'
 
 export type ProtocolOrigin = 'conference' | 'panel' | 'batch' | 'worker'
 
@@ -17,6 +19,10 @@ export interface RecordProtocolInput {
   sha256?: string | null
   origin?: ProtocolOrigin
   canonicalized?: boolean
+  /** Versão do motor que produziu a evidência; sem ela não há auditoria. */
+  engineVersion?: string | null
+  /** Taxa do sorteio (testes); produção usa o padrão. */
+  auditRate?: number
 }
 
 export function recordProtocol(db: AppDatabase, input: RecordProtocolInput): ProtocolRecordRow {
@@ -60,13 +66,60 @@ export function recordProtocol(db: AppDatabase, input: RecordProtocolInput): Pro
     relativePath: input.relativePath,
     storedName: input.storedName,
     sha256: input.sha256 ?? null,
+    traceCode: nextProtocolTraceCode(db),
     origin: input.origin ?? 'conference',
     canonicalized: input.canonicalized ?? false,
     createdAt: now,
     updatedAt: now,
   }
   db.insert(protocolRecords).values(row).run()
+  if (input.engineVersion) {
+    try {
+      maybeCreateProtocolAudit(db, {
+        fileId: row.fileId,
+        traceCode: row.traceCode,
+        engineVersion: input.engineVersion,
+        sha256: input.sha256,
+        rate: input.auditRate,
+      })
+    } catch {
+      // Sorteio/telemetria é melhor-esforço: nunca derruba o protocolo.
+    }
+  }
   return row
+}
+
+/**
+ * Próximo código `AUR-XXXXXX-000`: incrementa a sequência global persistida e
+ * sorteia o corpo até achar um código ainda inexistente. O índice único do
+ * banco é a garantia final; o laço evita colisão antes do insert.
+ */
+export function nextProtocolTraceCode(db: AppDatabase): string {
+  return db.transaction((tx) => {
+    tx.update(protocolTraceSequence)
+      .set({ value: sql`${protocolTraceSequence.value} + 1` })
+      .where(eq(protocolTraceSequence.id, 1))
+      .run()
+    const sequence =
+      tx
+        .select({ value: protocolTraceSequence.value })
+        .from(protocolTraceSequence)
+        .where(eq(protocolTraceSequence.id, 1))
+        .get()?.value ?? 1
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      const code = formatProtocolTrace(
+        protocolTraceBody(() => randomInt(0, 1_000_000) / 1_000_000),
+        sequence,
+      )
+      const exists = tx
+        .select({ id: protocolRecords.id })
+        .from(protocolRecords)
+        .where(eq(protocolRecords.traceCode, code))
+        .get()
+      if (!exists) return code
+    }
+    throw new Error('Não foi possível gerar um código de rastreio único')
+  })
 }
 
 export function markProtocolCanonicalized(

@@ -2,7 +2,15 @@
 
 import * as React from 'react'
 import { toast } from 'sonner'
-import { CheckCircle2, FileText, Pencil, RefreshCw, ShieldAlert } from 'lucide-react'
+import {
+  CheckCircle2,
+  Eye,
+  FileCheck2,
+  FileText,
+  Pencil,
+  RefreshCw,
+  ShieldAlert,
+} from 'lucide-react'
 import { errorMessage } from '@/lib/api'
 import {
   ATTENTION_ACTIONS,
@@ -34,6 +42,7 @@ import {
 } from '@/lib/obligation-documents-queries'
 import { useSettings } from '@/lib/queries'
 import { deliveryCompetenceOf } from '@shared/obligation-delivery'
+import { evidenceCountLabel } from '@shared/recognition-evidence'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -48,6 +57,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { DocumentReviewDialog } from './document-review-dialog'
+import { ProtocolViewerDialog } from './protocol-viewer-dialog'
 import { ProtocolConflictDialog } from './protocol-conflict-dialog'
 import { TemplateDialog } from '@/components/files/template-dialog'
 import type { DeliveryReconcileReason, DocumentPanelItem, ProtocolDecision } from '@shared/types'
@@ -107,6 +117,7 @@ export function ObligationDocumentsPanel({
   const globalAutoProtocol = settings?.autoProtocolEnabledDefault ?? true
 
   const [reviewItem, setReviewItem] = React.useState<DocumentPanelItem | null>(null)
+  const [protocolViewer, setProtocolViewer] = React.useState<DocumentPanelItem | null>(null)
   const [conflictItem, setConflictItem] = React.useState<DocumentPanelItem | null>(null)
   const [templateOpen, setTemplateOpen] = React.useState(false)
   const [batchOpen, setBatchOpen] = React.useState(false)
@@ -137,6 +148,7 @@ export function ObligationDocumentsPanel({
 
   const ready = data?.ready ?? []
   const attention = data?.attention ?? []
+  const protocoled = data?.protocoled ?? []
 
   const save = async () => {
     const idError = validateMandateId(mandateId)
@@ -589,6 +601,15 @@ export function ObligationDocumentsPanel({
                           {item.documentType ?? 'Documento'}
                         </span>
                         <Badge variant="success">{item.confidence}%</Badge>
+                        {item.evidence ? (
+                          <Badge
+                            variant={item.evidence.status === 'review' ? 'warning' : 'success'}
+                          >
+                            N{item.evidence.nivel} · {evidenceCountLabel(item.evidence)}
+                          </Badge>
+                        ) : (
+                          <Badge variant="secondary">Sem evidência</Badge>
+                        )}
                         {item.manualData ? (
                           <Badge variant="secondary">
                             <Pencil className="mr-1 h-3 w-3" aria-hidden="true" />
@@ -742,10 +763,92 @@ export function ObligationDocumentsPanel({
                 </ul>
               )}
             </section>
+
+            <section aria-label="Documentos protocolados" className="space-y-3">
+              <div className="flex items-center gap-2">
+                <FileCheck2 className="h-5 w-5 text-[var(--pv-success)]" aria-hidden="true" />
+                <h3 className="text-sm font-bold text-[var(--pv-success)]">
+                  Protocolados ({protocoled.length})
+                </h3>
+              </div>
+              {protocoled.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-[var(--pv-border-strong)] p-4 text-xs text-[var(--pv-muted)]">
+                  Nenhum protocolo ativo nesta competência.
+                </p>
+              ) : (
+                <ul className="grid gap-2 sm:grid-cols-2">
+                  {protocoled.map((item) => (
+                    <li
+                      key={item.fileId}
+                      className="rounded-xl border border-[var(--pv-border)] bg-[var(--pv-panel-2)]/40 p-3"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1 space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <FileCheck2
+                              className="h-4 w-4 text-[var(--pv-success)]"
+                              aria-hidden="true"
+                            />
+                            <span className="text-sm font-bold">
+                              {item.documentType ?? 'Documento protocolado'}
+                            </span>
+                            <Badge variant="success">
+                              {item.protocolStatus === 'complemented'
+                                ? 'Complementar'
+                                : 'Principal'}
+                            </Badge>
+                            <Badge variant="secondary">{formatCompetenceBr(item.competence)}</Badge>
+                          </div>
+                          <p
+                            className="truncate text-xs font-medium text-[var(--pv-muted)]"
+                            title={item.fileName}
+                          >
+                            {item.fileName}
+                          </p>
+                          <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--pv-faint)]">
+                            <span className="font-mono">
+                              Protocolo {item.protocolo || 'não informado'}
+                            </span>
+                            <span className="font-mono">
+                              Rastreio {item.traceCode ?? 'não registrado'}
+                            </span>
+                            <span>
+                              {item.protocoledAt
+                                ? new Date(item.protocoledAt).toLocaleString('pt-BR', {
+                                    dateStyle: 'short',
+                                    timeStyle: 'short',
+                                  })
+                                : 'Data não registrada'}
+                            </span>
+                          </p>
+                        </div>
+                        <Button
+                          size="icon-sm"
+                          variant="secondary"
+                          className="shrink-0"
+                          onClick={() => setProtocolViewer(item)}
+                          aria-label={`Visualizar protocolo ${item.protocolo ?? ''}`.trim()}
+                          title="Visualizar protocolo"
+                        >
+                          <Eye className="h-4 w-4" aria-hidden="true" />
+                        </Button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
           </div>
         </DialogContent>
       </Dialog>
 
+      <ProtocolViewerDialog
+        open={protocolViewer !== null}
+        onOpenChange={(open) => !open && setProtocolViewer(null)}
+        item={protocolViewer}
+        clientName={clientName}
+        obligationLabel={obligationLabel}
+      />
       <DocumentReviewDialog
         open={reviewItem !== null}
         onOpenChange={(open) => !open && setReviewItem(null)}

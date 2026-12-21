@@ -20,6 +20,7 @@ import type {
   SessionStatus,
 } from './constants'
 import type { RecipeDefinition } from './recipe'
+import type { RecognitionEvidence } from './recognition-evidence'
 import type { PickedPdfFile } from './signature'
 
 export type ClientType = 'PF' | 'PJ'
@@ -1382,8 +1383,10 @@ export interface ArchivePreview {
   protocolo: string | null
   /** 0..100. */
   confidence: number
-  /** 0..100 after cross-checks; 100 only when every protocol guardrail passes. */
+  /** @deprecated Use `evidence.status === 'auto'`. Nunca é 100 por booleano. */
   protocolConfidence?: number
+  /** Certificado de provas; `auto` exige `status: 'auto'`. */
+  evidence?: RecognitionEvidence | null
   templateVersion: number | null
   sha256: string
   warnings: string[]
@@ -1467,6 +1470,10 @@ export interface FileEntry {
   reviewedAt: string | null
   /** 0..100, inteiro — origem em `extraction_json`. */
   confidence: number | null
+  /** Certificado de evidência (null = legado/sem evidência). */
+  evidence?: RecognitionEvidence | null
+  /** `present`, `legacy` ou `missing`; separa política de defeito. */
+  evidenceStatus?: 'present' | 'legacy' | 'missing' | null
   sizeBytes: number | null
   sha256: string | null
   status: FileStatus
@@ -1501,6 +1508,16 @@ export interface DocumentPanelItem {
   obligationId: string
   competence: string
   documentType: string | null
+  /** Nome do arquivo arquivado (sem caminho). */
+  fileName: string
+  /** Data/hora do registro do protocolo; null enquanto não protocolado. */
+  protocoledAt: string | null
+  /** Vencimento da ocorrência baixada (AAAA-MM-DD), quando registrado. */
+  dueDate: string | null
+  /** Código público de rastreio do protocolo (`AUR-XXXXXX-000`). */
+  traceCode: string | null
+  /** Certificado de provas do reconhecimento; null em registros legados. */
+  evidence: RecognitionEvidence | null
   manualData?: ManualDocumentData | null
   /** 0..100. */
   confidence: number

@@ -2196,4 +2196,129 @@ CREATE INDEX IF NOT EXISTS dfe_siga_recuperacao_fase_idx ON dfe_siga_recuperacao
 ALTER TABLE dfe_siga_recuperacao ADD COLUMN classe TEXT;
 `,
   },
+  // v59 - código público de rastreio do protocolo (AUR-XXXXXX-000).
+  // O contador global dá a sequência dos 3 dígitos; registros anteriores são
+  // retro-preenchidos de forma determinística (hex do rowid) para não ficarem
+  // sem rastreio. O índice parcial garante unicidade sem exigir código em
+  // protocolos legados hipotéticos.
+  {
+    version: 59,
+    name: 'protocol_records_trace_code',
+    sql: `
+ALTER TABLE protocol_records ADD COLUMN trace_code TEXT;
+
+CREATE TABLE IF NOT EXISTS protocol_trace_sequence (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  value INTEGER NOT NULL DEFAULT 0
+);
+INSERT OR IGNORE INTO protocol_trace_sequence (id, value)
+SELECT 1, IFNULL(MAX(rowid), 0) FROM protocol_records;
+
+UPDATE protocol_records
+SET trace_code = 'AUR-' || substr(printf('%06X', rowid), -6) || '-' || printf('%03d', rowid % 1000)
+WHERE trace_code IS NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS protocol_records_trace_code_idx
+  ON protocol_records(trace_code) WHERE trace_code IS NOT NULL;
+`,
+  },
+  // v60 - certificado de evidência do reconhecimento em document_files.
+  // `evidence_status` separa POLÍTICA (legacy: decisão antiga, legítima) de
+  // DEFEITO (missing: documento novo sem evidência gravada). A view é a única
+  // fonte da camada de análise: esquecer a exclusão passa a exigir apagar código.
+  {
+    version: 60,
+    name: 'document_files_recognition_evidence',
+    sql: `
+ALTER TABLE document_files ADD COLUMN evidence_json TEXT;
+ALTER TABLE document_files ADD COLUMN evidence_status TEXT;
+ALTER TABLE document_files ADD COLUMN engine_version TEXT;
+
+UPDATE document_files
+SET evidence_status = 'legacy', engine_version = 'legacy'
+WHERE evidence_status IS NULL;
+
+CREATE INDEX IF NOT EXISTS doc_files_evidence_status_idx
+  ON document_files(evidence_status, engine_version);
+
+CREATE VIEW IF NOT EXISTS v_recognition_calibration AS
+SELECT * FROM document_files
+WHERE evidence_status = 'present'
+  AND engine_version IS NOT NULL
+  AND engine_version <> 'legacy'
+  AND evidence_json IS NOT NULL;
+`,
+  },
+  // v61 - fila de auditoria dos aceitos. O sorteio é determinístico e acontece
+  // no evento de protocolo; a linha guarda a taxa usada para o estimador IPW.
+  {
+    version: 61,
+    name: 'protocol_audits',
+    sql: `
+CREATE TABLE IF NOT EXISTS protocol_audits (
+  id TEXT PRIMARY KEY NOT NULL,
+  file_id TEXT NOT NULL UNIQUE REFERENCES document_files(id) ON DELETE CASCADE,
+  trace_code TEXT,
+  engine_version TEXT,
+  sample_rate REAL NOT NULL,
+  sample_hash TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending'
+    CHECK (status IN ('pending', 'accepted', 'corrected', 'rejected', 'skipped')),
+  reviewer_id TEXT,
+  reviewed_at TEXT,
+  notes TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS protocol_audits_status_idx
+  ON protocol_audits(status, created_at);
+`,
+  },
+  // v62 - telemetria do motor lexical em shadow/advisory. Só IDs, escores e
+  // âncoras casadas; nunca texto do documento.
+  {
+    version: 62,
+    name: 'recognition_runs',
+    sql: `
+CREATE TABLE IF NOT EXISTS recognition_runs (
+  id TEXT PRIMARY KEY NOT NULL,
+  mode TEXT NOT NULL CHECK (mode IN ('shadow', 'advisory')),
+  staging_path TEXT NOT NULL,
+  suggested_json TEXT,
+  took_ms INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS recognition_runs_created_idx ON recognition_runs(created_at);
+`,
+  },
+  // v63 - ground truth das decisões humanas do reconhecimento. Alimenta o
+  // CaseIndex (recuperação exata e por similaridade) e a calibração futura.
+  {
+    version: 63,
+    name: 'recognition_labels',
+    sql: `
+CREATE TABLE IF NOT EXISTS recognition_labels (
+  id TEXT PRIMARY KEY NOT NULL,
+  file_id TEXT NOT NULL REFERENCES document_files(id) ON DELETE CASCADE,
+  layout_signature TEXT,
+  client_id TEXT,
+  obligation_id TEXT,
+  competence INTEGER,
+  template_id TEXT,
+  predicted_json TEXT,
+  decision TEXT NOT NULL CHECK (decision IN ('accepted', 'corrected', 'rejected')),
+  accepted_fields_json TEXT,
+  corrected_fields_json TEXT,
+  reasons_json TEXT,
+  anchor_names_json TEXT,
+  actor_id TEXT,
+  evidence_snapshot_json TEXT,
+  sampled INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS recognition_labels_decision_idx
+  ON recognition_labels(decision, created_at);
+CREATE INDEX IF NOT EXISTS recognition_labels_layout_idx
+  ON recognition_labels(layout_signature, client_id, competence);
+`,
+  },
 ]

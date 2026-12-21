@@ -8,9 +8,10 @@ import type {
   FileReviewStatus,
   FileStatus,
 } from '../../../../shared/types'
+import type { RecognitionEvidence } from '../../../../shared/recognition-evidence'
 import type { AppDatabase } from '../database'
 import { AppError } from '../../errors'
-import { documentFiles, type DocumentFileRow } from '../schema'
+import { documentFiles, protocolRecords, type DocumentFileRow } from '../schema'
 
 export function mapDocumentFile(row: DocumentFileRow): FileEntry {
   return {
@@ -35,6 +36,8 @@ export function mapDocumentFile(row: DocumentFileRow): FileEntry {
     reviewedBy: row.reviewedBy,
     reviewedAt: row.reviewedAt,
     confidence: row.confidence,
+    evidence: row.evidenceJson ?? null,
+    evidenceStatus: row.evidenceStatus,
     sizeBytes: row.sizeBytes,
     sha256: row.sha256,
     status: row.status,
@@ -44,13 +47,27 @@ export function mapDocumentFile(row: DocumentFileRow): FileEntry {
   }
 }
 
-export function mapDocumentPanelItem(row: DocumentFileRow): DocumentPanelItem {
+export interface DocumentPanelExtras {
+  protocoledAt?: string | null
+  dueDate?: string | null
+  traceCode?: string | null
+}
+
+export function mapDocumentPanelItem(
+  row: DocumentFileRow,
+  extras: DocumentPanelExtras = {},
+): DocumentPanelItem {
   return {
     fileId: row.id,
     clientId: row.clientId,
     obligationId: row.obligationId ?? '',
     competence: row.competence ?? '',
     documentType: row.documentType,
+    fileName: row.storedName,
+    protocoledAt: extras.protocoledAt ?? null,
+    dueDate: extras.dueDate ?? null,
+    traceCode: extras.traceCode ?? null,
+    evidence: row.evidenceJson ?? null,
     confidence: row.confidence ?? 0,
     protocolo: row.protocolo,
     manualData: row.manualData ?? null,
@@ -86,6 +103,10 @@ export interface DocumentFileInput {
   reviewedBy?: string | null
   reviewedAt?: string | null
   confidence?: number | null
+  /** Vetor de evidência do reconhecimento. */
+  evidenceJson?: RecognitionEvidence | null
+  evidenceStatus?: 'present' | 'legacy' | 'missing' | null
+  engineVersion?: string | null
   sizeBytes?: number | null
   sha256?: string | null
   status?: FileStatus
@@ -145,6 +166,9 @@ function rowValues(input: DocumentFileInput, id: string, timestamp: string): Doc
     reviewedBy: input.reviewedBy ?? null,
     reviewedAt: input.reviewedAt ?? null,
     confidence: input.confidence ?? null,
+    evidenceJson: input.evidenceJson ?? null,
+    evidenceStatus: input.evidenceStatus ?? 'missing',
+    engineVersion: input.engineVersion ?? null,
     sizeBytes: input.sizeBytes ?? null,
     sha256: input.sha256 ?? null,
     status: input.status ?? 'staged',
@@ -296,8 +320,14 @@ export function listByClientObligationCompetence(
   input: { clientId: string; obligationId: string; competence: string },
 ): DocumentPanelItem[] {
   return db
-    .select()
+    .select({
+      file: documentFiles,
+      protocoledAt: protocolRecords.createdAt,
+      dueDate: protocolRecords.dueDate,
+      traceCode: protocolRecords.traceCode,
+    })
     .from(documentFiles)
+    .leftJoin(protocolRecords, eq(protocolRecords.fileId, documentFiles.id))
     .where(
       and(
         eq(documentFiles.clientId, input.clientId),
@@ -307,7 +337,9 @@ export function listByClientObligationCompetence(
     )
     .orderBy(asc(documentFiles.createdAt), asc(documentFiles.id))
     .all()
-    .map(mapDocumentPanelItem)
+    .map(({ file, protocoledAt, dueDate, traceCode }) =>
+      mapDocumentPanelItem(file, { protocoledAt, dueDate, traceCode }),
+    )
 }
 
 /** Pairs competência/cliente com qualquer status, para contagens do calendário. */
@@ -322,7 +354,7 @@ export function listByClientAndCompetence(
     .where(and(eq(documentFiles.clientId, clientId), eq(documentFiles.competence, competence)))
     .orderBy(asc(documentFiles.id))
     .all()
-    .map(mapDocumentPanelItem)
+    .map((row) => mapDocumentPanelItem(row))
 }
 
 export function countDocumentFilesByStatus(

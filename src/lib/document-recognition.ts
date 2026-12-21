@@ -1,6 +1,13 @@
 import type { AnchorHit, DocumentAnchor, DocumentTemplate } from '@shared/types'
 import { onlyDigits } from '@shared/client-identity'
 import {
+  buildRecognitionEvidence,
+  competenceInRange,
+  type ProofId,
+  type ProofState,
+  type RecognitionEvidence,
+} from '@shared/recognition-evidence'
+import {
   clientLegalNameMatches,
   extractUniqueCnpj,
   formatCnpj,
@@ -91,6 +98,8 @@ export interface TemplateEvaluation {
   averageConfidence: number
   /** Nota de evidência (inteiro, comparável). */
   score: number
+  /** Score normalizado 0..1 para telemetria; ordinal, nunca probabilidade. */
+  normalizedScore: number
 }
 
 export type ClientUnknownReason = 'no-clients' | 'cnpj-unread' | 'cnpj-invalid' | 'not-registered'
@@ -112,14 +121,16 @@ export type RecognitionOutcome =
       competence: string | null
       /** 0..100, calibrável para exibição (não é a confiança de protocolo). */
       confidence: number
+      /** Certificado de provas: nível ordinal, denominador variável e motivos. */
+      evidence: RecognitionEvidence
       clientNameVerified: boolean | undefined
       /** O que falta depois do layout: cliente, obrigação, competência. */
       gap: 'client' | 'obligation' | 'competence' | null
     }
   | { kind: 'cancelled' }
 
-/** Margem de empate entre dois layouts compatíveis. */
-export const RECOGNITION_TIE_EPSILON = 40
+/** Teto do score bruto para normalização (ordinal, não probabilidade). */
+export const RECOGNITION_SCORE_CEILING = 2400
 
 export interface TemplateStructure {
   candidate: boolean
@@ -156,6 +167,42 @@ function average(values: number[]): number {
   return values.reduce((sum, value) => sum + value, 0) / values.length
 }
 
+function weightedAverage(values: number[], weights: number[]): number {
+  const total = weights.reduce((sum, weight) => sum + weight, 0)
+  if (total <= 0) return average(values)
+  return values.reduce((sum, value, index) => sum + value * (weights[index] ?? 1), 0) / total
+}
+
+/** Chave de raridade: texto da âncora quando existe, senão o nome do campo. */
+export function anchorRarityKey(anchor: Pick<DocumentAnchor, 'fieldName' | 'anchorText'>): string {
+  return (anchor.anchorText ?? anchor.fieldName).trim().toLowerCase()
+}
+
+/**
+ * Peso IDF suave por âncora a partir do corpus de moldes: uma âncora presente em
+ * todos os moldes vale ~1; uma exclusiva vale mais. Só nomes/estrutura entram na
+ * conta — nunca valores lidos do documento.
+ */
+export function templateAnchorRarity(templates: DocumentTemplate[]): Map<string, number> {
+  const documentFrequency = new Map<string, number>()
+  for (const template of templates) {
+    for (const anchor of template.anchors) {
+      const key = anchorRarityKey(anchor)
+      documentFrequency.set(key, (documentFrequency.get(key) ?? 0) + 1)
+    }
+  }
+  const total = Math.max(1, templates.length)
+  const weights = new Map<string, number>()
+  for (const [key, count] of documentFrequency) {
+    weights.set(key, 1 + Math.log(1 + total / (1 + count)))
+  }
+  return weights
+}
+
+function rarityWeight(anchor: DocumentAnchor, weights: Map<string, number>): number {
+  return weights.get(anchorRarityKey(anchor)) ?? 1
+}
+
 function emptyHit(anchor: DocumentAnchor): AnchorHit {
   return {
     fieldName: anchor.fieldName,
@@ -183,19 +230,33 @@ export function evaluateTemplate(
   clients: RecognitionClient[],
   obligations: RecognitionObligation[],
   nowYear = new Date().getFullYear(),
+  rarity: Map<string, number> = new Map(),
 ): TemplateEvaluation {
   const identityAnchors = template.anchors.filter((anchor) => roleOfAnchor(anchor) === 'identity')
   const identityHits = identityAnchors.map((anchor) =>
     hits.find((hit) => hit.fieldName === anchor.fieldName),
   )
+  const identityWeights = identityAnchors.map((anchor) => rarityWeight(anchor, rarity))
   const identityReadCount = identityHits.filter(
     (hit) => Boolean(hit?.value.trim()) && (hit?.confidence ?? 0) > 0,
   ).length
   const identityRead = identityAnchors.length > 0 && identityReadCount === identityAnchors.length
   const identityScore = identityRead
-    ? Math.round(average(identityHits.map((hit) => hit?.confidence ?? 0)))
+    ? Math.round(
+        weightedAverage(
+          identityHits.map((hit) => hit?.confidence ?? 0),
+          identityWeights,
+        ),
+      )
     : 0
-  const identityCoverage = identityAnchors.length ? identityReadCount / identityAnchors.length : 0
+  const identityTotalWeight = identityWeights.reduce((sum, weight) => sum + weight, 0)
+  const identityReadWeight = identityAnchors.reduce((sum, _anchor, index) => {
+    const hit = identityHits[index]
+    return Boolean(hit?.value.trim()) && (hit?.confidence ?? 0) > 0
+      ? sum + (identityWeights[index] ?? 1)
+      : sum
+  }, 0)
+  const identityCoverage = identityTotalWeight > 0 ? identityReadWeight / identityTotalWeight : 0
 
   const cnpjHit = hitFor(template, hits, 'cnpj')
   const rawCnpj = cnpjHit?.value.trim() || null
@@ -247,6 +308,7 @@ export function evaluateTemplate(
     (obligation ? 40 : 0) +
     Math.min(anchorsRead, 8) * 5 +
     Math.round(averageConfidence / 4)
+  const normalizedScore = Math.min(1, Math.max(0, score / RECOGNITION_SCORE_CEILING))
 
   return {
     template,
@@ -267,6 +329,7 @@ export function evaluateTemplate(
     missingAnchorFields,
     averageConfidence,
     score,
+    normalizedScore,
   }
 }
 
@@ -301,14 +364,91 @@ function resolveClient(best: TemplateEvaluation, clients: RecognitionClient[]): 
   }
 }
 
-function recognitionConfidence(best: TemplateEvaluation, client: ClientResolution): number {
-  let value = Math.round(best.identityScore * 0.45 + best.averageConfidence * 0.35 + 20)
-  if (best.extractedCnpj) value += 5
-  if (client.kind === 'found') value += 10
-  if (best.clientNameMatchesClient) value += 5
-  if (best.competence) value += 5
-  if (best.obligation) value += 5
-  return Math.max(0, Math.min(100, value))
+/** Plausibilidade comparável entre layouts (protocolo/duplicidade são do Main). */
+function evaluationLevel(evaluation: TemplateEvaluation): number {
+  if (!evaluation.identityRead) return 0
+  if (evaluation.clientMatches.length !== 1) return 1
+  if (!evaluation.obligation || !evaluation.competence) return 2
+  return 3
+}
+
+/**
+ * Provas que o renderer consegue verificar. Assinatura do layout, protocolo
+ * oficial e duplicidade são verificados no Main (lá a evidência é completa).
+ */
+export function proofsForEvaluation(
+  evaluation: TemplateEvaluation,
+  client: ClientResolution,
+): {
+  provas: Partial<Record<ProofId, ProofState>>
+  applicable: ProofId[]
+  reasons: string[]
+} {
+  const template = evaluation.template
+  const provas: Partial<Record<ProofId, ProofState>> = {}
+  const applicable: ProofId[] = ['identity-anchors', 'obligation-active']
+  const reasons: string[] = []
+
+  provas['identity-anchors'] = evaluation.identityRead ? 'pass' : 'fail'
+  if (!evaluation.identityRead) reasons.push('Âncoras de identidade não foram todas lidas.')
+
+  provas['obligation-active'] = evaluation.obligation ? 'pass' : 'fail'
+  if (!evaluation.obligation) reasons.push('Molde sem obrigação ativa vinculada.')
+
+  const hasCnpj = template.anchors.some((anchor) => roleOfAnchor(anchor) === 'cnpj')
+  if (hasCnpj) {
+    applicable.push('cnpj-valid', 'cnpj-client')
+    provas['cnpj-valid'] = evaluation.extractedCnpj ? 'pass' : 'fail'
+    if (!evaluation.extractedCnpj) reasons.push('CNPJ não lido, inválido ou com mais de um valor.')
+    provas['cnpj-client'] = client.kind === 'found' ? 'pass' : 'fail'
+    if (client.kind === 'ambiguous') reasons.push('Mais de um cliente ativo usa o CNPJ lido.')
+    else if (client.kind === 'unknown')
+      reasons.push(
+        client.reason === 'no-clients'
+          ? 'Nenhum cliente cadastrado para o CNPJ lido.'
+          : 'CNPJ lido não corresponde a cliente ativo.',
+      )
+  } else {
+    provas['cnpj-valid'] = 'n/a'
+    provas['cnpj-client'] = 'n/a'
+  }
+
+  const hasName = template.anchors.some((anchor) => roleOfAnchor(anchor) === 'clientName')
+  if (hasName) {
+    applicable.push('client-name')
+    provas['client-name'] =
+      evaluation.clientNameMatchesClient === true
+        ? 'pass'
+        : evaluation.clientNameMatchesClient === false
+          ? 'fail'
+          : 'unknown'
+    if (evaluation.clientNameMatchesClient === false)
+      reasons.push('Razão social lida diverge do cadastro do cliente.')
+    else if (evaluation.clientNameMatchesClient === null)
+      reasons.push('Razão social não verificada.')
+  } else {
+    provas['client-name'] = 'n/a'
+  }
+
+  const hasCompetence = template.anchors.some((anchor) => roleOfAnchor(anchor) === 'competence')
+  if (hasCompetence) {
+    applicable.push('competence-parsed')
+    provas['competence-parsed'] = evaluation.competence ? 'pass' : 'fail'
+    if (!evaluation.competence) reasons.push('Competência não reconhecida.')
+    if (evaluation.competence) {
+      applicable.push('competence-range')
+      const inRange = competenceInRange(evaluation.competence)
+      provas['competence-range'] = inRange ? 'pass' : 'fail'
+      if (!inRange) reasons.push('Competência fora da faixa (1990-01 até o mês atual).')
+    } else {
+      provas['competence-range'] = 'n/a'
+    }
+  } else {
+    provas['competence-parsed'] = 'n/a'
+    provas['competence-range'] = 'n/a'
+  }
+
+  return { provas, applicable, reasons }
 }
 
 /**
@@ -404,6 +544,7 @@ export async function recognizeDocument(
   input.onProgress?.({ phase: 'score', current: 1, total: 1 })
 
   const nowYear = input.nowYear ?? new Date().getFullYear()
+  const rarity = templateAnchorRarity(candidates)
   const evaluations = groups.flatMap((group, groupIndex) =>
     group.templates.map((template) =>
       evaluateTemplate(
@@ -412,6 +553,7 @@ export async function recognizeDocument(
         input.clients,
         input.obligations,
         nowYear,
+        rarity,
       ),
     ),
   )
@@ -429,14 +571,18 @@ export async function recognizeDocument(
     return { kind: 'no-layout', evaluated: evaluations.length, bestPartial: partial }
   }
 
-  const second = evaluations[1]
-  if (
-    second &&
-    second.identityRead &&
-    best.score - second.score < RECOGNITION_TIE_EPSILON &&
-    !sameTarget(best, second)
-  ) {
-    return { kind: 'ambiguous-layout', candidates: [best, second] }
+  // Regra de conflito por evidência (substitui a margem absoluta de 40, que
+  // deixava de significar "empate" quando os pesos por raridade mudaram a escala).
+  const bestLevel = evaluationLevel(best)
+  const competing = evaluations.filter(
+    (entry) =>
+      entry !== best &&
+      entry.identityRead &&
+      !sameTarget(entry, best) &&
+      evaluationLevel(entry) >= bestLevel,
+  )
+  if (competing.length > 0) {
+    return { kind: 'ambiguous-layout', candidates: [best, ...competing].slice(0, 3) }
   }
 
   const client = resolveClient(best, input.clients)
@@ -455,6 +601,13 @@ export async function recognizeDocument(
         : !competence
           ? 'competence'
           : null
+  const { provas, applicable, reasons } = proofsForEvaluation(best, client)
+  const evidence = buildRecognitionEvidence({
+    templateId: best.template.id,
+    provas,
+    applicable,
+    reasons,
+  })
 
   return {
     kind: 'layout-matched',
@@ -462,7 +615,8 @@ export async function recognizeDocument(
     client,
     obligationId,
     competence,
-    confidence: recognitionConfidence(best, client),
+    confidence: best.averageConfidence,
+    evidence,
     clientNameVerified,
     gap,
   }
@@ -513,6 +667,9 @@ export function describeRecognition(outcome: RecognitionOutcome): string | null 
       }
       if (!competence) {
         return 'Cliente e obrigação identificados; faltou reconhecer a competência.'
+      }
+      if (outcome.evidence.status === 'review') {
+        return outcome.evidence.reasons[0] ?? 'Documento requer revisão antes de protocolar.'
       }
       return null
     }

@@ -161,6 +161,17 @@ import {
   runCanonicalSweep,
 } from './canonical-worker'
 import { listRecentProtocols, recordProtocol } from '../db/repositories/protocol-records'
+import { recordRecognitionRun } from '../db/repositories/recognition-runs'
+import {
+  listRecentRecognitionLabels,
+  recordRecognitionLabel,
+} from '../db/repositories/recognition-labels'
+import {
+  lexicalModeComputes,
+  lexicalModeRecords,
+  lexicalModeVisible,
+  parseRecognitionLexicalMode,
+} from '../../../shared/recognition-modes'
 
 /** Mesma forma do `handle()` existente â€” o event real Ã© opaco para este mÃ³dulo. */
 export interface FilesHandle {
@@ -652,6 +663,81 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
   const { db, container, handle } = deps
   const templateIndex = new TemplateIndex(db)
   const caseIndex = new CaseIndex()
+
+  // Reidrata o índice de casos com o ground truth já registrado (só metadados:
+  // assinatura do layout, IDs, competência e desfecho; nunca o documento).
+  for (const label of listRecentRecognitionLabels(db, 500)) {
+    if (!label.layoutSignature || !label.templateId || !label.clientId) continue
+    caseIndex.addCase({
+      id: `label-${label.id}`,
+      layoutSignature: label.layoutSignature,
+      clientId: label.clientId,
+      obligationId: label.obligationId,
+      competence: label.competence,
+      templateId: label.templateId,
+      outcome:
+        label.decision === 'accepted'
+          ? 'accepted'
+          : label.decision === 'rejected'
+            ? 'rejected'
+            : 'corrected',
+      anchorNames: label.anchorNamesJson ?? [],
+    })
+  }
+
+  /**
+   * Ground truth de cada protocolo concluído: grava o rótulo e alimenta o
+   * CaseIndex. Melhor-esforço — nunca derruba o protocolo em si.
+   */
+  const captureRecognitionOutcome = (
+    file: FileEntry,
+    decision: 'accepted' | 'corrected' | 'rejected',
+    actorId?: string | null,
+  ): void => {
+    try {
+      const template = file.templateId ? getTemplate(db, file.templateId) : null
+      const evidence = file.evidence ?? null
+      const competence = file.competence ? Number(file.competence.replace('-', '')) : null
+      const anchorNames =
+        template?.anchors.map((anchor) => anchor.anchorText ?? anchor.fieldName) ?? []
+      recordRecognitionLabel(db, {
+        fileId: file.id,
+        layoutSignature: template?.layoutSignature ?? null,
+        clientId: file.clientId,
+        obligationId: file.obligationId,
+        competence,
+        templateId: file.templateId,
+        predicted: evidence
+          ? { nivel: evidence.nivel, status: evidence.status, provas: evidence.provas }
+          : null,
+        decision,
+        acceptedFields:
+          evidence?.applicable.filter((proofId) => evidence.provas[proofId] === 'pass') ?? [],
+        reasons: evidence?.reasons ?? [],
+        anchorNames,
+        actorId: actorId ?? null,
+        evidenceSnapshot: evidence,
+      })
+      if (template && evidence) {
+        caseIndex.addCase({
+          layoutSignature: template.layoutSignature,
+          clientId: file.clientId,
+          obligationId: file.obligationId,
+          competence,
+          templateId: file.templateId,
+          outcome:
+            decision === 'accepted'
+              ? 'accepted'
+              : decision === 'rejected'
+                ? 'rejected'
+                : 'corrected',
+          anchorNames,
+        })
+      }
+    } catch {
+      // Ground truth é melhor-esforço.
+    }
+  }
 
   // -------------------------------------------------------------------------
   // files:*
@@ -1308,10 +1394,9 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
   handle(IPC.recognition.rankTemplates, recognitionRankTemplatesSchema, async ({ stagingPath }) => {
     assertEnabled(deps)
     const safePath = assertSafeRelativePath(stagingPath)
-    const flag = (process.env.AURUMBIT_RECOGNITION_LEXICAL ?? 'off').toLowerCase()
-    const enabled = flag === 'shadow' || flag === 'advisory'
+    const mode = parseRecognitionLexicalMode(process.env.AURUMBIT_RECOGNITION_LEXICAL)
     const start = Date.now()
-    if (!enabled) {
+    if (!lexicalModeComputes(mode)) {
       return recognitionRankTemplatesResultSchema.parse({
         enabled: false,
         templates: [],
@@ -1327,23 +1412,35 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
     }
     const ranked = pages.length > 0 ? templateIndex.rank(pages, 50) : []
     const tookMs = Date.now() - start
+    if (lexicalModeRecords(mode)) {
+      try {
+        recordRecognitionRun(db, {
+          mode: mode === 'shadow' ? 'shadow' : 'advisory',
+          stagingPath: safePath,
+          suggested: ranked,
+          tookMs,
+        })
+      } catch {
+        // Telemetria é melhor-esforço; nunca derruba a sugestão.
+      }
+    }
     if (process.env.AURUMBIT_DEV_URL) {
       // Log opcional: só contagens e tempo, nunca texto.
-      console.debug('recognition.rank', { count: ranked.length, tookMs })
+      console.debug('recognition.rank', { mode, count: ranked.length, tookMs })
     }
+    const visible = lexicalModeVisible(mode)
     return recognitionRankTemplatesResultSchema.parse({
-      enabled: true,
-      templates: ranked,
+      enabled: visible,
+      templates: visible ? ranked : [],
       tookMs,
     })
   })
 
   handle(IPC.recognition.similarCases, recognitionSimilarCasesSchema, async ({ signature }) => {
     assertEnabled(deps)
-    const flag = (process.env.AURUMBIT_RECOGNITION_LEXICAL ?? 'off').toLowerCase()
-    const enabled = flag === 'advisory' // F6 só em advisory (go/no-go)
+    const mode = parseRecognitionLexicalMode(process.env.AURUMBIT_RECOGNITION_LEXICAL)
     const start = Date.now()
-    if (!enabled) {
+    if (!lexicalModeVisible(mode)) {
       return recognitionSimilarCasesResultSchema.parse({
         enabled: false,
         cases: [],
@@ -1353,7 +1450,11 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
     const ranked = caseIndex.similar(signature, 3)
     return recognitionSimilarCasesResultSchema.parse({
       enabled: true,
-      cases: ranked.map((r) => ({ caseId: r.caseId, score: r.score, matched: r.matched })),
+      cases: ranked.map((entry) => ({
+        caseId: entry.caseId,
+        score: entry.score,
+        matched: entry.matched,
+      })),
       tookMs: Date.now() - start,
     })
   })
@@ -1439,10 +1540,12 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
             sha256: result.file.sha256,
             origin: 'conference',
             canonicalized: Boolean(canonical),
+            engineVersion: finalDirect.evidence?.engineVersion ?? null,
           })
         } catch {
           // Registro Ã© melhor-esforÃ§o.
         }
+        captureRecognitionOutcome(finalDirect, 'accepted')
         if (!canonical && result.file.obligationId) {
           auditFile(deps, {
             type: 'file.canonical_pending',
@@ -1797,11 +1900,13 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
           sha256: result.file.sha256,
           origin: 'conference',
           canonicalized: Boolean(canonical),
+          engineVersion: finalFile.evidence?.engineVersion ?? null,
         })
       } catch {
         // Registro Ã© melhor-esforÃ§o; o protocolo jÃ¡ foi confirmado.
       }
     }
+    captureRecognitionOutcome(finalFile, 'accepted')
     if (shouldCanonicalize && !canonical && result.file.obligationId) {
       // Protocolou mas nÃ£o canonicalizou (lock/OneDrive/root): worker retoma sozinho.
       auditFile(deps, {
@@ -1867,10 +1972,12 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
             sha256: result.file.sha256,
             origin: 'batch',
             canonicalized: Boolean(canonical),
+            engineVersion: finalBatch.evidence?.engineVersion ?? null,
           })
         } catch {
           // Registro Ã© melhor-esforÃ§o.
         }
+        captureRecognitionOutcome(finalBatch, 'accepted')
         documentsChanged(deps, finalBatch)
         if (!canonical) scheduleCanonicalSweep(deps)
         done += 1

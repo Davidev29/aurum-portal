@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm'
 import {
   index,
   integer,
+  real,
   sqliteTable,
   text,
   uniqueIndex,
@@ -15,6 +16,7 @@ import type {
   DocumentAnchor,
   ManualDocumentData,
 } from '../../../shared/types'
+import type { RecognitionEvidence } from '../../../shared/recognition-evidence'
 import type { RecipeDefinition } from '../../../shared/recipe'
 
 export const clients = sqliteTable(
@@ -653,8 +655,14 @@ export const documentFiles = sqliteTable(
       .default('pending'),
     reviewedBy: text('reviewed_by'),
     reviewedAt: text('reviewed_at'),
-    /** Inteiro 0..100 — comparação direta com AUTO_PROTOCOL_MIN_CONFIDENCE. */
+    /** Inteiro 0..100 — métrica de leitura; NÃO é o portão de protocolo. */
     confidence: integer('confidence'),
+    /** Vetor de evidência do reconhecimento (provas, nível, motivos). */
+    evidenceJson: text('evidence_json', { mode: 'json' }).$type<RecognitionEvidence | null>(),
+    /** `present` = evidência gravada; `legacy` = anterior ao contrato; `missing` = deveria e não há. */
+    evidenceStatus: text('evidence_status', { enum: ['present', 'legacy', 'missing'] }),
+    /** Versão do motor que produziu a evidência (`legacy` para o passado). */
+    engineVersion: text('engine_version'),
     sizeBytes: integer('size_bytes'),
     sha256: text('sha256'),
     status: text('status', { enum: ['staged', 'archived', 'quarantined', 'deleted'] })
@@ -710,6 +718,8 @@ export const protocolRecords = sqliteTable(
     relativePath: text('relative_path').notNull(),
     storedName: text('stored_name').notNull(),
     sha256: text('sha256'),
+    /** Código público imutável de rastreio: AUR-XXXXXX-000. */
+    traceCode: text('trace_code'),
     origin: text('origin', { enum: ['conference', 'panel', 'batch', 'worker'] })
       .notNull()
       .default('conference'),
@@ -720,6 +730,103 @@ export const protocolRecords = sqliteTable(
   (table) => [
     index('protocol_records_client_idx').on(table.clientId),
     index('protocol_records_competence_idx').on(table.competence),
+  ],
+)
+
+/** Contador global da sequência do código de rastreio (sempre 1 linha). */
+export const protocolTraceSequence = sqliteTable('protocol_trace_sequence', {
+  id: integer('id').primaryKey(),
+  value: integer('value').notNull().default(0),
+})
+
+/**
+ * Fila de auditoria dos aceitos: uma linha por documento sorteado no evento de
+ * protocolo. Guarda a taxa usada (sem ela não há peso para estimar precisão).
+ */
+export const protocolAudits = sqliteTable(
+  'protocol_audits',
+  {
+    id: text('id').primaryKey(),
+    fileId: text('file_id')
+      .notNull()
+      .unique()
+      .references(() => documentFiles.id, { onDelete: 'cascade' }),
+    traceCode: text('trace_code'),
+    engineVersion: text('engine_version'),
+    /** Taxa vigente no sorteio (0..1). */
+    sampleRate: real('sample_rate').notNull(),
+    /** Hash determinístico que gerou a inclusão. */
+    sampleHash: text('sample_hash').notNull(),
+    status: text('status', {
+      enum: ['pending', 'accepted', 'corrected', 'rejected', 'skipped'],
+    })
+      .notNull()
+      .default('pending'),
+    reviewerId: text('reviewer_id'),
+    reviewedAt: text('reviewed_at'),
+    notes: text('notes'),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [index('protocol_audits_status_idx').on(table.status, table.createdAt)],
+)
+
+/**
+ * Telemetria do motor lexical: uma linha por execução em `shadow`/`advisory`.
+ * Guarda só IDs de molde, escores e nomes de âncora que casaram — nunca texto
+ * do documento. É o que permite comparar sugestão × decisão depois.
+ */
+export const recognitionRuns = sqliteTable(
+  'recognition_runs',
+  {
+    id: text('id').primaryKey(),
+    mode: text('mode', { enum: ['shadow', 'advisory'] }).notNull(),
+    stagingPath: text('staging_path').notNull(),
+    suggestedJson: text('suggested_json', { mode: 'json' }).$type<
+      Array<{ templateId: string; score: number; matched: string[] }>
+    >(),
+    tookMs: integer('took_ms').notNull().default(0),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [index('recognition_runs_created_idx').on(table.createdAt)],
+)
+
+/**
+ * Ground truth das decisões humanas sobre o reconhecimento. Nunca guarda o
+ * corpo do documento: chave de layout, IDs, decisão e snapshot da evidência.
+ */
+export const recognitionLabels = sqliteTable(
+  'recognition_labels',
+  {
+    id: text('id').primaryKey(),
+    fileId: text('file_id')
+      .notNull()
+      .references(() => documentFiles.id, { onDelete: 'cascade' }),
+    layoutSignature: text('layout_signature'),
+    clientId: text('client_id'),
+    obligationId: text('obligation_id'),
+    /** Inteiro AAAAMM para indexar/ordenar, nunca string. */
+    competence: integer('competence'),
+    templateId: text('template_id'),
+    predictedJson: text('predicted_json', { mode: 'json' }).$type<unknown>(),
+    decision: text('decision', { enum: ['accepted', 'corrected', 'rejected'] }).notNull(),
+    acceptedFieldsJson: text('accepted_fields_json', { mode: 'json' }).$type<string[]>(),
+    correctedFieldsJson: text('corrected_fields_json', { mode: 'json' }).$type<string[]>(),
+    reasonsJson: text('reasons_json', { mode: 'json' }).$type<string[]>(),
+    /** Rótulos das âncoras do layout (nunca valores lidos). */
+    anchorNamesJson: text('anchor_names_json', { mode: 'json' }).$type<string[]>(),
+    actorId: text('actor_id'),
+    evidenceSnapshotJson: text('evidence_snapshot_json', { mode: 'json' }).$type<unknown>(),
+    /** 1 quando a linha veio da amostragem de auditoria dos aceitos. */
+    sampled: integer('sampled', { mode: 'boolean' }).notNull().default(false),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    index('recognition_labels_decision_idx').on(table.decision, table.createdAt),
+    index('recognition_labels_layout_idx').on(
+      table.layoutSignature,
+      table.clientId,
+      table.competence,
+    ),
   ],
 )
 
@@ -1196,6 +1303,10 @@ export const schema = {
   documentMandates,
   documentAutoProtocol,
   protocolRecords,
+  protocolTraceSequence,
+  protocolAudits,
+  recognitionRuns,
+  recognitionLabels,
   emailAccounts,
   emailCredentials,
   emailFolders,
@@ -1889,6 +2000,10 @@ export type DocumentTemplateClientRow = typeof documentTemplateClients.$inferSel
 export type DocumentJobRow = typeof documentJobs.$inferSelect
 export type DocumentFileRow = typeof documentFiles.$inferSelect
 export type ProtocolRecordRow = typeof protocolRecords.$inferSelect
+export type ProtocolTraceSequenceRow = typeof protocolTraceSequence.$inferSelect
+export type ProtocolAuditRow = typeof protocolAudits.$inferSelect
+export type RecognitionRunRow = typeof recognitionRuns.$inferSelect
+export type RecognitionLabelRow = typeof recognitionLabels.$inferSelect
 export type DocumentMandateRow = typeof documentMandates.$inferSelect
 export type DocumentAutoProtocolRow = typeof documentAutoProtocol.$inferSelect
 export type SettingRow = typeof settings.$inferSelect

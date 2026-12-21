@@ -22,6 +22,14 @@ const DEFAULT_TTL_MS = 60_000
 const DEFAULT_MAX_ENTRIES = 64
 
 /**
+ * Versão lógica da chave do cache. INCREMENTE sempre que o parser (pdfjs) ou o
+ * tokenizador de páginas/âncoras mudar: como a chave é
+ * `${EXTRACTION_CACHE_VERSION}:${stagingPath}`, um hit gravado pelo motor
+ * antigo deixa de casar e a página é extraída de novo.
+ */
+export const EXTRACTION_CACHE_VERSION = '1'
+
+/**
  * Cache de passada única: na primeira extração de um `stagingPath` delega ao
  * adaptador e guarda `pages`; chamadas seguintes rodam `extractAnchorHits`
  * sobre as páginas em cache (sem abrir o PDF de novo). Nunca persiste em disco.
@@ -34,6 +42,8 @@ export class ExtractionCache implements ExtractionAdapter {
   private readonly store = new Map<string, CacheEntry>()
   private readonly inFlight = new Map<string, Promise<PageText[]>>()
   private totalBytes = 0
+  /** Sobe a cada `invalidate`: extração em voo não regrava o que foi invalidado. */
+  private generation = 0
 
   constructor(inner: ExtractionAdapter, options: ExtractionCacheOptions = {}) {
     this.inner = inner
@@ -44,6 +54,24 @@ export class ExtractionCache implements ExtractionAdapter {
 
   private now(): number {
     return Date.now()
+  }
+
+  /** Chave lógica: versão do motor de extração + caminho de staging. */
+  private cacheKey(stagingPath: string): string {
+    return `${EXTRACTION_CACHE_VERSION}:${stagingPath}`
+  }
+
+  /** Entrada dentro do TTL; entrada expirada é removida na hora. */
+  private freshEntry(stagingPath: string): CacheEntry | undefined {
+    const key = this.cacheKey(stagingPath)
+    const entry = this.store.get(key)
+    if (!entry) return undefined
+    if (this.now() - entry.createdAt > this.ttlMs) {
+      this.store.delete(key)
+      this.totalBytes -= entry.bytes
+      return undefined
+    }
+    return entry
   }
 
   private evictIfNeeded(): void {
@@ -61,74 +89,80 @@ export class ExtractionCache implements ExtractionAdapter {
   }
 
   private async storePages(stagingPath: string, pages: PageText[]): Promise<void> {
+    const key = this.cacheKey(stagingPath)
     const bytes = pages.reduce(
       (sum, page) => sum + page.items.reduce((s, item) => s + item.text.length, 0),
       0,
     )
     const now = this.now()
-    for (const [key, entry] of this.store) {
+    for (const [entryKey, entry] of this.store) {
       if (now - entry.createdAt > this.ttlMs) {
         this.totalBytes -= entry.bytes
-        this.store.delete(key)
+        this.store.delete(entryKey)
       }
     }
-    const prev = this.store.get(stagingPath)
+    const prev = this.store.get(key)
     if (prev) this.totalBytes -= prev.bytes
     this.evictIfNeeded()
-    this.store.set(stagingPath, { pages, createdAt: now, bytes })
+    this.store.set(key, { pages, createdAt: now, bytes })
     this.totalBytes += bytes
     this.evictIfNeeded()
   }
 
-  async extract(input: ExtractInput): Promise<AnchorHit[]> {
-    const stagingPath = input.stagingPath
-    const cached = this.store.get(stagingPath)
-    const now = this.now()
-    if (cached && now - cached.createdAt <= this.ttlMs) {
-      // cache hit: roda extractAnchorHits sobre pages
-      const recomputed = extractAnchorHits(input.anchors, cached.pages)
-      // Se pages vazias, delega ao adaptador (sem cache efetivo)
-      if (cached.pages.length === 0 || cached.pages.every((p) => p.items.length === 0)) {
-        return this.inner.extract(input)
-      }
-      return recomputed
-    }
+  /**
+   * Extração de páginas com single-flight: chamadas concorrentes para o mesmo
+   * `stagingPath` compartilham a mesma promessa e o adaptador interno roda uma
+   * única vez. A entrada de `inFlight` é removida no `finally`, inclusive em erro.
+   */
+  private async pagesFor(stagingPath: string, input?: ExtractInput): Promise<PageText[]> {
+    const cached = this.freshEntry(stagingPath)
+    if (cached) return cached.pages
 
-    // cache miss: tenta obter pages do adaptador
-    if (this.inner.extractWithPages) {
-      const result = await this.inner.extractWithPages(input)
-      await this.storePages(stagingPath, result.pages)
-      if (result.pages.length === 0 || result.pages.every((p) => p.items.length === 0)) {
-        return this.inner.extract(input)
-      }
-      return extractAnchorHits(input.anchors, result.pages)
+    const key = this.cacheKey(stagingPath)
+    const pending = this.inFlight.get(key)
+    if (pending) return pending
+
+    const inner = this.inner
+    let fetchPages: (() => Promise<PageText[]>) | undefined
+    if (input && inner.extractWithPages) {
+      fetchPages = () => inner.extractWithPages!(input).then((result) => result.pages)
+    } else if (inner.extractPages) {
+      fetchPages = () => inner.extractPages!({ stagingPath })
     }
-    if (this.inner.extractPages) {
-      const pages = await this.inner.extractPages({ stagingPath })
-      await this.storePages(stagingPath, pages)
-      if (pages.length === 0 || pages.every((p) => p.items.length === 0)) {
-        return this.inner.extract(input)
-      }
-      return extractAnchorHits(input.anchors, pages)
+    if (!fetchPages) return []
+
+    const promise = (async () => {
+      const generation = this.generation
+      const pages = await fetchPages()
+      // `invalidate` durante a extração não pode ser desfeito pelo resultado tardio.
+      if (generation === this.generation) await this.storePages(stagingPath, pages)
+      return pages
+    })()
+    this.inFlight.set(key, promise)
+    try {
+      return await promise
+    } finally {
+      this.inFlight.delete(key)
     }
-    // Sem suporte a pages: delega sempre
-    return this.inner.extract(input)
+  }
+
+  async extract(input: ExtractInput): Promise<AnchorHit[]> {
+    const pages = await this.pagesFor(input.stagingPath, input)
+    // Se pages vazias, delega ao adaptador (sem cache efetivo)
+    if (pages.length === 0 || pages.every((page) => page.items.length === 0)) {
+      return this.inner.extract(input)
+    }
+    return extractAnchorHits(input.anchors, pages)
   }
 
   async extractPages(input: { stagingPath: string }): Promise<PageText[]> {
-    const cached = this.store.get(input.stagingPath)
-    if (cached) return cached.pages
-    if (this.inner.extractPages) {
-      const pages = await this.inner.extractPages(input)
-      await this.storePages(input.stagingPath, pages)
-      return pages
-    }
-    return []
+    // Mesmo TTL e mesmo single-flight do extract: entrada expirada é refeita.
+    return this.pagesFor(input.stagingPath)
   }
 
   async extractWithPages(input: ExtractInput): Promise<{ hits: AnchorHit[]; pages: PageText[] }> {
     const hits = await this.extract(input)
-    const cached = this.store.get(input.stagingPath)
+    const cached = this.freshEntry(input.stagingPath)
     return { hits, pages: cached?.pages ?? [] }
   }
 
@@ -141,10 +175,13 @@ export class ExtractionCache implements ExtractionAdapter {
   }
 
   invalidate(stagingPath?: string): void {
+    // Extração em voo que terminar depois não regrava o que foi invalidado.
+    this.generation += 1
     if (stagingPath) {
-      const entry = this.store.get(stagingPath)
+      const key = this.cacheKey(stagingPath)
+      const entry = this.store.get(key)
       if (entry) this.totalBytes -= entry.bytes
-      this.store.delete(stagingPath)
+      this.store.delete(key)
     } else {
       this.store.clear()
       this.totalBytes = 0

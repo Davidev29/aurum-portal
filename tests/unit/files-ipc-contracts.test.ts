@@ -46,6 +46,7 @@ import { createFilesContainer, createRegisterDelivery } from '../../electron/mai
 import { createDatabase } from '../../electron/main/db/database'
 import { createClient } from '../../electron/main/db/repositories/clients'
 import { createDocumentFile } from '../../electron/main/db/repositories/document-files'
+import { buildRecognitionEvidence } from '../../shared/recognition-evidence'
 import {
   createDepartment,
   createObligation,
@@ -303,6 +304,16 @@ describe('contrato IPC do módulo de arquivos (A3)', () => {
 
   it('obligations:protocol grava baixa via registerDelivery e emite eventos', async () => {
     const h = harness({ enabled: true, unlocked: true })
+    const evidence = buildRecognitionEvidence({
+      templateId: null,
+      provas: {
+        'identity-anchors': 'pass',
+        'cnpj-client': 'pass',
+        'obligation-active': 'pass',
+        'competence-parsed': 'pass',
+      },
+      applicable: ['identity-anchors', 'cnpj-client', 'obligation-active', 'competence-parsed'],
+    })
     const file = createDocumentFile(h.db, {
       clientId: h.client.id,
       obligationId: h.obligation.id,
@@ -314,6 +325,9 @@ describe('contrato IPC do módulo de arquivos (A3)', () => {
       autoProtocolEligible: true,
       status: 'archived',
       reviewStatus: 'direct',
+      evidenceJson: evidence,
+      evidenceStatus: 'present',
+      engineVersion: evidence.engineVersion,
     })
     const result = (await h.invoke(IPC.obligations.protocol, {
       fileId: file.id,

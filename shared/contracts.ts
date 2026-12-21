@@ -18,6 +18,8 @@ import {
   SERVICE_CATEGORIES,
 } from './constants'
 import { matchesDomainPattern } from './network'
+import { PROTOCOL_TRACE_PATTERN } from './protocol-trace'
+import { PROOF_IDS } from './recognition-evidence'
 import { filesRootSchema, letterheadSettingsSchema, officeProfileSchema } from './settings'
 import { recipeDefinitionSchema } from './recipe'
 import { getDocumentType, isValidCNPJ, isValidCPF, isValidDocument } from './validation'
@@ -1234,6 +1236,17 @@ export const filesRootConfigSchema = z.object({
   validatedAt: z.string().datetime(),
 })
 
+/** Certificado de provas do reconhecimento (ver `shared/recognition-evidence.ts`). */
+export const recognitionEvidenceSchema = z.object({
+  nivel: z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3), z.literal(4)]),
+  status: z.enum(['verificado', 'auto', 'review', 'rejected']),
+  provas: z.partialRecord(z.enum(PROOF_IDS), z.enum(['pass', 'fail', 'unknown', 'n/a'])),
+  applicable: z.array(z.enum(PROOF_IDS)).max(20),
+  reasons: z.array(z.string().max(300)).max(20),
+  templateId: idSchema.nullable(),
+  engineVersion: z.string().min(1).max(60),
+})
+
 export const archivePreviewSchema = z.object({
   jobId: idSchema,
   sourcePath: safeRelativePathSchema,
@@ -1245,6 +1258,8 @@ export const archivePreviewSchema = z.object({
   protocolo: z.string().trim().max(200).nullable(),
   confidence: z.number().int().min(0).max(100),
   protocolConfidence: z.number().int().min(0).max(100).optional(),
+  /** Certificado de provas do reconhecimento; `status: 'auto'` libera o protocolo direto. */
+  evidence: recognitionEvidenceSchema.nullable().optional(),
   templateVersion: z.number().int().min(1).nullable(),
   sha256: z.string().regex(/^[a-f0-9]{64}$/i),
   warnings: z.array(z.string().max(200)).max(50),
@@ -1294,6 +1309,8 @@ export const fileEntrySchema = z.object({
   reviewedBy: z.string().max(120).nullable(),
   reviewedAt: z.string().datetime().nullable(),
   confidence: z.number().int().min(0).max(100).nullable(),
+  evidence: recognitionEvidenceSchema.nullable().optional(),
+  evidenceStatus: z.enum(['present', 'legacy', 'missing']).nullable().optional(),
   sizeBytes: z.number().int().min(0).nullable(),
   sha256: z
     .string()
@@ -1332,6 +1349,19 @@ export const documentPanelItemSchema = z.object({
   obligationId: idSchema,
   competence: competenceSchema,
   documentType: z.string().trim().max(120).nullable(),
+  /** Nome do arquivo arquivado (sem caminho). */
+  fileName: z.string().trim().min(1).max(255),
+  /** Data/hora do registro do protocolo; null enquanto não protocolado. */
+  protocoledAt: z.string().datetime().nullable(),
+  /** Vencimento da ocorrência baixada (AAAA-MM-DD), quando registrado. */
+  dueDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .nullable(),
+  /** Código público de rastreio do protocolo (`AUR-XXXXXX-000`). */
+  traceCode: z.string().regex(PROTOCOL_TRACE_PATTERN).nullable(),
+  /** Certificado de provas do reconhecimento; null em registros legados. */
+  evidence: recognitionEvidenceSchema.nullable(),
   manualData: z
     .object({
       value: z.string().trim().max(80).nullable(),
@@ -2588,6 +2618,7 @@ export interface AurumBitPortalApi {
         deliveryId: string | null
         relativePath: string
         storedName: string
+        traceCode: string | null
         canonicalized: boolean
         createdAt: string
       }>

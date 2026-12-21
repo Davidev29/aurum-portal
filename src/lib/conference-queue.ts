@@ -1,4 +1,9 @@
 import type { DocumentPanelItem, ManualDocumentData } from '@shared/types'
+import {
+  evidenceCountLabel,
+  isRecognitionEvidence,
+  type RecognitionEvidence,
+} from '@shared/recognition-evidence'
 
 export const CONFERENCE_QUEUE_STORAGE_KEY = 'aurumbit.obligations.conference-queue.v1'
 
@@ -43,7 +48,10 @@ export interface ConferenceQueueItem {
   fileHash?: string
   jobId?: string
   protocolEligible?: boolean
+  /** @deprecated número fabricado; use `evidence`. */
   protocolConfidence?: number
+  /** Certificado de provas do reconhecimento (nível ordinal + denominador variável). */
+  evidence?: RecognitionEvidence | null
   backendDuplicate?: boolean
   archivedItem?: DocumentPanelItem
   manualClassification?: boolean
@@ -157,6 +165,7 @@ export function restoreConferenceQueue(serialized: string | null): ConferenceQue
           ...(typeof raw.protocolConfidence === 'number'
             ? { protocolConfidence: raw.protocolConfidence }
             : {}),
+          ...(isRecognitionEvidence(raw.evidence) ? { evidence: raw.evidence } : {}),
           ...(manualClassification ? { manualClassification: true } : {}),
           ...(manualClassification && manualData ? { manualData } : {}),
           ...(archivedItem ? { archivedItem } : {}),
@@ -183,13 +192,28 @@ export function isRecognizedQueueItem(item: ConferenceQueueItem): boolean {
   if (manual) {
     return Boolean(item.clientId && item.obligationId && item.competence)
   }
+  const evidenceOk =
+    !item.evidence || item.evidence.status === 'verificado' || item.evidence.status === 'auto'
   return Boolean(
     item.templateId &&
     item.clientId &&
     item.obligationId &&
     item.competence &&
-    item.clientNameVerified !== false,
+    item.clientNameVerified !== false &&
+    evidenceOk,
   )
+}
+
+/** Rótulo curto do certificado ("Verificado · 5/5 provas"); null = sem evidência (legado). */
+export function conferenceEvidenceLabel(item: ConferenceQueueItem): string | null {
+  if (!item.evidence) return null
+  const prefix =
+    item.evidence.status === 'auto'
+      ? 'Auto'
+      : item.evidence.status === 'verificado'
+        ? 'Verificado'
+        : 'Revisar'
+  return `${prefix} · ${evidenceCountLabel(item.evidence)}`
 }
 
 /** Somente itens reconhecidos/manuais e sem sinal de duplicidade entram em lote. */
@@ -246,7 +270,11 @@ export interface ConferenceQueueBadge {
 export function conferenceQueueBadge(item: ConferenceQueueItem): ConferenceQueueBadge {
   if (conferenceQueueDuplicateReason(item)) return { label: 'Duplicidade', tone: 'danger' }
   if (item.manualClassification && item.manualData) return { label: 'Manual', tone: 'secondary' }
-  if (item.status === 'ready') return { label: 'Reconhecido', tone: 'success' }
+  if (item.status === 'ready') {
+    return item.evidence?.status === 'auto'
+      ? { label: 'Auto', tone: 'success' }
+      : { label: 'Reconhecido', tone: 'success' }
+  }
   if (item.status === 'protocol-review') {
     return { label: 'Aguardando protocolo', tone: 'success' }
   }

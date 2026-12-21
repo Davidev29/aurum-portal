@@ -369,6 +369,7 @@ export async function runCanonicalSweep(
           sha256: file.sha256,
           origin: 'worker',
           canonicalized: false,
+          engineVersion: file.evidence?.engineVersion ?? null,
         })
       } catch {
         // Registro é melhor-esforço.

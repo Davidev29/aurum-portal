@@ -50,6 +50,7 @@ import { suggestClients } from '@shared/lexical'
 import {
   canProtocolQueueItem,
   CONFERENCE_QUEUE_STORAGE_KEY,
+  conferenceEvidenceLabel,
   conferenceQueueBadge,
   conferenceQueueDuplicateReason,
   formatConferenceCnpj,
@@ -59,6 +60,7 @@ import {
   type ConferenceQueueItem,
 } from '@/lib/conference-queue'
 import { DocumentReviewDialog } from './document-review-dialog'
+import { ProtocolViewerDialog } from './protocol-viewer-dialog'
 
 /**
  * Limites de estabilidade: 1 arquivo por vez na fila, poucos moldes por
@@ -244,40 +246,6 @@ function buildClassificationChecklist(
     })
   }
   return entries
-}
-
-/** Resumo somente leitura de um documento JÁ protocolado (olhinho da substituição). */
-function buildProtocoledChecklist(
-  item: DocumentPanelItem,
-  context?: { clientName?: string; obligationLabel?: string } | null,
-): Array<{ label: string; value: string; state: 'ok' | 'attention' | 'manual' }> {
-  return [
-    { label: 'Cliente', value: context?.clientName || item.clientId, state: 'ok' },
-    { label: 'Obrigação', value: context?.obligationLabel || item.obligationId, state: 'ok' },
-    {
-      label: 'Competência',
-      value: item.competence
-        ? `${item.competence.slice(5)}.${item.competence.slice(0, 4)}`
-        : 'Não informada',
-      state: item.competence ? 'ok' : 'attention',
-    },
-    {
-      label: 'Protocolo',
-      value: item.protocolo || 'Não informado',
-      state: item.protocolo ? 'ok' : 'attention',
-    },
-    {
-      label: 'Situação',
-      value:
-        item.protocolStatus === 'complemented' ? 'Documento complementar' : 'Documento principal',
-      state: 'ok',
-    },
-    {
-      label: 'Confiança da leitura',
-      value: `${item.confidence}%`,
-      state: item.confidence >= 80 ? 'ok' : 'attention',
-    },
-  ]
 }
 
 function looksLikePaymentGuide(value: string): boolean {
@@ -660,6 +628,7 @@ export function ConferenceDropzone() {
     let backendAttentionReason: string | null = null
     let preparedConfidence: number | undefined
     let preparedProtocolConfidence: number | undefined
+    let preparedEvidence: ConferenceQueueItem['evidence']
 
     if (
       !duplicateReason &&
@@ -708,6 +677,7 @@ export function ConferenceDropzone() {
         jobId = 'jobId' in prepared ? prepared.jobId : prepared.preview ? prepared.id : undefined
         preparedConfidence = preview?.confidence
         preparedProtocolConfidence = preview?.protocolConfidence
+        preparedEvidence = preview?.evidence ?? null
         protocolEligible = Boolean(preview?.autoProtocolEligible)
         backendAttentionReason = preview?.attentionReason ?? null
         backendDuplicate = Boolean(
@@ -740,17 +710,18 @@ export function ConferenceDropzone() {
     // Verde = reconhecido (molde + cliente + obrigação + competência + razão social),
     // independente de mandato/auto-protocolo/protocolo oficial. Esses definem
     // apenas direto (1 clique) vs conferência final — nunca se pode protocolar.
+    const evidence = preparedEvidence ?? candidate.evidence ?? null
+    const evidenceOk = !evidence || evidence.status === 'verificado' || evidence.status === 'auto'
     const recognizedForStatus = Boolean(
       !attentionReason &&
       !duplicateReason &&
+      evidenceOk &&
       candidate.templateId &&
       candidate.clientId &&
       candidate.obligationId &&
       candidate.competence &&
       candidate.clientNameVerified !== false,
     )
-    const finalProtocolConfidence =
-      preparedProtocolConfidence ?? (recognizedForStatus ? 100 : undefined)
     updateItems((current) =>
       current.map((item) =>
         item.id === id
@@ -758,6 +729,7 @@ export function ConferenceDropzone() {
               ...candidate,
               clientSuggestions,
               confidence: preparedConfidence ?? candidate.confidence,
+              evidence,
               status: currentItem.archivedItem
                 ? 'protocol-review'
                 : recognizedForStatus
@@ -766,7 +738,9 @@ export function ConferenceDropzone() {
               progress: undefined,
               jobId,
               protocolEligible,
-              protocolConfidence: finalProtocolConfidence,
+              // Nunca fabricar 100: o selo "direto" depende de protocolEligible
+              // + evidence.status === 'auto' (calculado no Main).
+              protocolConfidence: preparedProtocolConfidence,
               backendDuplicate,
               // Verde não mostra erro: reconhecido protocola direto, sem tela.
               // Só amarelo/vermelho (não reconhecido) exibe motivo.
@@ -1044,7 +1018,8 @@ export function ConferenceDropzone() {
           patch(item.id, {
             jobId: freshJobId,
             protocolEligible,
-            protocolConfidence: preview?.protocolConfidence ?? (protocolEligible ? 100 : undefined),
+            protocolConfidence: preview?.protocolConfidence,
+            ...(preview?.evidence ? { evidence: preview.evidence } : {}),
           })
           if (preview && ['duplicate', 'protocol-exists'].includes(preview.attentionReason ?? '')) {
             patch(item.id, {
@@ -1786,8 +1761,7 @@ export function ConferenceDropzone() {
                         'recognizing',
                         'sending',
                       ].includes(item.status)
-                      const directReady =
-                        item.protocolEligible === true && item.protocolConfidence === 100
+                      const directReady = item.protocolEligible === true
                       // Verde = reconhecido (molde + cliente + obrigação + competência).
                       // Verde sempre protocola direto, sem abrir tela — mesmo em lote de 1000.
                       const dotTone =
@@ -1980,8 +1954,8 @@ export function ConferenceDropzone() {
                               <div className="min-w-0">
                                 <Badge variant="success">
                                   {directReady
-                                    ? '100% · pronto para protocolar'
-                                    : 'Reconhecido · pronto'}
+                                    ? 'Direto · pronto para protocolar'
+                                    : (conferenceEvidenceLabel(item) ?? 'Reconhecido · pronto')}
                                 </Badge>
                                 {item.errorCode ? (
                                   <p
@@ -2375,7 +2349,8 @@ export function ConferenceDropzone() {
                     <p className="mt-0.5 text-[11px] text-[var(--pv-muted)]">
                       Protocolo {doc.protocolo || 'não informado'} ·{' '}
                       {doc.protocolStatus === 'complemented' ? 'Complementar' : 'Principal'} ·{' '}
-                      {new Date(doc.createdAt).toLocaleDateString('pt-BR')}
+                      {new Date(doc.createdAt).toLocaleDateString('pt-BR')} · Rastreio{' '}
+                      <span className="font-mono">{doc.traceCode ?? 'não registrado'}</span>
                     </p>
                   </div>
                   <Button
@@ -2460,22 +2435,14 @@ export function ConferenceDropzone() {
           if (replaceTarget) void resolveDuplicateInConference('replace', replaceTarget.fileId)
         }}
       />
-      <DocumentReviewDialog
+      <ProtocolViewerDialog
         open={previewExisting !== null}
         onOpenChange={(open) => {
           if (!open) setPreviewExisting(null)
         }}
         item={previewExisting}
         clientName={duplicateTarget?.clientName}
-        checklist={
-          previewExisting
-            ? buildProtocoledChecklist(previewExisting, {
-                clientName: duplicateTarget?.clientName,
-                obligationLabel: duplicateTarget?.obligationLabel,
-              })
-            : []
-        }
-        viewOnly
+        obligationLabel={duplicateTarget?.obligationLabel}
       />
       <DocumentReviewDialog
         open={previewTarget !== null}
