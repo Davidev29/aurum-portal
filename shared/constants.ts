@@ -253,6 +253,7 @@ export const DOCUMENT_ANCHOR_TYPES = [
   'protocol',
   'partner',
   'value',
+  'revenue',
   'free',
 ] as const
 export type DocumentAnchorType = (typeof DOCUMENT_ANCHOR_TYPES)[number]

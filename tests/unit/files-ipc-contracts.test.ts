@@ -46,6 +46,8 @@ import { createFilesContainer, createRegisterDelivery } from '../../electron/mai
 import { createDatabase } from '../../electron/main/db/database'
 import { createClient } from '../../electron/main/db/repositories/clients'
 import { createDocumentFile } from '../../electron/main/db/repositories/document-files'
+import { applyRevenueDeclaration } from '../../electron/main/db/repositories/client-revenue'
+import { createTemplate } from '../../electron/main/db/repositories/document-templates'
 import { buildRecognitionEvidence } from '../../shared/recognition-evidence'
 import {
   createDepartment,
@@ -339,6 +341,83 @@ describe('contrato IPC do módulo de arquivos (A3)', () => {
       expect.arrayContaining([IPC.events.obligationsDocumentsChanged, IPC.events.filesChanged]),
     )
     expect(h.audits.map((event) => event.type)).toContain('delivery.protocol_recorded')
+    h.close()
+  })
+
+  it('revenue:summary consolida o histórico do cliente no período', async () => {
+    const h = harness({ enabled: true, unlocked: true })
+    applyRevenueDeclaration(h.db, {
+      clientId: h.client.id,
+      source: 'pgdas',
+      sourceLabel: 'PGDAS-D',
+      documentSha256: 'f'.repeat(64),
+      months: [
+        { competence: '2026-01', valueCentavos: 1000 },
+        { competence: '2026-02', valueCentavos: 3000 },
+        { competence: '2026-03', valueCentavos: 2000 },
+      ],
+    })
+    const result = (await h.invoke(IPC.revenue.summary, {
+      clientId: h.client.id,
+      from: '2026-01',
+      to: '2026-02',
+    })) as { months: Array<{ competence: string }>; totalCentavos: number }
+    expect(result.months.map((month) => month.competence)).toEqual(['2026-01', '2026-02'])
+    expect(result.totalCentavos).toBe(4000)
+    h.close()
+  })
+
+  it('revenue:protocoledCandidates lista só protocolados de molde com faturamento', async () => {
+    const h = harness({ enabled: true, unlocked: true })
+    const bbox = { x: 0, y: 0, width: 0.2, height: 0.05 }
+    const template = createTemplate(h.db, {
+      name: 'PGDAS',
+      obligationId: h.obligation.id,
+      regime: 'simples',
+      anchors: [
+        {
+          page: 1,
+          bbox,
+          fieldName: 'tipo',
+          type: 'documentType',
+          strategy: 'region-text',
+          multiline: false,
+          confidence: 'high',
+        },
+        {
+          page: 1,
+          bbox,
+          fieldName: 'faturamento_1',
+          type: 'revenue',
+          strategy: 'region-text',
+          multiline: true,
+          confidence: 'high',
+        },
+      ],
+      sourceHash: 'a'.repeat(64),
+      revenueCollectionEnabled: true,
+      revenueSourceLabel: 'PGDAS-D',
+    })
+    createDocumentFile(h.db, {
+      clientId: h.client.id,
+      obligationId: h.obligation.id,
+      templateId: template.id,
+      relativePath: 'Cliente A\\PGDAS\\PGDAS - 11.2026.pdf',
+      storedName: 'PGDAS - 11.2026.pdf',
+      competence: '2026-11',
+      protocolo: 'PROTO-1',
+      protocolStatus: 'registered',
+      status: 'archived',
+      sha256: 'b'.repeat(64),
+    })
+    const result = (await h.invoke(IPC.revenue.protocoledCandidates, {
+      clientId: h.client.id,
+    })) as { candidates: Array<{ fileName: string; templateName: string }> }
+    expect(result.candidates).toHaveLength(1)
+    expect(result.candidates[0]).toMatchObject({
+      fileName: 'PGDAS - 11.2026.pdf',
+      templateName: 'PGDAS',
+    })
     h.close()
   })
 

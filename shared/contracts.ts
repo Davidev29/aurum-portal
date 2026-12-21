@@ -20,6 +20,7 @@ import {
 import { matchesDomainPattern } from './network'
 import { PROTOCOL_TRACE_PATTERN } from './protocol-trace'
 import { PROOF_IDS } from './recognition-evidence'
+import { REVENUE_SOURCES } from './revenue-collection'
 import { filesRootSchema, letterheadSettingsSchema, officeProfileSchema } from './settings'
 import { recipeDefinitionSchema } from './recipe'
 import { getDocumentType, isValidCNPJ, isValidCPF, isValidDocument } from './validation'
@@ -330,6 +331,12 @@ export const IPC = {
   recognition: {
     rankTemplates: 'recognition:rankTemplates',
     similarCases: 'recognition:similarCases',
+  },
+  /** Histórico de faturamento por cliente. */
+  revenue: {
+    summary: 'revenue:summary',
+    protocoledCandidates: 'revenue:protocoledCandidates',
+    collectProtocoled: 'revenue:collectProtocoled',
   },
   nfse: {
     coletas: {
@@ -1275,6 +1282,10 @@ export const documentTemplateSchema = z.object({
   anchors: anchorsSchema,
   layoutSignature: z.string().min(1).max(200),
   regime: z.string().trim().min(1).max(80),
+  /** Coleta de faturamento deste molde (desligada por padrão). */
+  revenueCollectionEnabled: z.boolean().default(false),
+  revenueCollectionSources: z.array(z.enum(REVENUE_SOURCES)).default([]),
+  revenueSourceLabel: z.string().trim().max(80).nullable(),
   createdBy: z.string().min(1).max(120),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
@@ -1657,6 +1668,10 @@ export const templatesCreateSchema = z.object({
   regime: z.string().trim().min(1).max(80).default('generic'),
   anchors: anchorsSchema,
   sourceHash: z.string().regex(/^[a-f0-9]{64}$/i),
+  /** Coleta de faturamento (opcional; desligada por padrão). */
+  revenueCollectionEnabled: z.boolean().optional(),
+  revenueCollectionSources: z.array(z.enum(REVENUE_SOURCES)).optional(),
+  revenueSourceLabel: z.string().trim().max(80).optional(),
   createdBy: z.string().trim().min(1).max(120).optional(),
 })
 export const templatesListSchema = z.object({ clientId: idSchema.optional() }).optional()
@@ -1671,6 +1686,9 @@ export const templatesUpdateSchema = z
     sourceStagingPath: safeRelativePathSchema.optional(),
     regime: z.string().trim().min(1).max(80).optional(),
     anchors: anchorsSchema.optional(),
+    revenueCollectionEnabled: z.boolean().optional(),
+    revenueCollectionSources: z.array(z.enum(REVENUE_SOURCES)).optional(),
+    revenueSourceLabel: z.string().trim().max(80).optional(),
     sourceHash: z
       .string()
       .regex(/^[a-f0-9]{64}$/i)
@@ -1684,6 +1702,9 @@ export const templatesUpdateSchema = z
       value.anchors !== undefined ||
       value.sourceHash !== undefined ||
       value.obligationId !== undefined ||
+      value.revenueCollectionEnabled !== undefined ||
+      value.revenueCollectionSources !== undefined ||
+      value.revenueSourceLabel !== undefined ||
       value.sourceStagingPath !== undefined,
     'Informe ao menos um campo para atualizar',
   )
@@ -1823,6 +1844,51 @@ export const obligationsProtocolBatchResultSchema = z.object({
   done: z.number().int().min(0),
   failed: z.array(z.object({ fileId: idSchema, errorCode: z.string().max(80) })),
 })
+/** Linha consolidada do histórico de faturamento do cliente. */
+export const clientRevenueMonthSchema = z.object({
+  competence: competenceSchema,
+  source: z.enum(REVENUE_SOURCES),
+  /** Rótulo livre informado no molde (ex.: "PGDAS-D"). */
+  sourceLabel: z.string().trim().max(80).nullable(),
+  valueCentavos: z.number().int().min(0),
+  previousValueCentavos: z.number().int().min(0).nullable(),
+  /** Valor novo − anterior (negativo em retificação para baixo). */
+  deltaCentavos: z.number().int(),
+  retificadora: z.boolean(),
+  documentFileId: idSchema.nullable(),
+  updatedAt: z.string().datetime(),
+})
+export const revenueSummaryInputSchema = z.object({
+  clientId: idSchema,
+  from: competenceSchema,
+  to: competenceSchema,
+})
+export const revenueSummaryResultSchema = z.object({
+  clientId: idSchema,
+  months: z.array(clientRevenueMonthSchema),
+  maxMonth: clientRevenueMonthSchema.nullable(),
+  minMonth: clientRevenueMonthSchema.nullable(),
+  totalCentavos: z.number().int().min(0),
+})
+
+/** Documento já protocolado que pode conter bloco de faturamento. */
+export const revenueProtocoledCandidateSchema = z.object({
+  fileId: idSchema,
+  fileName: z.string().max(255),
+  competence: competenceSchema.nullable(),
+  templateName: z.string().max(200),
+})
+export const revenueProtocoledInputSchema = z.object({ clientId: idSchema })
+export const revenueProtocoledResultSchema = z.object({
+  candidates: z.array(revenueProtocoledCandidateSchema),
+})
+export const revenueCollectProtocoledResultSchema = z.object({
+  examined: z.number().int().min(0),
+  collected: z.number().int().min(0),
+  skipped: z.number().int().min(0),
+  months: z.number().int().min(0),
+})
+
 export const obligationsDocumentsResultSchema = z.object({
   ready: z.array(documentPanelItemSchema),
   attention: z.array(documentPanelItemSchema),
@@ -2505,6 +2571,18 @@ export interface AurumBitPortalApi {
   }
   reports: {
     savePdf(input: z.input<typeof reportSavePdfSchema>): Promise<ReportSavePdfResult>
+  }
+  /** Histórico de faturamento consolidado do cliente (por período). */
+  revenue: {
+    summary(
+      input: z.input<typeof revenueSummaryInputSchema>,
+    ): Promise<z.output<typeof revenueSummaryResultSchema>>
+    protocoledCandidates(
+      input: z.input<typeof revenueProtocoledInputSchema>,
+    ): Promise<z.output<typeof revenueProtocoledResultSchema>>
+    collectProtocoled(
+      input: z.input<typeof revenueProtocoledInputSchema>,
+    ): Promise<z.output<typeof revenueCollectProtocoledResultSchema>>
   }
   /** Saídas geradas (PDFs timbrados e listagens) rastreáveis na auditoria. */
   generatedArtifacts: {

@@ -564,6 +564,22 @@ export default function SettingsPage() {
                     aria-invalid={Boolean(officeManagerCpfError)}
                   />
                 </Field>
+                <Field label="Contador responsável">
+                  <Input
+                    value={draft.office.accountantName}
+                    onChange={(event) => patchOffice('accountantName', event.target.value)}
+                    maxLength={200}
+                    placeholder="Nome do contador (assinatura de declarações)"
+                  />
+                </Field>
+                <Field label="CRC do contador">
+                  <Input
+                    value={draft.office.accountantCrc}
+                    onChange={(event) => patchOffice('accountantCrc', event.target.value)}
+                    maxLength={40}
+                    placeholder="Ex.: CE-012345/O"
+                  />
+                </Field>
               </div>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <Field label="Inscrição municipal">

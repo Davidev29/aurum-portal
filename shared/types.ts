@@ -21,6 +21,7 @@ import type {
 } from './constants'
 import type { RecipeDefinition } from './recipe'
 import type { RecognitionEvidence } from './recognition-evidence'
+import type { RevenueSource } from './revenue-collection'
 import type { PickedPdfFile } from './signature'
 
 export type ClientType = 'PF' | 'PJ'
@@ -599,6 +600,10 @@ export interface OfficeProfile {
   managerName: string
   /** CPF do gestor / responsável, apenas dígitos (11) ou vazio. */
   managerCpf: string
+  /** Nome do contador responsável técnico (assinatura de declarações). */
+  accountantName: string
+  /** CRC do contador (ex.: "CE-012345/O"). */
+  accountantCrc: string
   /** Inscrição municipal. */
   municipalRegistration: string
   /** Inscrição estadual. */
@@ -1410,6 +1415,12 @@ export interface DocumentTemplate {
   /** Hash do texto-âncora + regime — nunca do valor extraído. */
   layoutSignature: string
   regime: string
+  /** Coleta de faturamento ligada para documentos deste molde. */
+  revenueCollectionEnabled: boolean
+  /** Fontes aceitas na coleta (`pgdas`, `ecf`, `outros`). */
+  revenueCollectionSources: RevenueSource[]
+  /** Rótulo livre da fonte; null/'' usa o nome do molde. */
+  revenueSourceLabel: string | null
   createdBy: string
   createdAt: string
   updatedAt: string

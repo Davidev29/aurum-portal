@@ -26,6 +26,8 @@ export interface ReportTable {
   columns: string[]
   /** Frações relativas (ex.: [2, 1, 1]); omitir = colunas iguais. */
   widths?: number[]
+  /** Alinhamento por coluna (padrão: esquerda). */
+  align?: Array<'left' | 'center' | 'right'>
   rows: string[][]
   /**
    * Índice da coluna renderizada como caixa de seleção (vazia ou com visto) —
@@ -39,6 +41,10 @@ export interface ReportSection {
   heading?: string
   paragraphs?: string[]
   table?: ReportTable
+  /** Alinhamento dos parágrafos (ex.: assinaturas centralizadas). */
+  align?: 'left' | 'center'
+  /** Espaço vertical extra depois da seção, em pt. */
+  spacingAfter?: number
 }
 
 export interface GenerateReportInput {
@@ -626,10 +632,15 @@ export async function generateReportPdf(input: GenerateReportInput): Promise<Gen
     leading: number,
     font: PDFFont,
     lineColor: RGB,
+    align: 'left' | 'center' = 'left',
   ): void => {
     for (const line of lines) {
       ensureSpace(leading)
-      page.drawText(line, { x: MARGIN, y: cursor - size, size, font, color: lineColor })
+      const x =
+        align === 'center'
+          ? MARGIN + Math.max(0, (CONTENT_W - font.widthOfTextAtSize(line, size)) / 2)
+          : MARGIN
+      page.drawText(line, { x, y: cursor - size, size, font, color: lineColor })
       cursor -= leading
     }
   }
@@ -680,11 +691,15 @@ export async function generateReportPdf(input: GenerateReportInput): Promise<Gen
         BODY_LEADING,
         fonts.regular,
         ink,
+        section.align ?? 'left',
       )
       cursor -= 4
     }
     const table = section.table
-    if (!table || table.columns.length === 0) return
+    if (!table || table.columns.length === 0) {
+      if (section.spacingAfter) cursor -= section.spacingAfter
+      return
+    }
 
     const colCount = table.columns.length
     const weights =
@@ -725,11 +740,15 @@ export async function generateReportPdf(input: GenerateReportInput): Promise<Gen
           (colWidths[index] ?? 80) - 8,
         )
         if (!text) return
-        let textX = (colX[index] ?? MARGIN) + 4
-        if (index === checkboxIndex) {
-          const textW = fonts.bold.widthOfTextAtSize(text, 7)
-          textX = (colX[index] ?? MARGIN) + ((colWidths[index] ?? 80) - textW) / 2
-        }
+        const colW = colWidths[index] ?? 80
+        const textW = fonts.bold.widthOfTextAtSize(text, 7)
+        const align = index === checkboxIndex ? 'center' : (table.align?.[index] ?? 'left')
+        const textX =
+          align === 'center'
+            ? (colX[index] ?? MARGIN) + (colW - textW) / 2
+            : align === 'right'
+              ? (colX[index] ?? MARGIN) + colW - 4 - textW
+              : (colX[index] ?? MARGIN) + 4
         page.drawText(text, {
           x: textX,
           y: cursor - TABLE_HEADER_H + 5,
@@ -779,7 +798,18 @@ export async function generateReportPdf(input: GenerateReportInput): Promise<Gen
           const start = offsets[colIndex] ?? 0
           lines.slice(start, start + linesThisChunk).forEach((line, lineIndex) => {
             page.drawText(line, {
-              x: (colX[colIndex] ?? MARGIN) + 4,
+              x:
+                (table.align?.[colIndex] ?? 'left') === 'center'
+                  ? (colX[colIndex] ?? MARGIN) +
+                    ((colWidths[colIndex] ?? 80) -
+                      fonts.regular.widthOfTextAtSize(line, TABLE_SIZE)) /
+                      2
+                  : (table.align?.[colIndex] ?? 'left') === 'right'
+                    ? (colX[colIndex] ?? MARGIN) +
+                      (colWidths[colIndex] ?? 80) -
+                      4 -
+                      fonts.regular.widthOfTextAtSize(line, TABLE_SIZE)
+                    : (colX[colIndex] ?? MARGIN) + 4,
               y: cursor - 9 - lineIndex * TABLE_LEADING,
               size: TABLE_SIZE,
               font: fonts.regular,
@@ -834,6 +864,7 @@ export async function generateReportPdf(input: GenerateReportInput): Promise<Gen
       }
     })
     cursor -= 8
+    if (section.spacingAfter) cursor -= section.spacingAfter
   })
 
   // Rodapé (deferido até conhecer o total de páginas).

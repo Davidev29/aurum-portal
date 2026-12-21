@@ -2321,4 +2321,58 @@ CREATE INDEX IF NOT EXISTS recognition_labels_layout_idx
   ON recognition_labels(layout_signature, client_id, competence);
 `,
   },
+  // v64 - histórico de receitas por cliente/competência/fonte e as opções de
+  // coleta no molde. Retificações atualizam o mês e guardam valor anterior +
+  // diferença; a importação é idempotente por documento.
+  {
+    version: 64,
+    name: 'client_revenue_history',
+    sql: `
+CREATE TABLE IF NOT EXISTS client_revenue_history (
+  id TEXT PRIMARY KEY NOT NULL,
+  client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  obligation_id TEXT REFERENCES obligations(id) ON DELETE SET NULL,
+  competence TEXT NOT NULL,
+  source TEXT NOT NULL CHECK (source IN ('pgdas', 'ecf', 'outros')),
+  value_centavos INTEGER NOT NULL,
+  previous_value_centavos INTEGER,
+  delta_centavos INTEGER NOT NULL DEFAULT 0,
+  document_file_id TEXT REFERENCES document_files(id) ON DELETE SET NULL,
+  document_sha256 TEXT,
+  retificadora INTEGER NOT NULL DEFAULT 0,
+  declared_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS client_revenue_history_unique
+  ON client_revenue_history(client_id, competence, source);
+CREATE INDEX IF NOT EXISTS client_revenue_history_client_idx
+  ON client_revenue_history(client_id, competence);
+
+CREATE TABLE IF NOT EXISTS client_revenue_imports (
+  id TEXT PRIMARY KEY NOT NULL,
+  document_file_id TEXT REFERENCES document_files(id) ON DELETE SET NULL,
+  document_sha256 TEXT NOT NULL,
+  source TEXT NOT NULL,
+  months_json TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS client_revenue_imports_unique
+  ON client_revenue_imports(document_sha256, source);
+
+ALTER TABLE document_templates ADD COLUMN revenue_collection_enabled INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE document_templates ADD COLUMN revenue_collection_sources_json TEXT;
+`,
+  },
+  // v65 - rótulo livre da fonte de faturamento (o usuário não fica preso a
+  // PGDAS/ECF) e preservação desse rótulo no histórico e na importação.
+  {
+    version: 65,
+    name: 'revenue_source_label',
+    sql: `
+ALTER TABLE document_templates ADD COLUMN revenue_source_label TEXT;
+ALTER TABLE client_revenue_history ADD COLUMN source_label TEXT;
+ALTER TABLE client_revenue_imports ADD COLUMN source_label TEXT;
+`,
+  },
 ]

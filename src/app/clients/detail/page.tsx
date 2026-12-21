@@ -22,6 +22,7 @@ import {
   FileClock,
   Sparkles,
   FolderOpen,
+  ReceiptText,
 } from 'lucide-react'
 import type { Certificate, Credential, Service } from '@shared/types'
 import { aurumBitPortal, errorMessage } from '@/lib/api'
@@ -71,6 +72,7 @@ import { ClientContactsManager } from '@/components/clients/client-contacts-mana
 import { ClientFormDialog } from '@/components/clients/client-form-dialog'
 import { ClientNotesManager } from '@/components/clients/client-notes-manager'
 import { ClientReportDialog } from '@/components/clients/client-report-dialog'
+import { ClientRevenueDeclarationDialog } from '@/components/clients/client-revenue-declaration-dialog'
 import { CredentialFormDialog } from '@/components/credentials/credential-form-dialog'
 import { CredentialRevealDialog } from '@/components/credentials/credential-reveal-dialog'
 import { CertificateImportWizard } from '@/components/certificates/certificate-import-wizard'
@@ -108,6 +110,7 @@ export default function ClientDetailPage() {
 
   const [editOpen, setEditOpen] = React.useState(false)
   const [reportOpen, setReportOpen] = React.useState(false)
+  const [revenueDeclarationOpen, setRevenueDeclarationOpen] = React.useState(false)
   const [credentialOpen, setCredentialOpen] = React.useState(false)
   const [editingCredential, setEditingCredential] = React.useState<Credential | null>(null)
   const [revealCredential, setRevealCredential] = React.useState<Credential | null>(null)
@@ -306,6 +309,12 @@ export default function ClientDetailPage() {
             <FileText className="h-4 w-4" />
             Relatório
           </Button>
+          {settings?.filesModuleEnabled ? (
+            <Button variant="secondary" onClick={() => setRevenueDeclarationOpen(true)}>
+              <ReceiptText className="h-4 w-4" />
+              Declaração de faturamento
+            </Button>
+          ) : null}
           <Button variant="secondary" onClick={() => setDocumentsOpen(true)}>
             <FolderOpen className="h-4 w-4" />
             Documentos
@@ -704,6 +713,11 @@ export default function ClientDetailPage() {
       </Tabs>
 
       <ClientReportDialog client={client} open={reportOpen} onOpenChange={setReportOpen} />
+      <ClientRevenueDeclarationDialog
+        client={client}
+        open={revenueDeclarationOpen}
+        onOpenChange={setRevenueDeclarationOpen}
+      />
       <CredentialFormDialog
         open={credentialOpen}
         onOpenChange={(open) => {

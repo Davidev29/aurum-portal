@@ -20,6 +20,7 @@ const TYPE_LABELS: Record<DocumentAnchor['type'], string> = {
   protocol: 'Protocolo',
   partner: 'Parceiro',
   value: 'Valor',
+  revenue: 'Faturamento',
   free: 'Livre',
 }
 const STRATEGY_LABELS: Record<DocumentAnchor['strategy'], string> = {

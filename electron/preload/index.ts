@@ -270,6 +270,11 @@ const api: Omit<AurumBitPortalApi, 'dfe'> & { dfe: DfeWithObservability } = {
     rankTemplates: (input) => call('recognition:rankTemplates', input),
     similarCases: (input) => call('recognition:similarCases', input),
   },
+  revenue: {
+    summary: (input) => call('revenue:summary', input),
+    protocoledCandidates: (input) => call('revenue:protocoledCandidates', input),
+    collectProtocoled: (input) => call('revenue:collectProtocoled', input),
+  },
   jobs: {
     submit: (input) => call('jobs:submit', input),
     commit: (input) => call('jobs:commit', input),

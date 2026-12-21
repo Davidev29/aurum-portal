@@ -11,11 +11,13 @@ import {
   ChevronRight,
   Loader2,
   Plus,
+  ReceiptText,
   Save,
   ScanSearch,
   Trash2,
 } from 'lucide-react'
 import { anchorsSchema } from '@shared/contracts'
+import { extractPaRevenue, parseRevenueBlocks } from '@shared/revenue-declaration'
 import { errorCode, errorMessage, aurumBitPortal } from '@/lib/api'
 import { friendlyFileError, templatesApi } from '@/lib/files-api'
 import { useTemplateCreate, useTemplateUpdate, useTemplatesList } from '@/lib/files-queries'
@@ -25,6 +27,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
+import { Switch } from '@/components/ui/switch'
 import {
   Dialog,
   DialogContent,
@@ -54,6 +57,7 @@ import {
   roleAvailableInStep,
   roleForNewAnchor,
   roleOfAnchor,
+  revenueCollectionIssues,
   validateWizard,
   variabilityOf,
   type CompetencePreset,
@@ -71,10 +75,15 @@ const STEPS: Array<{ id: number; label: string; hint: string }> = [
     hint: 'CNPJ obrigatório; razão social opcional para validar o cadastro',
   },
   { id: 2, label: 'Competência', hint: 'O campo que diz DE QUANDO é' },
-  { id: 3, label: 'Finalização', hint: 'Revise e conclua; valor e barras são opcionais' },
+  {
+    id: 3,
+    label: 'Faturamento',
+    hint: 'Opcional: colete receitas de PGDAS, ECF e outros documentos contábeis',
+  },
+  { id: 4, label: 'Finalização', hint: 'Revise e conclua; valor e barras são opcionais' },
 ]
 
-const STEP_ICONS = [ScanSearch, Building2, CalendarDays, CheckCircle2] as const
+const STEP_ICONS = [ScanSearch, Building2, CalendarDays, ReceiptText, CheckCircle2] as const
 
 export interface RobotWizardDialogProps {
   open: boolean
@@ -91,7 +100,7 @@ interface RoleAssign {
 }
 
 /**
- * Wizard de parametrização do Robô em 4 etapas (Fase 3 · design-taste-frontend).
+ * Wizard de parametrização do Robô em 5 etapas (Fase 3 · design-taste-frontend).
  * Papel via convenção type+prefixo · fixo/variável via confidence ·
  * obrigação em coluna própria (migração v17) · sem rebrand (tokens pv-*).
  */
@@ -123,6 +132,12 @@ export function RobotWizardDialog({
   const [finalizationTarget, setFinalizationTarget] = React.useState<FinalizationTarget>('value')
   const finalizationTargetRef = React.useRef<FinalizationTarget>('value')
   finalizationTargetRef.current = finalizationTarget
+  const [revenueEnabled, setRevenueEnabled] = React.useState(
+    template?.revenueCollectionEnabled ?? false,
+  )
+  const [revenueSourceLabel, setRevenueSourceLabel] = React.useState(
+    template?.revenueSourceLabel ?? '',
+  )
   const [hits, setHits] = React.useState<AnchorHit[]>([])
   const [selectedKey, setSelectedKey] = React.useState<string | null>(null)
   const [draftId, setDraftId] = React.useState<string>('novo')
@@ -180,6 +195,8 @@ export function RobotWizardDialog({
       : 'value'
     setFinalizationTarget(firstOptionalTarget)
     finalizationTargetRef.current = firstOptionalTarget
+    setRevenueEnabled(template?.revenueCollectionEnabled ?? false)
+    setRevenueSourceLabel(template?.revenueSourceLabel ?? '')
   }, [open, template])
 
   /** Restaura o documento visual salvo do molde; caminhos nunca vêm do renderer. */
@@ -268,8 +285,13 @@ export function RobotWizardDialog({
   )
 
   const validation = React.useMemo(() => validateWizard(anchors), [anchors])
+  const revenueIssues = React.useMemo(
+    () => revenueCollectionIssues(revenueEnabled, byRole('revenue').length),
+    [revenueEnabled, byRole],
+  )
   const stepIssues =
-    [validation.step1, validation.step2, validation.step3, validation.step4][step] ?? []
+    [validation.step1, validation.step2, validation.step3, revenueIssues, validation.step4][step] ??
+    []
   const canAdvance = stepIssues.length === 0
 
   /* Bloqueio por etapa: marcações de outras etapas ficam visíveis, sem interação. */
@@ -339,7 +361,7 @@ export function RobotWizardDialog({
         if (role !== 'unassigned') acc[role] += 1
         return acc
       },
-      { identity: 0, cnpj: 0, clientName: 0, competence: 0, value: 0, barcode: 0 },
+      { identity: 0, cnpj: 0, clientName: 0, competence: 0, value: 0, barcode: 0, revenue: 0 },
     )
     const role = roleForNewAnchor(stepRef.current, counts, finalizationTargetRef.current)
     if (!role) {
@@ -350,13 +372,15 @@ export function RobotWizardDialog({
             ? 'CNPJ e razão social já estão marcados. Remova um se quiser substituí-lo.'
             : stepRef.current === 2
               ? 'A competência já está marcada. Remova-a se quiser marcar outra.'
-              : finalizationTargetRef.current === 'value'
-                ? 'O valor já está marcado. Selecione “Barras” para marcar o código de barras.'
-                : 'O código de barras já está marcado. Selecione “Valor” para marcar o valor.'
+              : stepRef.current === 3
+                ? 'A etapa de faturamento não marca campos no documento. Avance para a finalização.'
+                : finalizationTargetRef.current === 'value'
+                  ? 'O valor já está marcado. Selecione “Barras” para marcar o código de barras.'
+                  : 'O código de barras já está marcado. Selecione “Valor” para marcar o valor.'
       toast.info(message)
       return null
     }
-    if (stepRef.current === 3 && role === 'value') {
+    if (stepRef.current === 4 && role === 'value') {
       finalizationTargetRef.current = 'barcode'
       setFinalizationTarget('barcode')
     }
@@ -451,6 +475,7 @@ export function RobotWizardDialog({
         ...validation.step2,
         ...validation.step3,
         ...validation.step4,
+        ...revenueIssues,
       ]
       if (issues.length > 0) {
         toast.error(issues[0])
@@ -463,6 +488,8 @@ export function RobotWizardDialog({
             regime,
             obligationId,
             anchors: forSave,
+            revenueCollectionEnabled: revenueEnabled,
+            revenueSourceLabel: revenueSourceLabel.trim() || undefined,
             ...(sourceStagingPath ? { sourceStagingPath } : {}),
           })
         : await create.mutateAsync({
@@ -471,6 +498,8 @@ export function RobotWizardDialog({
             obligationId,
             anchors: forSave,
             sourceHash: hash,
+            revenueCollectionEnabled: revenueEnabled,
+            revenueSourceLabel: revenueSourceLabel.trim() || undefined,
             ...(sourceStagingPath ? { sourceStagingPath } : {}),
           })
       toast.success(
@@ -712,6 +741,17 @@ export function RobotWizardDialog({
                 />
               ) : null}
               {step === 3 ? (
+                <StepRevenue
+                  roles={byRole('revenue')}
+                  enabled={revenueEnabled}
+                  onEnabledChange={setRevenueEnabled}
+                  sourceLabel={revenueSourceLabel}
+                  onSourceLabelChange={setRevenueSourceLabel}
+                  competenceValue={byRole('competence')[0]?.hit?.value ?? ''}
+                  onRemove={removeAnchor}
+                />
+              ) : null}
+              {step === 4 ? (
                 <StepGuide
                   rolesIdentity={byRole('identity')}
                   rolesCnpj={byRole('cnpj')}
@@ -757,7 +797,7 @@ export function RobotWizardDialog({
                     Voltar
                   </Button>
                 ) : null}
-                {step < 3 ? (
+                {step < STEPS.length - 1 ? (
                   <Button
                     size="sm"
                     className="min-h-11 flex-1"
@@ -1199,6 +1239,146 @@ function StepCompetence({
 }
 
 /* ---------------- Etapa 4: finalização ---------------- */
+
+function formatBrlCentavos(centavos: number): string {
+  return (centavos / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+}
+
+function StepRevenue({
+  roles,
+  enabled,
+  onEnabledChange,
+  sourceLabel,
+  onSourceLabelChange,
+  competenceValue,
+  onRemove,
+}: {
+  roles: RoleAssign[]
+  enabled: boolean
+  onEnabledChange: (value: boolean) => void
+  sourceLabel: string
+  onSourceLabelChange: (value: string) => void
+  competenceValue: string
+  onRemove: (index: number) => void
+}) {
+  const competence = competenceValue ? parseCompetenceWizard(competenceValue) : null
+  const parsed = React.useMemo(() => {
+    const text = roles
+      .map((role) => role.hit?.value ?? '')
+      .filter((value) => value.trim())
+      .join('\n')
+    return text ? parseRevenueBlocks(text.split(/\r?\n/)) : null
+  }, [roles])
+  const lines = React.useMemo(
+    () => roles.flatMap((role) => (role.hit?.value ?? '').split(/\r?\n/)),
+    [roles],
+  )
+  // O mês da PA pode não estar no bloco de anteriores: usa RPA/Total/Receita.
+  const paRevenue = React.useMemo(
+    () => (competence ? extractPaRevenue(lines, competence) : null),
+    [lines, competence],
+  )
+  const competenceMonth =
+    competence && parsed
+      ? (parsed.months.find((month) => month.competence === competence) ?? null)
+      : null
+  const competenceValueCentavos = competenceMonth?.valueCentavos ?? paRevenue?.valueCentavos ?? null
+  return (
+    <section className="space-y-3 rounded-xl border border-[var(--pv-border)] bg-[var(--pv-panel)] p-3">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-sm font-bold">Coletar faturamento das declarações</p>
+          <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--pv-muted)]">
+            Marque no documento o bloco de faturamento inteiro ou mês a mês. Mercado interno e
+            externo são somados; retificações atualizam a competência pela diferença.
+          </p>
+        </div>
+        <Switch
+          checked={enabled}
+          onCheckedChange={onEnabledChange}
+          aria-label="Coletar faturamento das declarações"
+        />
+      </div>
+
+      <ul className="space-y-1">
+        {roles.length === 0 ? (
+          <li className="rounded-lg border border-dashed border-[var(--pv-border-strong)] p-2 text-[11px] text-[var(--pv-muted)]">
+            Nenhum bloco marcado. Selecione no documento a tabela de receitas (ou cada mês).
+          </li>
+        ) : (
+          roles.map((role) => (
+            <li
+              key={anchorKey(role.anchor)}
+              className="flex items-start justify-between gap-2 rounded-lg border border-[var(--pv-border)] bg-[var(--pv-panel-2)]/40 p-2"
+            >
+              <div className="min-w-0">
+                <p className="text-[10px] font-bold uppercase tracking-wide text-[var(--pv-muted)]">
+                  {role.anchor.fieldName}
+                </p>
+                <p className="truncate text-xs" title={role.hit?.value}>
+                  {role.hit?.value || 'lendo…'}
+                </p>
+              </div>
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                onClick={() => onRemove(role.index)}
+                aria-label={`Remover ${role.anchor.fieldName}`}
+                title="Remover bloco"
+              >
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+              </Button>
+            </li>
+          ))
+        )}
+      </ul>
+
+      <div className="rounded-lg border border-[var(--pv-border)] bg-[var(--pv-panel-2)]/40 p-2">
+        <p className="text-[10px] font-bold uppercase tracking-wide text-[var(--pv-muted)]">
+          Faturamento da competência
+        </p>
+        <p className="mt-0.5 text-xs font-semibold">
+          {competence
+            ? `Competência ${competence.slice(5)}.${competence.slice(0, 4)}`
+            : 'Marque a competência na etapa anterior'}
+        </p>
+        <p className="text-[11px] text-[var(--pv-muted)]">
+          {competenceValueCentavos !== null
+            ? `${formatBrlCentavos(competenceValueCentavos)}${competenceMonth ? '' : ' (valor do PA)'}`
+            : competence
+              ? 'Sem valor lido para esta competência no bloco.'
+              : 'Sem competência lida.'}
+        </p>
+        {parsed && parsed.months.length > 1 ? (
+          <p className="mt-0.5 text-[10px] text-[var(--pv-faint)]">
+            {parsed.months.length} meses lidos · maior {parsed.maxMonth?.competence ?? '—'} · menor{' '}
+            {parsed.minMonth?.competence ?? '—'}
+          </p>
+        ) : null}
+      </div>
+
+      {enabled ? (
+        <label className="block space-y-1 text-[11px] font-semibold text-[var(--pv-muted)]">
+          Rótulo da fonte (opcional)
+          <Input
+            value={sourceLabel}
+            onChange={(event) => onSourceLabelChange(event.target.value)}
+            placeholder="ex.: PGDAS-D, ECF, DEFIS…"
+            maxLength={80}
+            aria-label="Rótulo da fonte de faturamento"
+          />
+          <span className="block text-[10px] font-normal text-[var(--pv-faint)]">
+            Livre: o sistema não fixa tipos de documento. Em branco, usa o nome do molde.
+          </span>
+        </label>
+      ) : (
+        <p className="text-[11px] text-[var(--pv-faint)]">
+          Desligado: nenhum campo de faturamento é exigido deste molde.
+        </p>
+      )}
+    </section>
+  )
+}
 
 function StepGuide({
   rolesIdentity,

@@ -3,7 +3,9 @@ import { createDatabase } from '../../electron/main/db/database'
 import { createDepartment, createObligation } from '../../electron/main/db/repositories/obligations'
 import {
   createTemplate,
+  getTemplate,
   listTemplates,
+  updateTemplateVersion,
 } from '../../electron/main/db/repositories/document-templates'
 import type { DocumentAnchor } from '@shared/types'
 
@@ -82,6 +84,39 @@ describe('múltiplos layouts por obrigação', () => {
         'Encerramento fiscal · Prefeitura A',
         'Encerramento fiscal · Prefeitura B',
       ])
+    } finally {
+      close()
+    }
+  })
+
+  it('opções de coleta de faturamento persistem no molde e podem ser desligadas', () => {
+    const { db, close } = createDatabase(':memory:')
+    try {
+      const created = createTemplate(db, {
+        name: 'PGDAS',
+        regime: 'simples',
+        anchors: anchors('p'),
+        sourceHash: SOURCE_HASH,
+        revenueCollectionEnabled: true,
+        revenueCollectionSources: ['pgdas', 'ecf'],
+        revenueSourceLabel: 'PGDAS-D · estadual',
+      })
+      expect(created.revenueCollectionEnabled).toBe(true)
+      expect(created.revenueCollectionSources).toEqual(['pgdas', 'ecf'])
+      expect(created.revenueSourceLabel).toBe('PGDAS-D · estadual')
+      expect(getTemplate(db, created.id)).toMatchObject({
+        revenueCollectionEnabled: true,
+        revenueCollectionSources: ['pgdas', 'ecf'],
+        revenueSourceLabel: 'PGDAS-D · estadual',
+      })
+
+      const updated = updateTemplateVersion(db, {
+        id: created.id,
+        revenueCollectionEnabled: false,
+        revenueCollectionSources: [],
+      })
+      expect(updated.revenueCollectionEnabled).toBe(false)
+      expect(updated.revenueCollectionSources).toEqual([])
     } finally {
       close()
     }

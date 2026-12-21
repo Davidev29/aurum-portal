@@ -19,7 +19,7 @@ import type { DocumentTemplate } from '@shared/types'
 /**
  * Robô — parametrização GLOBAL de guias (última aba).
  * Um molde serve para TODOS os clientes: não há vínculo por cliente.
- * A parametrização acontece no wizard em 4 etapas
+ * A parametrização acontece no wizard em 5 etapas
  * (identidade → CNPJ → competência → guia).
  */
 export function RobotTemplatesTab() {
@@ -142,7 +142,7 @@ export function RobotTemplatesTab() {
           description={
             search.trim()
               ? 'Ajuste a busca ou parametrize uma nova guia.'
-              : 'Parametrize a primeira guia em 4 etapas: marque identidade, CNPJ, competência e, se for o caso, valor + código de barras. Ela passa a reconhecer esse tipo para qualquer cliente na conferência.'
+              : 'Parametrize a primeira guia em 5 etapas: marque identidade, CNPJ, competência, faturamento (opcional) e, se for o caso, valor + código de barras. Ela passa a reconhecer esse tipo para qualquer cliente na conferência.'
           }
         />
       ) : (

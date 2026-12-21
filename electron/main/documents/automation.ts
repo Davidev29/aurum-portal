@@ -56,6 +56,7 @@ import {
   writeUniqueFile,
 } from '../files/storage'
 import type { ExtractionAdapter } from './extract-worker-client'
+import { collectRevenueFromDeclaration } from './revenue-collector'
 import { evaluateAutoProtocolGuardrails, isOfficialProtocol } from './protocol'
 
 type ModuleSettings = Pick<
@@ -970,6 +971,32 @@ export async function commitArchive(
       status: 'archived',
       archivedAt: deps.now?.() ?? new Date().toISOString(),
     })
+    // Coleta de faturamento configurada no molde: lê as âncoras de receita (bloco
+    // inteiro ou mês a mês), atualiza o histórico do cliente (retificação aplica
+    // a diferença) e nunca derruba o arquivamento. O staging ainda existe aqui.
+    const revenueAnchors =
+      commitTemplate?.anchors.filter((anchor) => anchor.type === 'revenue') ?? []
+    if (commitTemplate?.revenueCollectionEnabled && revenueAnchors.length > 0) {
+      try {
+        await collectRevenueFromDeclaration(
+          { db: deps.db, adapter: deps.adapter },
+          {
+            stagingPath: job.sourcePath,
+            clientId: preview.clientId,
+            obligationId: preview.obligationId,
+            anchors: revenueAnchors,
+            sourceLabel: commitTemplate.revenueSourceLabel,
+            fallbackSourceLabel: commitTemplate.name,
+            declarationCompetence: competence,
+            documentFileId: entry.id,
+            documentSha256: sha256,
+            declaredAt: deps.now?.() ?? new Date().toISOString(),
+          },
+        )
+      } catch {
+        // Coleta acessória: o arquivamento já foi concluído.
+      }
+    }
     completeJob(deps.db, job.id)
     deps.audit({
       type: 'file.archived',

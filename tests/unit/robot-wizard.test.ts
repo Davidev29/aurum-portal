@@ -14,6 +14,7 @@ import {
   roleAvailableInStep,
   roleForNewAnchor,
   roleOfAnchor,
+  revenueCollectionIssues,
   scoreTemplateIdentity,
   validateWizard,
   variabilityOf,
@@ -73,8 +74,8 @@ describe('robot-wizard: papéis e fixo/variável', () => {
     expect(wizardStepForRole('cnpj')).toBe(1)
     expect(wizardStepForRole('clientName')).toBe(1)
     expect(wizardStepForRole('competence')).toBe(2)
-    expect(wizardStepForRole('value')).toBe(3)
-    expect(wizardStepForRole('barcode')).toBe(3)
+    expect(wizardStepForRole('value')).toBe(4)
+    expect(wizardStepForRole('barcode')).toBe(4)
     expect(wizardStepForRole('unassigned')).toBeNull()
     expect(roleAvailableInStep('identity', 0)).toBe(true)
     expect(roleAvailableInStep('identity', 1)).toBe(false)
@@ -150,20 +151,37 @@ describe('robot-wizard: papéis e fixo/variável', () => {
       roleForNewAnchor(2, { identity: 2, cnpj: 1, competence: 1, value: 0, barcode: 0 }),
     ).toBeNull()
     expect(
-      roleForNewAnchor(3, { identity: 2, cnpj: 1, competence: 1, value: 0, barcode: 0 }, 'value'),
+      roleForNewAnchor(4, { identity: 2, cnpj: 1, competence: 1, value: 0, barcode: 0 }, 'value'),
     ).toBe('value')
     expect(
-      roleForNewAnchor(3, { identity: 2, cnpj: 1, competence: 1, value: 0, barcode: 0 }, 'barcode'),
+      roleForNewAnchor(4, { identity: 2, cnpj: 1, competence: 1, value: 0, barcode: 0 }, 'barcode'),
     ).toBe('barcode')
     expect(
-      roleForNewAnchor(3, { identity: 2, cnpj: 1, competence: 1, value: 1, barcode: 0 }, 'value'),
+      roleForNewAnchor(4, { identity: 2, cnpj: 1, competence: 1, value: 1, barcode: 0 }, 'value'),
     ).toBeNull()
     expect(
-      roleForNewAnchor(3, { identity: 2, cnpj: 1, competence: 1, value: 1, barcode: 0 }, 'barcode'),
+      roleForNewAnchor(4, { identity: 2, cnpj: 1, competence: 1, value: 1, barcode: 0 }, 'barcode'),
     ).toBe('barcode')
     expect(
-      roleForNewAnchor(3, { identity: 2, cnpj: 1, competence: 1, value: 1, barcode: 1 }, 'barcode'),
+      roleForNewAnchor(4, { identity: 2, cnpj: 1, competence: 1, value: 1, barcode: 1 }, 'barcode'),
     ).toBeNull()
+    // Etapa 3 é faturamento: aceita várias marcações de receita.
+    expect(
+      roleForNewAnchor(3, { identity: 2, cnpj: 1, competence: 1, value: 0, barcode: 0 }, 'value'),
+    ).toBe('revenue')
+    expect(
+      roleForNewAnchor(
+        3,
+        { identity: 2, cnpj: 1, competence: 1, value: 0, barcode: 0, revenue: 4 },
+        'value',
+      ),
+    ).toBe('revenue')
+  })
+
+  it('etapa de faturamento não exige nada com a coleta desligada', () => {
+    expect(revenueCollectionIssues(false, 0)).toEqual([])
+    expect(revenueCollectionIssues(true, 0)).toHaveLength(1)
+    expect(revenueCollectionIssues(true, 1)).toEqual([])
   })
 
   it('confere razão social com normalização apenas de acentos, caixa e pontuação', () => {

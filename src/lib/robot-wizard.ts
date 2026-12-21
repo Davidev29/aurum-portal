@@ -21,7 +21,7 @@ export {
 
 /** Papéis do wizard. `unassigned` = marcado no documento, sem papel ainda. */
 export type WizardRole =
-  'identity' | 'cnpj' | 'clientName' | 'competence' | 'value' | 'barcode' | 'unassigned'
+  'identity' | 'cnpj' | 'clientName' | 'competence' | 'value' | 'barcode' | 'revenue' | 'unassigned'
 
 export const WIZARD_ROLE_LABEL: Record<WizardRole, string> = {
   identity: 'Identidade do documento',
@@ -30,12 +30,13 @@ export const WIZARD_ROLE_LABEL: Record<WizardRole, string> = {
   competence: 'Competência',
   value: 'Valor da guia',
   barcode: 'Código de barras',
+  revenue: 'Faturamento',
   unassigned: 'Sem papel',
 }
 
 export const IDENTITY_MAX = 3
 
-export type WizardStep = 0 | 1 | 2 | 3
+export type WizardStep = 0 | 1 | 2 | 3 | 4
 
 /** Corrige chaves duplicadas de versões antigas sem mudar geometria/papel. */
 export function normalizeAnchorFieldNames(anchors: DocumentAnchor[]): DocumentAnchor[] {
@@ -84,6 +85,7 @@ export interface WizardRoleCounts {
   competence: number
   value: number
   barcode: number
+  revenue?: number
 }
 
 export type FinalizationTarget = 'value' | 'barcode'
@@ -104,6 +106,8 @@ export function roleForNewAnchor(
     return null
   }
   if (step === 2) return counts.competence === 0 ? 'competence' : null
+  // Etapa 3: faturamento aceita VÁRIAS marcações (bloco inteiro ou mês a mês).
+  if (step === 3) return 'revenue'
   return counts[finalizationTarget] === 0 ? finalizationTarget : null
 }
 
@@ -117,9 +121,11 @@ export function wizardStepForRole(role: WizardRole): WizardStep | null {
       return 1
     case 'competence':
       return 2
+    case 'revenue':
+      return 3
     case 'value':
     case 'barcode':
-      return 3
+      return 4
     case 'unassigned':
       return null
   }
@@ -144,6 +150,8 @@ export function defaultFieldName(role: Exclude<WizardRole, 'unassigned'>, index 
       return 'valor_guia'
     case 'barcode':
       return 'codigo_barras'
+    case 'revenue':
+      return `faturamento_${index}`
   }
 }
 
@@ -161,6 +169,8 @@ export function roleOfAnchor(anchor: Pick<DocumentAnchor, 'fieldName' | 'type'>)
       return 'clientName'
     case 'documentType':
       return 'identity'
+    case 'revenue':
+      return 'revenue'
     case 'free':
       // Nome nunca atribui um papel: âncoras livres são legado não resolvido.
       return 'unassigned'
@@ -207,6 +217,8 @@ export function defaultAnchorType(role: WizardRole): DocumentAnchorType {
       return 'value'
     case 'barcode':
       return 'protocol'
+    case 'revenue':
+      return 'revenue'
     default:
       return 'free'
   }
@@ -389,4 +401,12 @@ export function validateWizard(
   const step4: string[] = []
 
   return { step1, step2, step3, step4 }
+}
+
+/** Regras da etapa de faturamento (vazia quando a coleta está desligada). */
+export function revenueCollectionIssues(enabled: boolean, revenueAnchorCount: number): string[] {
+  if (!enabled) return []
+  return revenueAnchorCount === 0
+    ? ['Marque no documento ao menos um bloco de faturamento (o bloco inteiro ou mês a mês).']
+    : []
 }

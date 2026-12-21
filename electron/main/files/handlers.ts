@@ -56,6 +56,11 @@ import {
   mandateUpsertSchema,
   obligationsDocumentsResultSchema,
   obligationsDocumentsSchema,
+  revenueCollectProtocoledResultSchema,
+  revenueProtocoledInputSchema,
+  revenueProtocoledResultSchema,
+  revenueSummaryInputSchema,
+  revenueSummaryResultSchema,
   obligationsProtocolBatchResultSchema,
   obligationsProtocolBatchSchema,
   obligationsProtocolResultSchema,
@@ -98,6 +103,7 @@ import {
   getDocumentFileByJobId,
   listByClientObligationCompetence,
   listDocumentFiles,
+  listProtocoledFiles,
   updateDocumentFile,
 } from '../db/repositories/document-files'
 import { cancelJob, getJob, retryJob } from '../db/repositories/document-jobs'
@@ -161,6 +167,9 @@ import {
   runCanonicalSweep,
 } from './canonical-worker'
 import { listRecentProtocols, recordProtocol } from '../db/repositories/protocol-records'
+import { listClientRevenue } from '../db/repositories/client-revenue'
+import { summarizeRevenueMonths } from '../../../shared/revenue-collection'
+import { collectRevenueFromDeclaration } from '../documents/revenue-collector'
 import { recordRecognitionRun } from '../db/repositories/recognition-runs'
 import {
   listRecentRecognitionLabels,
@@ -1821,6 +1830,95 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
           )
         : false,
       delivery,
+    })
+  })
+
+  handle(IPC.revenue.summary, revenueSummaryInputSchema, ({ clientId, from, to }) => {
+    assertEnabled(deps)
+    const rows = listClientRevenue(db, clientId).filter(
+      (month) => month.competence >= from && month.competence <= to,
+    )
+    return revenueSummaryResultSchema.parse(summarizeRevenueMonths(clientId, rows))
+  })
+
+  /**
+   * Documentos já protocolados do cliente cujo molde coleta faturamento e tem
+   * âncora de receita: é o que impede o botão da declaração de existir sem
+   * documento atrelado.
+   */
+  const revenueCandidates = (clientId: string) => {
+    const templatesById = new Map(listTemplates(db).map((template) => [template.id, template]))
+    return listProtocoledFiles(db, { clientId }).flatMap((file) => {
+      const template = file.templateId ? templatesById.get(file.templateId) : undefined
+      if (!template?.revenueCollectionEnabled) return []
+      if (!template.anchors.some((anchor) => anchor.type === 'revenue')) return []
+      return [
+        {
+          fileId: file.id,
+          fileName: file.storedName,
+          competence: file.competence,
+          templateName: template.name,
+          template,
+          relativePath: file.relativePath,
+          obligationId: file.obligationId,
+          sha256: file.sha256,
+          archivedAt: file.archivedAt ?? file.createdAt,
+        },
+      ]
+    })
+  }
+
+  handle(IPC.revenue.protocoledCandidates, revenueProtocoledInputSchema, ({ clientId }) => {
+    assertEnabled(deps)
+    return revenueProtocoledResultSchema.parse({
+      candidates: revenueCandidates(clientId).map((candidate) => ({
+        fileId: candidate.fileId,
+        fileName: candidate.fileName,
+        competence: candidate.competence,
+        templateName: candidate.templateName,
+      })),
+    })
+  })
+
+  handle(IPC.revenue.collectProtocoled, revenueProtocoledInputSchema, async ({ clientId }) => {
+    assertEnabled(deps)
+    const candidates = revenueCandidates(clientId)
+    let collected = 0
+    let skipped = 0
+    let months = 0
+    for (const candidate of candidates) {
+      try {
+        const result = await collectRevenueFromDeclaration(
+          { db, adapter: container.adapter },
+          {
+            // Arquivado: o adaptador resolve qualquer caminho relativo sob a raiz.
+            stagingPath: candidate.relativePath,
+            clientId,
+            obligationId: candidate.obligationId,
+            anchors: candidate.template.anchors.filter((anchor) => anchor.type === 'revenue'),
+            sourceLabel: candidate.template.revenueSourceLabel,
+            fallbackSourceLabel: candidate.template.name,
+            declarationCompetence: candidate.competence,
+            documentFileId: candidate.fileId,
+            documentSha256: candidate.sha256 ?? `file:${candidate.fileId}`,
+            declaredAt: candidate.archivedAt,
+          },
+        )
+        if (result.collected) {
+          collected += 1
+          months += result.parsed?.months.length ?? 0
+        } else {
+          skipped += 1
+        }
+      } catch {
+        skipped += 1
+      }
+    }
+    return revenueCollectProtocoledResultSchema.parse({
+      examined: candidates.length,
+      collected,
+      skipped,
+      months,
     })
   })
 

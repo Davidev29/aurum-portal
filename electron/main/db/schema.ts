@@ -17,6 +17,8 @@ import type {
   ManualDocumentData,
 } from '../../../shared/types'
 import type { RecognitionEvidence } from '../../../shared/recognition-evidence'
+import type { RevenueSource } from '../../../shared/revenue-collection'
+import type { RevenueMonth } from '../../../shared/revenue-declaration'
 import type { RecipeDefinition } from '../../../shared/recipe'
 
 export const clients = sqliteTable(
@@ -538,6 +540,16 @@ export const documentTemplates = sqliteTable(
     // Hash do texto-âncora + regime — nunca de valores extraídos.
     layoutSignature: text('layout_signature').notNull(),
     regime: text('regime').notNull().default('generic'),
+    /** Coleta de faturamento ligada para documentos deste molde. */
+    revenueCollectionEnabled: integer('revenue_collection_enabled', { mode: 'boolean' })
+      .notNull()
+      .default(false),
+    /** Fontes aceitas: `pgdas`, `ecf`, `outros` (JSON). */
+    revenueCollectionSources: text('revenue_collection_sources_json', { mode: 'json' }).$type<
+      RevenueSource[]
+    >(),
+    /** Rótulo livre da fonte (ex.: "PGDAS-D"); vazio usa o nome do molde. */
+    revenueSourceLabel: text('revenue_source_label'),
     createdBy: text('created_by').notNull(),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
@@ -828,6 +840,59 @@ export const recognitionLabels = sqliteTable(
       table.competence,
     ),
   ],
+)
+
+/**
+ * Histórico de receitas por cliente/competência/fonte. Retificação atualiza a
+ * linha guardando valor anterior e diferença; nunca apaga o passado.
+ */
+export const clientRevenueHistory = sqliteTable(
+  'client_revenue_history',
+  {
+    id: text('id').primaryKey(),
+    clientId: text('client_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    obligationId: text('obligation_id').references(() => obligations.id, {
+      onDelete: 'set null',
+    }),
+    competence: text('competence').notNull(),
+    source: text('source', { enum: ['pgdas', 'ecf', 'outros'] }).notNull(),
+    /** Rótulo livre informado pelo molde (ex.: "PGDAS-D"); bucket fica em `source`. */
+    sourceLabel: text('source_label'),
+    valueCentavos: integer('value_centavos').notNull(),
+    previousValueCentavos: integer('previous_value_centavos'),
+    deltaCentavos: integer('delta_centavos').notNull().default(0),
+    documentFileId: text('document_file_id').references(() => documentFiles.id, {
+      onDelete: 'set null',
+    }),
+    documentSha256: text('document_sha256'),
+    retificadora: integer('retificadora', { mode: 'boolean' }).notNull().default(false),
+    declaredAt: text('declared_at'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('client_revenue_history_unique').on(table.clientId, table.competence, table.source),
+    index('client_revenue_history_client_idx').on(table.clientId, table.competence),
+  ],
+)
+
+/** Idempotência: um mesmo documento (sha + fonte) aplica meses uma única vez. */
+export const clientRevenueImports = sqliteTable(
+  'client_revenue_imports',
+  {
+    id: text('id').primaryKey(),
+    documentFileId: text('document_file_id').references(() => documentFiles.id, {
+      onDelete: 'set null',
+    }),
+    documentSha256: text('document_sha256').notNull(),
+    source: text('source').notNull(),
+    sourceLabel: text('source_label'),
+    monthsJson: text('months_json', { mode: 'json' }).$type<RevenueMonth[]>().notNull(),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [uniqueIndex('client_revenue_imports_unique').on(table.documentSha256, table.source)],
 )
 
 /** Auditoria aditiva: 1:1 com `audit_events`, sem ALTER na tabela antiga. */
@@ -1307,6 +1372,8 @@ export const schema = {
   protocolAudits,
   recognitionRuns,
   recognitionLabels,
+  clientRevenueHistory,
+  clientRevenueImports,
   emailAccounts,
   emailCredentials,
   emailFolders,
@@ -2004,6 +2071,8 @@ export type ProtocolTraceSequenceRow = typeof protocolTraceSequence.$inferSelect
 export type ProtocolAuditRow = typeof protocolAudits.$inferSelect
 export type RecognitionRunRow = typeof recognitionRuns.$inferSelect
 export type RecognitionLabelRow = typeof recognitionLabels.$inferSelect
+export type ClientRevenueHistoryRow = typeof clientRevenueHistory.$inferSelect
+export type ClientRevenueImportRow = typeof clientRevenueImports.$inferSelect
 export type DocumentMandateRow = typeof documentMandates.$inferSelect
 export type DocumentAutoProtocolRow = typeof documentAutoProtocol.$inferSelect
 export type SettingRow = typeof settings.$inferSelect
