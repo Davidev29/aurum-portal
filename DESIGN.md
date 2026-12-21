@@ -740,8 +740,32 @@ Regra: nenhum componente usa z-[9999] ou z-50 literal. Todo position: fixed que 
 
 ---
 
-*Versão do design system: 1.10.0 — revisado em 19/12/2026 (relatório fiscal da Central: modal de vidro
-reaproveitando `DialogContent`, formulário em coluna única, prévia do PDF no resultado). Anteriores:
+## 16. E-mail — workspace com barra utilitária e contas centralizadas (2026-12-21)
+
+- **Onde:** rota `/email` (`src/app/email/page.tsx`), componentes `MessageList`,
+  `ScheduledPanel`, `OutboxPanel`, `SyncIndicator`.
+- **Intenção:** uma área de trabalho de e-mail em vez de uma pilha de painéis. A organização
+  de contas sai da coluna lateral e vira **um único botão "Contas"** no `PageHeader`
+  (`Users`/ponto de status + contador) que leva a `/email/contas`.
+- **Barra utilitária:** uma linha única logo abaixo do header com `TabsList`/`TabsTrigger`
+  (Entrada · Enviados · Agendados · Fila), links de área (`Rotinas`, `Comunicados` em
+  `buttonVariants` ghost) e, à direita, `SyncIndicator` + link de configuração em ícone.
+  `TabsContent` usa `mt-0` para não duplicar espaçamento.
+- **Conteúdo:** Entrada e Enviados compartilham o workspace de duas colunas
+  (`lg:grid-cols-[minmax(320px,380px)_minmax(0,1fr)]`) com a lista à esquerda e o leitor à
+  direita; o filtro de conta é um `Select` sempre visível no cabeçalho da lista (não mais
+  escondido em breakpoint). Agendados combina comunicados com data e rotinas ativas em dois
+  cards; Fila mantém a tabela da outbox.
+- **Regras:** nenhum token novo; estados vazios por aba; a seleção da mensagem é limpa ao
+  trocar de aba/filtro sem efeito colateral (`setSelectedId(null)` no handler, não em
+  `useEffect`).
+
+---
+
+*Versão do design system: 1.11.0 — revisado em 21/12/2026 (workspace de e-mail: barra
+utilitária única, contas num só botão, workspace de duas colunas). Anteriores:
+1.10.0 em 19/12/2026 (relatório fiscal da Central: modal de vidro
+reaproveitando `DialogContent`, formulário em coluna única, prévia do PDF no resultado).
 1.9.0 em 19/12/2026 (expo-glass-effect corrigido: material na superfície flutuante em vez de camada
 full-screen; Portal do Radix exige um único filho; scrim de modal com blur contido). 1.8.0 em 18/12/2026 (e-mail:
 espera do consentimento cancelável, timeout de 120 s, configuração OAuth inline e popover de

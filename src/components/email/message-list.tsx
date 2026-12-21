@@ -38,6 +38,8 @@ export function MessageList({
   search,
   onSearchChange,
   accountFilter,
+  title = 'Mensagens',
+  searchPlaceholder = 'Buscar por assunto ou remetente',
 }: {
   messages: EmailMessageSummary[] | undefined
   isLoading: boolean
@@ -50,13 +52,15 @@ export function MessageList({
   search: string
   onSearchChange: (value: string) => void
   accountFilter?: React.ReactNode
+  title?: string
+  searchPlaceholder?: string
 }) {
   return (
     <Card className="flex h-[480px] min-h-0 flex-col overflow-hidden lg:h-auto">
       <div className="shrink-0 space-y-2.5 border-b border-[var(--pv-border)] p-3">
         <div className="flex items-center justify-between gap-2">
           <h2 className="flex items-center gap-1.5 text-sm font-semibold">
-            Mensagens
+            {title}
             {messages ? (
               <Badge variant="secondary" className="tabular-nums">
                 {messages.length}
@@ -82,7 +86,7 @@ export function MessageList({
           <Input
             value={search}
             onChange={(event) => onSearchChange(event.target.value)}
-            placeholder="Buscar por assunto ou remetente"
+            placeholder={searchPlaceholder}
             className="h-9 pl-9"
             aria-label="Buscar mensagens"
           />
