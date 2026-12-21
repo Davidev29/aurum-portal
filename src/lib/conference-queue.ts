@@ -54,6 +54,12 @@ export interface ConferenceQueueItem {
   evidence?: RecognitionEvidence | null
   backendDuplicate?: boolean
   archivedItem?: DocumentPanelItem
+  /** Documento já arquivado aguardando o clique em Protocolar (decisão de duplicidade). */
+  pendingProtocolFileId?: string
+  /** Decisão escolhida no conflito de duplicidade, aplicada só ao protocolar. */
+  duplicateDecision?: 'replace' | 'complement'
+  /** Documento existente alvo da substituição. */
+  duplicateTargetFileId?: string
   manualClassification?: boolean
   manualData?: ManualDocumentData
   /** Sugestão lexical de moldes (F4) — informativa, nunca preenche templateId. */
@@ -122,11 +128,14 @@ export function restoreConferenceQueue(serialized: string | null): ConferenceQue
             }
           : undefined
       const manualClassification = raw.manualClassification === true && Boolean(manualData)
-      const resumableStatus: ConferenceQueueStatus = archivedItem
-        ? 'protocol-review'
-        : manualClassification
-          ? 'manual-ready'
-          : 'staged'
+      const pendingProtocolFileId =
+        typeof raw.pendingProtocolFileId === 'string' ? raw.pendingProtocolFileId : undefined
+      const resumableStatus: ConferenceQueueStatus =
+        archivedItem || pendingProtocolFileId
+          ? 'protocol-review'
+          : manualClassification
+            ? 'manual-ready'
+            : 'staged'
       return [
         {
           id,
@@ -169,6 +178,15 @@ export function restoreConferenceQueue(serialized: string | null): ConferenceQue
           ...(manualClassification ? { manualClassification: true } : {}),
           ...(manualClassification && manualData ? { manualData } : {}),
           ...(archivedItem ? { archivedItem } : {}),
+          ...(typeof raw.pendingProtocolFileId === 'string'
+            ? { pendingProtocolFileId: raw.pendingProtocolFileId }
+            : {}),
+          ...(raw.duplicateDecision === 'replace' || raw.duplicateDecision === 'complement'
+            ? { duplicateDecision: raw.duplicateDecision }
+            : {}),
+          ...(typeof raw.duplicateTargetFileId === 'string'
+            ? { duplicateTargetFileId: raw.duplicateTargetFileId }
+            : {}),
         },
       ]
     })

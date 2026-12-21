@@ -877,10 +877,11 @@ export function ConferenceDropzone() {
       toast.error(message)
       if (fromBatch) batchQueueRef.current = []
     }
-    // Fila antiga já arquivada: só falta registrar — vai direto, sem abrir tela.
-    if (item.archivedItem) {
-      const archivedFileId = item.archivedItem.fileId
-      const archivedCompetence = item.competence || item.archivedItem.competence
+    // Fila antiga já arquivada (ou decisão de duplicidade já tomada): só falta
+    // registrar o protocolo — o usuário é quem clica em Protocolar.
+    const archivedFileId = item.archivedItem?.fileId ?? item.pendingProtocolFileId
+    if (archivedFileId) {
+      const archivedCompetence = item.competence || item.archivedItem?.competence || ''
       const run = bumpRun(item.id)
       patch(item.id, { status: 'sending', errorCode: undefined })
       enqueue(async () => {
@@ -889,8 +890,9 @@ export function ConferenceDropzone() {
           const protocolResult = await withTimeout(
             documentsApi().protocol({
               fileId: archivedFileId,
-              decision: 'register',
+              decision: item.duplicateDecision ?? 'register',
               ...(archivedCompetence ? { competence: archivedCompetence } : {}),
+              ...(item.duplicateTargetFileId ? { targetFileId: item.duplicateTargetFileId } : {}),
             }),
             60000,
             'Registro do protocolo',
@@ -905,6 +907,10 @@ export function ConferenceDropzone() {
             toast.warning(
               `${item.fileName} arquivado, mas sem baixa registrada — confira a competência e o vínculo na Matriz.`,
             )
+          } else if (item.duplicateDecision === 'replace') {
+            toast.success(`${item.fileName}: protocolo substituído e baixa registrada.`)
+          } else if (item.duplicateDecision === 'complement') {
+            toast.success(`${item.fileName}: protocolo complementar registrado.`)
           } else {
             toast.success(`${item.fileName} protocolado automaticamente.`)
           }
@@ -1375,29 +1381,24 @@ export function ConferenceDropzone() {
         fileId = committed.id
       }
       if (!isCurrent(target.id, run)) return
-      const protocolResult = await withTimeout(
-        documentsApi().protocol({
-          fileId,
-          decision,
-          competence: target.competence,
-          ...(targetFileId ? { targetFileId } : {}),
-        }),
-        60000,
-        'Registro do protocolo',
-      )
-      if (!isCurrent(target.id, run)) return
+      // A escolha NÃO protocola: arquiva (review), marca o item em verde e
+      // deixa o envio para o clique explícito em Protocolar.
       setDuplicateTargetId(null)
       setReplaceTarget(null)
       invalidateFiles.all()
       invalidateObligations.all()
-      removeItem(target.id)
+      patch(target.id, {
+        pendingProtocolFileId: fileId,
+        duplicateDecision: decision,
+        ...(targetFileId ? { duplicateTargetFileId: targetFileId } : {}),
+        status: 'protocol-review',
+        backendDuplicate: false,
+        errorCode: undefined,
+      })
       toast.success(
         decision === 'replace'
-          ? `${target.fileName}: protocolo anterior substituído e salvo na pasta do cliente.`
-          : `${target.fileName}: documento complementar protocolado e salvo na pasta do cliente.`,
-      )
-      ensureCanonicalArchived(
-        (protocolResult as unknown as { file?: { relativePath?: string } })?.file,
+          ? 'Substituição registrada. Clique em Protocolar para enviar.'
+          : 'Complemento registrado. Clique em Protocolar para enviar.',
       )
     } catch (error) {
       if (!isCurrent(target.id, run)) return
@@ -2057,7 +2058,9 @@ export function ConferenceDropzone() {
                                 Boolean(item.archivedItem) ||
                                 (item.status === 'attention' && configured) ||
                                 (item.status === 'failed' && configured && item.stagingPath)) &&
-                              (!duplicate || Boolean(item.archivedItem)) ? (
+                              (!duplicate ||
+                                Boolean(item.archivedItem) ||
+                                Boolean(item.pendingProtocolFileId)) ? (
                                 <Button
                                   size="sm"
                                   disabled={item.status === 'sending'}
@@ -2075,7 +2078,10 @@ export function ConferenceDropzone() {
                                   )}
                                 </Button>
                               ) : null}
-                              {!busy && !item.archivedItem && item.stagingPath ? (
+                              {!busy &&
+                              !item.archivedItem &&
+                              !item.pendingProtocolFileId &&
+                              item.stagingPath ? (
                                 <Button
                                   size="sm"
                                   variant="ghost"

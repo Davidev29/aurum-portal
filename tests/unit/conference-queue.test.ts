@@ -55,6 +55,29 @@ describe('fila temporária de conferência', () => {
     })
   })
 
+  it('restaura a decisão de duplicidade pendente de protocolo (sem protocolar sozinha)', () => {
+    const restored = restoreConferenceQueue(
+      JSON.stringify({
+        version: 1,
+        items: [
+          item({
+            status: 'protocol-review',
+            pendingProtocolFileId: 'file-1',
+            duplicateDecision: 'replace',
+            duplicateTargetFileId: 'file-0',
+          }),
+        ],
+      }),
+    )
+    expect(restored[0]).toMatchObject({
+      status: 'protocol-review',
+      pendingProtocolFileId: 'file-1',
+      duplicateDecision: 'replace',
+      duplicateTargetFileId: 'file-0',
+    })
+    expect(conferenceQueueDuplicateReason(restored[0]!)).toBeNull()
+  })
+
   it('só sinaliza duplicidade confirmada pelo Main para um arquivo já protocolado', () => {
     expect(conferenceQueueDuplicateReason(item({ fileHash: 'a'.repeat(64) }))).toBeNull()
     expect(conferenceQueueDuplicateReason(item({ backendDuplicate: true }))).toContain('idêntico')
