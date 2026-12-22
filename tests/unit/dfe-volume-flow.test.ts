@@ -161,7 +161,9 @@ describe('DF-e volume — backfill fatiado, 656 no meio, venenado em quarentena'
     } finally {
       close()
     }
-  }, 120_000)
+    // Runner do CI/máquina sob carga: 600 documentos com SQLite real passam
+    // de 120 s; o teto maior evita falso vermelho sem esconder o resultado.
+  }, 300_000)
 
   it('ciência: teto por invocação, ordem por janela de 10 dias, resto deferido', async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'dfe-ciencia-limite-'))

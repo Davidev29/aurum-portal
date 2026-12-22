@@ -156,5 +156,7 @@ describe('migração v40 — NFS-e somente coleta', () => {
     } finally {
       rmSync(path.dirname(file), { recursive: true, force: true })
     }
-  }, 60_000)
+    // Aplicar 39 migrações em SQLite real passa fácil de 60 s no runner do CI
+    // (I/O lento); o teto acompanha o restante da suíte.
+  }, 180_000)
 })

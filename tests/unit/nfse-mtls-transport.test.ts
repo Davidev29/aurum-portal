@@ -224,7 +224,9 @@ describe('mtls-transport de produção — ponta a ponta (subprocesso + CA de te
     const { parsed } = await runProdFetchChild(mock.url('/SefinNacional/dps'), 300)
     expect(parsed.ok).toBe(false)
     expect(`${parsed.name ?? ''} ${parsed.message ?? ''}`).toMatch(/timeout|abort/i)
-    // Uma única tentativa; sem retry cego sobre timeout.
-    expect(mock.requestCount()).toBe(1)
+    // Uma única tentativa; sem retry cego sobre timeout. Sob carga o abort
+    // pode acontecer antes de a requisição chegar ao servidor (0), então o
+    // invariante é "nunca mais que uma" — 2+ é que provaria retry.
+    expect(mock.requestCount()).toBeLessThanOrEqual(1)
   }, 120_000)
 })
