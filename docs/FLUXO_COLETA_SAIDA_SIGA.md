@@ -176,19 +176,23 @@ regras:
 | --- | --- | --- | --- |
 | Competência igual ou posterior ao mês corrente | `parcial` | 0 | 03:00 do dia seguinte |
 | Mês fechado com chaves ou XML importado | `concluido` | 0 | nulo |
-| Mês fechado sem chaves e sem XML | `sem-dados` | 0 | nulo |
+| Mês fechado sem chaves e sem XML | `sem-dados` (com o diagnóstico do SIGA em `last_error`) | 0 | nulo |
 | Falha comum | `erro` | `attempts + 1` | maior entre backoff da linha e recuperação |
-| Empresa não é contribuinte | `sem-dados` em todas as linhas abertas | 0 | nulo |
+| Seleção de contribuintes vazia, 1ª ou 2ª vez | `erro` | `attempts + 1` | maior entre backoff e recuperação (classe `CONTRATO`, 6 h) |
+| Seleção de contribuintes vazia, 3ª conferência | `sem-dados` em todas as linhas abertas | 0 | nulo |
 
 `amanhaCedo` soma 24 h ao instante atual e ajusta a hora local para 03:00; o prazo é gravado em
 ISO. O mês corrente nunca é fechado como `concluido`: novas notas continuam chegando. O sucesso de
 um mês zera a recuperação da empresa com `registrarSucesso`; o contador `documentadas` recebe
 `chaves.length + xmlsImportados`.
 
-`SigaNaoContribuinteError` é veredito, não falha: `finalizarSemDados` encerra todas as linhas
-abertas da empresa como `sem-dados` e o runner passa para a próxima empresa. Outra falha conta uma
-vez por empresa por rodada em `dfe_siga_recuperacao`, aplica `mascararSegredos` à mensagem e grava
-`last_error` com no máximo 300 caracteres.
+`SigaNaoContribuinteError` não encerra o mês na primeira ocorrência: a seleção de contribuintes
+pode ficar vazia por sessão não autenticada, atraso da SPA ou clique que não navegou. Cada veredito
+consome uma tentativa de todas as linhas abertas da empresa, registra a falha como `CONTRATO` em
+`dfe_siga_recuperacao` (6 h) e agenda a próxima conferência. Somente a terceira conferência
+independente encerra as linhas como `sem-dados` com o motivo confirmado; um sucesso no meio zera o
+ciclo. Outra falha conta uma vez por empresa por rodada em `dfe_siga_recuperacao`, aplica
+`mascararSegredos` à mensagem e grava `last_error` com no máximo 300 caracteres.
 
 Ao final de cada empresa, `fonte.encerrar(companyId)` fecha a sessão mantida; falha ao fechar é
 ignorada. Se o lease estiver ocupado, o resumo marca `empresa ocupada por outra coleta` e o próximo
@@ -424,8 +428,8 @@ sessões e, sem elas, apenas retorna `tickMs`.
 
 A fila `dfe_chave_jobs` é drenada por `runChaveRecoveryTick` em `dfe-chave-recovery.ts`, lane do
 mesmo worker serial `startDfePortalWorker`. O worker roda a cada 2 min (boot de 60 s em produção),
-usa no máximo uma chave por tick em produção e mantém as lanes em série para compartilhar o mesmo
-certificado A1. O módulo desligado ou o cofre bloqueado encerram o tick sem consumo de tentativa.
+processa até dez chaves por tick em produção (a janela de 10 consultas/h do SVRS é o limite real e
+o lote para ao esgotá-la) e mantém as lanes em série para compartilhar o mesmo certificado A1. O módulo desligado ou o cofre bloqueado encerram o tick sem consumo de tentativa.
 
 O tick repete `reabrirBloqueiosSvrs`, reseta `consultando` mais antigo que 10 min, seleciona
 `listDue` com no máximo 5 jobs por execução (teto 50) e toma cada job por *compare-and-set*, com
@@ -558,8 +562,13 @@ O contrato `IPC.dfe.saidas.sigaRunNow` (`dfe:saidas:sigaRunNow`) aceita um objet
 "Buscar novas notas" em `src/lib/busca-notas.ts`.
 
 `dfe:progress` é o canal de progresso: o runner publica o resumo com `origem: 'siga-competencias'`,
-e o worker do portal publica mensagens de etapa do worker fiscal. O dock de busca mostra o
-resultado por empresa sem esperar o tick automático.
+e o worker do portal publica mensagens de etapa do worker fiscal. O painel "Coleta de saída" da
+Central assina o canal pelo bridge em tempo real e lê o estado durável por
+`dfe:saidas:status` (competências, fila por chave, janela SVRS e ledger do orquestrador); ele
+também oferece `dfe:saidas:reabrir` para devolver meses encerrados como `sem-dados` à fila. Cada
+veredito de não-contribuinte grava `dfe.siga_veredito_sem_contribuinte` na auditoria com CNPJ,
+tentativas e se o veredito foi terminal. O dock de busca mostra o resultado por empresa sem
+esperar o tick automático.
 
 ## 12. Lacunas de calibração e decisões
 
