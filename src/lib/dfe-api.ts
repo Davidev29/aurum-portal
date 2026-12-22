@@ -324,6 +324,12 @@ type ExtendedDfeApi = BaseDfeApi & {
       periodoIni?: string
       periodoFim?: string
     }) => Promise<unknown>
+    status?: () => Promise<unknown>
+    reabrir?: (input?: {
+      companyId?: string
+      periodoIni?: string
+      periodoFim?: string
+    }) => Promise<unknown>
   }
   chaves?: NonNullable<BaseDfeApi['chaves']>
 }
@@ -1360,6 +1366,64 @@ export async function dfeSigaRunNow(input?: {
   const fn = saidasApi().sigaRunNow
   if (typeof fn !== 'function') throw new Error('Coleta do SIGA indisponível.')
   return (await fn(input)) as DfeSigaRunNowResult
+}
+
+/** Fotografia legível da coleta de saída (SIGA, fila por chave, janela SVRS). */
+export interface DfeSaidaStatus {
+  geradoEm: string
+  siga: {
+    competencias: Record<string, number>
+    total: number
+    empresas: Array<{
+      companyId: string
+      nome: string | null
+      cnpj: string
+      porStatus: Record<string, number>
+      ultimoErro: string | null
+      proximaEm: string | null
+      ultimaAtividade: string | null
+    }>
+    recuperacao: Array<{
+      companyId: string
+      fase: string
+      classe: string | null
+      ciclos: number
+      proximaEm: string
+      motivo: string | null
+    }>
+  }
+  chaves: {
+    porStatus: Array<{ status: string; total: number }>
+    devidosAgora: number
+    total: number
+  }
+  svrs: {
+    janelaInicio: string
+    usadas: number
+    limite: number
+    restantes: number
+    bloqueadoAte: string | null
+    ultimoErro: string | null
+  }
+  orquestrador: { modo: string; casos: Array<{ estado: string; total: number }> }
+  ultimaAtividade: string | null
+}
+
+export async function dfeSaidaStatus(): Promise<DfeSaidaStatus> {
+  const fn = saidasApi().status
+  if (typeof fn !== 'function') throw new Error('Status da coleta de saída indisponível.')
+  return (await fn()) as DfeSaidaStatus
+}
+
+/** Reabre competências encerradas como `sem-dados` (decisão do operador). */
+export async function dfeSaidaReabrir(input?: {
+  companyId?: string
+  periodoIni?: string
+  periodoFim?: string
+}): Promise<{ reabertas: number }> {
+  const fn = saidasApi().reabrir
+  if (typeof fn !== 'function') throw new Error('Reabertura de competências indisponível.')
+  return (await fn(input)) as { reabertas: number }
 }
 
 function saidasApi() {

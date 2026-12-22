@@ -88,6 +88,37 @@ export function consumirPortal(
 }
 
 /**
+ * Fotografia da janela para o painel: quantas consultas já foram usadas na
+ * hora corrente, quanto resta e se há bloqueio ativo. Somente leitura.
+ */
+export function resumoJanela(
+  db: AppDatabase,
+  nowMs: number = Date.now(),
+  servico = SERVICO_SVRS,
+): {
+  janelaInicio: string
+  usadas: number
+  limite: number
+  restantes: number
+  bloqueadoAte: string | null
+  ultimoErro: string | null
+} {
+  const row = ler(db, servico)
+  const bloqueadoAte = portalBloqueadoAte(db, nowMs, servico)
+  const inicioMs = row?.janelaInicio ? Date.parse(row.janelaInicio) : NaN
+  const valida = Number.isFinite(inicioMs) && nowMs - inicioMs < JANELA_MS
+  const usadas = valida ? (row?.janelaCount ?? 0) : 0
+  return {
+    janelaInicio: valida ? row!.janelaInicio! : new Date(nowMs).toISOString(),
+    usadas,
+    limite: LIMITE_SVRS_POR_HORA,
+    restantes: Math.max(0, LIMITE_SVRS_POR_HORA - usadas),
+    bloqueadoAte,
+    ultimoErro: row?.lastError ?? null,
+  }
+}
+
+/**
  * Registra bloqueio do portal. Escalona quando já havia bloqueio ativo
  * (1h → 2h → ... até 6h) em vez de reiniciar sempre em 1h, que era o que
  * permitia um novo ciclo de martelada a cada hora.

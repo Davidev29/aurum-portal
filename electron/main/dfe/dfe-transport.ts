@@ -190,6 +190,31 @@ export function listDfeLinkedCertificateCandidates(
 }
 
 /**
+ * Certificado DETERMINÍSTICO para uma operação no CNPJ-alvo (âncora).
+ *
+ * A sessão autentica como o titular do certificado; se ela abre com um
+ * certificado de outro estabelecimento (matriz/filial, certificado renovado de
+ * outro CNPJ), a seleção de contribuintes lista unidades que não são as da rota
+ * e o veredito "não é contribuinte" cai sobre a empresa errada.
+ *
+ * Regra: o CNPJ do certificado precisa ser EXATAMENTE o CNPJ-alvo. Sem
+ * correspondência exata, falha fechado (null → `siga-certificado-ausente`,
+ * classe CERTIFICADO, retomável) em vez de usar "o primeiro que expira por
+ * último". O mesmo certificado é usado na sessão e na rota.
+ */
+export function escolherCertificadoSiga(
+  db: AppDatabase,
+  companyId: string,
+  cnpjAlvo: string | null | undefined,
+  nowMs: number = Date.now(),
+): Certificate | null {
+  const candidatos = listDfeLinkedCertificateCandidates(db, companyId, nowMs)
+  const alvo = onlyDfeDigits(cnpjAlvo)
+  if (alvo.length !== 14) return candidatos[0] ?? null
+  return candidatos.find((cert) => certificateCnpjOf(cert) === alvo) ?? null
+}
+
+/**
  * CNPJ-âncora ÚNICO da empresa para cobertura/coleta: o do certificado
  * vinculado (o portal autentica por ele), senão o CNPJ de 14 dígitos do
  * cadastro. Evita linhas de cobertura duplicadas por âncoras divergentes entre

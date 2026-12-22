@@ -273,10 +273,133 @@ export function finalizar(db: AppDatabase, id: string, patch: FinalizarSigaCompe
     .run()
 }
 
+/** Statuses que ainda podem ser processados. */
+const ABERTOS: DfeSigaCompetenciaStatus[] = ['pendente', 'executando', 'parcial', 'erro']
+
+/**
+ * Vereditos de "seleção de contribuintes vazia" antes de encerrar a empresa
+ * como `sem-dados`. Um único veredito não basta: a página pode estar vazia por
+ * sessão não autenticada, atraso da SPA ou clique que não navegou.
+ */
+export const VEREDITOS_SEM_CONTRIBUINTE_PARA_TERMINAL = 3
+
+/**
+ * Registra UM veredito de "não apareceu na seleção de contribuintes".
+ *
+ * Incrementa as tentativas de TODAS as linhas abertas da empresa (não só da
+ * linha reivindicada: o veredito é da empresa, não do mês) e agenda a próxima
+ * conferência. Só a repetição em rodadas independentes encerra como
+ * `sem-dados` (terminal). Devolve o estado aplicado para o chamador registrar
+ * a evidência.
+ */
+export function registrarVereditoSemContribuinte(
+  db: AppDatabase,
+  companyId: string,
+  input: { motivo: string; proximaEm: string; limite?: number },
+): { terminal: boolean; tentativas: number; linhas: number; motivo: string } {
+  const limite = Math.max(1, input.limite ?? VEREDITOS_SEM_CONTRIBUINTE_PARA_TERMINAL)
+  const now = new Date().toISOString()
+  return db.transaction((tx) => {
+    const rows = tx
+      .select()
+      .from(dfeSigaCompetencias)
+      .where(
+        and(
+          eq(dfeSigaCompetencias.companyId, companyId),
+          inArray(dfeSigaCompetencias.status, ABERTOS),
+        ),
+      )
+      .all()
+    if (rows.length === 0) {
+      return { terminal: false, tentativas: 0, linhas: 0, motivo: input.motivo.slice(0, 300) }
+    }
+    const tentativas = Math.max(...rows.map((row) => row.attempts ?? 0)) + 1
+    const terminal = tentativas >= limite
+    const motivo = terminal
+      ? `${input.motivo} (confirmado em ${tentativas} conferências independentes)`.slice(0, 300)
+      : `${input.motivo} (conferência ${tentativas}/${limite}; nova tentativa após o prazo)`.slice(
+          0,
+          300,
+        )
+    tx.update(dfeSigaCompetencias)
+      .set(
+        terminal
+          ? {
+              status: 'sem-dados',
+              attempts: 0,
+              nextRetryAt: null,
+              lastError: motivo,
+              lockedAt: null,
+              lockedUntil: null,
+              updatedAt: now,
+            }
+          : {
+              status: 'erro',
+              attempts: tentativas,
+              nextRetryAt: input.proximaEm,
+              lastError: motivo,
+              lockedAt: null,
+              lockedUntil: null,
+              updatedAt: now,
+            },
+      )
+      .where(
+        and(
+          eq(dfeSigaCompetencias.companyId, companyId),
+          inArray(dfeSigaCompetencias.status, ABERTOS),
+        ),
+      )
+      .run()
+    return { terminal, tentativas, linhas: rows.length, motivo }
+  })
+}
+
+/**
+ * Reabre linhas terminais `sem-dados` como `pendente` (decisão explícita do
+ * operador). O veredito de não-contribuinte pode ter sido falso; reabrir é uma
+ * ação humana, nunca automática, e zera o contador de vereditos. Devolve
+ * quantas linhas reabriu.
+ */
+export function reabrirSemDados(
+  db: AppDatabase,
+  filtro: { companyId?: string; periodoIni?: string; periodoFim?: string } = {},
+): number {
+  const now = new Date().toISOString()
+  const where = [eq(dfeSigaCompetencias.status, 'sem-dados')]
+  if (filtro.companyId) where.push(eq(dfeSigaCompetencias.companyId, filtro.companyId))
+  if (filtro.periodoIni) where.push(gtOrEqCompetencia(filtro.periodoIni))
+  if (filtro.periodoFim) where.push(ltOrEqCompetencia(filtro.periodoFim))
+  const result = db
+    .update(dfeSigaCompetencias)
+    .set({
+      status: 'pendente',
+      attempts: 0,
+      nextRetryAt: null,
+      lastError: null,
+      lockedAt: null,
+      lockedUntil: null,
+      updatedAt: now,
+    })
+    .where(and(...where))
+    .run()
+  return Number(result.changes ?? 0)
+}
+
+function gtOrEqCompetencia(competencia: string) {
+  return sql`${dfeSigaCompetencias.competencia} >= ${competencia}`
+}
+
+function ltOrEqCompetencia(competencia: string) {
+  return sql`${dfeSigaCompetencias.competencia} <= ${competencia}`
+}
+
 /**
  * Empresa que não é contribuinte no SIGA: encerra TODAS as linhas abertas
  * (pendente, executando, parcial, erro) como `sem-dados` — terminal, sem
  * retry. Concluídas nunca são tocadas. Devolve quantas linhas encerrou.
+ *
+ * Use `registrarVereditoSemContribuinte` no fluxo automático: este encerramento
+ * direto só é honesto quando o veredito já foi confirmado.
  */
 export function finalizarSemDados(db: AppDatabase, companyId: string, motivo: string): number {
   const now = new Date().toISOString()
@@ -304,6 +427,9 @@ export function finalizarSemDados(db: AppDatabase, companyId: string, motivo: st
 /**
  * Adia as linhas abertas da empresa para `proximaEm` SEM consumir tentativa:
  * é o orçamento durável de recuperação de sessão em espera. Devolve quantas.
+ *
+ * `executando` fica de fora: uma linha reivindicada por outra lane não pode
+ * ser adiada (perderia o lock e voltaria a ser processada em paralelo).
  */
 export function adiarEmpresa(
   db: AppDatabase,
@@ -324,7 +450,7 @@ export function adiarEmpresa(
     .where(
       and(
         eq(dfeSigaCompetencias.companyId, companyId),
-        inArray(dfeSigaCompetencias.status, ['pendente', 'executando', 'parcial', 'erro']),
+        inArray(dfeSigaCompetencias.status, ['pendente', 'parcial', 'erro']),
       ),
     )
     .run()

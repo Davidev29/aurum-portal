@@ -166,6 +166,21 @@ export function resetSvrsFormCache(): void {
   formularioCache.clear()
 }
 
+/**
+ * Toda chamada ao portal tem prazo. Sem isso uma conexão pendurada deixava a
+ * lane inteira presa no `inFlight` do worker até reiniciar o app (a fila
+ * "nunca andava" sem nenhum erro visível).
+ */
+const FETCH_TIMEOUT_MS = 60_000
+
+function sinalDeTimeout(ms = FETCH_TIMEOUT_MS): AbortSignal | undefined {
+  try {
+    return AbortSignal.timeout(ms)
+  } catch {
+    return undefined
+  }
+}
+
 async function obterFormulario(
   fetchImpl: typeof fetch,
   url: string,
@@ -173,7 +188,10 @@ async function obterFormulario(
 ): Promise<FormularioSvrs> {
   const hit = formularioCache.get(url)
   if (hit && hit.expiraEm > agoraMs) return hit.form
-  const res = await fetchImpl(url, { headers: { Accept: 'text/html' } })
+  const res = await fetchImpl(url, {
+    headers: { Accept: 'text/html' },
+    signal: sinalDeTimeout(),
+  })
   if (!res.ok) throw new Error(`HTTP ${res.status} na página de download XML da SVRS`)
   const html = await res.text()
   const formHtml = html.match(/<form[^>]*id="frmDownloadXmlDfe"[\s\S]*?<\/form>/i)?.[0] ?? ''
@@ -257,6 +275,7 @@ export async function baixarXmlSvrs(input: BaixarXmlSvrsInput): Promise<SvrsDown
         Accept: 'text/html,application/xml',
       },
       body: body.toString(),
+      signal: sinalDeTimeout(),
     })
   } catch (err) {
     return {

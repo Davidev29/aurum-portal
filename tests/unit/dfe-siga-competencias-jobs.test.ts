@@ -126,4 +126,56 @@ describe('dfe_siga_competencias (repositório)', () => {
     })
     expect(repo.resumo(db).concluido).toBe(1)
   })
+
+  it('veredito de não-contribuinte só é terminal na terceira conferência', () => {
+    const { db, companyId } = setup()
+    planejar(db, companyId, '2026-11')
+    planejar(db, companyId, '2026-12')
+
+    const v1 = repo.registrarVereditoSemContribuinte(db, companyId, {
+      motivo: 'seleção vazia',
+      proximaEm: FUTURO,
+    })
+    expect(v1).toMatchObject({ terminal: false, tentativas: 1, linhas: 2 })
+    expect(repo.resumo(db).erro).toBe(2)
+    expect(repo.resumo(db)['sem-dados']).toBe(0)
+
+    const v2 = repo.registrarVereditoSemContribuinte(db, companyId, {
+      motivo: 'seleção vazia',
+      proximaEm: FUTURO,
+    })
+    expect(v2).toMatchObject({ terminal: false, tentativas: 2 })
+    expect(repo.resumo(db).erro).toBe(2)
+
+    const v3 = repo.registrarVereditoSemContribuinte(db, companyId, {
+      motivo: 'seleção vazia',
+      proximaEm: FUTURO,
+    })
+    expect(v3).toMatchObject({ terminal: true, tentativas: 3 })
+    expect(repo.resumo(db)['sem-dados']).toBe(2)
+    expect(repo.resumo(db).erro).toBe(0)
+  })
+
+  it('reabrirSemDados devolve meses encerrados à fila e respeita o período', () => {
+    const { db, companyId } = setup()
+    planejar(db, companyId, '2026-11')
+    planejar(db, companyId, '2026-12')
+    for (let i = 0; i < 3; i++) {
+      repo.registrarVereditoSemContribuinte(db, companyId, {
+        motivo: 'seleção vazia',
+        proximaEm: FUTURO,
+      })
+    }
+    expect(repo.resumo(db)['sem-dados']).toBe(2)
+    // Filtro por período reabre só o mês pedido.
+    expect(
+      repo.reabrirSemDados(db, { companyId, periodoIni: '2026-12', periodoFim: '2026-12' }),
+    ).toBe(1)
+    expect(repo.resumo(db)['sem-dados']).toBe(1)
+    expect(repo.resumo(db).pendente).toBe(1)
+    // Sem filtro de período, reabre o restante.
+    expect(repo.reabrirSemDados(db, { companyId })).toBe(1)
+    expect(repo.resumo(db)['sem-dados']).toBe(0)
+    expect(repo.resumo(db).pendente).toBe(2)
+  })
 })

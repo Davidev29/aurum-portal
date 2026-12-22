@@ -427,6 +427,33 @@ export function useDfeQuarantine(companyId?: string | null, enabled = true, limi
   })
 }
 
+/**
+ * Fotografia da coleta de SAÍDA (SIGA → fila por chave → SVRS) para o painel.
+ * Só polla enquanto o painel está aberto: é diagnóstico ao vivo, não um
+ * relógio permanente no processo principal.
+ */
+export function useDfeSaidaStatus(enabled = true) {
+  return useQuery({
+    queryKey: ['dfe', 'saidaStatus'] as const,
+    queryFn: () => dfeApi.dfeSaidaStatus(),
+    enabled,
+    staleTime: 10_000,
+    refetchInterval: enabled ? 15_000 : false,
+  })
+}
+
+/** Reabre competências `sem-dados`; invalida a árvore DF-e ao terminar. */
+export function useDfeSaidaReabrir() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (input?: { companyId?: string; periodoIni?: string; periodoFim?: string }) =>
+      dfeApi.dfeSaidaReabrir(input),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['dfe'] })
+    },
+  })
+}
+
 // Predicado do bridge (módulo puro, sem React/IPC): ver dfe-background-invalidation.ts.
 export { dfeQueryKeyDeveAtualizarEmSegundoPlano } from './dfe-background-invalidation'
 

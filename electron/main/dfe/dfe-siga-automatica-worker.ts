@@ -1,4 +1,5 @@
 import type { AppDatabase } from '../db/database'
+import { getClient } from '../db/repositories/clients'
 import { logger } from '../logger'
 import { listarEmpresasElegiveisSiga } from './dfe-siga-automatica'
 import {
@@ -8,7 +9,7 @@ import {
 } from './dfe-siga-competencias-runner'
 import type { SigaXlsxFonte } from './dfe-siga-coleta'
 import { createSigaSessaoFonte, type SigaSessaoManager } from './dfe-siga-sessao-fonte'
-import { listDfeLinkedCertificateCandidates } from './dfe-transport'
+import { escolherCertificadoSiga, resolveDfeAnchorCnpj } from './dfe-transport'
 
 /**
  * Worker da coleta automática de chaves de saída (SAÍDA) do SIGA.
@@ -38,6 +39,15 @@ export interface DfeSigaAutomaticaWorkerDeps {
   maxEmpresas?: number
   /** Raiz do acervo DF-e (importação de XMLs baixados do SIGA). */
   rootPath?: string
+  /** Progresso ao vivo para a UI (canal `dfe:progress`). */
+  broadcast?: (canal: string, payload?: unknown) => void
+  /** Trilha de auditoria encadeada; nunca bloqueia o worker. */
+  audit?: (
+    tipo: string,
+    entidade: string,
+    id: string | null,
+    meta?: Record<string, unknown>,
+  ) => void
   /**
    * Só planeja competências (o orquestrador é quem as processa). Usado quando
    * o orquestrador está em modo `on` para não haver dois donos do agendamento.
@@ -80,8 +90,13 @@ export function startDfeSigaAutomatico(deps: DfeSigaAutomaticaWorkerDeps): () =>
     (deps.sessions
       ? createSigaSessaoFonte({
           sessions: deps.sessions,
-          resolveCertificateId: (companyId) =>
-            listDfeLinkedCertificateCandidates(deps.db, companyId)[0]?.id ?? null,
+          // Sessão e rota usam o MESMO CNPJ (âncora): certificado de outro
+          // estabelecimento gera veredito falso de não-contribuinte.
+          resolveCertificateId: (companyId) => {
+            const cliente = getClient(deps.db, companyId)
+            const alvo = cliente ? resolveDfeAnchorCnpj(deps.db, companyId, cliente.document) : null
+            return escolherCertificadoSiga(deps.db, companyId, alvo)?.id ?? null
+          },
         })
       : undefined)
 
@@ -140,6 +155,8 @@ export function startDfeSigaAutomatico(deps: DfeSigaAutomaticaWorkerDeps): () =>
       db: deps.db,
       sessions: deps.sessions,
       fonte,
+      broadcast: deps.broadcast,
+      audit: deps.audit,
       limite: Math.max(elegiveis.length * 4, 8),
       rootPath: deps.rootPath,
     })

@@ -11,7 +11,7 @@ import {
   SigaNaoContribuinteError,
   type SigaSessaoManager,
 } from './dfe-siga-sessao-fonte'
-import { listDfeLinkedCertificateCandidates, resolveDfeAnchorCnpj } from './dfe-transport'
+import { escolherCertificadoSiga, resolveDfeAnchorCnpj } from './dfe-transport'
 import * as competenciasRepo from './repositories/dfe-siga-competencias'
 import * as recuperacaoRepo from './repositories/dfe-siga-recuperacao'
 
@@ -151,8 +151,14 @@ function criarFonte(deps: SigaCompetenciasRunnerDeps): SigaXlsxFonte | null {
   if (!deps.sessions) return null
   return createSigaSessaoFonte({
     sessions: deps.sessions,
-    resolveCertificateId: (companyId) =>
-      listDfeLinkedCertificateCandidates(deps.db, companyId)[0]?.id ?? null,
+    // O certificado é o do MESMO CNPJ usado na rota (âncora), nunca "o
+    // primeiro vinculado": sessão de outro estabelecimento gera veredito
+    // falso de não-contribuinte.
+    resolveCertificateId: (companyId) => {
+      const cliente = getClient(deps.db, companyId)
+      const alvo = cliente ? resolveDfeAnchorCnpj(deps.db, companyId, cliente.document) : null
+      return escolherCertificadoSiga(deps.db, companyId, alvo)?.id ?? null
+    },
   })
 }
 
@@ -286,15 +292,22 @@ export async function processarCompetenciasSiga(
             // Mês corrente nunca fecha: notas continuam entrando.
             const parcial = job.competencia >= mesCorrente(agora)
             const retomada = parcial ? amanhaCedo(agora) : null
+            const semChaves = chaves === 0 && xmlsImportados === 0
+            // Um mês fechado sem chaves não é silêncio: guarda o diagnóstico
+            // (indicadores sem chave, itens parciais, total sem chaves) para
+            // distinguir "mês vazio de verdade" de "coleta incompleta".
+            const motivoSemDados =
+              !parcial && semChaves
+                ? (m?.diagnosticos?.[0] ??
+                  (m?.layout === 'indicadores'
+                    ? 'SIGA devolveu só Indicadores (sem chaves de acesso).'
+                    : 'SIGA respondeu sem chaves nem XML para o mês.'))
+                : null
             competenciasRepo.finalizar(deps.db, job.id, {
-              status: parcial
-                ? 'parcial'
-                : chaves > 0 || xmlsImportados > 0
-                  ? 'concluido'
-                  : 'sem-dados',
+              status: parcial ? 'parcial' : semChaves ? 'sem-dados' : 'concluido',
               attempts: 0,
               nextRetryAt: retomada,
-              lastError: null,
+              lastError: motivoSemDados,
               chaves,
               enfileiradas,
               documentadas: (m?.chaves.length ?? 0) + xmlsImportados,
@@ -312,18 +325,70 @@ export async function processarCompetenciasSiga(
             const mensagem = mascararSegredos(
               err instanceof Error ? err.message : String(err),
             ).slice(0, 300)
-            // Lista de contribuintes vazia = não é contribuinte: encerra a
-            // empresa inteira como sem-dados (terminal) e segue para a
-            // próxima. Retentar o mesmo mês nunca mudaria o veredito.
+            // Seleção de contribuintes vazia NÃO é veredito certo na primeira
+            // vez: a página pode estar vazia por sessão não autenticada,
+            // atraso da SPA ou clique que não navegou. Cada veredito consome
+            // uma tentativa durável de TODAS as linhas abertas da empresa e
+            // entra no prazo da recuperação; só a repetição em rodadas
+            // independentes encerra o mês como sem-dados.
             if (err instanceof SigaNaoContribuinteError) {
-              const encerradas = competenciasRepo.finalizarSemDados(deps.db, companyId, mensagem)
-              resumoEmpresa.semDados += encerradas
-              resultado.semDados += encerradas
-              logger.info('dfe.siga_competencias.nao_contribuinte', {
+              if (!falhaRegistrada) {
+                falhaRegistrada = true
+                const recuperado = recuperacaoRepo.registrarFalha(deps.db, {
+                  companyId,
+                  motivo: mensagem,
+                  classe: 'CONTRATO',
+                  agoraIso: nowIso,
+                })
+                recuperacaoProxima = recuperado.proximaEm
+                logger.info('dfe.siga_competencias.recuperacao', {
+                  companyId,
+                  classe: recuperado.classe,
+                  fase: recuperado.fase,
+                  ciclos: recuperado.ciclos,
+                  proximaEm: recuperado.proximaEm,
+                })
+              }
+              const retryEfetivo =
+                recuperacaoProxima ?? new Date(agoraMs + backoffMs(job.attempts + 1)).toISOString()
+              const veredito = competenciasRepo.registrarVereditoSemContribuinte(
+                deps.db,
                 companyId,
-                encerradas,
-                message: mensagem,
-              })
+                {
+                  motivo: mensagem,
+                  proximaEm: retryEfetivo,
+                },
+              )
+              try {
+                deps.audit?.('dfe.siga_veredito_sem_contribuinte', 'client', companyId, {
+                  cnpj,
+                  tentativas: veredito.tentativas,
+                  terminal: veredito.terminal,
+                  proximaEm: veredito.terminal ? null : retryEfetivo,
+                  motivo: veredito.motivo,
+                })
+              } catch {
+                /* auditoria nunca bloqueia a coleta */
+              }
+              considerarProxima(retryEfetivo)
+              if (veredito.terminal) {
+                resumoEmpresa.semDados += veredito.linhas
+                resultado.semDados += veredito.linhas
+                logger.info('dfe.siga_competencias.nao_contribuinte', {
+                  companyId,
+                  encerradas: veredito.linhas,
+                  message: veredito.motivo,
+                })
+              } else {
+                resumoEmpresa.erro = veredito.motivo
+                resultado.erros += 1
+                logger.warn('dfe.siga_competencias.falhou', {
+                  companyId,
+                  competencia: job.competencia,
+                  modelo: job.modelo,
+                  message: veredito.motivo,
+                })
+              }
               break
             }
             const attempts = job.attempts + 1

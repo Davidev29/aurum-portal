@@ -337,6 +337,8 @@ const api: Omit<AurumBitPortalApi, 'dfe'> & { dfe: DfeWithObservability } = {
     saidas: {
       importar: (input) => call('dfe:saidas:importar', input),
       sigaRunNow: (input) => call('dfe:saidas:sigaRunNow', input),
+      status: () => call('dfe:saidas:status'),
+      reabrir: (input) => call('dfe:saidas:reabrir', input),
     },
     chaves: {
       enqueue: (input) => call('dfe:chaves:enqueue', input),

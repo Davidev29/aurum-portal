@@ -140,7 +140,7 @@ describe('processarCompetenciasSiga', () => {
     expect(fonte.chamadas.map((c) => c.periodoIni)).toEqual(['2026-11', '2026-12'])
   })
 
-  it('empresa não contribuinte encerra tudo como sem-dados e segue para a próxima', async () => {
+  it('empresa não contribuinte: 1º veredito é retomável, só o 3º encerra e segue para a próxima', async () => {
     const { db, companyId } = setup()
     const outra = createClient(db, { type: 'PJ', name: 'OUTRA', document: '11444777000161' })
     planejar(db, companyId, '2026-11', '2026-12')
@@ -153,15 +153,45 @@ describe('processarCompetenciasSiga', () => {
     })
     const fonte = new FakeFonte()
     fonte.naoContribuinte.add(companyId)
-    const r = await processarCompetenciasSiga({ db, fonte, now: NOW })
-    // As duas linhas da empresa que não é contribuinte viram terminais.
-    expect(r.semDados).toBe(2)
-    expect(r.erros).toBe(0)
-    expect(repo.get(db, companyId, '55', '2026-11')?.status).toBe('sem-dados')
-    expect(repo.get(db, companyId, '55', '2026-12')?.status).toBe('sem-dados')
+    // 1º veredito: NÃO é terminal. As linhas voltam como erro com tentativa e
+    // prazo, e a empresa entra no orçamento de recuperação.
+    const r1 = await processarCompetenciasSiga({ db, fonte, now: NOW })
+    expect(r1.semDados).toBe(0)
+    expect(r1.erros).toBe(1)
+    expect(repo.get(db, companyId, '55', '2026-11')).toMatchObject({
+      status: 'erro',
+      attempts: 1,
+    })
+    expect(repo.get(db, companyId, '55', '2026-12')).toMatchObject({
+      status: 'erro',
+      attempts: 1,
+    })
+    const estado = recuperacaoRepo.estado(db, companyId)
+    expect(estado?.classe).toBe('CONTRATO')
+    expect(repo.get(db, companyId, '55', '2026-11')?.nextRetryAt).toBeTruthy()
     // A próxima empresa continua sendo processada normalmente.
     expect(fonte.chamadas.some((c) => c.companyId === outra.id)).toBe(true)
     expect(repo.get(db, outra.id, '55', '2026-11')?.status).toBe('concluido')
+
+    // 2º veredito (depois do prazo da recuperação): ainda não terminal.
+    const r2 = await processarCompetenciasSiga({
+      db,
+      fonte,
+      now: () => Date.parse(estado!.proximaEm) + 1,
+    })
+    expect(r2.semDados).toBe(0)
+    expect(repo.get(db, companyId, '55', '2026-11')?.attempts).toBe(2)
+
+    // 3º veredito: aí sim encerra todas as linhas abertas como sem-dados.
+    const estado2 = recuperacaoRepo.estado(db, companyId)!
+    const r3 = await processarCompetenciasSiga({
+      db,
+      fonte,
+      now: () => Date.parse(estado2.proximaEm) + 1,
+    })
+    expect(r3.semDados).toBe(2)
+    expect(repo.get(db, companyId, '55', '2026-11')?.status).toBe('sem-dados')
+    expect(repo.get(db, companyId, '55', '2026-12')?.status).toBe('sem-dados')
   })
 
   it('empresa em backoff de recuperação não abre sessão e as linhas são adiadas', async () => {

@@ -24,7 +24,7 @@ import { readFile } from 'node:fs/promises'
 import { getClient } from '../db/repositories/clients'
 import type { SessionOpenRequest, SessionOpenResult } from '../../../shared/types'
 import {
-  listDfeLinkedCertificateCandidates,
+  escolherCertificadoSiga,
   resolveDfeAnchorCnpj,
   resolveDfeTransportsAsync,
 } from './dfe-transport'
@@ -35,6 +35,8 @@ import * as portalJobsRepo from './repositories/dfe-portal-jobs'
 import { runDfePortalTick } from './dfe-portal-worker'
 import { enqueueChavesText, runChaveRecoveryTick } from './dfe-chave-recovery'
 import { runSigaAutomaticoTick } from './dfe-siga-automatica'
+import { montarStatusSaida, modoOrquestradorDoAmbiente } from './dfe-saida-status'
+import * as competenciasRepo from './repositories/dfe-siga-competencias'
 import { createSigaSessaoFonte } from './dfe-siga-sessao-fonte'
 import { isCompleteDfeXml, readStoredXml } from './dfe-storage'
 import { generateDfePdf, reconstructDfeXml } from './dfe-pdf'
@@ -1360,8 +1362,13 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
           close: (id) => sessions.close?.(id),
           list: () => sessions.list(),
         },
-        resolveCertificateId: (companyId) =>
-          listDfeLinkedCertificateCandidates(db, companyId)[0]?.id ?? null,
+        // Mesmo CNPJ na sessão e na rota: certificado de outro
+        // estabelecimento nunca autentica a coleta desta empresa.
+        resolveCertificateId: (companyId) => {
+          const cliente = getClient(db, companyId)
+          const alvo = cliente ? resolveDfeAnchorCnpj(db, companyId, cliente.document) : null
+          return escolherCertificadoSiga(db, companyId, alvo)?.id ?? null
+        },
       })
       const resultado = await runSigaAutomaticoTick({
         db,
@@ -1401,6 +1408,43 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
     },
   )
 
+  // Fotografia da coleta de saída (SIGA → fila por chave → SVRS). Somente
+  // leitura: é o que o operador abre para provar que a fila anda (ou por quê
+  // não anda), sem precisar de log.
+  handle(IPC.dfe.saidas.status, null, async () => {
+    assertEnabled(deps)
+    return montarStatusSaida(db, { orquestradorModo: modoOrquestradorDoAmbiente() })
+  })
+
+  // Reabre meses encerrados como `sem-dados`. Ação EXPLÍCITA do operador: o
+  // veredito de não-contribuinte pode ter sido falso (sessão não autenticada,
+  // página vazia por atraso), e sem isto o mês ficava perdido para sempre.
+  handle(
+    IPC.dfe.saidas.reabrir,
+    z
+      .object({
+        companyId: z.string().min(1).optional(),
+        periodoIni: z
+          .string()
+          .regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'periodoIni invalido (AAAA-MM)')
+          .optional(),
+        periodoFim: z
+          .string()
+          .regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'periodoFim invalido (AAAA-MM)')
+          .optional(),
+      })
+      .optional(),
+    async (input) => {
+      assertEnabled(deps)
+      const reabertas = competenciasRepo.reabrirSemDados(db, input ?? {})
+      deps.audit?.('dfe.siga_reabrir_sem_dados', 'app', input?.companyId ?? null, {
+        reabertas,
+        periodoIni: input?.periodoIni ?? null,
+        periodoFim: input?.periodoFim ?? null,
+      })
+      return { reabertas }
+    },
+  )
   // ---------------------------------------------------------------------------
   // Fila dedicada do portal (SIGA / 641): download por chave com o A1.
   // ---------------------------------------------------------------------------

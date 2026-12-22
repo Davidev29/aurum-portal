@@ -144,14 +144,16 @@ export async function runDfePortalTick(deps: DfePortalWorkerDeps): Promise<DfePo
   if (!deps.shouldStop?.() && deps.enableChaveRecovery) {
     try {
       // Migra aos poucos o limbo do portal (captcha) para o caminho DF-e.
-      backfillPortalJobsToChaves(deps.db, 5)
+      backfillPortalJobsToChaves(deps.db, 50)
       // Devolve à fila documentos próprios presos com apenas resumo no acervo.
-      backfillDocumentosResumoToChaves(deps.db, 5)
+      backfillDocumentosResumoToChaves(deps.db, 50)
       chaves = await runChaveRecoveryTick({
         db: deps.db,
         getSettings: deps.getSettings,
         isVaultUnlocked: deps.isVaultUnlocked,
         vault: deps.vault,
+        broadcast: deps.broadcast,
+        audit: deps.audit,
         rootPath: settings.filesRoot?.path,
         maxPerRun: deps.maxChavesPerTick ?? 5,
         pacingMs: 1_500,

@@ -42,6 +42,7 @@ import { startDfeIntegrityWorker } from './dfe/dfe-integrity-worker'
 import { isAppVaultUnlocked } from './app-lock-state'
 import { startDfePortalWorker } from './dfe/dfe-portal-worker'
 import { startDfeSigaAutomatico } from './dfe/dfe-siga-automatica-worker'
+import { modoOrquestradorDoAmbiente } from './dfe/dfe-saida-status'
 import { createDfeVerifyPool } from './dfe/dfe-worker-client'
 import { criarEspecialistas } from './dfe/orquestrador/adaptadores'
 import { criarRegistro } from './dfe/orquestrador/registro-especialistas'
@@ -556,12 +557,7 @@ if (!singleInstance) {
         // Orquestrador autônomo da coleta de saída: `shadow` só observa e
         // materializa; `on` despacha especialistas e assume as lanes antigas
         // (dono único do agendamento). `off` desliga tudo.
-        const modoOrquestrador =
-          process.env.AURUMBIT_ORQUESTRADOR === 'on'
-            ? 'on'
-            : process.env.AURUMBIT_ORQUESTRADOR === 'off'
-              ? 'off'
-              : 'shadow'
+        const modoOrquestrador = modoOrquestradorDoAmbiente()
         stopDfeIntegrityWorkerFn = startDfeIntegrityWorker({
           db,
           getSettings: () => getSettings(db),
@@ -602,7 +598,9 @@ if (!singleInstance) {
           // Mesmo worker serial, mesmo A1: drena a fila de NF-e por chave
           // (DF-e) e a verificação diária de status antes de dormir.
           enableChaveRecovery: modoOrquestrador !== 'on',
-          maxChavesPerTick: 1,
+          // Usa a janela SVRS inteira no tick em vez de 1 chave a cada 2 min:
+          // a quota horária é o limite real e o lote para sozinho ao esgotá-la.
+          maxChavesPerTick: 10,
           enableStatusCheck: modoOrquestrador !== 'on',
           maxStatusPerTick: 20,
         })
@@ -617,6 +615,19 @@ if (!singleInstance) {
           // Sessão SIGA invisível: autentica por certificado e executa a
           // exportação XLSX/baixa o arquivo por dentro do app, sem UI.
           sessions: manager ?? undefined,
+          broadcast,
+          audit: (tipo, entidade, entityId, metadata) => {
+            try {
+              appendAuditEvent(db, {
+                type: tipo,
+                entity: entidade,
+                entityId,
+                metadata: metadata ?? {},
+              })
+            } catch {
+              /* auditoria nunca bloqueia o worker */
+            }
+          },
           bootDelayMs: 60_000,
           tickMs: 6 * 60 * 60_000,
           // Teto por tick com rotação: não saturar o SIGA com ~60 empresas.

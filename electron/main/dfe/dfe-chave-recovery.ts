@@ -331,6 +331,8 @@ async function processarJob(
   // Portal SVRS por certificado: cobre o emitente (641) e a NFC-e (618), que a
   // distribuição nunca entrega. É a via autônoma das notas próprias.
   let svrsDetalhe: string | null = null
+  // Falha de rede/5xx do portal não pode virar espera de 48/72 h: é transitória.
+  let svrsTransitorio = false
   const tentarSvrs =
     !res ||
     res.outcome === 'sem-acesso' ||
@@ -374,13 +376,31 @@ async function processarJob(
         return { status: 'bloqueado', detail: 'svrs-bloqueado', stopBatch: true }
       } else {
         svrsDetalhe = svrs.mensagem ?? svrs.status
+        svrsTransitorio = svrs.status === 'erro'
       }
     } catch (err) {
+      svrsTransitorio = true
       svrsDetalhe = sanitizeDfePortalError(err instanceof Error ? err.message : String(err), 300)
     }
   }
 
   if (!res) {
+    // Sem resposta do DF-e e o SVRS falhou de forma transitória: retry curto
+    // com backoff, nunca a espera longa de "sem acesso".
+    if (svrsTransitorio) {
+      const attempts = job.attempts + 1
+      const terminal = attempts >= MAX_ATTEMPTS_ERRO
+      patchUnlessCancelled(db, job.id, {
+        status: 'erro',
+        attempts,
+        nextRetryAt: terminal ? null : new Date(nowMs + backoffMs(attempts)).toISOString(),
+        lastError: sanitizeDfePortalError(
+          `Portal SVRS indisponível: ${svrsDetalhe ?? 'falha transitória'}`,
+          500,
+        ),
+      })
+      return { status: 'erro', detail: 'svrs-transitorio' }
+    }
     res = {
       saved: false,
       cStat: '',

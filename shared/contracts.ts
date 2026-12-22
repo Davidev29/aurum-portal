@@ -386,6 +386,10 @@ export const IPC = {
       importar: 'dfe:saidas:importar',
       /** Executa agora a coleta de chaves de saída no SIGA (sob demanda). */
       sigaRunNow: 'dfe:saidas:sigaRunNow',
+      /** Fotografia legível da coleta de saída (SIGA, fila por chave, SVRS). */
+      status: 'dfe:saidas:status',
+      /** Reabre competências encerradas como `sem-dados` (ação explícita). */
+      reabrir: 'dfe:saidas:reabrir',
     },
     // Recuperação de NF-e por chave de acesso (fila durável).
     chaves: {
@@ -2980,6 +2984,12 @@ export interface AurumBitPortalApi {
       sigaRunNow?(input?: {
         companyId?: string
         modelos?: Array<'55' | '65'>
+        periodoIni?: string
+        periodoFim?: string
+      }): Promise<unknown>
+      status?(): Promise<unknown>
+      reabrir?(input?: {
+        companyId?: string
         periodoIni?: string
         periodoFim?: string
       }): Promise<unknown>
