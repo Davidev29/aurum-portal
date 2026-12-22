@@ -28,6 +28,14 @@ export interface LoopbackAuthResult extends OAuthTokens {
 /** @deprecated use LoopbackAuthResult */
 export type GoogleAuthResult = LoopbackAuthResult
 
+/**
+ * Porta fixa preferida do loopback. RFC 8252 aceita qualquer porta, mas uma
+ * porta estável permite cadastrar o URI exato em credenciais OAuth do tipo
+ * "Aplicativo Web" (Google) ou plataforma "Web" (Entra ID), que exigem
+ * correspondência exata. Se a porta estiver ocupada, cai para porta efêmera.
+ */
+export const OAUTH_LOOPBACK_PORT = 42813
+
 export interface RunLoopbackAuthInput {
   provider: OAuthProvider
   clientId: string
@@ -38,8 +46,13 @@ export interface RunLoopbackAuthInput {
   signal?: AbortSignal
   /** Como abrir o navegador; padrão importa `shell` do Electron tardiamente. */
   openExternal?: (url: string) => Promise<void>
-  /** Recebe a URL de consentimento assim que o servidor local estiver pronto. */
-  onAuthorizationUrl?: (url: string) => void
+  /** Porta fixa preferida; 0/ausente usa porta efêmera. */
+  preferredPort?: number
+  /**
+   * Recebe a URL de consentimento e o redirect_uri loopback efetivo (porta
+   * real) assim que o servidor local estiver pronto.
+   */
+  onAuthorizationUrl?: (url: string, redirectUri: string) => void
   fetchImpl?: typeof fetch
   endpoints?: OAuthEndpoints
   scope?: string
@@ -74,14 +87,39 @@ interface VerifiedEmail {
  * endpoint por TLS). Google sinaliza `email_verified`; Microsoft usa
  * `preferred_username`/`email` como identidade da conta (não há claim de
  * verificação). Zoho fica para o userinfo.
+ *
+ * A assinatura não é revalidada (o token veio por TLS direto do token
+ * endpoint, resposta ao nosso code+verifier), mas claims baratas de conferir
+ * (`aud`, `exp`, `iss`) são validadas para não aceitar um token de outro
+ * cliente/expirado.
  */
-function emailFromIdToken(idToken: string | undefined, provider: OAuthProvider): VerifiedEmail {
+function emailFromIdToken(
+  idToken: string | undefined,
+  provider: OAuthProvider,
+  clientId: string,
+): VerifiedEmail {
   try {
     const payload = (idToken ?? '').split('.')[1] ?? ''
     const claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
       email?: unknown
       preferred_username?: unknown
       email_verified?: unknown
+      aud?: unknown
+      exp?: unknown
+      iss?: unknown
+    }
+    if (typeof claims.aud === 'string' && claims.aud !== clientId) return { verified: false }
+    if (typeof claims.exp === 'number' && claims.exp * 1000 <= Date.now()) {
+      return { verified: false }
+    }
+    if (typeof claims.iss === 'string') {
+      const issuerOk =
+        provider === 'google'
+          ? claims.iss === 'https://accounts.google.com' || claims.iss === 'accounts.google.com'
+          : provider === 'microsoft'
+            ? claims.iss.startsWith('https://login.microsoftonline.com/')
+            : true
+      if (!issuerOk) return { verified: false }
     }
     const email =
       typeof claims.email === 'string'
@@ -112,6 +150,7 @@ async function fetchUserInfoEmail(
   try {
     const response = await fetchImpl(endpoint, {
       headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' },
+      signal: AbortSignal.timeout(30_000),
     })
     if (!response.ok) return { verified: false }
     const data = (await response.json()) as {
@@ -149,6 +188,8 @@ export async function runLoopbackAuth(input: RunLoopbackAuthInput): Promise<Loop
   const waitForCode = (): Promise<{ code: string; redirectUri: string; close: () => void }> =>
     new Promise((resolve, reject) => {
       let settled = false
+      /** URI real do loopback; só existe depois que o servidor escuta. */
+      let redirectUri: string | null = null
       const server = createServer((req, res) => {
         try {
           // RFC 8252 §8.3: só aceitar retorno no loopback esperado, não em
@@ -166,6 +207,13 @@ export async function runLoopbackAuth(input: RunLoopbackAuthInput): Promise<Loop
           const error = url.searchParams.get('error')
           const code = url.searchParams.get('code')
           const returnedState = url.searchParams.get('state')
+          // RFC 6749 §4.1.2.1: o state volta tanto no sucesso quanto no erro.
+          // Validar antes de honrar `error` impede que um callback forjado no
+          // loopback (qualquer processo local alcança a porta) aborte o login.
+          if (returnedState !== state) {
+            res.writeHead(400).end()
+            return
+          }
           if (error) {
             res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' }).end(FAILURE_HTML)
             const message =
@@ -173,11 +221,13 @@ export async function runLoopbackAuth(input: RunLoopbackAuthInput): Promise<Loop
                 ? 'Você cancelou o acesso no provedor. Nenhuma conta foi criada.'
                 : error === 'admin_policy_enforced'
                   ? 'O administrador do Workspace bloqueou este aplicativo. Peça a autorização do Client ID.'
-                  : 'O provedor recusou o consentimento. Confira o tipo de app (Desktop) e os usuários de teste.'
+                  : error === 'redirect_uri_mismatch' || error === 'invalid_redirect_uri'
+                    ? 'O provedor recusou o URI de retorno. Use uma credencial do tipo "App para computador (Desktop)" ou cadastre exatamente o URI loopback mostrado no aplicativo.'
+                    : 'O provedor recusou o consentimento. Confira o tipo de app (Desktop) e os usuários de teste.'
             finish(new OAuthError(error, 400, message))
             return
           }
-          if (!code || returnedState !== state) {
+          if (!code) {
             res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' }).end(FAILURE_HTML)
             finish(new OAuthError('invalid_state', 400, 'Resposta de retorno inválida'))
             return
@@ -190,7 +240,15 @@ export async function runLoopbackAuth(input: RunLoopbackAuthInput): Promise<Loop
       })
 
       const timer = setTimeout(() => {
-        finish(new OAuthError('oauth_timeout', 408, 'O login no navegador expirou'))
+        // O caso mais comum de "nada aconteceu" é a página do provedor ter
+        // recusado o redirect_uri: o navegador nunca volta ao loopback.
+        finish(
+          new OAuthError(
+            'oauth_timeout',
+            408,
+            `O login no navegador não retornou em ${Math.round(timeoutMs / 1000)} s. Se o provedor mostrou "redirect_uri_mismatch", a credencial OAuth não aceita ${redirectUri ?? 'o URI loopback'}: no Google use o tipo "App para computador (Desktop)"; em "Aplicativo Web" cadastre exatamente esse URI.`,
+          ),
+        )
       }, timeoutMs)
 
       const finish = (error: OAuthError | null, code?: string) => {
@@ -198,14 +256,12 @@ export async function runLoopbackAuth(input: RunLoopbackAuthInput): Promise<Loop
         settled = true
         clearTimeout(timer)
         input.signal?.removeEventListener('abort', onAbort)
-        const address = server.address()
-        const port = address && typeof address === 'object' ? address.port : 0
         server.close()
         if (error) reject(error)
         else
           resolve({
             code: code as string,
-            redirectUri: `http://127.0.0.1:${port}/oauth/callback`,
+            redirectUri: redirectUri as string,
             close: () => undefined,
           })
       }
@@ -217,43 +273,56 @@ export async function runLoopbackAuth(input: RunLoopbackAuthInput): Promise<Loop
       }
       input.signal?.addEventListener('abort', onAbort, { once: true })
 
-      server.on('error', (error) => finish(new OAuthError('loopback_failed', 500, error.message)))
-      server.listen(0, '127.0.0.1', () => {
-        const address = server.address()
-        const port = address && typeof address === 'object' ? address.port : 0
-        const redirectUri = `http://127.0.0.1:${port}/oauth/callback`
-        const authUrl = buildAuthorizationUrl({
-          provider: input.provider,
-          clientId: input.clientId,
-          redirectUri,
-          state,
-          challenge,
-          loginHint: input.loginHint,
-          // Google/Zoho só emitem refresh_token com consentimento explícito.
-          prompt:
-            input.prompt ??
-            (input.provider === 'google' || input.provider === 'zoho' ? 'consent' : undefined),
-          scope: input.scope,
-          endpoints: input.endpoints,
-        })
-        input.onAuthorizationUrl?.(authUrl)
-        const open = async () => {
-          if (input.openExternal) return input.openExternal(authUrl)
-          const { shell } = await import('electron')
-          await shell.openExternal(authUrl)
-        }
-        open().catch((error: unknown) =>
-          finish(
-            new OAuthError(
-              'browser_open_failed',
-              500,
-              `Não foi possível abrir o navegador (${
-                error instanceof Error ? error.message : 'erro desconhecido'
-              }). Abra manualmente: ${authUrl}`,
+      const listen = (port: number) => {
+        server.listen(port, '127.0.0.1', () => {
+          const address = server.address()
+          const boundPort = address && typeof address === 'object' ? address.port : 0
+          redirectUri = `http://127.0.0.1:${boundPort}/oauth/callback`
+          const authUrl = buildAuthorizationUrl({
+            provider: input.provider,
+            clientId: input.clientId,
+            redirectUri,
+            state,
+            challenge,
+            loginHint: input.loginHint,
+            // Google/Zoho só emitem refresh_token com consentimento explícito.
+            prompt:
+              input.prompt ??
+              (input.provider === 'google' || input.provider === 'zoho' ? 'consent' : undefined),
+            scope: input.scope,
+            endpoints: input.endpoints,
+          })
+          input.onAuthorizationUrl?.(authUrl, redirectUri)
+          const open = async () => {
+            if (input.openExternal) return input.openExternal(authUrl)
+            const { shell } = await import('electron')
+            await shell.openExternal(authUrl)
+          }
+          open().catch((error: unknown) =>
+            finish(
+              new OAuthError(
+                'browser_open_failed',
+                500,
+                `Não foi possível abrir o navegador (${
+                  error instanceof Error ? error.message : 'erro desconhecido'
+                }). Abra manualmente: ${authUrl}`,
+              ),
             ),
-          ),
-        )
+          )
+        })
+      }
+
+      let retriedEphemeral = false
+      server.on('error', (error: NodeJS.ErrnoException) => {
+        // Porta preferida ocupada: outra porta efêmera também é válida.
+        if (error.code === 'EADDRINUSE' && !retriedEphemeral) {
+          retriedEphemeral = true
+          listen(0)
+          return
+        }
+        finish(new OAuthError('loopback_failed', 500, error.message))
       })
+      listen(input.preferredPort ?? 0)
     })
 
   const { code, redirectUri } = await waitForCode()
@@ -268,10 +337,14 @@ export async function runLoopbackAuth(input: RunLoopbackAuthInput): Promise<Loop
   })
   // id_token é assinado pelo provedor; userinfo é fallback. Nunca aceitar
   // e-mail não verificado para criar/vincular uma conta de escritório.
-  const fromIdToken = emailFromIdToken(tokens.idToken, input.provider)
-  const profile = fromIdToken.verified
-    ? fromIdToken
-    : await fetchUserInfoEmail(input.provider, tokens.accessToken, fetchImpl)
+  const fromIdToken = emailFromIdToken(tokens.idToken, input.provider, input.clientId)
+  // No Microsoft o UPN do id_token não é endereço verificado; o /me (mail)
+  // manda, com o UPN só como fallback se o userinfo falhar.
+  const preferUserInfo = input.provider === 'microsoft' || !fromIdToken.verified
+  const fromUserInfo = preferUserInfo
+    ? await fetchUserInfoEmail(input.provider, tokens.accessToken, fetchImpl)
+    : { verified: false }
+  const profile = fromUserInfo.verified ? fromUserInfo : fromIdToken
   return {
     ...tokens,
     email: profile.verified ? profile.email : undefined,

@@ -184,10 +184,25 @@ describe('e-mail — cliente Microsoft Graph', () => {
     expect(result.deltaLink).toBe(deltaLink)
     expect(requests).toHaveLength(2)
     const first = new URL(requests[0]!.url)
-    expect(first.pathname).toBe('/v1.0/me/messages/delta')
+    expect(first.pathname).toBe('/v1.0/me/mailFolders/inbox/messages/delta')
     expect(first.searchParams.get('$top')).toBe('10')
     expect(first.searchParams.get('$select')).toContain('internetMessageId')
     expect(requests[1]!.url).toBe(nextLink)
+  })
+
+  it('ignora tombstones (@removed) do delta', async () => {
+    const deltaLink =
+      'https://graph.example.test/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=final'
+    const { client } = createClient([
+      () =>
+        jsonResponse({
+          value: [summaryJson('m1'), { '@removed': { reason: 'deleted' }, id: 'm2' }],
+          '@odata.deltaLink': deltaLink,
+        }),
+    ])
+    const result = await client.listMessages({})
+    expect(result.messages.map((message) => message.id)).toEqual(['m1'])
+    expect(result.deltaLink).toBe(deltaLink)
   })
 
   it('usa o deltaLink persistido sem acrescentar parâmetros', async () => {

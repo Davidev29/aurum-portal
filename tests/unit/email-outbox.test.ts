@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { eq } from 'drizzle-orm'
 import { createDatabase } from '../../electron/main/db/database'
+import { emailOutbox } from '../../electron/main/db/schema'
 import { createEmailAccount, getEmailOutbox } from '../../electron/main/email/repository'
 import { enqueueEmail, processEmailOutbox } from '../../electron/main/email/outbox'
 import { saveEmailSecret } from '../../electron/main/email/credentials'
@@ -102,6 +104,79 @@ describe('e-mail — outbox', () => {
       })
       expect(result.processed).toBe(0)
       expect(transport.sent).toHaveLength(0)
+    } finally {
+      close()
+    }
+  })
+
+  it('claim atômico: dois processadores simultâneos enviam uma única vez', async () => {
+    const { db, close, vault, account } = setup()
+    try {
+      const item = enqueueEmail(db, vault, {
+        accountId: account.id,
+        to: [{ name: null, address: 'cliente@exemplo.com' }],
+        subject: 'Concorrente',
+        body: 'corpo',
+        idempotencyKey: 'teste:claim',
+      })
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      const sent: string[] = []
+      const deps = {
+        db,
+        vault,
+        getSettings: () => DEFAULT_SETTINGS,
+        transportFactory: () => ({
+          async send(message: { subject: string }) {
+            sent.push(message.subject)
+            await gate
+            return { providerMessageId: '<claim@teste>' }
+          },
+          async test() {},
+        }),
+        now: () => new Date('2026-01-01T12:00:00.000Z'),
+      }
+      const first = processEmailOutbox(deps)
+      const second = processEmailOutbox(deps)
+      release()
+      const [a, b] = await Promise.all([first, second])
+      expect(sent).toHaveLength(1)
+      expect(a.processed + b.processed).toBe(1)
+      expect(getEmailOutbox(db, item.id)?.status).toBe('sent')
+    } finally {
+      close()
+    }
+  })
+
+  it('envio interrompido há mais de 10 min vira atenção sem reenvio cego', async () => {
+    const { db, close, vault, account, transport } = setup()
+    try {
+      const item = enqueueEmail(db, vault, {
+        accountId: account.id,
+        to: [{ name: null, address: 'cliente@exemplo.com' }],
+        subject: 'Interrompido',
+        body: 'corpo',
+        idempotencyKey: 'teste:interrompido',
+      })
+      // Simula crash durante o envio: ficou "sending" com timestamp antigo.
+      db.update(emailOutbox)
+        .set({ status: 'sending', updatedAt: '2026-01-01T11:00:00.000Z' })
+        .where(eq(emailOutbox.id, item.id))
+        .run()
+      const result = await processEmailOutbox({
+        db,
+        vault,
+        getSettings: () => DEFAULT_SETTINGS,
+        transportFactory: () => transport,
+        now: () => new Date('2026-01-01T12:00:00.000Z'),
+      })
+      expect(result.processed).toBe(0)
+      expect(transport.sent).toHaveLength(0)
+      const row = getEmailOutbox(db, item.id)
+      expect(row?.status).toBe('attention')
+      expect(row?.lastErrorCode).toBe('send_state_unknown')
     } finally {
       close()
     }

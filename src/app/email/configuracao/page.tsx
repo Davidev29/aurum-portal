@@ -132,21 +132,21 @@ export default function EmailSettingsPage() {
     try {
       const clientId = draft.emailGoogleOAuthClientId.trim()
       const currentId = settings?.emailGoogleOAuthClientId?.trim() ?? ''
-      // Trocar só o Client ID deve apagar o segredo antigo (o Google mostra o
-      // segredo apenas uma vez); '' é o sinal de remoção para o Main.
-      if (clientId && (googleSecret.trim() || clientId !== currentId)) {
+      // Trocar o Client ID (inclusive apagar) deve reconciliar o segredo antigo
+      // (o Google mostra o segredo apenas uma vez); sem Client ID não há segredo.
+      if (clientId !== currentId || googleSecret.trim()) {
         await setGoogleConfig.mutateAsync({
           clientId,
-          clientSecret: googleSecret.trim(),
+          clientSecret: clientId ? googleSecret.trim() : '',
         })
         setGoogleSecret('')
       }
       const msClientId = draft.emailMicrosoftOAuthClientId.trim()
       const msCurrentId = settings?.emailMicrosoftOAuthClientId?.trim() ?? ''
-      if (msClientId && (microsoftSecret.trim() || msClientId !== msCurrentId)) {
+      if (msClientId !== msCurrentId || microsoftSecret.trim()) {
         await setMicrosoftConfig.mutateAsync({
           clientId: msClientId,
-          clientSecret: microsoftSecret.trim(),
+          clientSecret: msClientId ? microsoftSecret.trim() : '',
         })
         setMicrosoftSecret('')
       }
@@ -300,15 +300,24 @@ export default function EmailSettingsPage() {
                   dos operadores como usuários de teste se o app estiver em Testing; crie a
                   credencial do tipo <strong>App para computador (Desktop)</strong> — o loopback{' '}
                   <code className="font-mono">http://127.0.0.1:&lt;porta&gt;/oauth/callback</code> é
-                  aceito automaticamente, mas não com uma credencial do tipo "Aplicativo Web". Cole
-                  o Client ID aqui; o segredo é <strong>opcional</strong> em app Desktop (PKCE) e
-                  fica cifrado no cofre quando informado. Depois conecte em Contas de e-mail →
-                  Entrar com o Google. Após atualizar o aplicativo, reinicie-o para carregar o fluxo
-                  OAuth do Main. As variáveis de ambiente{' '}
-                  <code className="font-mono">AURUMBIT_GOOGLE_CLIENT_ID</code> e{' '}
-                  <code className="font-mono">AURUMBIT_GOOGLE_CLIENT_SECRET</code> têm prioridade
+                  aceito automaticamente. Com uma credencial do tipo "Aplicativo Web" o URI precisa
+                  ser cadastrado exatamente igual ao mostrado na tela de espera do login (o app
+                  prefere uma porta estável). Cole o Client ID aqui; o segredo é{' '}
+                  <strong>opcional</strong> em app Desktop (PKCE) e fica cifrado no cofre quando
+                  informado. Depois conecte em Contas de e-mail → Entrar com o Google. Após
+                  atualizar o aplicativo, reinicie-o para carregar o fluxo OAuth do Main. As
+                  variáveis de ambiente <code className="font-mono">AURUMBIT_GOOGLE_CLIENT_ID</code>{' '}
+                  e <code className="font-mono">AURUMBIT_GOOGLE_CLIENT_SECRET</code> têm prioridade
                   quando definidas.
                 </p>
+                {googleOAuthStatusQ.data?.clientIdSource === 'env' ? (
+                  <Alert variant="warning" title="O Client ID efetivo vem do ambiente">
+                    A variável <code className="font-mono">AURUMBIT_GOOGLE_CLIENT_ID</code> tem
+                    prioridade sobre o campo abaixo. Se ela aponta para outro app OAuth, o valor
+                    digitado é ignorado e o login pode falhar com{' '}
+                    <code className="font-mono">redirect_uri_mismatch</code>.
+                  </Alert>
+                ) : null}
                 <div className="grid gap-4 sm:grid-cols-2">
                   <Field
                     label="Client ID"
@@ -369,6 +378,13 @@ export default function EmailSettingsPage() {
                   <code className="font-mono">AURUMBIT_MICROSOFT_CLIENT_SECRET</code> têm
                   prioridade.
                 </p>
+                {microsoftOAuthStatusQ.data?.clientIdSource === 'env' ? (
+                  <Alert variant="warning" title="O Client ID efetivo vem do ambiente">
+                    A variável <code className="font-mono">AURUMBIT_MICROSOFT_CLIENT_ID</code> tem
+                    prioridade sobre o campo abaixo; o valor digitado é ignorado enquanto ela
+                    existir.
+                  </Alert>
+                ) : null}
                 <div className="grid gap-4 sm:grid-cols-2">
                   <Field
                     label="Client ID"

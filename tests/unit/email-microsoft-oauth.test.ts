@@ -60,6 +60,7 @@ describe('e-mail — login Microsoft (OAuth2/Graph) no container', () => {
         configured: true,
         clientIdConfigured: true,
         secretConfigured: false,
+        clientIdSource: 'settings',
       })
       container.setMicrosoftOAuthConfig({ clientId: 'ms-client-id', clientSecret: 'segredo' })
       expect(container.microsoftOAuthStatus().secretConfigured).toBe(true)
@@ -120,7 +121,7 @@ describe('e-mail — login Microsoft (OAuth2/Graph) no container', () => {
     }
   })
 
-  it('testa a conta Graph chamando o /me/messages/delta', async () => {
+  it('testa a conta Graph chamando o delta da INBOX', async () => {
     const { db, close, vault, container } = setup()
     try {
       container.setMicrosoftOAuthConfig({ clientId: 'ms-client-id' })
@@ -153,7 +154,34 @@ describe('e-mail — login Microsoft (OAuth2/Graph) no container', () => {
       vi.stubGlobal('fetch', fetchMock)
       const result = await container.testAccount(account.id)
       expect(result.ok).toBe(true)
-      expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/me/messages/delta')
+      expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/me/mailFolders/inbox/messages/delta')
+    } finally {
+      close()
+    }
+  })
+
+  it('reconcilia transporte ao trocar OAuth2 por senha e apaga tokens órfãos', () => {
+    const { db, close, vault, container } = setup()
+    try {
+      const account = createEmailAccount(db, {
+        label: 'Escritório',
+        provider: 'microsoft',
+        emailAddress: 'contato@empresa.com',
+        authKind: 'oauth2',
+        transport: 'microsoft_graph',
+      })
+      saveEmailSecret(db, vault, account.id, 'access_token', 'token-graph')
+      saveEmailSecret(db, vault, account.id, 'refresh_token', 'refresh-graph')
+
+      const updated = container.updateAccount({
+        id: account.id,
+        authKind: 'password',
+        password: 'senha-nova',
+      })
+      expect(updated.transport).toBe('smtp_imap')
+      expect(readEmailSecret(db, vault, account.id, 'access_token')).toBeNull()
+      expect(readEmailSecret(db, vault, account.id, 'refresh_token')).toBeNull()
+      expect(readEmailSecret(db, vault, account.id, 'password')).toBe('senha-nova')
     } finally {
       close()
     }
@@ -191,6 +219,48 @@ describe('e-mail — outbox envia pelo Microsoft Graph', () => {
       expect(result.sent).toBe(1)
       expect(getEmailOutbox(db, item.id)?.status).toBe('sent')
       expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/me/sendMail')
+    } finally {
+      close()
+    }
+  })
+
+  it('trata 401 do Graph como reconexão terminal, não como erro SMTP', async () => {
+    const { db, close, vault } = setup()
+    try {
+      const account = createEmailAccount(db, {
+        label: 'Escritório',
+        provider: 'microsoft',
+        emailAddress: 'contato@empresa.com',
+        authKind: 'oauth2',
+        transport: 'microsoft_graph',
+      })
+      const item = enqueueEmail(db, vault, {
+        accountId: account.id,
+        to: [{ name: null, address: 'cliente@exemplo.com' }],
+        subject: 'Documentos',
+        body: 'Segue o documento.',
+        idempotencyKey: 'graph:401',
+      })
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(
+          async () =>
+            new Response(
+              JSON.stringify({ error: { code: 'InvalidAuthenticationToken', message: 'x' } }),
+              { status: 401, headers: { 'Content-Type': 'application/json' } },
+            ),
+        ),
+      )
+      const result = await processEmailOutbox({
+        db,
+        vault,
+        getSettings: () => readSettings(db),
+        accessTokenForAccount: async () => 'token-expirado',
+      })
+      expect(result.failed).toBe(1)
+      const row = getEmailOutbox(db, item.id)
+      expect(row?.status).toBe('attention')
+      expect(row?.lastErrorCode).toBe('oauth_reconnect_required')
     } finally {
       close()
     }

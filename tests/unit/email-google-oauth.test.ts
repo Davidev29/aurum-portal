@@ -53,6 +53,7 @@ describe('e-mail — login Google (OAuth2) no container', () => {
         configured: true,
         clientIdConfigured: true,
         secretConfigured: true,
+        clientIdSource: 'settings',
       })
       // O segredo NÃO vai para email_credentials (kind/FK de contas): fica
       // selado na linha própria de settings e não volta para o renderer.
@@ -107,6 +108,7 @@ describe('e-mail — login Google (OAuth2) no container', () => {
         configured: true,
         clientIdConfigured: true,
         secretConfigured: false,
+        clientIdSource: 'settings',
       })
       container.setGoogleOAuthConfig({
         clientId: 'client-id-teste',

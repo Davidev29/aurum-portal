@@ -26,22 +26,31 @@ import { logger } from '../logger'
 import type { VaultService } from '../vault/service'
 import { saveSettings } from '../db/seed'
 import { readEmailSecret, saveEmailSecret } from './credentials'
-import { OAuthError, defaultOAuthEndpoints, refreshAccessToken, type OAuthTokens } from './oauth'
 import {
+  OAuthError,
+  defaultOAuthEndpoints,
+  defaultOAuthScopes,
+  refreshAccessToken,
+  type OAuthTokens,
+} from './oauth'
+import {
+  OAUTH_LOOPBACK_PORT,
   runGoogleLoopbackAuth,
   runLoopbackAuth,
   type GoogleAuthResult,
   type RunGoogleLoopbackAuthInput,
 } from './oauth-flow'
 import type { EmailGoogleOAuthStatus } from '../../../shared/contracts'
-import { syncEmailAccount } from './imap'
+import { syncEmailAccount, verifyImapCredentials, type ImapClientFactory } from './imap'
 import { syncGraphAccount } from './graph-sync'
 import { GraphError, createGraphClient } from './graph'
 import { cancelEmailOutbox, enqueueEmail, processEmailOutbox, retryEmailOutbox } from './outbox'
 import {
   createEmailAccount as createAccountRow,
   deleteEmailAccount,
+  deleteEmailCredential,
   deleteEmailCredentials,
+  closeStaleEmailSyncRuns,
   getDefaultEmailAccount,
   getEmailAccount,
   getEmailCredential,
@@ -103,6 +112,8 @@ export interface EmailContainerInput {
   googleAuthRunner?: (input: RunGoogleLoopbackAuthInput) => Promise<GoogleAuthResult>
   /** Seam de teste do fluxo OAuth da Microsoft (loopback real por padrão). */
   microsoftAuthRunner?: (input: RunGoogleLoopbackAuthInput) => Promise<GoogleAuthResult>
+  /** Seam de teste do cliente IMAP usado pela sincronização. */
+  imapClientFactory?: ImapClientFactory
 }
 
 export interface CreateEmailAccountInput {
@@ -459,6 +470,8 @@ function deleteOAuthClientSecret(db: AppDatabase, provider: OAuthMailProvider): 
 interface OAuthClientConfig {
   clientId: string
   clientSecret?: string
+  /** De onde veio o Client ID efetivo (env tem prioridade silenciosa). */
+  source: 'env' | 'settings'
 }
 
 function resolveOAuthConfig(
@@ -470,10 +483,11 @@ function resolveOAuthConfig(
   const setup = OAUTH_SETUPS[provider]
   const envId = process.env[setup.envClientId]?.trim()
   const envSecret = process.env[setup.envClientSecret]?.trim()
-  const clientId = envId || getSettings()[setup.clientIdSetting]?.trim() || ''
+  const settingsId = getSettings()[setup.clientIdSetting]?.trim() || ''
+  const clientId = envId || settingsId
   if (!clientId) return null
   const clientSecret = envSecret || readOAuthClientSecret(db, vault, provider) || undefined
-  return { clientId, clientSecret }
+  return { clientId, clientSecret, source: envId ? 'env' : 'settings' }
 }
 
 function oauthStatus(
@@ -483,9 +497,9 @@ function oauthStatus(
   provider: OAuthMailProvider,
 ): EmailGoogleOAuthStatus {
   const setup = OAUTH_SETUPS[provider]
-  const clientIdConfigured = Boolean(
-    process.env[setup.envClientId]?.trim() || getSettings()[setup.clientIdSetting]?.trim(),
-  )
+  const envConfigured = Boolean(process.env[setup.envClientId]?.trim())
+  const settingsConfigured = Boolean(getSettings()[setup.clientIdSetting]?.trim())
+  const clientIdConfigured = envConfigured || settingsConfigured
   const secretConfigured = Boolean(
     process.env[setup.envClientSecret]?.trim() || readOAuthClientSecret(db, vault, provider),
   )
@@ -496,6 +510,9 @@ function oauthStatus(
     // inclusive na documentação do Google. Exigi-lo aqui fazia o botão
     // "Entrar com Google" parecer inerte quando só o Client ID foi preenchido.
     configured: clientIdConfigured,
+    // Env tem prioridade sobre o campo salvo: a UI precisa poder avisar que
+    // o valor digitado é ignorado (era uma causa silenciosa de mismatch).
+    clientIdSource: envConfigured ? 'env' : settingsConfigured ? 'settings' : null,
   }
 }
 
@@ -574,6 +591,12 @@ function describeGraphFailure(error: unknown): {
 }
 
 /**
+ * Single-flight por conta: duas renovações simultâneas do mesmo refresh token
+ * podem rotacioná-lo duas vezes (Microsoft rotaciona) e invalidar a primeira.
+ */
+const oauthRefreshes = new Map<string, Promise<string>>()
+
+/**
  * Access token OAuth2 válido para a conta (renova com o refresh_token quando
  * perto de expirar). Lança AppError com código estável para a UI traduzir:
  * `oauth_client_not_configured` ou `oauth_reconnect_required`.
@@ -610,34 +633,44 @@ async function getValidOAuthAccessToken(deps: {
       `A sessão com ${setup.label} expirou. Reconecte a conta para continuar.`,
     )
   }
-  try {
-    const tokens = await refreshAccessToken({
-      tokenEndpoint: defaultOAuthEndpoints(deps.provider).tokenEndpoint,
-      refreshToken,
-      clientId: config.clientId,
-      clientSecret: config.clientSecret,
-    })
-    saveOAuthTokens(deps.db, deps.vault, deps.account.id, tokens)
-    return tokens.accessToken
-  } catch (error) {
-    const code = error instanceof OAuthError ? error.code : 'unknown'
-    // Token revogado não volta a funcionar: purge local para evitar retry
-    // cego contra o endpoint do provedor a cada envio/sincronização.
-    if (code === 'invalid_grant') {
-      deleteEmailCredentials(deps.db, deps.account.id)
-      updateEmailAccount(deps.db, deps.account.id, {
-        status: 'auth_error',
-        lastError: `Sessão de ${setup.label} revogada; reconecte a conta.`,
+  const pendingRefresh = oauthRefreshes.get(deps.account.id)
+  if (pendingRefresh) return pendingRefresh
+  const refreshTask = (async (): Promise<string> => {
+    try {
+      const tokens = await refreshAccessToken({
+        tokenEndpoint: defaultOAuthEndpoints(deps.provider).tokenEndpoint,
+        refreshToken,
+        clientId: config.clientId,
+        clientSecret: config.clientSecret,
       })
-      logger.info('email.oauth_token_revoked', { provider: deps.account.provider })
+      saveOAuthTokens(deps.db, deps.vault, deps.account.id, tokens)
+      return tokens.accessToken
+    } catch (error) {
+      const code = error instanceof OAuthError ? error.code : 'unknown'
+      // Token revogado não volta a funcionar: purge local para evitar retry
+      // cego contra o endpoint do provedor a cada envio/sincronização.
+      if (code === 'invalid_grant') {
+        deleteEmailCredentials(deps.db, deps.account.id)
+        updateEmailAccount(deps.db, deps.account.id, {
+          status: 'auth_error',
+          lastError: `Sessão de ${setup.label} revogada; reconecte a conta.`,
+        })
+        logger.info('email.oauth_token_revoked', { provider: deps.account.provider })
+      }
+      const detail =
+        code === 'invalid_grant'
+          ? `A sessão com ${setup.label} foi revogada ou expirou. Reconecte a conta.`
+          : error instanceof OAuthError
+            ? error.message
+            : `Não foi possível renovar a sessão com ${setup.label}.`
+      throw oauthAppError('oauth_reconnect_required', detail)
     }
-    const detail =
-      code === 'invalid_grant'
-        ? `A sessão com ${setup.label} foi revogada ou expirou. Reconecte a conta.`
-        : error instanceof OAuthError
-          ? error.message
-          : `Não foi possível renovar a sessão com ${setup.label}.`
-    throw oauthAppError('oauth_reconnect_required', detail)
+  })()
+  oauthRefreshes.set(deps.account.id, refreshTask)
+  try {
+    return await refreshTask
+  } finally {
+    oauthRefreshes.delete(deps.account.id)
   }
 }
 
@@ -729,8 +762,14 @@ export function createEmailContainer(input: EmailContainerInput): EmailContainer
   let lastError: string | null = null
   let lastSyncAt = 0
   let lastPurgeAt = 0
+  /** Falhas consecutivas por conta: evita retry a cada minuto em erro persistente. */
+  const syncBackoff = new Map<string, { failures: number; nextAt: number }>()
+  const SYNC_BACKOFF_MS = [60_000, 120_000, 300_000, 900_000, 1_800_000]
+  /** Credencial recusada: nova tentativa espaçada (recupera se o servidor mudar). */
+  const AUTH_ERROR_RETRY_MS = 15 * 60_000
+  let syncInFlight: Promise<{ accounts: number; stored: number; errors: number }> | null = null
 
-  const processOutbox = async (): Promise<void> => {
+  const runOutbox = async (): Promise<void> => {
     if (!getSettings().emailModuleEnabled) return
     try {
       await processEmailOutbox({
@@ -755,12 +794,32 @@ export function createEmailContainer(input: EmailContainerInput): EmailContainer
     }
   }
 
-  const syncAll = async (): Promise<{ accounts: number; stored: number; errors: number }> => {
+  /** Single-flight da outbox: tick, envio manual, retry e broadcast não se sobrepõem. */
+  let outboxInFlight: Promise<void> | null = null
+  const processOutbox = (): Promise<void> => {
+    if (outboxInFlight) return outboxInFlight
+    const task = runOutbox().finally(() => {
+      if (outboxInFlight === task) outboxInFlight = null
+    })
+    outboxInFlight = task
+    return task
+  }
+
+  const runSyncAll = async (
+    manual = false,
+  ): Promise<{ accounts: number; stored: number; errors: number }> => {
     const settings = getSettings()
     const result = { accounts: 0, stored: 0, errors: 0 }
     if (!settings.emailModuleEnabled) return result
     for (const account of listEmailAccounts(db)) {
       if (account.status === 'disabled') continue
+      // Backoff por conta: erro transitório cresce 1→30 min; credencial
+      // recusada espera 15 min. Não desiste de vez: se o provedor for
+      // corrigido do lado do servidor, a conta se recupera sozinha.
+      if (!manual) {
+        const backoff = syncBackoff.get(account.id)
+        if (backoff && Date.now() < backoff.nextAt) continue
+      }
       result.accounts += 1
       try {
         const source = mailSourceOf(account)
@@ -781,6 +840,7 @@ export function createEmailContainer(input: EmailContainerInput): EmailContainer
             now: () => now().toISOString(),
           })
           result.stored += synced.stored
+          syncBackoff.delete(account.id)
           continue
         }
         const accessToken =
@@ -800,17 +860,57 @@ export function createEmailContainer(input: EmailContainerInput): EmailContainer
           settings,
           attachmentDir: input.attachmentDir,
           accessToken,
+          clientFactory: input.imapClientFactory,
           now: () => now().toISOString(),
         })
         result.stored += synced.stored
+        syncBackoff.delete(account.id)
       } catch (error) {
         result.errors += 1
         lastError = error instanceof Error ? error.message : String(error)
+        const failures = (syncBackoff.get(account.id)?.failures ?? 0) + 1
+        // O status atual (pós-falha) decide a espera: auth recusada = 15 min.
+        const authBlocked = getEmailAccount(db, account.id)?.status === 'auth_error'
+        syncBackoff.set(account.id, {
+          failures,
+          nextAt:
+            Date.now() +
+            (authBlocked
+              ? AUTH_ERROR_RETRY_MS
+              : (SYNC_BACKOFF_MS[Math.min(failures - 1, SYNC_BACKOFF_MS.length - 1)] ?? 1_800_000)),
+        })
       }
     }
+    // Sem falhas nesta rodada, o banner de erro antigo deixa de ser verdade.
+    if (result.errors === 0) lastError = null
     if (result.accounts > 0) lastRunAt = now().toISOString()
     if (result.stored > 0) input.broadcast?.('email:changed', null)
     return result
+  }
+
+  /**
+   * Single-flight: tick automático e "Sincronizar agora" não podem varrer as
+   * mesmas caixas ao mesmo tempo (cursor duplicado e logins concorrentes no
+   * provedor). Um pedido manual durante rodada automática roda de novo ao
+   * final, senão ele herdaria o backoff do modo automático.
+   */
+  let syncInFlightManual = false
+  const syncAll = (
+    manual = false,
+  ): Promise<{ accounts: number; stored: number; errors: number }> => {
+    if (syncInFlight) {
+      if (!manual || syncInFlightManual) return syncInFlight
+      return syncInFlight.then(() => syncAll(true))
+    }
+    const task = runSyncAll(manual).finally(() => {
+      if (syncInFlight === task) {
+        syncInFlight = null
+        syncInFlightManual = false
+      }
+    })
+    syncInFlight = task
+    syncInFlightManual = manual
+    return task
   }
 
   const runScheduleAction = async (schedule: ScheduleRow): Promise<void> => {
@@ -869,8 +969,11 @@ export function createEmailContainer(input: EmailContainerInput): EmailContainer
         ? { emailGoogleOAuthClientId: config.clientId }
         : { emailMicrosoftOAuthClientId: config.clientId },
     )
-    // '' = apagar segredo antigo (o provedor mostra o segredo só uma vez).
-    if (config.clientSecret === '') {
+    if (!config.clientId) {
+      // Sem Client ID não há como usar o segredo: apagar evita órfão no cofre.
+      deleteOAuthClientSecret(db, provider)
+    } else if (config.clientSecret === '') {
+      // '' = apagar segredo antigo (o provedor mostra o segredo só uma vez).
       deleteOAuthClientSecret(db, provider)
     } else if (config.clientSecret) {
       saveOAuthClientSecret(db, vault, provider, config.clientSecret)
@@ -903,6 +1006,15 @@ export function createEmailContainer(input: EmailContainerInput): EmailContainer
       (oauthInput?.accountId
         ? (getEmailAccount(db, oauthInput.accountId)?.emailAddress ?? undefined)
         : undefined)
+    // Um fluxo por provedor: um segundo login sobrescreveria o AbortController
+    // do primeiro, que ficaria não cancelável até o timeout.
+    const pending = oauthAborts.get(provider)
+    if (pending && !pending.signal.aborted) {
+      throw oauthAppError(
+        'oauth_in_progress',
+        `Já existe um login com ${setup.label} em andamento. Cancele antes de iniciar outro.`,
+      )
+    }
     const runner =
       provider === 'google'
         ? (input.googleAuthRunner ?? runGoogleLoopbackAuth)
@@ -912,6 +1024,7 @@ export function createEmailContainer(input: EmailContainerInput): EmailContainer
     logger.info(`email.oauth_${provider}_start`, {
       reconnect: Boolean(oauthInput?.accountId),
       hasLoginHint: Boolean(loginHint),
+      clientIdSource: config.source,
     })
     let tokens: Awaited<ReturnType<typeof runner>>
     const controller = new AbortController()
@@ -922,12 +1035,19 @@ export function createEmailContainer(input: EmailContainerInput): EmailContainer
         clientSecret: config.clientSecret,
         loginHint,
         signal: controller.signal,
-        onAuthorizationUrl: (url) => input.broadcast?.('email:oauthUrl', { url }),
+        preferredPort: OAUTH_LOOPBACK_PORT,
+        onAuthorizationUrl: (url, redirectUri) =>
+          input.broadcast?.('email:oauthUrl', { url, redirectUri }),
       })
     } catch (error) {
       logger.warn(`email.oauth_${provider}_failed`, {
         code: error instanceof OAuthError ? error.code : 'unknown',
-        message: error instanceof Error ? error.message.slice(0, 200) : 'erro desconhecido',
+        // A mensagem de browser_open_failed carrega a URL de consentimento
+        // (client_id, state): nunca mandar URL para o log.
+        message:
+          error instanceof Error
+            ? error.message.replace(/https?:\/\/\S+/g, '[url]').slice(0, 200)
+            : 'erro desconhecido',
       })
       throw error
     } finally {
@@ -949,7 +1069,8 @@ export function createEmailContainer(input: EmailContainerInput): EmailContainer
         `O ${setup.label} não confirmou um e-mail verificado para esta conta. Tente novamente.`,
       )
     }
-    if (provider === 'google' && !tokens.scopes.includes('https://mail.google.com/')) {
+    const grantedScopes = tokens.scopes.length ? tokens.scopes : defaultOAuthScopes(provider)
+    if (provider === 'google' && !grantedScopes.includes('https://mail.google.com/')) {
       throw oauthAppError(
         'oauth_scope_missing',
         'O consentimento não concedeu acesso ao Gmail (IMAP/SMTP). Reconecte e aceite todas as permissões.',
@@ -957,8 +1078,8 @@ export function createEmailContainer(input: EmailContainerInput): EmailContainer
     }
     if (
       provider === 'microsoft' &&
-      (!tokens.scopes.some((scope) => /Mail\.Read$/i.test(scope)) ||
-        !tokens.scopes.some((scope) => /Mail\.Send$/i.test(scope)))
+      (!grantedScopes.some((scope) => /Mail\.Read$/i.test(scope)) ||
+        !grantedScopes.some((scope) => /Mail\.Send$/i.test(scope)))
     ) {
       throw oauthAppError(
         'oauth_scope_missing',
@@ -975,6 +1096,19 @@ export function createEmailContainer(input: EmailContainerInput): EmailContainer
           : 'microsoft'
 
     let row = oauthInput?.accountId ? getEmailAccount(db, oauthInput.accountId) : null
+    // Reconectar não pode trocar silenciosamente a identidade da conta: os
+    // tokens do consentimento iriam para a linha de outro e-mail/provedor,
+    // misturando mensagens e sync state já existentes.
+    if (
+      row &&
+      (row.emailAddress !== email ||
+        !sameProviderFamily(row.provider as EmailProvider, accountProvider))
+    ) {
+      throw oauthAppError(
+        'oauth_account_mismatch',
+        `A conta selecionada é ${row.emailAddress}, mas o consentimento autorizou ${email}. Conecte a conta certa ou crie uma nova conta de e-mail.`,
+      )
+    }
     if (!row) {
       row =
         listEmailAccounts(db).find(
@@ -1012,6 +1146,16 @@ export function createEmailContainer(input: EmailContainerInput): EmailContainer
   const container: EmailContainer = {
     start() {
       if (timer) return
+      // Crash/encerramento abrupto deixa execuções abertas: fecha para o
+      // histórico não mentir que ainda estão rodando.
+      try {
+        const stale = closeStaleEmailSyncRuns(db)
+        if (stale > 0) logger.info('email.sync_runs_closed', { count: stale })
+      } catch (error) {
+        logger.warn('email.sync_runs_cleanup_failed', {
+          message: error instanceof Error ? error.message : String(error),
+        })
+      }
       startup = setTimeout(() => void tick(), 15_000)
       timer = setInterval(() => void tick(), 60_000)
     },
@@ -1043,13 +1187,47 @@ export function createEmailContainer(input: EmailContainerInput): EmailContainer
           (patch.imapPort !== undefined && patch.imapPort !== before.imapPort) ||
           (patch.emailAddress !== undefined &&
             patch.emailAddress.toLowerCase() !== before.emailAddress))
+      // authKind decide o transporte: OAuth2 Microsoft/Outlook só funciona via
+      // Graph; qualquer outro modo é SMTP/IMAP. Sem isso, uma conta editada de
+      // OAuth para senha continuava marcada como Graph e a outbox chamava o
+      // Graph sem token (401 confuso em vez de usar o SMTP recém-configurado).
+      const nextAuthKind = patch.authKind ?? before?.authKind
+      const nextProvider = patch.provider ?? before?.provider
+      if (before && nextAuthKind !== undefined && nextProvider !== undefined) {
+        if (
+          nextAuthKind === 'oauth2' &&
+          (nextProvider === 'microsoft' || nextProvider === 'outlook')
+        ) {
+          patch.transport = 'microsoft_graph'
+        } else if (nextAuthKind !== 'oauth2' || nextProvider === 'google') {
+          patch.transport = 'smtp_imap'
+        }
+      }
       const row = updateEmailAccount(db, id, patch)
-      if (password) {
+      const authKindChanged =
+        before !== null && patch.authKind !== undefined && patch.authKind !== before.authKind
+      if (authKindChanged && before) {
+        // Credencial do tipo anterior não serve ao novo e confundiria o teste.
+        if (patch.authKind === 'oauth2') {
+          deleteEmailCredential(db, id, 'password')
+        } else {
+          deleteEmailCredential(db, id, 'access_token')
+          deleteEmailCredential(db, id, 'refresh_token')
+        }
+      }
+      if (password && nextAuthKind !== 'oauth2') {
         saveEmailSecret(db, vault, id, 'password', password)
       } else if (hostChanged) {
         // Trocar servidor sem redigitar a senha desviaria o segredo guardado.
         deleteEmailCredentials(db, id)
         updateEmailAccount(db, id, { status: 'disconnected', lastError: null })
+      }
+      // Credencial nova (ou tipo novo) reabre a conta: o status auth_error
+      // antigo não pode impedir o retry automático depois da correção.
+      if ((password || authKindChanged) && before) {
+        updateEmailAccount(db, id, { status: 'disconnected', lastError: null })
+        // Credencial nova zera o backoff: a próxima rodada deve tentar já.
+        syncBackoff.delete(id)
       }
       input.broadcast?.('email:changed', null)
       return toEmailAccount(getEmailAccount(db, id) ?? row)
@@ -1063,6 +1241,9 @@ export function createEmailContainer(input: EmailContainerInput): EmailContainer
       if (!account) throw new AppError('NOT_FOUND', 'Conta de e-mail não encontrada')
       const source = mailSourceOf(account)
       let result: EmailConnectionTestResult
+      // Credencial usada no teste para reaproveitar no IMAP logo abaixo.
+      let testedPassword: string | undefined
+      let testedAccessToken: string | undefined
       if (source === 'microsoft_graph') {
         try {
           const accessToken = await getValidOAuthAccessToken({
@@ -1099,6 +1280,7 @@ export function createEmailContainer(input: EmailContainerInput): EmailContainer
             getSettings,
             account,
           })
+          testedAccessToken = accessToken
           result = await verifySmtpCredentials({
             host: account.smtpHost,
             port: account.smtpPort,
@@ -1123,6 +1305,7 @@ export function createEmailContainer(input: EmailContainerInput): EmailContainer
           updateEmailAccount(db, id, { status: 'auth_error', lastError: 'Credenciais ausentes' })
           return { ok: false, errorCode: 'smtp_auth_failed' }
         }
+        testedPassword = password
         result = await verifySmtpCredentials({
           host: account.smtpHost,
           port: account.smtpPort,
@@ -1132,8 +1315,23 @@ export function createEmailContainer(input: EmailContainerInput): EmailContainer
           provider: account.provider,
         })
       }
+      // Envio aceito não garante recebimento: testar o IMAP com a mesma
+      // credencial evita marcar "conectada" uma conta que nunca sincroniza
+      // (ex.: Zoho com acesso IMAP desligado).
+      if (result.ok && source !== 'microsoft_graph' && account.imapHost && account.imapPort) {
+        result = await verifyImapCredentials({
+          host: account.imapHost,
+          port: account.imapPort,
+          secure: account.imapSecure !== false,
+          user: account.emailAddress,
+          password: testedPassword,
+          accessToken: testedAccessToken,
+          provider: account.provider as EmailProvider,
+        })
+      }
       if (result.ok) {
         updateEmailAccount(db, id, { status: 'connected', lastError: null })
+        syncBackoff.delete(id)
       } else {
         updateEmailAccount(db, id, {
           status: isSmtpAuthErrorCode(result.errorCode) ? 'auth_error' : 'offline',
@@ -1150,6 +1348,9 @@ export function createEmailContainer(input: EmailContainerInput): EmailContainer
       smtpHost?: string | null
       smtpPort?: number | null
       smtpSecure?: boolean
+      imapHost?: string | null
+      imapPort?: number | null
+      imapSecure?: boolean
       password: string
     }) {
       if (draft.authKind === 'oauth2') {
@@ -1158,7 +1359,7 @@ export function createEmailContainer(input: EmailContainerInput): EmailContainer
       if (!draft.smtpHost || !draft.smtpPort || !draft.password) {
         return { ok: false, errorCode: 'email_not_configured' }
       }
-      return verifySmtpCredentials({
+      const smtpResult = await verifySmtpCredentials({
         host: draft.smtpHost,
         port: draft.smtpPort,
         secure: draft.smtpSecure === true,
@@ -1166,6 +1367,21 @@ export function createEmailContainer(input: EmailContainerInput): EmailContainer
         password: draft.password,
         provider: draft.provider,
       })
+      if (!smtpResult.ok) return smtpResult
+      // SMTP aceito não garante recebimento: a caixa depende do IMAP, que pode
+      // recusar a mesma credencial (ex.: Zoho com acesso IMAP desligado).
+      if (draft.imapHost && draft.imapPort) {
+        const imapResult = await verifyImapCredentials({
+          host: draft.imapHost,
+          port: draft.imapPort,
+          secure: draft.imapSecure !== false,
+          user: draft.emailAddress,
+          password: draft.password,
+          provider: draft.provider,
+        })
+        if (!imapResult.ok) return imapResult
+      }
+      return smtpResult
     },
     setDefault(id) {
       const row = setDefaultEmailAccount(db, id)
@@ -1251,7 +1467,7 @@ export function createEmailContainer(input: EmailContainerInput): EmailContainer
             `${sendInput.subject}\n${sendInput.body}\n${sendInput.documentFileIds?.[0] ?? ''}`,
           )
           .digest('hex')
-          .slice(0, 16)}:${now().toISOString().slice(0, 16)}`,
+          .slice(0, 16)}:${Math.floor(now().getTime() / 10_000)}`,
         undoSeconds: 8,
       })
       if (autoProcess) void processOutbox()
@@ -1269,7 +1485,7 @@ export function createEmailContainer(input: EmailContainerInput): EmailContainer
       return toOutboxItem(cancelEmailOutbox(db, id))
     },
     runSyncNow() {
-      return syncAll()
+      return syncAll(true)
     },
     status() {
       return {

@@ -4,11 +4,12 @@ import path from 'node:path'
 import { and, eq } from 'drizzle-orm'
 import { ImapFlow } from 'imapflow'
 import { simpleParser, type AddressObject } from 'mailparser'
-import type { AppSettings, EmailAddress } from '../../../shared/types'
+import type { AppSettings, EmailAddress, EmailProvider } from '../../../shared/types'
 import type { AppDatabase } from '../db/database'
 import { emailMessages } from '../db/schema'
 import type { VaultService } from '../vault/service'
 import { logger } from '../logger'
+import { safeErrorForAudit } from '../security/redaction'
 import { canAutoAcceptReply, parseAuthenticationResults, parseReplyIntent } from './consent'
 import { readEmailSecret } from './credentials'
 import { describeSmtpError, isSmtpAuthErrorCode } from './smtp-errors'
@@ -168,7 +169,8 @@ function snippetOf(text: string | undefined, store: boolean): string | null {
 
 function classifyImapError(error: unknown): 'smtp_auth_failed' | 'imap_offline' {
   // imapflow sinaliza credencial rejeitada por propriedade e por mensagem;
-  // o descritor compartilhado cobre os dois formatos.
+  // o descritor compartilhado cobre os dois formatos. O contexto de provedor
+  // não entra aqui: a heurística de região do Zoho é específica do SMTP.
   const record =
     error && typeof error === 'object' ? (error as { authenticationFailed?: unknown }) : null
   if (record?.authenticationFailed === true) return 'smtp_auth_failed'
@@ -185,6 +187,69 @@ function classifyImapError(error: unknown): 'smtp_auth_failed' | 'imap_offline' 
     return 'smtp_auth_failed'
   }
   return 'imap_offline'
+}
+
+/** Orientação acionável por provedor quando o IMAP recusa a credencial. */
+function imapAuthMessage(provider?: EmailProvider): string {
+  if (provider === 'zoho') {
+    return 'O Zoho recusou o acesso IMAP. No Zoho Mail, ative Configurações → Contas de e-mail → Acesso IMAP e, se houver verificação em duas etapas, use uma senha de aplicativo. Confira também o datacenter da conta (.com/.eu/.in/.com.au/.jp).'
+  }
+  if (provider === 'google') {
+    return 'O Google recusou o acesso IMAP. Use OAuth2 ou uma senha de app (com verificação em duas etapas).'
+  }
+  if (provider === 'microsoft' || provider === 'outlook') {
+    return 'A Microsoft recusou o acesso IMAP. O SMTP AUTH/básico pode estar desativado; conecte por OAuth2 (Microsoft Graph).'
+  }
+  return 'Falha de autenticação no servidor de e-mail'
+}
+
+export interface ImapTestInput {
+  host: string
+  port: number
+  secure: boolean
+  user: string
+  password?: string
+  accessToken?: string
+  provider?: EmailProvider
+  clientFactory?: ImapClientFactory
+}
+
+export interface ImapTestResult {
+  ok: boolean
+  errorCode?: string
+  message?: string
+}
+
+/** Testa credencial IMAP de verdade (conectar + listar pastas), sem baixar nada. */
+export async function verifyImapCredentials(input: ImapTestInput): Promise<ImapTestResult> {
+  const factory = input.clientFactory ?? createImapClient
+  const client = factory({
+    host: input.host,
+    port: input.port,
+    secure: input.secure,
+    user: input.user,
+    password: input.password,
+    accessToken: input.accessToken,
+  })
+  try {
+    await client.connect()
+    await client.list()
+    return { ok: true }
+  } catch (error) {
+    const code = classifyImapError(error)
+    logger.warn('email.imap_test_failed', {
+      provider: input.provider,
+      code,
+      errorCode: describeSmtpError(error).errorCode,
+    })
+    return {
+      ok: false,
+      errorCode: code,
+      message: code === 'smtp_auth_failed' ? imapAuthMessage(input.provider) : undefined,
+    }
+  } finally {
+    await client.logout().catch(() => undefined)
+  }
 }
 
 /**
@@ -214,18 +279,23 @@ export async function syncEmailAccount(
 
   const runId = startEmailSyncRun(db, account.id, 'INBOX')
   const startedAt = Date.now()
+  let runErrorCode: string | null = null
+  let runErrorMessage: string | null = null
   // Limite de download por mensagem derivado do limite de anexo configurado.
   const maxMessageBytes = Math.min(48, Math.max(5, settings.emailMaxAttachmentMb)) * 1024 * 1024
-  const client = factory({
-    host: account.imapHost,
-    port: account.imapPort,
-    secure: account.imapSecure !== false,
-    user: account.emailAddress,
-    password: password ?? undefined,
-    accessToken: input.accessToken,
-  })
+  let client: ImapClientLike | null = null
 
   try {
+    // A criação do cliente dentro do try garante que a execução aberta seja
+    // fechada no finally mesmo se o factory lançar.
+    client = factory({
+      host: account.imapHost,
+      port: account.imapPort,
+      secure: account.imapSecure !== false,
+      user: account.emailAddress,
+      password: password ?? undefined,
+      accessToken: input.accessToken,
+    })
     await client.connect()
     const mailboxes = await client.list()
     for (const box of mailboxes) {
@@ -252,22 +322,57 @@ export async function syncEmailAccount(
       const state = getEmailSyncState(db, account.id, 'INBOX')
       const validityChanged =
         state?.uidValidity != null && uidValidity != null && state.uidValidity !== uidValidity
-      const startUid =
-        state?.uidNext && !validityChanged
-          ? state.uidNext
-          : Math.max(1, uidNext - INITIAL_SYNC_LIMIT)
+      // Cursor à frente do servidor (caixa recriada sem UIDVALIDITY confiável)
+      // também obriga reset: "N:*" devolveria sempre a última mensagem, com UID
+      // menor que N, e o guard de UID faria o sync nunca importar nada.
+      const stateAhead = state?.uidNext != null && state.uidNext > uidNext
+      const resuming = Boolean(state?.uidNext) && !validityChanged && !stateAhead
+      const startUid = resuming ? (state?.uidNext as number) : 1
 
-      let maxUid = startUid - 1
+      if (validityChanged) {
+        // Com UIDVALIDITY nova os UIDs recomeçam em 1, mas a chave única
+        // (conta, pasta, uid) continua: sem limpar o cache, a mensagem NOVA
+        // colidiria com a antiga e seria descartada para sempre. O servidor é
+        // a fonte da verdade (o SQLite local é cache).
+        db.delete(emailMessages)
+          .where(and(eq(emailMessages.accountId, account.id), eq(emailMessages.folder, 'INBOX')))
+          .run()
+        logger.info('email.imap_uidvalidity_reset', { accountId: account.id })
+      }
+
+      let maxUid = 0
+      // Primeiro sync (ou reset): últimas N por SEQUÊNCIA, não por faixa de
+      // UID. UIDs têm lacunas (mensagens apagadas) e `uidNext - 50` pode ser
+      // maior que o maior UID existente, descartando tudo pelo guard de UID.
+      const exists = mailbox?.exists ?? 0
+      const initialRange = exists > 0 ? `${Math.max(1, exists - INITIAL_SYNC_LIMIT + 1)}:*` : '1:*'
       for await (const item of client.fetch(
-        `${startUid}:*`,
+        resuming ? `${startUid}:*` : initialRange,
         { uid: true, source: true },
-        { uid: true },
+        { uid: resuming },
       )) {
-        // IMAP devolve a última mensagem em "N:*" mesmo quando o maior UID < N.
-        if (item.uid < startUid) continue
+        // Retomada: IMAP devolve a última mensagem em "N:*" mesmo quando o
+        // maior UID < N; no primeiro sync a faixa é por sequência.
+        if (resuming && item.uid < startUid) continue
         result.fetched += 1
-        if (!item.source || item.source.length > maxMessageBytes) continue
-        const parsed = await simpleParser(item.source)
+        if (item.uid > maxUid) maxUid = item.uid
+        if (!item.source) continue
+        if (item.source.length > maxMessageBytes) {
+          logger.info('email.message_skipped', {
+            accountId: account.id,
+            uid: item.uid,
+            reason: 'too_large',
+          })
+          continue
+        }
+        // Uma mensagem corrompida (MIME inválido, base64 quebrado) não pode
+        // derrubar o lote inteiro: conta como erro e segue para a próxima.
+        const parsed = await simpleParser(item.source).catch(() => null)
+        if (!parsed) {
+          result.errors += 1
+          logger.warn('email.message_parse_failed', { accountId: account.id, uid: item.uid })
+          continue
+        }
         const id = randomUUID()
         const fromDomain = addressList(parsed.from)[0]?.address.split('@')[1]?.toLowerCase() ?? null
         const authHeader = parsed.headers.get('authentication-results')
@@ -348,12 +453,24 @@ export async function syncEmailAccount(
                 ? 'too_large'
                 : null
             let storagePath: string | null = null
+            let storageFailed = false
             if (!blockedReason && input.attachmentDir) {
-              const dir = path.join(input.attachmentDir, account.id)
-              await fs.mkdir(dir, { recursive: true })
-              const target = path.join(dir, `${sha256}${ext}`)
-              await fs.writeFile(target, content, { mode: 0o600 })
-              storagePath = path.relative(input.attachmentDir, target)
+              try {
+                const dir = path.join(input.attachmentDir, account.id)
+                await fs.mkdir(dir, { recursive: true })
+                const target = path.join(dir, `${sha256}${ext}`)
+                await fs.writeFile(target, content, { mode: 0o600 })
+                storagePath = path.relative(input.attachmentDir, target)
+              } catch (error) {
+                // Disco cheio/permissão: registra o anexo como bloqueado em vez
+                // de abortar a importação da mensagem inteira.
+                storageFailed = true
+                logger.warn('email.attachment_store_failed', {
+                  accountId: account.id,
+                  message:
+                    error instanceof Error ? error.message.slice(0, 120) : 'erro desconhecido',
+                })
+              }
             }
             insertEmailAttachment(db, {
               id: randomUUID(),
@@ -364,8 +481,8 @@ export async function syncEmailAccount(
               sha256,
               contentId: attachment.cid ?? null,
               storagePath,
-              scanStatus: blockedReason ? 'blocked' : 'pending',
-              blockedReason,
+              scanStatus: blockedReason || storageFailed ? 'blocked' : 'pending',
+              blockedReason: blockedReason ?? (storageFailed ? 'storage_failed' : null),
             })
           }
           if (settings.emailMarkSeenOnServer) {
@@ -374,7 +491,6 @@ export async function syncEmailAccount(
               .catch(() => undefined)
           }
         }
-        if (item.uid > maxUid) maxUid = item.uid
       }
 
       upsertEmailSyncState(db, {
@@ -382,7 +498,7 @@ export async function syncEmailAccount(
         folder: 'INBOX',
         // Nunca apagar uidValidity já conhecido quando o servidor não informar.
         uidValidity: uidValidity ?? state?.uidValidity ?? null,
-        uidNext: Math.max(maxUid + 1, startUid),
+        uidNext: Math.max(maxUid + 1, resuming ? startUid : 1),
         lastSyncAt: now(),
         lastError: null,
       })
@@ -397,28 +513,36 @@ export async function syncEmailAccount(
     })
   } catch (error) {
     result.errors += 1
+    const provider = account.provider as EmailProvider
     const code = classifyImapError(error)
+    const diagnostics = describeSmtpError(error)
+    // Observabilidade: a execução guarda o motivo estável e a resposta segura
+    // (redigida) para o diagnóstico não morrer no log volátil.
+    runErrorCode = diagnostics.errorCode
+    runErrorMessage = safeErrorForAudit(error).message.slice(0, 300)
     updateEmailAccount(db, account.id, {
       status: code === 'smtp_auth_failed' ? 'auth_error' : 'offline',
       // Código estável em vez do banner cru do servidor (pode conter host/usuário).
       lastError:
         code === 'smtp_auth_failed'
-          ? 'Falha de autenticação no servidor de e-mail'
+          ? imapAuthMessage(provider)
           : 'Falha de conexão com o servidor de e-mail',
     })
     logger.warn('email.imap_sync_failed', {
       accountId: account.id,
       code,
-      errorCode: describeSmtpError(error).errorCode,
+      errorCode: diagnostics.errorCode,
     })
     throw error
   } finally {
-    await client.logout().catch(() => undefined)
+    await client?.logout().catch(() => undefined)
     finishEmailSyncRun(db, runId, {
       fetched: result.fetched,
       stored: result.stored,
       errors: result.errors,
       latencyMs: Date.now() - startedAt,
+      errorCode: runErrorCode,
+      errorMessage: runErrorMessage,
     })
   }
 

@@ -14,13 +14,14 @@ import {
   getEmailAccount,
   insertEmailMessage,
   insertEmailOutbox,
+  updateEmailAccount,
   updateEmailOutbox,
   type EmailAccountRow,
   type EmailOutboxRow,
 } from './repository'
-import { describeSmtpError } from './smtp-errors'
+import { describeSmtpError, isSmtpAuthErrorCode } from './smtp-errors'
 import { createSmtpTransport } from './transport'
-import { createGraphClient } from './graph'
+import { createGraphClient, GraphError } from './graph'
 import type { EmailAttachmentInput, EmailTransportAdapter, OutgoingEmail } from './types'
 
 const MAX_ATTEMPTS = 5
@@ -114,6 +115,12 @@ function classifyOutboxError(error: unknown): string {
   if (error instanceof AppError) {
     const code = error.details?.code
     if (typeof code === 'string') return code
+  }
+  if (error instanceof GraphError) {
+    // 401/403 do Graph não melhoram com retry: a sessão precisa ser refeita.
+    if (error.code === 'graph_auth_failed') return 'oauth_reconnect_required'
+    if (error.code === 'graph_rate_limited') return 'graph_rate_limited'
+    return 'graph_error'
   }
   return describeSmtpError(error).errorCode
 }
@@ -254,8 +261,21 @@ export async function processEmailOutbox(deps: ProcessOutboxDeps): Promise<Proce
 
   const due = dueEmailOutbox(db, now().toISOString(), 10)
   const result: ProcessOutboxResult = { processed: 0, sent: 0, failed: 0 }
+  /** Contas que já recusaram credencial nesta rodada: não repetir o login. */
+  const blockedAccounts = new Set<string>()
 
   for (const item of due) {
+    // Depois da primeira recusa de credencial, os demais itens da mesma conta
+    // só repetiriam o login inválido (risco de bloqueio no provedor).
+    if (item.accountId && blockedAccounts.has(item.accountId)) {
+      updateEmailOutbox(db, item.id, {
+        status: 'attention',
+        lastErrorCode: 'account_auth_error',
+        nextAttemptAt: null,
+      })
+      deps.broadcast?.('email:outboxChanged', null)
+      continue
+    }
     // Claim atômico: dois processamentos concorrentes não enviam o mesmo item.
     const claim = db
       .update(emailOutbox)
@@ -380,29 +400,25 @@ export async function processEmailOutbox(deps: ProcessOutboxDeps): Promise<Proce
     } catch (error) {
       result.failed += 1
       const code = classifyOutboxError(error)
+      const diagnostics = describeSmtpError(error)
       const attempts = item.attempts + 1
+      // O servidor pode ter aceitado a mensagem (DATA) e só a resposta se
+      // perdeu: reenviar às cegas duplicaria o e-mail para o cliente.
+      const ambiguousSend =
+        diagnostics.command === 'DATA' && (code === 'smtp_timeout' || code === 'smtp_network')
       // Erros de credencial/configuração não melhoram com retry: insistir
       // apenas gasta backoff e pode bloquear a conta por tentativas repetidas.
-      const terminal =
-        attempts >= MAX_ATTEMPTS ||
-        code === 'smtp_auth_failed' ||
-        code === 'app_password_required' ||
-        code === 'smtp_auth_disabled' ||
-        code === 'smtp_auth_unsupported' ||
-        code === 'google_less_secure_blocked' ||
-        code === 'zoho_region_mismatch' ||
-        code === 'smtp_tls_error' ||
-        code === 'email_not_configured' ||
-        code === 'file_unavailable' ||
-        code === 'oauth_not_configured' ||
+      const credentialError =
+        isSmtpAuthErrorCode(code) ||
         code === 'oauth_reconnect_required' ||
         code === 'oauth_client_not_configured' ||
         code === 'oauth_scope_missing' ||
-        code === 'graph_not_configured'
+        code === 'oauth_not_configured'
+      const terminal = attempts >= MAX_ATTEMPTS || credentialError || ambiguousSend
       updateEmailOutbox(db, item.id, {
         status: terminal ? 'attention' : 'failed',
         attempts,
-        lastErrorCode: code,
+        lastErrorCode: ambiguousSend ? 'send_state_unknown' : code,
         nextAttemptAt: terminal
           ? null
           : new Date(
@@ -410,6 +426,14 @@ export async function processEmailOutbox(deps: ProcessOutboxDeps): Promise<Proce
                 (BACKOFF_MS[Math.min(attempts - 1, BACKOFF_MS.length - 1)] ?? 30_000),
             ).toISOString(),
       })
+      if (credentialError && item.accountId) {
+        blockedAccounts.add(item.accountId)
+        updateEmailAccount(db, item.accountId, {
+          status: 'auth_error',
+          lastError:
+            'O provedor recusou a credencial ao enviar. Corrija a senha/senha de app ou reconecte a conta.',
+        })
+      }
       deps.broadcast?.('email:outboxChanged', null)
     }
   }
@@ -425,6 +449,9 @@ export function retryEmailOutbox(db: AppDatabase, id: string): EmailOutboxRow {
   }
   return updateEmailOutbox(db, id, {
     status: 'queued',
+    // Novo orçamento de tentativas: sem zerar, a primeira falha após o retry
+    // manual já encerraria o item como terminal.
+    attempts: 0,
     nextAttemptAt: null,
     lastErrorCode: null,
   })
@@ -433,6 +460,9 @@ export function retryEmailOutbox(db: AppDatabase, id: string): EmailOutboxRow {
 export function cancelEmailOutbox(db: AppDatabase, id: string): EmailOutboxRow {
   const item = db.select().from(emailOutbox).where(eq(emailOutbox.id, id)).get()
   if (!item) throw new AppError('NOT_FOUND', 'Item da fila não encontrado')
-  if (item.status === 'sent') throw new AppError('CONFLICT', 'Este e-mail já foi enviado')
+  // `sending` pode já ter saído: cancelar só o registro daria falsa garantia.
+  if (item.status === 'sent' || item.status === 'sending') {
+    throw new AppError('CONFLICT', 'Este e-mail já está sendo enviado e não pode ser cancelado')
+  }
   return updateEmailOutbox(db, id, { status: 'cancelled' })
 }

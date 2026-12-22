@@ -272,6 +272,8 @@ export function createGraphClient(options: CreateGraphClientOptions): GraphClien
         ...init.headers,
       },
       body: init.body,
+      // Conexão pendurada não pode travar o worker de sync para sempre.
+      signal: AbortSignal.timeout(60_000),
     })
     if (!response.ok) {
       const detail = await response.text().catch(() => '')
@@ -297,7 +299,9 @@ export function createGraphClient(options: CreateGraphClientOptions): GraphClien
     },
 
     async listMessages(input = {}) {
-      const initial = new URL(`${baseUrl}/me/messages/delta`)
+      // Só a INBOX: /me/messages/delta cobre a caixa inteira e gravava
+      // enviados/lixo/rascunhos como mensagens recebidas.
+      const initial = new URL(`${baseUrl}/me/mailFolders/inbox/messages/delta`)
       initial.searchParams.set('$select', MESSAGE_SELECT)
       if (input.top !== undefined) initial.searchParams.set('$top', String(input.top))
       // nextLink/deltaLink já carregam select, top e cursor: reutilizar a URL exata.
@@ -309,7 +313,12 @@ export function createGraphClient(options: CreateGraphClientOptions): GraphClien
         const data = asRecord(await requestJson(url))
         const values = data?.['value']
         if (Array.isArray(values)) {
-          for (const item of values) messages.push(parseSummary(item))
+          for (const item of values) {
+            // Delta devolve tombstones (@removed) sem os campos selecionados:
+            // tratá-los como mensagem criaria linha fantasma e 404 no detalhe.
+            if (asRecord(item)?.['@removed'] !== undefined) continue
+            messages.push(parseSummary(item))
+          }
         }
         const deltaLink = readString(data, '@odata.deltaLink')
         if (deltaLink) return { messages, nextLink: null, deltaLink }

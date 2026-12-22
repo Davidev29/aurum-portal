@@ -254,6 +254,7 @@ export function AccountDialog({
   const [createdAccount, setCreatedAccount] = React.useState<EmailAccount | null>(null)
   const [oauthError, setOauthError] = React.useState<string | null>(null)
   const [oauthUrl, setOauthUrl] = React.useState<string | null>(null)
+  const [oauthRedirectUri, setOauthRedirectUri] = React.useState<string | null>(null)
   const router = useRouter()
 
   const [step, setStep] = React.useState(0)
@@ -297,6 +298,7 @@ export function AccountDialog({
       setCreatedAccount(null)
       setOauthError(null)
       setOauthUrl(null)
+      setOauthRedirectUri(null)
       setOauthClientId('')
       setOauthClientSecret('')
       setTestState('idle')
@@ -387,6 +389,7 @@ export function AccountDialog({
     if (typeof window === 'undefined' || !window.aurumBitPortal) return
     const unsubscribe = window.aurumBitPortal.events?.onEmailOAuthUrl?.((payload) => {
       setOauthUrl(payload.url)
+      setOauthRedirectUri(payload.redirectUri ?? null)
     })
     return () => unsubscribe?.()
   }, [open, oauthMode])
@@ -529,6 +532,9 @@ export function AccountDialog({
           smtpHost: smtpHost.trim() || null,
           smtpPort: smtpPort ? Number(smtpPort) : null,
           smtpSecure,
+          imapHost: imapHost.trim() || null,
+          imapPort: imapPort ? Number(imapPort) : null,
+          imapSecure,
           password: normalizePassword(password, authKind),
         })
       }
@@ -678,6 +684,16 @@ export function AccountDialog({
       toast.success('Link de login copiado.')
     } catch {
       toast.error('Não foi possível copiar o link.')
+    }
+  }
+
+  const copyRedirectUri = async () => {
+    if (!oauthRedirectUri) return
+    try {
+      await navigator.clipboard.writeText(oauthRedirectUri)
+      toast.success('URI de redirecionamento copiado.')
+    } catch {
+      toast.error('Não foi possível copiar o URI.')
     }
   }
 
@@ -892,7 +908,7 @@ export function AccountDialog({
             {step === 1 ? (
               <div className="grid gap-4">
                 {oauthError ? (
-                  <Alert variant="danger" title="Login com o Google">
+                  <Alert variant="danger" title={`Login com ${oauthLabel}`}>
                     <span className="break-words">{oauthError}</span>
                   </Alert>
                 ) : null}
@@ -1074,11 +1090,37 @@ export function AccountDialog({
                               Cancelar
                             </Button>
                           </div>
+                          {oauthRedirectUri ? (
+                            <div className="mt-1 flex items-center gap-1.5">
+                              <span className="shrink-0 text-[10.5px] text-[var(--pv-faint)]">
+                                URI de retorno:
+                              </span>
+                              <code
+                                className="min-w-0 flex-1 truncate font-mono text-[10.5px] text-[var(--pv-faint)]"
+                                title={oauthRedirectUri}
+                              >
+                                {oauthRedirectUri}
+                              </code>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                className="h-6 px-1.5 text-[11px]"
+                                onClick={() => void copyRedirectUri()}
+                              >
+                                <Copy className="h-3 w-3" aria-hidden="true" />
+                                Copiar
+                              </Button>
+                            </div>
+                          ) : null}
                           <p className="mt-1.5 text-[10.5px] leading-snug text-[var(--pv-faint)]">
-                            Se {oauthLabel} mostrar <strong>redirect_uri_mismatch</strong>,{' '}
-                            <strong>unverified app</strong> ou{' '}
-                            <strong>admin_policy_enforced</strong>, revise o tipo de app (Desktop) e
-                            a autorização do Client ID.
+                            Se {oauthLabel} mostrar <strong>redirect_uri_mismatch</strong>, a
+                            credencial OAuth não aceita esse URI de retorno: crie no provedor uma
+                            credencial do tipo <strong>App para computador (Desktop)</strong> (o
+                            loopback com qualquer porta é aceito) ou cadastre exatamente o URI
+                            acima, se a credencial for do tipo “Aplicativo Web”. Também revise{' '}
+                            <strong>unverified app</strong> e <strong>admin_policy_enforced</strong>
+                            .
                           </p>
                         </div>
                       ) : null}

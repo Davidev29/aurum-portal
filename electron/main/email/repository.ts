@@ -210,6 +210,17 @@ export function deleteEmailCredentials(db: AppDatabase, accountId: string): void
   db.delete(emailCredentials).where(eq(emailCredentials.accountId, accountId)).run()
 }
 
+/** Apaga só um tipo de segredo; trocar authKind não pode manter credencial morta. */
+export function deleteEmailCredential(
+  db: AppDatabase,
+  accountId: string,
+  kind: 'password' | 'access_token' | 'refresh_token',
+): void {
+  db.delete(emailCredentials)
+    .where(and(eq(emailCredentials.accountId, accountId), eq(emailCredentials.kind, kind)))
+    .run()
+}
+
 // ---------------------------------------------------------------------------
 // Mensagens
 // ---------------------------------------------------------------------------
@@ -385,7 +396,9 @@ export function upsertEmailFolder(db: AppDatabase, input: typeof emailFolders.$i
       set: {
         delimiter: input.delimiter ?? null,
         specialUse: input.specialUse ?? null,
-        uidValidity: input.uidValidity ?? null,
+        // uidValidity ausente no chamador não pode apagar o valor conhecido.
+        uidValidity:
+          input.uidValidity !== undefined ? input.uidValidity : sql`${emailFolders.uidValidity}`,
         isSelectable: input.isSelectable ?? true,
       },
     })
@@ -449,6 +462,21 @@ export function startEmailSyncRun(db: AppDatabase, accountId: string, folder: st
   const id = randomUUID()
   db.insert(emailSyncRuns).values({ id, accountId, folder, startedAt: nowIso() }).run()
   return id
+}
+
+/** Fecha execuções que ficaram abertas por crash/encerramento abrupto. */
+export function closeStaleEmailSyncRuns(db: AppDatabase): number {
+  const result = db
+    .update(emailSyncRuns)
+    .set({
+      finishedAt: nowIso(),
+      errors: 1,
+      errorCode: 'sync_interrupted',
+      errorMessage: 'Execução interrompida pelo encerramento do aplicativo',
+    })
+    .where(isNull(emailSyncRuns.finishedAt))
+    .run()
+  return result.changes
 }
 
 export function finishEmailSyncRun(

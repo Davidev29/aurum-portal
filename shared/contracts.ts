@@ -2286,6 +2286,9 @@ export const emailAccountTestDraftSchema = z.object({
     .optional()
     .nullable(),
   smtpSecure: z.boolean().optional(),
+  imapHost: z.string().trim().max(255).optional().nullable(),
+  imapPort: z.number().int().min(1).max(65535).optional().nullable(),
+  imapSecure: z.boolean().optional(),
   password: emailPasswordSchema,
 })
 export const emailAccountIdSchema = z.object({ id: idSchema })
@@ -2319,6 +2322,8 @@ export interface EmailGoogleOAuthStatus {
   configured: boolean
   clientIdConfigured: boolean
   secretConfigured: boolean
+  /** Origem do Client ID efetivo; env tem prioridade sobre o valor salvo. */
+  clientIdSource?: 'env' | 'settings' | null
 }
 export const emailMessageListSchema = z
   .object({
@@ -2411,7 +2416,7 @@ export interface AurumBitPortalEvents {
   onDfeChanged?(callback: (payload?: unknown) => void): () => void
   onEmailChanged?(callback: () => void): () => void
   /** URL de consentimento OAuth assim que o servidor local estiver pronto. */
-  onEmailOAuthUrl?(callback: (payload: { url: string }) => void): () => void
+  onEmailOAuthUrl?(callback: (payload: { url: string; redirectUri?: string }) => void): () => void
   onEmailSyncProgress?(
     callback: (progress: {
       accountId: string

@@ -52,6 +52,11 @@ export function defaultOAuthEndpoints(provider: OAuthProvider): OAuthEndpoints {
   return { ...DEFAULT_ENDPOINTS[provider] }
 }
 
+/** Escopos padrão como lista (resposta do token pode omitir `scope`). */
+export function defaultOAuthScopes(provider: OAuthProvider): string[] {
+  return DEFAULT_SCOPES[provider].split(' ').filter(Boolean)
+}
+
 function base64Url(data: Buffer): string {
   return data.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 }
@@ -179,6 +184,8 @@ async function requestToken(
       Accept: 'application/json',
     },
     body: params.toString(),
+    // Rede travada não pode deixar o IPC pendurado para sempre.
+    signal: AbortSignal.timeout(30_000),
   })
   const text = await response.text()
   let data: unknown = null
