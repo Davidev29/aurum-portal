@@ -224,6 +224,7 @@ interface TestDiagnostics {
   responseCode?: number
   smtpResponse?: string
   command?: string
+  stage?: 'smtp' | 'imap'
 }
 
 export function AccountDialog({
@@ -281,6 +282,7 @@ export function AccountDialog({
   const [imapHost, setImapHost] = React.useState('')
   const [imapPort, setImapPort] = React.useState('')
   const [imapSecure, setImapSecure] = React.useState(true)
+  const [receiveEnabled, setReceiveEnabled] = React.useState(true)
   const [region, setRegion] = React.useState<string | null>(null)
   const [fieldErrors, setFieldErrors] = React.useState<FieldErrors>({})
 
@@ -328,6 +330,7 @@ export function AccountDialog({
       setImapHost(account.imapHost ?? '')
       setImapPort(account.imapPort ? String(account.imapPort) : '')
       setImapSecure(account.imapSecure)
+      setReceiveEnabled(account.receiveEnabled !== false)
       setRegion(account.region ?? (account.provider === 'zoho' ? 'com' : null))
     } else {
       const preset = presets[0]
@@ -485,6 +488,7 @@ export function AccountDialog({
       imapHost: imapHost.trim() || null,
       imapPort: imapPort ? Number(imapPort) : null,
       imapSecure,
+      receiveEnabled,
       region: provider === 'zoho' ? region : null,
       isDefault,
     }
@@ -535,6 +539,7 @@ export function AccountDialog({
           imapHost: imapHost.trim() || null,
           imapPort: imapPort ? Number(imapPort) : null,
           imapSecure,
+          receiveEnabled,
           password: normalizePassword(password, authKind),
         })
       }
@@ -551,6 +556,7 @@ export function AccountDialog({
           responseCode: result.responseCode,
           smtpResponse: result.smtpResponse,
           command: result.command,
+          stage: result.stage,
         })
         setTestState('failed')
       }
@@ -1363,6 +1369,26 @@ export function AccountDialog({
                       </div>
                     </div>
                   ) : null}
+                  <div className="flex items-start justify-between gap-4 rounded-[var(--pv-radius-control)] border border-[var(--pv-border)] bg-[var(--pv-panel-2)]/40 px-3 py-2.5">
+                    <div className="min-w-0">
+                      <Label htmlFor="email-receive-enabled">
+                        Receber e sincronizar esta caixa
+                      </Label>
+                      <p className="mt-0.5 text-xs leading-snug text-[var(--pv-muted)]">
+                        Desligue se o provedor não oferece IMAP (ex.: Zoho): o envio por SMTP
+                        continua funcionando.
+                      </p>
+                    </div>
+                    <Switch
+                      id="email-receive-enabled"
+                      checked={receiveEnabled}
+                      onCheckedChange={(checked) => {
+                        setReceiveEnabled(checked)
+                        invalidateTest()
+                      }}
+                      aria-label="Receber e sincronizar esta caixa"
+                    />
+                  </div>
                 </div>
               </div>
             ) : null}
@@ -1392,7 +1418,11 @@ export function AccountDialog({
                 {testState === 'failed' ? (
                   <Alert
                     variant="danger"
-                    title="Não foi possível conectar"
+                    title={
+                      testDiagnostics?.stage === 'imap'
+                        ? 'Recebimento (IMAP) recusado'
+                        : 'Não foi possível conectar'
+                    }
                     action={
                       <div className="flex items-center gap-1.5">
                         <Button
@@ -1434,7 +1464,9 @@ export function AccountDialog({
                     }
                   >
                     <span className="block">
-                      {testErrorMessage ?? emailErrorLabel(testErrorCode)}
+                      {testDiagnostics?.stage === 'imap' && testDiagnostics.message
+                        ? testDiagnostics.message
+                        : (testErrorMessage ?? emailErrorLabel(testErrorCode))}
                       {!editing ? (
                         <>
                           {' '}

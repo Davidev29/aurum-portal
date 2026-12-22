@@ -71,6 +71,7 @@ export function createEmailAccount(db: AppDatabase, input: EmailAccountInput): E
         imapHost: input.imapHost ?? preset.imapHost,
         imapPort: input.imapPort ?? preset.imapPort,
         imapSecure: input.imapSecure ?? preset.imapSecure,
+        receiveEnabled: input.receiveEnabled ?? true,
         region: input.region ?? null,
         presetVersion: 1,
         status: 'disconnected',
@@ -110,6 +111,7 @@ export function updateEmailAccount(
   if (patch.imapHost !== undefined) set.imapHost = patch.imapHost
   if (patch.imapPort !== undefined) set.imapPort = patch.imapPort
   if (patch.imapSecure !== undefined) set.imapSecure = patch.imapSecure
+  if (patch.receiveEnabled !== undefined) set.receiveEnabled = patch.receiveEnabled
   if (patch.region !== undefined) set.region = patch.region
   if (patch.status !== undefined) set.status = patch.status
   if (patch.lastError !== undefined) set.lastError = patch.lastError

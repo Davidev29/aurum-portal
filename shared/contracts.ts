@@ -2259,6 +2259,8 @@ export const emailAccountInputSchema = z.object({
   imapHost: z.string().trim().max(255).optional().nullable(),
   imapPort: z.number().int().min(1).max(65535).optional().nullable(),
   imapSecure: z.boolean().optional(),
+  /** false = somente envio: não tenta sincronizar a caixa. */
+  receiveEnabled: z.boolean().optional(),
   region: z.string().trim().max(40).optional().nullable(),
   /** Senha ou senha de app; nunca volta do Main. Trim remove espaço colado por engano. */
   password: emailPasswordSchema.optional(),
@@ -2289,6 +2291,8 @@ export const emailAccountTestDraftSchema = z.object({
   imapHost: z.string().trim().max(255).optional().nullable(),
   imapPort: z.number().int().min(1).max(65535).optional().nullable(),
   imapSecure: z.boolean().optional(),
+  /** false = somente envio: o teste não valida o IMAP. */
+  receiveEnabled: z.boolean().optional(),
   password: emailPasswordSchema,
 })
 export const emailAccountIdSchema = z.object({ id: idSchema })

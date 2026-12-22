@@ -5,6 +5,7 @@ import {
   getEmailAccount,
   getEmailSyncState,
   startEmailSyncRun,
+  updateEmailAccount,
   upsertEmailSyncState,
 } from '../../electron/main/email/repository'
 import { saveEmailSecret } from '../../electron/main/email/credentials'
@@ -272,6 +273,7 @@ describe('e-mail — teste de credencial IMAP', () => {
     })
     expect(result.ok).toBe(false)
     expect(result.errorCode).toBe('smtp_auth_failed')
+    expect(result.stage).toBe('imap')
     expect(result.message).toContain('Acesso IMAP')
   })
 
@@ -467,6 +469,68 @@ describe('e-mail — guards de sincronização', () => {
         .find((row) => row.id === orphan)
       expect(run?.finishedAt).toBeTruthy()
       expect(run?.errorCode).toBe('sync_interrupted')
+    } finally {
+      close()
+    }
+  })
+
+  it('conta "somente envio" não abre conexão IMAP', async () => {
+    const { db, close } = createDatabase(':memory:')
+    try {
+      const vault = new VaultService(Buffer.alloc(32, 7))
+      const account = createEmailAccount(db, {
+        label: 'Zoho',
+        provider: 'zoho',
+        emailAddress: 'contato@escritorio.com.br',
+        authKind: 'password',
+        receiveEnabled: false,
+      })
+      saveEmailSecret(db, vault, account.id, 'password', 'segredo')
+      let connects = 0
+      const client = new FakeImapClient()
+      client.connect = async () => {
+        connects += 1
+      }
+      const container = createEmailContainer({
+        db,
+        vault,
+        getSettings: () => readSettings(db),
+        autoProcess: false,
+        imapClientFactory: () => client,
+      })
+      const result = await container.runSyncNow()
+      expect(connects).toBe(0)
+      expect(result.accounts).toBe(0)
+    } finally {
+      close()
+    }
+  })
+
+  it('desligar o recebimento limpa o erro de IMAP e reflete na conta', () => {
+    const { db, close } = createDatabase(':memory:')
+    try {
+      const vault = new VaultService(Buffer.alloc(32, 7))
+      const container = createEmailContainer({
+        db,
+        vault,
+        getSettings: () => readSettings(db),
+        autoProcess: false,
+      })
+      const account = createEmailAccount(db, {
+        label: 'Zoho',
+        provider: 'zoho',
+        emailAddress: 'contato@escritorio.com.br',
+        authKind: 'password',
+      })
+      saveEmailSecret(db, vault, account.id, 'password', 'segredo')
+      updateEmailAccount(db, account.id, {
+        status: 'auth_error',
+        lastError: 'O Zoho recusou o acesso IMAP.',
+      })
+      const updated = container.updateAccount({ id: account.id, receiveEnabled: false })
+      expect(updated.receiveEnabled).toBe(false)
+      expect(updated.status).toBe('disconnected')
+      expect(updated.lastError).toBeNull()
     } finally {
       close()
     }

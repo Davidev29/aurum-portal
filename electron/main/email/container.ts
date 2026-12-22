@@ -129,6 +129,8 @@ export interface CreateEmailAccountInput {
   imapHost?: string | null
   imapPort?: number | null
   imapSecure?: boolean
+  /** false = somente envio (não sincroniza a caixa). */
+  receiveEnabled?: boolean
   region?: string | null
   isDefault?: boolean
   password?: string
@@ -246,6 +248,7 @@ function toEmailAccount(row: EmailAccountRow): EmailAccount {
     imapHost: row.imapHost,
     imapPort: row.imapPort,
     imapSecure: row.imapSecure === true,
+    receiveEnabled: row.receiveEnabled !== false,
     region: row.region,
     status: row.status as EmailAccount['status'],
     isDefault: row.isDefault === true,
@@ -813,6 +816,9 @@ export function createEmailContainer(input: EmailContainerInput): EmailContainer
     if (!settings.emailModuleEnabled) return result
     for (const account of listEmailAccounts(db)) {
       if (account.status === 'disabled') continue
+      // "Somente envio": o provedor não oferece IMAP (ou o usuário desligou);
+      // tentar de novo só repetiria o erro de login.
+      if (account.receiveEnabled === false) continue
       // Backoff por conta: erro transitório cresce 1→30 min; credencial
       // recusada espera 15 min. Não desiste de vez: se o provedor for
       // corrigido do lado do servidor, a conta se recupera sozinha.
@@ -1229,6 +1235,12 @@ export function createEmailContainer(input: EmailContainerInput): EmailContainer
         // Credencial nova zera o backoff: a próxima rodada deve tentar já.
         syncBackoff.delete(id)
       }
+      // Desligar o recebimento encerra a insistência no IMAP e limpa o banner
+      // de erro antigo; o envio continua independente do status.
+      if (patch.receiveEnabled === false && before) {
+        updateEmailAccount(db, id, { status: 'disconnected', lastError: null })
+        syncBackoff.delete(id)
+      }
       input.broadcast?.('email:changed', null)
       return toEmailAccount(getEmailAccount(db, id) ?? row)
     },
@@ -1318,7 +1330,13 @@ export function createEmailContainer(input: EmailContainerInput): EmailContainer
       // Envio aceito não garante recebimento: testar o IMAP com a mesma
       // credencial evita marcar "conectada" uma conta que nunca sincroniza
       // (ex.: Zoho com acesso IMAP desligado).
-      if (result.ok && source !== 'microsoft_graph' && account.imapHost && account.imapPort) {
+      if (
+        result.ok &&
+        source !== 'microsoft_graph' &&
+        account.receiveEnabled !== false &&
+        account.imapHost &&
+        account.imapPort
+      ) {
         result = await verifyImapCredentials({
           host: account.imapHost,
           port: account.imapPort,
@@ -1351,6 +1369,7 @@ export function createEmailContainer(input: EmailContainerInput): EmailContainer
       imapHost?: string | null
       imapPort?: number | null
       imapSecure?: boolean
+      receiveEnabled?: boolean
       password: string
     }) {
       if (draft.authKind === 'oauth2') {
@@ -1370,7 +1389,7 @@ export function createEmailContainer(input: EmailContainerInput): EmailContainer
       if (!smtpResult.ok) return smtpResult
       // SMTP aceito não garante recebimento: a caixa depende do IMAP, que pode
       // recusar a mesma credencial (ex.: Zoho com acesso IMAP desligado).
-      if (draft.imapHost && draft.imapPort) {
+      if (draft.imapHost && draft.imapPort && draft.receiveEnabled !== false) {
         const imapResult = await verifyImapCredentials({
           host: draft.imapHost,
           port: draft.imapPort,

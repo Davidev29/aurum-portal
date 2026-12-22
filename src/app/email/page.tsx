@@ -98,6 +98,7 @@ export default function EmailPage() {
 
   const overallStatus = overallStatusOf(accounts)
   const defaultAccountId = accounts.find((account) => account.isDefault)?.id
+  const allSendOnly = accounts.length > 0 && accounts.every((account) => !account.receiveEnabled)
 
   const accountFilterSelect = (
     <Select
@@ -287,6 +288,12 @@ export default function EmailPage() {
             </div>
 
             <TabsContent value="inbox" className="mt-0 flex min-h-0 flex-1 flex-col">
+              {allSendOnly ? (
+                <Alert variant="info" title="Contas em modo somente envio">
+                  O envio continua funcionando. Para receber mensagens, habilite o IMAP no provedor
+                  e ligue “Receber e sincronizar esta caixa” na conta.
+                </Alert>
+              ) : null}
               {mailWorkspace('Entrada', 'Buscar por assunto ou remetente')}
             </TabsContent>
 

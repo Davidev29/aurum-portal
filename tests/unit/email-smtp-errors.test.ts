@@ -28,6 +28,17 @@ describe('e-mail — diagnóstico de erros SMTP', () => {
     expect(isSmtpAuthErrorCode(diagnostics.errorCode)).toBe(true)
   })
 
+  it('usa responseText do imapflow como resposta do servidor', () => {
+    const diagnostics = describeSmtpError(
+      smtpError({
+        authenticationFailed: true,
+        responseText: '[AUTHENTICATIONFAILED] Invalid credentials (Failure)',
+      }),
+    )
+    expect(diagnostics.errorCode).toBe('smtp_auth_failed')
+    expect(diagnostics.smtpResponse).toContain('AUTHENTICATIONFAILED')
+  })
+
   it('distingue senha de app exigida (534-5.7.9) de senha inválida', () => {
     const diagnostics = describeSmtpError(
       smtpError({

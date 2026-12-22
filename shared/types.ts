@@ -698,6 +698,8 @@ export interface EmailAccount {
   imapHost: string | null
   imapPort: number | null
   imapSecure: boolean
+  /** false = conta "somente envio": não sincroniza (IMAP indisponível/bloqueado). */
+  receiveEnabled: boolean
   region: string | null
   status: EmailAccountStatus
   isDefault: boolean
@@ -717,6 +719,8 @@ export interface EmailConnectionTestResult {
   responseCode?: number
   smtpResponse?: string
   command?: string
+  /** Etapa que falhou: envio (SMTP) ou recebimento (IMAP). */
+  stage?: 'smtp' | 'imap'
 }
 
 export interface EmailProviderPreset {

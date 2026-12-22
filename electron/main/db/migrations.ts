@@ -2375,4 +2375,12 @@ ALTER TABLE client_revenue_history ADD COLUMN source_label TEXT;
 ALTER TABLE client_revenue_imports ADD COLUMN source_label TEXT;
 `,
   },
+  // v66 - conta "somente envio": sem IMAP, o envio continua e o sync é pulado.
+  {
+    version: 66,
+    name: 'email_receive_enabled',
+    sql: `
+ALTER TABLE email_accounts ADD COLUMN receive_enabled INTEGER NOT NULL DEFAULT 1;
+`,
+  },
 ]

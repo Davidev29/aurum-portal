@@ -9,7 +9,7 @@ import type { AppDatabase } from '../db/database'
 import { emailMessages } from '../db/schema'
 import type { VaultService } from '../vault/service'
 import { logger } from '../logger'
-import { safeErrorForAudit } from '../security/redaction'
+import { redactString, safeErrorForAudit } from '../security/redaction'
 import { canAutoAcceptReply, parseAuthenticationResults, parseReplyIntent } from './consent'
 import { readEmailSecret } from './credentials'
 import { describeSmtpError, isSmtpAuthErrorCode } from './smtp-errors'
@@ -192,13 +192,13 @@ function classifyImapError(error: unknown): 'smtp_auth_failed' | 'imap_offline' 
 /** Orientação acionável por provedor quando o IMAP recusa a credencial. */
 function imapAuthMessage(provider?: EmailProvider): string {
   if (provider === 'zoho') {
-    return 'O Zoho recusou o acesso IMAP. No Zoho Mail, ative Configurações → Contas de e-mail → Acesso IMAP e, se houver verificação em duas etapas, use uma senha de aplicativo. Confira também o datacenter da conta (.com/.eu/.in/.com.au/.jp).'
+    return 'O Zoho recusou o recebimento (IMAP) — a senha do envio pode estar correta. No Zoho Mail, ative Configurações → Contas de e-mail → Acesso IMAP e, com verificação em duas etapas, use a senha de aplicativo (não a senha normal). Confira também o datacenter (.com/.eu/.in/.com.au/.jp).'
   }
   if (provider === 'google') {
-    return 'O Google recusou o acesso IMAP. Use OAuth2 ou uma senha de app (com verificação em duas etapas).'
+    return 'O Google recusou o recebimento (IMAP). Use OAuth2 ou uma senha de app (com verificação em duas etapas).'
   }
   if (provider === 'microsoft' || provider === 'outlook') {
-    return 'A Microsoft recusou o acesso IMAP. O SMTP AUTH/básico pode estar desativado; conecte por OAuth2 (Microsoft Graph).'
+    return 'A Microsoft recusou o recebimento (IMAP). O SMTP AUTH/básico pode estar desativado; conecte por OAuth2 (Microsoft Graph).'
   }
   return 'Falha de autenticação no servidor de e-mail'
 }
@@ -218,6 +218,10 @@ export interface ImapTestResult {
   ok: boolean
   errorCode?: string
   message?: string
+  /** Falha no recebimento: a senha do envio pode estar correta. */
+  stage?: 'imap'
+  responseCode?: number
+  smtpResponse?: string
 }
 
 /** Testa credencial IMAP de verdade (conectar + listar pastas), sem baixar nada. */
@@ -237,15 +241,27 @@ export async function verifyImapCredentials(input: ImapTestInput): Promise<ImapT
     return { ok: true }
   } catch (error) {
     const code = classifyImapError(error)
+    const diagnostics = describeSmtpError(error)
     logger.warn('email.imap_test_failed', {
       provider: input.provider,
       code,
-      errorCode: describeSmtpError(error).errorCode,
+      errorCode: diagnostics.errorCode,
+      serverResponse: diagnostics.smtpResponse,
     })
+    const hint =
+      input.provider === 'zoho' && input.password && /\s/.test(input.password)
+        ? ' A senha contém espaços: se for senha de app do Zoho, escolha "Senha de app" no assistente (ela remove os espaços).'
+        : ''
     return {
       ok: false,
       errorCode: code,
-      message: code === 'smtp_auth_failed' ? imapAuthMessage(input.provider) : undefined,
+      message:
+        (code === 'smtp_auth_failed'
+          ? imapAuthMessage(input.provider)
+          : 'Falha de conexão com o servidor IMAP') + hint,
+      stage: 'imap',
+      responseCode: diagnostics.responseCode,
+      smtpResponse: diagnostics.smtpResponse,
     }
   } finally {
     await client.logout().catch(() => undefined)
@@ -519,7 +535,11 @@ export async function syncEmailAccount(
     // Observabilidade: a execução guarda o motivo estável e a resposta segura
     // (redigida) para o diagnóstico não morrer no log volátil.
     runErrorCode = diagnostics.errorCode
-    runErrorMessage = safeErrorForAudit(error).message.slice(0, 300)
+    // Resposta do servidor (ex.: [AUTHENTICATIONFAILED]) é o que diferencia
+    // senha errada de IMAP desabilitado; redigida, sem credencial.
+    runErrorMessage = redactString(
+      diagnostics.smtpResponse ?? safeErrorForAudit(error).message,
+    ).slice(0, 300)
     updateEmailAccount(db, account.id, {
       status: code === 'smtp_auth_failed' ? 'auth_error' : 'offline',
       // Código estável em vez do banner cru do servidor (pode conter host/usuário).
@@ -532,6 +552,7 @@ export async function syncEmailAccount(
       accountId: account.id,
       code,
       errorCode: diagnostics.errorCode,
+      serverResponse: diagnostics.smtpResponse,
     })
     throw error
   } finally {

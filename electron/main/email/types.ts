@@ -19,6 +19,8 @@ export interface EmailAccountInput {
   imapHost?: string | null
   imapPort?: number | null
   imapSecure?: boolean
+  /** false = somente envio: o sync da caixa é pulado. */
+  receiveEnabled?: boolean
   region?: string | null
   isDefault?: boolean
 }

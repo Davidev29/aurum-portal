@@ -995,6 +995,9 @@ export const emailAccounts = sqliteTable(
     oauthIssuer: text('oauth_issuer'),
     region: text('region'),
     oauthGrantedScopes: text('oauth_granted_scopes'),
+    // Recebimento ligado por padrão; desligado = conta "somente envio" (o
+    // provedor não oferece IMAP ou o usuário não quer sincronizar a caixa).
+    receiveEnabled: integer('receive_enabled', { mode: 'boolean' }).notNull().default(true),
     presetVersion: integer('preset_version').notNull().default(1),
     status: text('status', {
       enum: ['disconnected', 'connected', 'auth_error', 'offline', 'disabled'],

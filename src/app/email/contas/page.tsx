@@ -68,7 +68,11 @@ export default function EmailAccountsPage() {
         if (result.ok) toast.success(`Conexão OK para ${account.label}.`)
         else
           toast.error(`Falha ao conectar ${account.label}.`, {
-            description: [emailErrorLabel(result.errorCode), result.smtpResponse ?? result.message]
+            description: [
+              result.stage === 'imap' ? 'Recebimento (IMAP):' : null,
+              emailErrorLabel(result.errorCode),
+              result.smtpResponse ?? result.message,
+            ]
               .filter(Boolean)
               .join(' '),
           })
@@ -170,6 +174,9 @@ export default function EmailAccountsPage() {
                       <div className="flex items-center gap-2">
                         <span className="font-medium">{account.label}</span>
                         {account.isDefault ? <Badge variant="default">Padrão</Badge> : null}
+                        {account.receiveEnabled === false ? (
+                          <Badge variant="secondary">Somente envio</Badge>
+                        ) : null}
                       </div>
                       {account.displayName ? (
                         <div className="text-[11px] text-[var(--pv-faint)]">

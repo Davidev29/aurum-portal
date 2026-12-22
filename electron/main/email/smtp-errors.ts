@@ -40,6 +40,8 @@ interface ErrorLike {
   originalCode?: unknown
   responseCode?: unknown
   response?: unknown
+  responseText?: unknown
+  serverResponseCode?: unknown
   command?: unknown
   permanent?: unknown
   message?: unknown
@@ -74,8 +76,9 @@ export function describeSmtpError(
   const rawMessage = error instanceof Error ? error.message : String(error ?? '')
   const nodeCode = asString(record.code) ?? asString(record.originalCode)
   const responseCode = asResponseCode(record.responseCode)
-  const smtpResponse = asString(record.response)
-  const haystack = collapse([smtpResponse ?? '', rawMessage].join(' '))
+  const smtpResponse = asString(record.response) ?? asString(record.responseText)
+  const serverResponseCode = asString(record.serverResponseCode)
+  const haystack = collapse([smtpResponse ?? '', serverResponseCode ?? '', rawMessage].join(' '))
   const lower = haystack.toLowerCase()
 
   const message = collapse(smtpResponse ?? rawMessage).slice(0, 300) || 'Falha no teste de conexão'
