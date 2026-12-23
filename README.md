@@ -29,7 +29,7 @@ O AurumBit Portal nasceu para tirar esse atrito do dia a dia. Você cadastra o c
 
 **Para quem é:** escritórios de contabilidade, departamentos fiscais e advocacias que operam dezenas de portais por dia.
 
-E quando o trabalho é fiscal, o cofre também vira acervo: **NF-e** e **NFC-e** (com CT-e, MDF-e e eventos) são coletadas nos webservices nacionais, e **NFS-e** no ADN Contribuintes — cada documento no lugar certo, por cliente, competência e entrada ou saída.
+E quando o trabalho é fiscal, o cofre também vira acervo: **NF-e** e **NFC-e** (com CT-e, MDF-e e eventos) são coletadas nos webservices nacionais, e **NFS-e** no ADN Contribuintes — cada documento no lugar certo, por cliente, competência e entrada ou saída. Na saída, as chaves vêm do SIGA (SEFAZ-CE) e o XML do Portal SVRS por certificado, com orçamento por IP e bloqueio escalonado.
 
 **Para quem não é:** quem precisa de A3/token/smart card, de acesso multiusuário em rede ou de sincronização em nuvem. Isso o app deliberadamente não faz — veja [Limites honestos](#limites-honestos).
 
@@ -173,7 +173,7 @@ Prefeituras (ISS/NFS-e) **não** vêm embutidas — cada município tem URL e do
 └──────────────────────────────────────────────────────┘
 ```
 
-O renderer **nunca** encosta em segredo nem fala com portal diretamente: tudo passa pelo preload e pelo IPC validado. Segredos e PFX ficam cifrados com **AES-256-GCM** e a chave-mestra protegida pelo **DPAPI** do Windows. Decisões estruturantes em `docs/adr/` (0001 local-only, 0003 isolamento de sessão, 0004 cofre, 0008 PAdES, 0009 arquivos, 0010 comunicação, 0011–0022 NFS-e, obrigações e DF-e).
+O renderer **nunca** encosta em segredo nem fala com portal diretamente: tudo passa pelo preload e pelo IPC validado. Segredos e PFX ficam cifrados com **AES-256-GCM** e a chave-mestra protegida pelo **DPAPI** do Windows. Decisões estruturantes em `docs/adr/` (0001 local-only, 0003 isolamento de sessão, 0004 cofre, 0008 PAdES, 0009 arquivos, 0010 comunicação, 0011–0023 NFS-e, obrigações, DF-e e orquestrador).
 
 ---
 
@@ -201,7 +201,7 @@ Antes de usar em produção, leia `docs/SECURITY.md`, `docs/PRIVACY.md` e `docs/
 | `npm run build` / `npm start` | Compila tudo e abre o artefato. |
 | `npm run typecheck` / `lint` / `format` | Os três gates de código. |
 | `npm run verify` | O portão único: typecheck + lint + format + testes. Rode antes de abrir PR. |
-| `npm test` | Testes unitários (Vitest, ≈1.474 testes em 175 arquivos). |
+| `npm test` | Testes unitários (Vitest, ≈2.2 mil testes em 264 arquivos). |
 | `npm run test:stress` | Carga pesada: 500 clientes, matriz de obrigações, PAdES em lote, auditoria com redaction. |
 | `npm run test:e2e` | Compila e roda Playwright + Electron de verdade. |
 | `npm run test:coverage` | Cobertura. |
@@ -234,7 +234,7 @@ No GitHub, cada push na `main` roda **Validate** (gates + stress + build) e depo
 
 ```powershell
 npm run verify          # o portão: typecheck + lint + format + unitários
-npm test                # unitários (Vitest) — ≈1.474 testes, 175 arquivos
+npm test                # unitários (Vitest) — ≈2.2 mil testes, 264 arquivos
 npm run test:stress     # carga: clientes, credenciais, obrigações, PAdES, auditoria
 npm run test:e2e        # ponta a ponta com Electron + Playwright
 ```
@@ -256,7 +256,7 @@ Evidências e vereditos em `docs/qa/QA-STRESS-REPORT.md` (**APPROVED**), `docs/q
 | `docs/ARQUITETURA_PASTAS_CLIENTES.md` | A árvore de pastas por cliente e seus gatilhos. |
 | `docs/SECURITY.md` · `PRIVACY.md` · `TERMS.md` · `SUPPORT.md` | Modelo de ameaça, LGPD, termos e suporte. |
 | `docs/SPIKE_GO_NO_GO.md` | A decisão técnica do certificado A1. |
-| `docs/adr/` | As 22 decisões de arquitetura, do local-only à NFS-e e às obrigações. |
+| `docs/adr/` | As 23 decisões de arquitetura, do local-only à NFS-e e às obrigações. |
 | `docs/ESTILO_DOCUMENTACAO.md` | Como a documentação é classificada, escrita e mantida. |
 | `DESIGN.md` | O design system (tokens, temas, componentes, motion). |
 | `media/README.md` | O vídeo promocional 9:16 de 90 s. |
