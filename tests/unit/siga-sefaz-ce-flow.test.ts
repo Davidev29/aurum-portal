@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * Regressão do SIGA SEFAZ-CE (revisão 2). Broker da SEFAZ, não gov.br:
+ * Regressão do SIGA SEFAZ-CE (revisão 3). Broker da SEFAZ, não gov.br:
  * só `#social-certificado-digital`, nunca `#kc-login`, nunca `#social-gov.br`
  * e nunca URL montada com `session_code`.
  */
@@ -53,10 +53,10 @@ beforeEach(() => {
 })
 
 describe('SIGA SEFAZ-CE — receita dedicada', () => {
-  it('é válida, tem revisão 2 e NÃO reusa o script gov.br', () => {
+  it('é válida, tem revisão 3 e NÃO reusa o script gov.br', () => {
     const recipe = sigaSefazCeRecipe()
     expect(() => recipeDefinitionSchema.parse(recipe)).not.toThrow()
-    expect(recipe.seedRevision).toBe(2)
+    expect(recipe.seedRevision).toBe(3)
     expect(recipe.postLogin).toEqual(postLoginSigaSefazCe)
     expect(recipe.postLogin.urlExcludes).not.toContain('login')
     expect(recipe.postLogin.urlExcludes?.length).toBeLessThanOrEqual(5)
@@ -76,9 +76,9 @@ describe('SIGA SEFAZ-CE — receita dedicada', () => {
     ).toBe(true)
   })
 
-  it('cura receita nativa verificada quando a revisão avançou', () => {
+  it('cura receita nativa verificada quando a revisão avançou (revisão 2 → 3)', () => {
     const recipe = sigaSefazCeRecipe()
-    expect(shouldHealBuiltinRecipe({ ...recipe, seedRevision: 1 }, 'verified', recipe)).toBe(true)
+    expect(shouldHealBuiltinRecipe({ ...recipe, seedRevision: 2 }, 'verified', recipe)).toBe(true)
     expect(shouldHealBuiltinRecipe(recipe, 'verified', recipe)).toBe(false)
   })
 })

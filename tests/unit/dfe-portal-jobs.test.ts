@@ -4,6 +4,7 @@ import { createDatabase } from '../../electron/main/db/database'
 import { createClient } from '../../electron/main/db/repositories/clients'
 import { dfePortalJobs } from '../../electron/main/db/schema'
 import * as repo from '../../electron/main/dfe/repositories/dfe-portal-jobs'
+import * as chaveJobsRepo from '../../electron/main/dfe/repositories/dfe-chave-jobs'
 
 const CNPJ = '11222333000181'
 const CNPJ_BETA = '99888777000100'
@@ -25,6 +26,22 @@ function all(db: ReturnType<typeof setup>['db']) {
 }
 
 describe('repositório dfe_portal_jobs', () => {
+  it('aposenta o legado já migrado para a fila de chaves (idempotente)', () => {
+    const { db, close, client } = setup()
+    try {
+      repo.enqueue(db, { companyId: client.id, cnpj: CNPJ, chaveAcesso: CHAVE_A })
+      // Sem chave na fila durável: o legado NÃO é aposentado (ainda é dono).
+      expect(repo.aposentarMigradosParaChaves(db)).toEqual({ aposentados: 0 })
+      chaveJobsRepo.enqueue(db, { companyId: client.id, cnpj: CNPJ, chaves: [CHAVE_A] })
+      expect(repo.aposentarMigradosParaChaves(db)).toEqual({ aposentados: 1 })
+      expect(all(db)[0]?.status).toBe('cancelado')
+      // Idempotente: a linha já terminal não conta de novo.
+      expect(repo.aposentarMigradosParaChaves(db)).toEqual({ aposentados: 0 })
+    } finally {
+      close()
+    }
+  })
+
   it('enqueue deduplica por empresa e chave (segunda chamada devolve o id existente)', () => {
     const { db, close, client } = setup()
     try {

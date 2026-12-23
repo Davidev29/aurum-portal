@@ -3,9 +3,13 @@ import { createDatabase } from '../../electron/main/db/database'
 import {
   consumirPortal,
   estadoSvrs,
+  intervaloMinimoSvrs,
   IP_DESCONHECIDO,
+  LIMITE_SVRS_APOS_BLOQUEIO,
   LIMITE_SVRS_POR_HORA,
+  limiteSvrsEfetivo,
   portalBloqueadoAte,
+  proximaConsultaSvrsPermitida,
   registrarBloqueioPortal,
   resumoJanela,
   resolverIpPortal,
@@ -21,16 +25,28 @@ import {
 const IP = '192.168.0.10'
 
 describe('orçamento durável do Portal SVRS (fonte única: dfe_orcamentos)', () => {
-  it('permite o limite por janela e recusa a próxima', () => {
+  it('intervalo mínimo entre consultas é 61–70 min, determinístico por IP', () => {
     const { db, close } = createDatabase(':memory:')
     try {
+      const a = intervaloMinimoSvrs(IP)
+      expect(a).toBeGreaterThanOrEqual(61 * 60_000)
+      expect(a).toBeLessThanOrEqual(70 * 60_000)
+      expect(intervaloMinimoSvrs(IP)).toBe(a)
+      // Sem histórico: nada a esperar.
+      expect(proximaConsultaSvrsPermitida(db, IP)).toBeNull()
       const agora = Date.now()
-      for (let i = 0; i < LIMITE_SVRS_POR_HORA; i++) {
-        expect(consumirPortal(db, agora, undefined, undefined, IP).permitido).toBe(true)
-      }
-      expect(consumirPortal(db, agora, undefined, undefined, IP).permitido).toBe(false)
-      // Janela seguinte libera.
-      expect(consumirPortal(db, agora + 61 * 60_000, undefined, undefined, IP).permitido).toBe(true)
+      consumirPortal(db, agora, undefined, undefined, IP)
+      expect(proximaConsultaSvrsPermitida(db, IP)).toBe(agora + a)
+      // Bloqueio maior que o intervalo domina o semáforo.
+      const lock = registrarBloqueioPortal(
+        db,
+        agora,
+        2 * 60 * 60_000,
+        'múltiplas consultas',
+        undefined,
+        IP,
+      )
+      expect(proximaConsultaSvrsPermitida(db, IP)).toBe(Date.parse(lock))
     } finally {
       close()
     }
@@ -67,6 +83,104 @@ describe('orçamento durável do Portal SVRS (fonte única: dfe_orcamentos)', ()
       expect(consumirPortal(db, Date.parse(segundo) + 1, undefined, undefined, IP).permitido).toBe(
         true,
       )
+    } finally {
+      close()
+    }
+  })
+
+  it('escala o bloqueio 1h→2h→4h→6h nas recusas consecutivas (mesmo após expirar)', () => {
+    const { db, close } = createDatabase(':memory:')
+    try {
+      const t0 = Date.now()
+      const primeiro = registrarBloqueioPortal(
+        db,
+        t0,
+        60 * 60_000,
+        'múltiplas consultas',
+        undefined,
+        IP,
+      )
+      expect(Date.parse(primeiro) - t0).toBe(60 * 60_000)
+      const t1 = Date.parse(primeiro) + 1_000
+      const segundo = registrarBloqueioPortal(
+        db,
+        t1,
+        60 * 60_000,
+        'múltiplas consultas',
+        undefined,
+        IP,
+      )
+      expect(Date.parse(segundo) - t1).toBe(2 * 60 * 60_000)
+      const t2 = Date.parse(segundo) + 1_000
+      const terceiro = registrarBloqueioPortal(
+        db,
+        t2,
+        60 * 60_000,
+        'múltiplas consultas',
+        undefined,
+        IP,
+      )
+      expect(Date.parse(terceiro) - t2).toBe(4 * 60 * 60_000)
+      const t3 = Date.parse(terceiro) + 1_000
+      const quarto = registrarBloqueioPortal(
+        db,
+        t3,
+        60 * 60_000,
+        'múltiplas consultas',
+        undefined,
+        IP,
+      )
+      expect(Date.parse(quarto) - t3).toBe(6 * 60 * 60_000)
+      // Recusas consecutivas persistidas na fonte única.
+      expect(estado(db, 'svrs', IP)?.recusas).toBe(4)
+    } finally {
+      close()
+    }
+  })
+
+  it('reduz a janela para 1/h por 24 h após um bloqueio e recupera depois', () => {
+    const { db, close } = createDatabase(':memory:')
+    try {
+      const t0 = Date.now()
+      // Instalação limpa: teto padrão.
+      expect(limiteSvrsEfetivo(db, t0)).toBe(LIMITE_SVRS_POR_HORA)
+      const lock = registrarBloqueioPortal(
+        db,
+        t0,
+        60 * 60_000,
+        'múltiplas consultas',
+        undefined,
+        IP,
+      )
+      // Bloqueado ou recém-desbloqueado: janela de 1/h.
+      expect(limiteSvrsEfetivo(db, t0)).toBe(LIMITE_SVRS_APOS_BLOQUEIO)
+      const depoisDoLock = Date.parse(lock) + 1_000
+      expect(limiteSvrsEfetivo(db, depoisDoLock)).toBe(LIMITE_SVRS_APOS_BLOQUEIO)
+      // Passada a carência de 24 h, volta ao teto.
+      expect(limiteSvrsEfetivo(db, depoisDoLock + 25 * 60 * 60_000)).toBe(LIMITE_SVRS_POR_HORA)
+    } finally {
+      close()
+    }
+  })
+
+  it('dentro da carência pós-bloqueio só uma consulta entra na janela nova', () => {
+    const { db, close } = createDatabase(':memory:')
+    try {
+      const t0 = Date.now()
+      const lock = registrarBloqueioPortal(
+        db,
+        t0,
+        60 * 60_000,
+        'múltiplas consultas',
+        undefined,
+        IP,
+      )
+      const depoisDoLock = Date.parse(lock) + 11 * 60_000
+      expect(consumirPortal(db, depoisDoLock, undefined, undefined, IP).permitido).toBe(true)
+      // Segunda consulta na mesma janela é recusada pelo teto reduzido.
+      const segunda = consumirPortal(db, depoisDoLock + 1_000, undefined, undefined, IP)
+      expect(segunda.permitido).toBe(false)
+      expect(estado(db, 'svrs', IP)?.limite).toBe(LIMITE_SVRS_APOS_BLOQUEIO)
     } finally {
       close()
     }

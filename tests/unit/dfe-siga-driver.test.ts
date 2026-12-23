@@ -10,6 +10,7 @@ import {
   extrairCompetencias,
   interpretarEstadoSiga,
   planejarAcaoSiga,
+  scriptAcaoSiga,
   SIGA_PERCEBER_SCRIPT,
   type SigaEstadoPagina,
 } from '../../electron/main/dfe/siga-driver'
@@ -181,6 +182,87 @@ describe('planejarAcaoSiga', () => {
         plano,
       ),
     ).toEqual({ tipo: 'pronto' })
+  })
+
+  it('linha com CNPJ + CGF ainda casa o alvo; linha de outro CNPJ aguarda', () => {
+    // A linha real da tabela PrimeNG pode trazer mais números (CGF, data):
+    // o match tokeniza como o script de clique e não pode virar lista-sem-alvo.
+    expect(
+      planejarAcaoSiga(
+        estado({ contribuintes: [`RR FRIOS LTDA ${CNPJ_FORMATADO} CGF 123456`] }),
+        plano,
+      ),
+    ).toEqual({ tipo: 'selecionar-contribuinte', cnpj: CNPJ_FORMATADO })
+    expect(
+      planejarAcaoSiga(
+        estado({ contribuintes: ['OUTRA EMPRESA 11.222.333/0001-81 CGF 999'] }),
+        plano,
+      ),
+    ).toEqual({ tipo: 'aguardar', motivo: 'lista-sem-alvo' })
+  })
+
+  it('script de seleção dispara a sequência de ponteiro na linha e registra no trace', async () => {
+    const rectOriginal = G.Element.prototype.getBoundingClientRect
+    G.Element.prototype.getBoundingClientRect = function () {
+      return {
+        width: 100,
+        height: 20,
+        left: 0,
+        top: 0,
+        right: 100,
+        bottom: 20,
+        x: 0,
+        y: 0,
+        toJSON() {},
+      }
+    }
+    try {
+      G.document.body.innerHTML = `<table><tbody><tr id="linha"><td>${CNPJ_FORMATADO}</td><td>CGF 123456</td></tr></tbody></table>`
+      const recebidos: string[] = []
+      const tr = G.document.getElementById('linha')
+      tr.addEventListener('click', () => recebidos.push('click'))
+      tr.dispatchEvent(new G.MouseEvent('click', { bubbles: true }))
+      expect(recebidos).toEqual(['click'])
+      recebidos.length = 0
+      const sequencia: SigaEstadoPagina[] = [
+        estado({ contribuintes: [`RR FRIOS LTDA ${CNPJ_FORMATADO}`] }),
+        estado({
+          path: '/ui/contribuinte/54.509.552/0001-59/downloads-assincronos',
+          fase: 'downloads',
+          cnpjAtual: CNPJ,
+        }),
+      ]
+      let indice = 0
+      const scriptDireto = scriptAcaoSiga(
+        { tipo: 'selecionar-contribuinte', cnpj: CNPJ_FORMATADO },
+        CNPJ,
+      )!
+      const retornoDireto = (0, eval)(scriptDireto)
+      expect(retornoDireto).toBe('clicado:tr')
+      expect(recebidos).toEqual(['click'])
+      recebidos.length = 0
+      const retornos: string[] = []
+      const resultado = await conduzirSiga(
+        {
+          sleep: async () => {},
+          execute: async (script: string) => {
+            if (script.includes('temCallback')) {
+              return sequencia[Math.min(indice++, sequencia.length - 1)]
+            }
+            const v = (0, eval)(script)
+            retornos.push(String(v))
+            return v
+          },
+        },
+        { cnpjFormatado: CNPJ_FORMATADO, cnpjDigitos: CNPJ, alvo: 'downloads' },
+      )
+      expect(resultado.ok).toBe(true)
+      expect(retornos).toEqual(['clicado:tr'])
+      expect(recebidos).toEqual(['click'])
+      expect(resultado.trace).toContain('selecao:clicado:tr')
+    } finally {
+      G.Element.prototype.getBoundingClientRect = rectOriginal
+    }
   })
 
   it('fase intermediária aguarda e sem progresso desiste', () => {
@@ -361,5 +443,19 @@ describe('SIGA_PERCEBER_SCRIPT', () => {
     expect(e.bloqueios[0]?.botoes).toEqual(['OK'])
     expect(e.competencias).toContain('2026-12')
     expect(e.contribuintes.join(' ')).toContain(CNPJ_FORMATADO)
+  })
+
+  it('extrai contribuintes de linhas tr/td (tabelas PrimeNG)', () => {
+    G.history.replaceState({}, '', '/siga.sefaz.ce.gov.br/ui/selecao-contribuinte')
+    G.document.body.innerHTML = `
+      <table><tbody>
+        <tr><td>${CNPJ_FORMATADO}</td><td>CGF</td></tr>
+        <tr><td>11.222.333/0001-81</td><td>OUTRA EMPRESA</td></tr>
+      </tbody></table>
+    `
+    const bruto = (0, eval)(SIGA_PERCEBER_SCRIPT)
+    const e = interpretarEstadoSiga(bruto)
+    expect(e.contribuintes).toContain(`${CNPJ_FORMATADO} CGF`)
+    expect(e.contribuintes).toContain('11.222.333/0001-81 OUTRA EMPRESA')
   })
 })
