@@ -201,6 +201,24 @@ export function extrairCompetencias(textos: string[]): string[] {
   return [...encontradas].sort().reverse()
 }
 
+/**
+ * CNPJ alvo presente no texto de uma linha? Tokeniza números como o script de
+ * clique (`\d[\d./-]*\d`): uma linha com CNPJ + CGF/data não invalida o match.
+ * Fallback: o alvo como sequência contígua em qualquer posição dos dígitos.
+ */
+function contemCnpjAlvo(texto: string, alvo: string): boolean {
+  if (!alvo) return true
+  const tokens = texto.match(/\d[\d./-]*\d/g) ?? []
+  if (tokens.some((t) => t.replace(/\D/g, '') === alvo)) return true
+  return texto.replace(/\D/g, '').includes(alvo)
+}
+
+/** A lista de contribuintes contém o CNPJ alvo? */
+function contemAlvoNaLista(estado: SigaEstadoPagina, cnpjDigitos: string): boolean {
+  if (!cnpjDigitos) return true
+  return estado.contribuintes.some((c) => contemCnpjAlvo(c, cnpjDigitos))
+}
+
 /** Política pura: estado da página + alvo -> UMA ação conservadora. */
 export function planejarAcaoSiga(estado: SigaEstadoPagina, input: SigaPlanoInput): SigaAcao {
   // Bloqueios primeiro: podem impedir qualquer navegação.
@@ -220,6 +238,11 @@ export function planejarAcaoSiga(estado: SigaEstadoPagina, input: SigaPlanoInput
     // Lista vazia ainda pode estar carregando: espera. Quem conclui "não é
     // contribuinte" é o ciclo fechado, depois de uma janela estável sem itens.
     if (estado.contribuintes.length === 0) return { tipo: 'aguardar', motivo: 'selecao-vazia' }
+    // Lista com itens, mas sem o CNPJ alvo: causa distinta (lista-sem-alvo),
+    // nunca "selecionar" e nunca navegar para uma unidade que não existe.
+    if (!contemAlvoNaLista(estado, input.cnpjDigitos)) {
+      return { tipo: 'aguardar', motivo: 'lista-sem-alvo' }
+    }
     return { tipo: 'selecionar-contribuinte', cnpj: input.cnpjFormatado }
   }
   if (naEmpresa) {
@@ -259,11 +282,21 @@ export const SIGA_PERCEBER_SCRIPT = String.raw`(() => {
         .slice(0, 10),
     }))
     .filter((d) => d.botoes.length > 0);
-  const contribuintes = Array.from(document.querySelectorAll('a, button, tr, li, .p-menuitem-link'))
-    .filter(visivel)
-    .map(texto)
-    .filter((t) => t && t.length < 160 && /\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}|\d{14}/.test(t))
-    .slice(0, 20);
+  const VINCULAR = /\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}|\d{14}/;
+  const contribuintes = [];
+  for (const el of document.querySelectorAll('a, button, tr, li, .p-menuitem-link')) {
+    if (!visivel(el)) continue;
+    // Linha de tabela (PrimeNG): o texto da linha é a concatenação das células.
+    let t = '';
+    if (el.tagName === 'TR') {
+      t = Array.from(el.querySelectorAll('td, th')).map((c) => texto(c)).filter(Boolean).join(' ');
+    } else {
+      t = texto(el);
+    }
+    if (!t || !VINCULAR.test(t) || contribuintes.includes(t)) continue;
+    contribuintes.push(t.slice(0, 160));
+    if (contribuintes.length >= 20) break;
+  }
   const textos = [];
   const alvos = document.querySelectorAll('option, label, th, td, .p-dropdown-label, .p-select-label, [role="option"], button, h1, h2, h3, span');
   for (const el of alvos) {
@@ -346,35 +379,49 @@ export function scriptAcaoSiga(acao: SigaAcao, cnpjDigitos: string): string | nu
 })()`
     case 'selecionar-contribuinte':
       return `(() => {
-  const formatado = ${JSON.stringify(acao.cnpj)};
   const digitos = ${JSON.stringify(cnpjDigitos)};
   const visivel = (el) => {
     try { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; } catch { return false; }
   };
-  const podeClicar = (el) => {
-    try {
-      const r = el.getBoundingClientRect();
-      if (r.width <= 0 || r.height <= 0) return false;
-      const topo = document.elementFromPoint ? document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) : null;
-      return !topo || topo === el || el.contains(topo);
-    } catch { return false; }
+  const descrever = (el) => {
+    const cls = typeof el.className === 'string' && el.className.trim()
+      ? '.' + el.className.trim().split(/\\s+/).slice(0, 2).join('.')
+      : '';
+    return (el.tagName || '?').toLowerCase() + cls;
   };
-  // Só aceita linha com EXATAMENTE o CNPJ alvo; 0 ou 2+ candidatas = não clicar.
-  const candidatas = Array.from(document.querySelectorAll('a, button, tr, li, .p-menuitem-link'))
+  const casa = (el) => {
+    const numeros = ((el.textContent || '') + '').match(/\\d[\\d./-]*\\d/g) || [];
+    return numeros.map((n) => n.replace(/\\D/g, '')).some((n) => n.length === 14 && n === digitos);
+  };
+  // Só a linha MAIS EXTERNA de cada árvore casa (tr, não tr + âncora interna).
+  const brutas = Array.from(document.querySelectorAll('a, button, tr, li, .p-menuitem-link'))
     .filter(visivel)
-    .filter((el) => {
-      const numeros = ((el.textContent || '') + '').match(/\\d[\\d./-]*\\d/g) || [];
-      return numeros.map((n) => n.replace(/\\D/g, '')).some((n) => n.length === 14 && n === digitos);
-    });
-  if (candidatas.length === 1) {
-    const linha = candidatas[0];
-    const clicavel = linha.matches('a,button') ? linha : linha.querySelector('a,button,[role="button"],.p-button');
-    if (clicavel && podeClicar(clicavel)) {
-      try { clicavel.click(); return 'clicado'; } catch {}
-    }
+    .filter(casa);
+  const candidatas = brutas.filter((el) => !brutas.some((outro) => outro !== el && outro.contains(el)));
+  if (candidatas.length !== 1) return 'sem-alvo';
+  const linha = candidatas[0];
+  // 1) Âncora com href: navega pela URL real da linha, sem depender de handler.
+  const ancora = linha.matches('a[href]') ? linha : linha.querySelector('a[href]');
+  const href = ancora && ancora.getAttribute('href');
+  if (href && !/^(?:javascript:|#)/i.test(href)) {
+    try { location.assign(href); return 'navegou-href'; } catch {}
   }
-  location.assign('/ui/contribuinte/' + formatado + '/downloads-assincronos');
-  return 'navegando';
+  // 2) Elemento mais interno interativo; sem ele, a própria linha.
+  const alvo = linha.querySelector('a, button, [role=button], .p-button, .p-row-toggler, input') || linha;
+  const r = alvo.getBoundingClientRect();
+  const x = r.left + r.width / 2;
+  const y = r.top + r.height / 2;
+  const topo = (() => { try { return document.elementFromPoint ? document.elementFromPoint(x, y) : null; } catch { return null; } })();
+  if (topo && topo !== alvo && !alvo.contains(topo)) return 'interceptado:' + descrever(topo);
+  // 3) Sequência completa de ponteiro: Angular/PrimeNG observam mais que click().
+  const opts = { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 };
+  for (const tipo of ['pointerover', 'pointerenter', 'pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+    try {
+      const Ev = tipo.indexOf('pointer') === 0 && window.PointerEvent ? window.PointerEvent : window.MouseEvent;
+      alvo.dispatchEvent(new Ev(tipo, opts));
+    } catch {}
+  }
+  return 'clicado:' + descrever(alvo);
 })()`
     case 'abrir-downloads':
       return `(() => {
@@ -419,6 +466,18 @@ export interface SigaDriverResultado {
    * Não é falha de rede/sessão; o chamador deve encerrar a empresa e seguir.
    */
   semContribuinte?: boolean
+  /**
+   * Evidência do veredito "não é contribuinte": causa, contagem da lista,
+   * URL da página e uma amostra sanitizada (nunca cookie/token/URL com query).
+   */
+  evidencia?: SigaEvidencia
+}
+
+export interface SigaEvidencia {
+  tipo: 'lista-vazia' | 'lista-sem-alvo' | 'clique-nao-navegou' | 'api-falhou'
+  contagem: number
+  url: string | null
+  amostra: string | null
 }
 
 const sleepPadraoDriver = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
@@ -447,6 +506,8 @@ export async function conduzirSiga(
   // Tentativas de entrar pela seleção sem alcançar a empresa: a lista pode ter
   // itens e mesmo assim não oferecer este contribuinte. Depois de 3, encerra.
   let tentativasSelecao = 0
+  // Conferências da lista sem o CNPJ alvo (causa lista-sem-alvo).
+  let listaSemAlvo = 0
 
   const perceber = async (): Promise<SigaEstadoPagina> => {
     try {
@@ -473,25 +534,53 @@ export async function conduzirSiga(
     if (acao.tipo === 'desistir') {
       return { ok: false, fase: estado.fase, competencias, trace, motivo: acao.motivo }
     }
-    if (estado.fase !== 'selecao') tentativasSelecao = 0
-    // Lista com itens, mas o alvo nunca é alcançado: repetir a navegação só
-    // gasta ações até o teto. Trata como o mesmo veredito da lista vazia.
-    if (acao.tipo === 'selecionar-contribuinte' && tentativasSelecao >= 3) {
-      return {
-        ok: false,
-        fase: estado.fase,
-        competencias,
-        trace,
-        motivo: 'nao-contribuinte',
-        semContribuinte: true,
+    // Causas distintas do veredito "não é contribuinte": a lista vazia
+    // estável, a lista sem o CNPJ alvo e a seleção que nunca navega.
+    if (estado.fase === 'selecao') {
+      if (estado.contribuintes.length === 0) {
+        if (selecaoVaziaDesde === null) {
+          selecaoVaziaDesde = agora()
+        } else if (agora() - selecaoVaziaDesde >= semContribuinteMs) {
+          return {
+            ok: false,
+            fase: estado.fase,
+            competencias,
+            trace,
+            motivo: 'nao-contribuinte',
+            semContribuinte: true,
+            evidencia: {
+              tipo: 'lista-vazia',
+              contagem: estado.contribuintes.length,
+              url: estado.path,
+              amostra: null,
+            },
+          }
+        }
+      } else if (!contemAlvoNaLista(estado, input.cnpjDigitos)) {
+        listaSemAlvo += 1
+        if (listaSemAlvo >= 3) {
+          return {
+            ok: false,
+            fase: estado.fase,
+            competencias,
+            trace,
+            motivo: 'nao-contribuinte',
+            semContribuinte: true,
+            evidencia: {
+              tipo: 'lista-sem-alvo',
+              contagem: estado.contribuintes.length,
+              url: estado.path,
+              amostra: estado.contribuintes[0] ?? null,
+            },
+          }
+        }
+      } else {
+        listaSemAlvo = 0
       }
     }
-    // Seleção vazia e estável: o certificado não representa nenhum
-    // contribuinte no SIGA. Encerra a empresa em vez de navegar à força para
-    // uma unidade que não existe e estourar o tempo.
-    if (estado.fase === 'selecao' && estado.contribuintes.length === 0) {
-      if (selecaoVaziaDesde === null) selecaoVaziaDesde = agora()
-      else if (agora() - selecaoVaziaDesde >= semContribuinteMs) {
+    if (estado.fase !== 'selecao') tentativasSelecao = 0
+    if (acao.tipo === 'selecionar-contribuinte') {
+      if (tentativasSelecao >= 3) {
         return {
           ok: false,
           fase: estado.fase,
@@ -499,17 +588,26 @@ export async function conduzirSiga(
           trace,
           motivo: 'nao-contribuinte',
           semContribuinte: true,
+          evidencia: {
+            tipo: 'clique-nao-navegou',
+            contagem: estado.contribuintes.length,
+            url: estado.path,
+            amostra: estado.contribuintes[0] ?? null,
+          },
         }
       }
-    } else {
-      selecaoVaziaDesde = null
+      tentativasSelecao += 1
     }
     if (acao.tipo !== 'aguardar') {
-      if (acao.tipo === 'selecionar-contribuinte') tentativasSelecao += 1
       const script = scriptAcaoSiga(acao, input.cnpjDigitos)
       if (script) {
         try {
-          await deps.execute(script, 15_000)
+          const res = await deps.execute(script, 15_000)
+          // Instrumentação: o que o clique da seleção realmente fez
+          // (href, clicado:<elemento>, interceptado:<elemento>, sem-alvo).
+          if (acao.tipo === 'selecionar-contribuinte') {
+            trace.push(`selecao:${String(res).slice(0, 80)}`)
+          }
         } catch {
           /* navegação destruiu o contexto: a percepção seguinte decide */
         }

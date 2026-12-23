@@ -1546,12 +1546,12 @@ export const SIGA_SEFAZ_CE_CERT_CLICK_SCRIPT = String.raw`
   }
   throw new Error('sefaz: #social-certificado-digital nao apareceu no SSO. href=' + currentHref.slice(0, 120));`
 
-/** Receita dedicada do SIGA SEFAZ-CE (revisão 2). */
+/** Receita dedicada do SIGA SEFAZ-CE (revisão 3). */
 export function sigaSefazCeRecipe(): RecipeDefinition {
   const base = certRecipeWithInterstitial('siga-sefaz-ce', postLoginSigaSefazCe)
   return {
     ...base,
-    seedRevision: 2,
+    seedRevision: 3,
     twoFactorSelectors: [...GENERIC_TWO_FACTOR_SELECTORS],
     steps: [
       {

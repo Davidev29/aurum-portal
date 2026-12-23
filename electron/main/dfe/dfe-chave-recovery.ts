@@ -158,6 +158,11 @@ async function runChaveRecoveryInternal(
   } catch {
     /* reparo best-effort */
   }
+  // Enquanto o portal estiver bloqueado (lock real no orçamento), a lane de
+  // chaves não roda: nenhuma consulta sai e o bloqueio só melhora.
+  if (portalBloqueadoAte(db, nowMs)) {
+    return vazio('portal-bloqueado')
+  }
   const maxPerRun = Math.max(1, Math.min(deps.maxPerRun ?? 5, 50))
 
   resetStaleConsultando(db, new Date(nowMs - STALE_CONSULTANDO_MS).toISOString())
@@ -426,10 +431,12 @@ async function processarJob(
       } else if (svrs.status === 'bloqueado') {
         // Excesso de consultas no portal: circuit breaker durável no job e
         // no processo; interrompe o lote para não piorar o bloqueio.
+        // O próximo retry usa o bloqueio REAL (svrs.bloqueadoAte), não +1h.
+        const bloqueadoAte = svrs.bloqueadoAte ?? new Date(nowMs + HORA_MS).toISOString()
         patchUnlessCancelled(db, job.id, {
           status: 'bloqueado',
           attempts: job.attempts,
-          nextRetryAt: new Date(nowMs + HORA_MS).toISOString(),
+          nextRetryAt: bloqueadoAte,
           lastError: `Portal SVRS: ${svrs.mensagem ?? 'bloqueado por excesso de consultas'}`,
         })
         return { status: 'bloqueado', detail: 'svrs-bloqueado', stopBatch: true }

@@ -27,8 +27,25 @@ export const SERVICO_SVRS = 'svrs-download-xml'
 
 /** Janela móvel de consultas ao SVRS. Desconhecido o limite oficial: conservador. */
 export const LIMITE_SVRS_POR_HORA = 10
+/**
+ * Teto da janela SVRS depois de um bloqueio. A evidência de campo (23/dez/2026)
+ * mostra o portal tolerando ~1 consulta/h por IP: dentro da carência a janela
+ * cai para 1/h (mesma vazão observada, sem reincidência). Instalação limpa
+ * nunca é penalizada: sem bloqueio registrado vale o teto padrão.
+ */
+export const LIMITE_SVRS_APOS_BLOQUEIO = 1
+const CARENCIA_POS_BLOQUEIO_MS = 24 * 60 * 60_000
 const JANELA_MS = 60 * 60_000
+/**
+ * Intervalo mínimo entre duas consultas do MESMO IP (61–70 min, jitter
+ * determinístico por IP). A evidência de campo mostra o portal tolerando ~1
+ * consulta/h; espaçar evita a recusa seguinte, que custaria 1 h de bloqueio.
+ */
+export const INTERVALO_MINIMO_SVRS_MS = 61 * 60_000
+const INTERVALO_SVRS_JITTER_MS = 9 * 60_000
 const TETO_BLOQUEIO_MS = 6 * 60 * 60_000
+/** Primeiro bloqueio: 1h (escalona em 2h/4h/6h em recusa consecutiva). */
+const MIN_BLOQUEIO_MS = 60 * 60_000
 
 /** Chave usada quando não há IP algum (bucket conservador compartilhado). */
 export const IP_DESCONHECIDO = 'desconhecido'
@@ -62,6 +79,52 @@ export function resolverIpPortal(
 
 function listarSvrs(db: AppDatabase) {
   return listarPorDimensao(db, 'svrs')
+}
+
+/**
+ * Teto efetivo da janela SVRS agora: 1/h enquanto a carência pós-bloqueio vale,
+ * o teto padrão fora dela. O bloqueio é lembrado por `ultimo_bloqueio_ate`
+ * (sobrevive a reinício e a sucessos posteriores).
+ */
+export function limiteSvrsEfetivo(db: AppDatabase, nowMs: number = Date.now()): number {
+  let ultimoFim: number | null = null
+  for (const row of listarSvrs(db)) {
+    const fim = row.ultimoBloqueioAt ? Date.parse(row.ultimoBloqueioAt) : NaN
+    if (Number.isFinite(fim) && (ultimoFim === null || fim > ultimoFim)) ultimoFim = fim
+  }
+  if (ultimoFim === null) return LIMITE_SVRS_POR_HORA
+  return nowMs - ultimoFim < CARENCIA_POS_BLOQUEIO_MS
+    ? LIMITE_SVRS_APOS_BLOQUEIO
+    : LIMITE_SVRS_POR_HORA
+}
+
+/** Hash determinístico da chave: espalha instalações dentro da faixa de jitter. */
+function hashChave(chave: string): number {
+  let h = 0
+  for (let i = 0; i < chave.length; i += 1) h = (h * 31 + chave.charCodeAt(i)) >>> 0
+  return h
+}
+
+/** Intervalo mínimo (ms) entre duas consultas do mesmo IP. */
+export function intervaloMinimoSvrs(chave: string): number {
+  return INTERVALO_MINIMO_SVRS_MS + (hashChave(chave) % (INTERVALO_SVRS_JITTER_MS + 1))
+}
+
+/**
+ * Próximo instante permitido para consultar o SVRS neste IP: o maior entre o
+ * intervalo pós-consulta (61–70 min desde o último uso) e o bloqueio durável.
+ * `null` quando não há histórico (primeira consulta).
+ */
+export function proximaConsultaSvrsPermitida(db: AppDatabase, chave?: string): number | null {
+  const k = chave ?? resolverIpPortal()
+  const row = estado(db, 'svrs', k)
+  if (!row) return null
+  let proximo: number | null = null
+  const ultima = row.atualizadoEm ? Date.parse(row.atualizadoEm) : NaN
+  if (Number.isFinite(ultima)) proximo = ultima + intervaloMinimoSvrs(k)
+  const bloqueio = row.bloqueadoAte ? Date.parse(row.bloqueadoAte) : NaN
+  if (Number.isFinite(bloqueio) && (proximo === null || bloqueio > proximo)) proximo = bloqueio
+  return proximo
 }
 
 function bloqueioAtivo(rows: ReturnType<typeof listarSvrs>, nowIso: string): string | null {
@@ -150,11 +213,13 @@ export function consumirPortal(
   db: AppDatabase,
   nowMs: number = Date.now(),
   _servico = SERVICO_SVRS,
-  limite = LIMITE_SVRS_POR_HORA,
+  limite?: number,
   ip?: string,
 ): { permitido: boolean; restantes: number; janelaInicio: string; bloqueadoAte: string | null } {
   const agoraIso = new Date(nowMs).toISOString()
   const chave = ip ?? resolverIpPortal()
+  // Sem limite explícito, a janela se adapta: 1/h na carência pós-bloqueio.
+  const efetivo = limite ?? limiteSvrsEfetivo(db, nowMs)
   const bloqueadoAte = portalBloqueadoAte(db, nowMs)
   const atual = estado(db, 'svrs', chave)
   if (bloqueadoAte) {
@@ -166,15 +231,23 @@ export function consumirPortal(
     }
   }
 
-  garantir(db, { dimensao: 'svrs', chave, limite, agoraIso })
+  garantir(db, { dimensao: 'svrs', chave, limite: efetivo, agoraIso })
   // Move o consumo/bloqueio legado uma única vez (a linha legada some depois).
-  adotarConsumoLegado(db, chave, limite, agoraIso)
+  adotarConsumoLegado(db, chave, efetivo, agoraIso)
+  // A linha é a fonte do limite para `reservar`: aplica o teto efetivo atual
+  // (sobe de volta quando a carência pós-bloqueio termina).
+  if (atual && atual.limite !== efetivo) {
+    db.update(dfeOrcamentos)
+      .set({ limite: efetivo, atualizadoEm: agoraIso })
+      .where(and(eq(dfeOrcamentos.dimensao, 'svrs'), eq(dfeOrcamentos.chave, chave)))
+      .run()
+  }
 
   if (consumirCredito(db, 'svrs', chave)) {
     const pago = estado(db, 'svrs', chave)
     return {
       permitido: true,
-      restantes: Math.max(0, (pago?.limite ?? limite) - (pago?.contagem ?? 0)),
+      restantes: Math.max(0, (pago?.limite ?? efetivo) - (pago?.contagem ?? 0)),
       janelaInicio: pago?.janelaInicio ?? agoraIso,
       bloqueadoAte: null,
     }
@@ -187,7 +260,7 @@ export function consumirPortal(
     const depois = estado(db, 'svrs', chave)
     return {
       permitido: true,
-      restantes: Math.max(0, (depois?.limite ?? limite) - (depois?.contagem ?? 0)),
+      restantes: Math.max(0, (depois?.limite ?? efetivo) - (depois?.contagem ?? 0)),
       janelaInicio: depois?.janelaInicio ?? agoraIso,
       bloqueadoAte: null,
     }
@@ -279,9 +352,14 @@ export function registrarBloqueioPortal(
   const chave = ip ?? resolverIpPortal()
   garantir(db, { dimensao: 'svrs', chave, limite: LIMITE_SVRS_POR_HORA, agoraIso })
   const atual = estado(db, 'svrs', chave)
+  // Recusas consecutivas (mesmo após o bloqueio expirado): a próxima recusa
+  // escala 1h -> 2h -> 4h -> 6h (teto) em vez de sempre 1h.
+  const recusas = (atual?.recusas ?? 0) + 1
+  const baseDuracao = Math.max(duracaoMs, MIN_BLOQUEIO_MS)
+  const duracaoEfetiva = Math.min(baseDuracao * 2 ** (recusas - 1), TETO_BLOQUEIO_MS)
   const existente = atual?.bloqueadoAte ? Date.parse(atual.bloqueadoAte) : NaN
   const base = Number.isFinite(existente) && existente > nowMs ? existente : nowMs
-  const untilMs = Math.min(base + duracaoMs, nowMs + TETO_BLOQUEIO_MS)
+  const untilMs = Math.min(base + duracaoEfetiva, nowMs + TETO_BLOQUEIO_MS)
   const bloqueadoAte = new Date(untilMs).toISOString()
   registrarBloqueio(db, {
     dimensao: 'svrs',
@@ -290,6 +368,10 @@ export function registrarBloqueioPortal(
     agoraIso,
     motivo: motivo.slice(0, 500),
   })
+  db.update(dfeOrcamentos)
+    .set({ recusas })
+    .where(and(eq(dfeOrcamentos.dimensao, 'svrs'), eq(dfeOrcamentos.chave, chave)))
+    .run()
   return bloqueadoAte
 }
 

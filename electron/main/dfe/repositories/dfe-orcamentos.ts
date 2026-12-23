@@ -100,6 +100,10 @@ export interface OrcamentoEstado {
   contagem: number
   limite: number
   bloqueadoAte: string | null
+  /** Último instante de bloqueio gravado (mesmo após expirar). */
+  ultimoBloqueioAt: string | null
+  /** Consecutivas de recusa registradas (escalonamento 1h→2h→4h→6h). */
+  recusas: number
   atualizadoEm: string
 }
 
@@ -124,6 +128,8 @@ export function garantir(
       contagem: 0,
       limite: input.limite,
       bloqueadoAte: null,
+      ultimoBloqueioAt: null,
+      recusas: 0,
       atualizadoEm: input.agoraIso,
     })
     .onConflictDoNothing()
@@ -148,6 +154,8 @@ export function estado(
     contagem: row.contagem ?? 0,
     limite: row.limite,
     bloqueadoAte: row.bloqueadoAte ?? null,
+    ultimoBloqueioAt: row.ultimoBloqueioAt ?? null,
+    recusas: row.recusas ?? 0,
     atualizadoEm: row.atualizadoEm,
   }
 }
@@ -221,8 +229,26 @@ export function registrarBloqueio(
        SET bloqueado_ate = CASE
              WHEN bloqueado_ate IS NULL OR bloqueado_ate < ${input.ateIso}
              THEN ${input.ateIso} ELSE bloqueado_ate END,
+           ultimo_bloqueio_ate = ${input.ateIso},
            atualizado_em = ${input.agoraIso},
            ultimo_erro = COALESCE(${input.motivo ?? null}, ultimo_erro)
+     WHERE dimensao = ${input.dimensao} AND chave = ${input.chave}
+  `)
+}
+
+/**
+ * Marca uma chamada como bem-sucedida (download obtido/qualquer resposta que
+ * não foi recusa): zera o contador de recusas consecutivas para que a próxima
+ * recusa reinicie o escalonamento em 1h.
+ */
+export function registrarSucesso(
+  db: AppDatabase,
+  input: { dimensao: DimensaoOrcamento; chave: string; agoraIso: string },
+): void {
+  db.run(sql`
+    UPDATE dfe_orcamentos
+       SET recusas = 0,
+           atualizado_em = ${input.agoraIso}
      WHERE dimensao = ${input.dimensao} AND chave = ${input.chave}
   `)
 }
@@ -241,6 +267,8 @@ export function listarPorDimensao(db: AppDatabase, dimensao: DimensaoOrcamento):
       contagem: row.contagem ?? 0,
       limite: row.limite,
       bloqueadoAte: row.bloqueadoAte ?? null,
+      ultimoBloqueioAt: row.ultimoBloqueioAt ?? null,
+      recusas: row.recusas ?? 0,
       atualizadoEm: row.atualizadoEm,
     }))
 }

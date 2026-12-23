@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, inArray, isNotNull, isNull, lte, or, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNotNull, isNull, lte, or, sql } from 'drizzle-orm'
 import { randomUUID } from 'node:crypto'
 import type { AppDatabase } from '../../db/database'
 import { dfeSigaCompetencias } from '../../db/schema'
@@ -176,10 +176,11 @@ export function proximaRetomada(
   nowIso: string,
   companyIds?: string[],
 ): string | null {
+  // Linhas já vencidas (nextRetryAt no passado) também contam: o próximo
+  // tick deve acordar agora em vez de atrasar para o próximo futuro.
   const condicoes = [
     inArray(dfeSigaCompetencias.status, RETOMAVEIS),
     isNotNull(dfeSigaCompetencias.nextRetryAt),
-    gt(dfeSigaCompetencias.nextRetryAt, nowIso),
   ]
   if (companyIds?.length) {
     condicoes.push(inArray(dfeSigaCompetencias.companyId, companyIds))

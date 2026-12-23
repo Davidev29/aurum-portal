@@ -40,6 +40,8 @@ export interface SvrsDownloadXmlResult {
   /** Mensagem do portal (sanitizada, sem chave/CNPJ). */
   mensagem: string | null
   httpStatus: number
+  /** Instante ISO em que o bloqueio (status = 'bloqueado') termina. */
+  bloqueadoAte?: string | null
 }
 
 interface FormularioSvrs {
@@ -150,8 +152,10 @@ function classificarFalha(mensagem: string | null): SvrsDownloadXmlStatus {
  * consultas" nenhuma outra requisição sai até a janela expirar. O bloqueio do
  * job (next_retry_at) é durável; isto protege o resto do lote no mesmo run.
  */
-const BLOQUEIO_SVRS_MS = 60 * 60_000
+const BLOQUEIO_MIN_MS = 60 * 60_000
+const BLOQUEIO_TETO_MS = 6 * 60 * 60_000
 let bloqueadoAteMs = 0
+let recusasConsecutivas = 0
 
 /** Estado do breaker (testes/observabilidade). */
 export function svrsBloqueadoAte(): number {
@@ -161,6 +165,20 @@ export function svrsBloqueadoAte(): number {
 /** Reinicia o breaker (testes). */
 export function resetSvrsBreaker(): void {
   bloqueadoAteMs = 0
+  recusasConsecutivas = 0
+}
+
+/** Sincroniza o breaker em processo com o lock real gravado no orçamento. */
+export function sincronizarBloqueioSvrs(ateMs: string | null): void {
+  if (!ateMs) return
+  const ms = Date.parse(ateMs)
+  if (!Number.isFinite(ms)) return
+  if (ms > bloqueadoAteMs) bloqueadoAteMs = ms
+}
+
+/** Duração escalada do próximo bloqueio (1h, 2h, 4h, 6h). */
+export function duracaoBloqueioSvrs(recusas: number): number {
+  return Math.min(BLOQUEIO_MIN_MS * 2 ** Math.max(recusas - 1, 0), BLOQUEIO_TETO_MS)
 }
 
 /** Limpa o cache do formulário (testes e troca de sessão). */
@@ -242,6 +260,7 @@ export async function baixarXmlSvrs(input: BaixarXmlSvrsInput): Promise<SvrsDown
       xml: null,
       mensagem: 'Portal SVRS temporariamente bloqueado por excesso de consultas.',
       httpStatus: 0,
+      bloqueadoAte: new Date(bloqueadoAteMs).toISOString(),
     }
   }
   let form: FormularioSvrs
@@ -256,6 +275,7 @@ export async function baixarXmlSvrs(input: BaixarXmlSvrsInput): Promise<SvrsDown
     }
   }
   if (form.campos.__captcha__) {
+    recusasConsecutivas = 0
     return {
       status: 'captcha',
       xml: null,
@@ -290,6 +310,7 @@ export async function baixarXmlSvrs(input: BaixarXmlSvrsInput): Promise<SvrsDown
   const html = await readResponseText(res, DFE_MAX_PORTAL_BYTES)
   const xml = extrairXmlDaResposta(html)
   if (xml && xml.includes(chave)) {
+    recusasConsecutivas = 0
     return { status: 'xml', xml, mensagem: null, httpStatus: res.status }
   }
   const mensagem = extrairMensagemErro(html)
@@ -298,11 +319,23 @@ export async function baixarXmlSvrs(input: BaixarXmlSvrsInput): Promise<SvrsDown
     : res.status === 429 || res.status === 403
       ? 'bloqueado'
       : classificarFalha(mensagem)
-  if (status === 'bloqueado') bloqueadoAteMs = agoraMs + BLOQUEIO_SVRS_MS
+  if (status === 'bloqueado') {
+    recusasConsecutivas += 1
+    bloqueadoAteMs = agoraMs + duracaoBloqueioSvrs(recusasConsecutivas)
+  } else if (
+    status === 'xml' ||
+    status === 'sem-acesso' ||
+    status === 'nao-encontrado' ||
+    status === 'captcha'
+  ) {
+    // A resposta do portal não foi uma recusa: o escalonamento reinicia.
+    recusasConsecutivas = 0
+  }
   return {
     status,
     xml: null,
     mensagem: xml ? 'XML devolvido não corresponde à chave pedida' : mensagem,
     httpStatus: res.status,
+    bloqueadoAte: status === 'bloqueado' ? new Date(bloqueadoAteMs).toISOString() : null,
   }
 }

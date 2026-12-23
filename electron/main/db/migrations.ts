@@ -2510,4 +2510,16 @@ CREATE UNIQUE INDEX IF NOT EXISTS dfe_chave_jobs_company_chave_ambiente_unique
   ON dfe_chave_jobs(company_id, chave_acesso, ambiente);
 `,
   },
+  // v72 - escalonamento persistente do bloqueio do Portal SVRS: o último
+  // bloqueio registrado (mesmo expirado) e o contador de recusas consecutivas
+  // fazem a próxima recusa escalar 1h -> 2h -> 4h -> 6h (teto), em vez de
+  // reiniciar sempre em 1h.
+  {
+    version: 72,
+    name: 'orcamentos_bloqueio_svrs_escalonamento',
+    sql: `
+ALTER TABLE dfe_orcamentos ADD COLUMN ultimo_bloqueio_ate TEXT;
+ALTER TABLE dfe_orcamentos ADD COLUMN recusas INTEGER NOT NULL DEFAULT 0;
+`,
+  },
 ]

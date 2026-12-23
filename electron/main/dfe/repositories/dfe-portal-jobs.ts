@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNotNull, isNull, lt, lte, notInArray, or } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNotNull, isNull, lt, lte, notInArray, or, sql } from 'drizzle-orm'
 import { randomUUID } from 'node:crypto'
 import type { AppDatabase } from '../../db/database'
 import { dfePortalJobs } from '../../db/schema'
@@ -550,6 +550,61 @@ export function counts(db: AppDatabase): Record<string, number> {
 }
 
 const TERMINAL_STATUSES: DfePortalJobStatus[] = ['importado', 'ja_arquivado', 'cancelado']
+
+/**
+ * Aposenta os jobs legados do portal que já têm a MESMA chave na fila durável
+ * de chaves: o trabalho migrou e a linha antiga nunca mais seria processada
+ * (a lane do portal está desligada). Cancela em vez de apagar: o histórico
+ * fica em `dfe_portal_jobs` e em `dfe_fila_eventos`. Idempotente.
+ */
+export function aposentarMigradosParaChaves(
+  db: AppDatabase,
+  limite = 500,
+): { aposentados: number } {
+  const agora = new Date().toISOString()
+  const rows = db.all<{ id: string }>(sql`
+    SELECT p.id
+      FROM dfe_portal_jobs p
+     WHERE p.status NOT IN ('importado', 'ja_arquivado', 'cancelado')
+       AND EXISTS (
+         SELECT 1 FROM dfe_chave_jobs c
+          WHERE c.company_id = p.company_id AND c.chave_acesso = p.chave_acesso
+       )
+     ORDER BY p.created_at
+     LIMIT ${Math.max(1, Math.min(limite, 2000))}
+  `)
+  let aposentados = 0
+  for (const row of rows) {
+    const antes = db.select().from(dfePortalJobs).where(eq(dfePortalJobs.id, row.id)).get()
+    if (!antes) continue
+    const result = db
+      .update(dfePortalJobs)
+      .set({
+        status: 'cancelado',
+        nextRetryAt: null,
+        lockedAt: null,
+        lockedUntil: null,
+        updatedAt: agora,
+      })
+      .where(and(eq(dfePortalJobs.id, row.id), notInArray(dfePortalJobs.status, TERMINAL_STATUSES)))
+      .run()
+    if (Number(result.changes ?? 0) === 0) continue
+    aposentados += 1
+    registrar(db, {
+      fila: 'portal',
+      jobId: row.id,
+      companyId: antes.companyId,
+      chaveAcesso: antes.chaveAcesso,
+      evento: 'cancelado',
+      statusAnterior: antes.status,
+      statusNovo: 'cancelado',
+      tentativa: antes.attempts,
+      motivo: 'migrado para a fila de chaves (legado aposentado)',
+      em: agora,
+    })
+  }
+  return { aposentados }
+}
 
 /**
  * Cancela um job ainda não terminal e libera o lease. Devolve true quando o

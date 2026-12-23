@@ -105,10 +105,10 @@ export class SigaSessaoError extends Error {
  * mesmo mês; o chamador encerra a empresa e segue para a próxima.
  */
 export class SigaNaoContribuinteError extends SigaSessaoError {
-  constructor() {
+  constructor(detalhe?: string) {
     super(
       'siga-nao-contribuinte',
-      'A empresa não aparece como contribuinte no SIGA (seleção vazia para este certificado).',
+      `A empresa não aparece como contribuinte no SIGA (seleção vazia para este certificado).${detalhe ? ` ${detalhe}` : ''}`,
     )
     this.name = 'SigaNaoContribuinteError'
   }
@@ -1012,7 +1012,16 @@ export function createSigaSessaoFonte(deps: SigaSessaoFonteDeps): SigaXlsxFonte 
       { cnpjFormatado, cnpjDigitos, alvo: 'downloads' },
     )
     if (!resultado.ok) {
-      if (resultado.semContribuinte) throw new SigaNaoContribuinteError()
+      if (resultado.semContribuinte) {
+        // A evidência positiva (contagem, URL, amostra sanitizada) acompanha o
+        // veredito: nunca "não contribuinte" sem prova.
+        const ev = resultado.evidencia
+        const amostra = ev?.amostra ? ` "${ev.amostra.replace(/\d/g, '#').slice(0, 80)}"` : ''
+        const detalhe = ev
+          ? ` [${ev.tipo}; ${ev.contagem} itens; página ${ev.url ?? 'desconhecida'}${amostra}]`
+          : ''
+        throw new SigaNaoContribuinteError(detalhe)
+      }
       throw new SigaSessaoError(
         'siga-contribuinte-nao-abriu',
         `A sessão SIGA não chegou à página de Downloads (${resultado.motivo ?? 'sem progresso'}): ${resultado.trace

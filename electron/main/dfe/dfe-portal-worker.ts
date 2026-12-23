@@ -80,6 +80,8 @@ export interface DfePortalTickResult {
   status?: DfeStatusRunnerResult
   /** Reparo de vínculo documento × arquivo já baixado. */
   vinculo?: ReconciliacaoVinculoResultado
+  /** Jobs legados do portal aposentados por já estarem na fila de chaves. */
+  legadoAposentado?: number
 }
 
 export async function runDfePortalTick(deps: DfePortalWorkerDeps): Promise<DfePortalTickResult> {
@@ -206,6 +208,9 @@ export async function runDfePortalTick(deps: DfePortalWorkerDeps): Promise<DfePo
     try {
       // Migra aos poucos o limbo do portal (captcha) para o caminho DF-e.
       backfillPortalJobsToChaves(deps.db, 50)
+      // Aposenta o legado já migrado: a fila durável de chaves é a única dona
+      // dessas linhas (a lane do portal está desligada).
+      base.legadoAposentado = jobRepo.aposentarMigradosParaChaves(deps.db, 500).aposentados
       // Devolve à fila documentos próprios presos com apenas resumo no acervo.
       backfillDocumentosResumoToChaves(deps.db, 50)
       // Nenhum documento fica "Em coleta" sem job: retoma ou estaciona com motivo.

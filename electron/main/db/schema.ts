@@ -2260,6 +2260,10 @@ export const dfeOrcamentos = sqliteTable(
     contagem: integer('contagem').notNull().default(0),
     limite: integer('limite').notNull(),
     bloqueadoAte: text('bloqueado_ate'),
+    /** Último instante de bloqueio registrado (mesmo após expirar): escalonamento. */
+    ultimoBloqueioAt: text('ultimo_bloqueio_ate'),
+    /** Consecutivas de recusa do portal (escalonamento 1h→2h→4h→6h). */
+    recusas: integer('recusas').notNull().default(0),
     atualizadoEm: text('atualizado_em').notNull(),
     /** Último motivo de bloqueio/erro observado (painel); não substitui bloqueio maior. */
     ultimoErro: text('ultimo_erro'),

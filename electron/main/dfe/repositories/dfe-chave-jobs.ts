@@ -362,14 +362,16 @@ export function dueWhere(nowIso: string, maxAttempts = 5) {
     // 641, modelo não distribuível): tentam de novo com backoff, com teto
     // maior, mas nunca viram loop infinito.
     and(
-      inArray(dfeChaveJobs.status, [
-        'aguardando_ciencia',
-        'sem_acesso',
-        'nao_distribuivel',
-        'bloqueado',
-      ]),
+      inArray(dfeChaveJobs.status, ['aguardando_ciencia', 'sem_acesso', 'nao_distribuivel']),
       lt(dfeChaveJobs.attempts, maxAttempts * 6),
       or(isNull(dfeChaveJobs.nextRetryAt), lte(dfeChaveJobs.nextRetryAt, nowIso)),
+    ),
+    // `bloqueado` (SVRS) só reentra quando o bloqueio real (nextRetryAt)
+    // vencer: um job antigo não monopoliza a fila.
+    and(
+      eq(dfeChaveJobs.status, 'bloqueado'),
+      lt(dfeChaveJobs.attempts, maxAttempts * 6),
+      lte(dfeChaveJobs.nextRetryAt, nowIso),
     ),
   )
 }
