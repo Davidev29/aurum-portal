@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { sql } from 'drizzle-orm'
 import { createDatabase } from '../../electron/main/db/database'
 import { createClient } from '../../electron/main/db/repositories/clients'
 import { dfePortalJobs } from '../../electron/main/db/schema'
@@ -62,7 +63,7 @@ describe('repositório dfe_portal_jobs', () => {
     }
   })
 
-  it('enqueue reabre job em erro/captcha e preserva terminais', () => {
+  it('enqueue reabre job em erro, preserva requer-humano e terminais', () => {
     const { db, close, client } = setup()
     try {
       const a = repo.enqueue(db, { companyId: client.id, cnpj: CNPJ, chaveAcesso: CHAVE_A })
@@ -80,6 +81,15 @@ describe('repositório dfe_portal_jobs', () => {
         nextRetryAt: null,
         lastError: null,
       })
+      // Captcha pertence ao humano: enfileirar de novo NÃO reinicia sozinho.
+      repo.release(db, a.id, { status: 'captcha' })
+      expect(
+        repo.enqueue(db, { companyId: client.id, cnpj: CNPJ, chaveAcesso: CHAVE_A }).inserted,
+      ).toBe(false)
+      expect(repo.get(db, a.id)?.status).toBe('requer-humano')
+      // Só a retomada explícita devolve à fila.
+      expect(repo.retomarRequerHumano(db, a.id, NOW)).toBe(true)
+      expect(repo.get(db, a.id)?.status).toBe('pendente')
       repo.release(db, a.id, { status: 'importado' })
       expect(
         repo.enqueue(db, { companyId: client.id, cnpj: CNPJ, chaveAcesso: CHAVE_A }).inserted,
@@ -104,13 +114,15 @@ describe('repositório dfe_portal_jobs', () => {
       expect(due.map((job) => job.chaveAcesso)).toEqual([CHAVE_C, CHAVE_B])
       expect(repo.listDue(db, NOW, 1)).toHaveLength(1)
 
-      // erro/captcha com retry vencido voltam à fila; sem retry (teto de
-      // tentativas) ou com retry futuro nunca voltam.
+      // erro com retry vencido volta à fila; sem retry (teto de tentativas)
+      // ou com retry futuro nunca volta.
       repo.release(db, c.id, { status: 'erro', nextRetryAt: PAST })
       expect(repo.listDue(db, NOW, 10).map((job) => job.chaveAcesso)).toEqual([CHAVE_B, CHAVE_C])
       repo.release(db, c.id, { status: 'erro', nextRetryAt: null })
       expect(repo.listDue(db, NOW, 10).map((job) => job.chaveAcesso)).toEqual([CHAVE_B])
-      repo.release(db, c.id, { status: 'captcha', nextRetryAt: FUTURE })
+      // captcha vira requer-humano e NUNCA volta sozinho, nem com retry vencido.
+      repo.release(db, c.id, { status: 'captcha', nextRetryAt: PAST })
+      expect(repo.get(db, c.id)?.status).toBe('requer-humano')
       expect(repo.listDue(db, NOW, 10).map((job) => job.chaveAcesso)).toEqual([CHAVE_B])
     } finally {
       close()
@@ -162,6 +174,92 @@ describe('repositório dfe_portal_jobs', () => {
 
       // Volta a ser elegível para claim.
       expect(repo.claim(db, id, '2026-12-15T12:02:00.000Z', 60_000)).toBe(true)
+    } finally {
+      close()
+    }
+  })
+
+  it('recoverStale estaciona em requer-humano após o teto (nunca gira para sempre)', () => {
+    const { db, close, client } = setup()
+    try {
+      const { id } = repo.enqueue(db, {
+        companyId: client.id,
+        cnpj: CNPJ,
+        chaveAcesso: CHAVE_A,
+      })
+      for (let i = 0; i < repo.MAX_RECUPERACOES; i++) {
+        expect(repo.claim(db, id, NOW, 60_000)).toBe(true)
+        expect(repo.recoverStale(db, '2026-12-15T12:02:00.000Z')).toBe(1)
+      }
+      const job = repo.get(db, id)!
+      expect(job.status).toBe('requer-humano')
+      expect(job.attempts).toBe(repo.MAX_RECUPERACOES)
+      expect(job.lastError).toMatch(/requer verificação humana/)
+      expect(job.nextRetryAt).toBeTruthy()
+      // Não volta nem por claim nem por listDue, mesmo com retry vencido.
+      expect(repo.claim(db, id, NOW, 60_000)).toBe(false)
+      expect(repo.listDue(db, '2030-01-01T00:00:00.000Z', 10)).toHaveLength(0)
+      expect(repo.listarRequerHumano(db)).toHaveLength(1)
+    } finally {
+      close()
+    }
+  })
+
+  it('recoverStale recupera baixando com lock nunca gravado', () => {
+    const { db, close, client } = setup()
+    try {
+      const { id } = repo.enqueue(db, {
+        companyId: client.id,
+        cnpj: CNPJ,
+        chaveAcesso: CHAVE_A,
+      })
+      expect(repo.claim(db, id, NOW, 60_000)).toBe(true)
+      db.run(sql`UPDATE dfe_portal_jobs SET locked_until = NULL WHERE id = ${id}`)
+      expect(repo.recoverStale(db, NOW)).toBe(1)
+      expect(repo.get(db, id)?.status).toBe('pendente')
+    } finally {
+      close()
+    }
+  })
+
+  it('estacionarSemPortal tira do limbo só jobs antigos, com motivo e prazo', () => {
+    const { db, close, client } = setup()
+    try {
+      const antigo = repo.enqueue(db, { companyId: client.id, cnpj: CNPJ, chaveAcesso: CHAVE_A })
+      const novo = repo.enqueue(db, { companyId: client.id, cnpj: CNPJ, chaveAcesso: CHAVE_B })
+      db.run(
+        sql`UPDATE dfe_portal_jobs SET updated_at = '2020-01-01T00:00:00.000Z' WHERE id = ${antigo.id}`,
+      )
+      expect(repo.estacionarSemPortal(db, NOW, 'portal desativado', 10)).toBe(1)
+      const parado = repo.get(db, antigo.id)!
+      expect(parado.status).toBe('requer-humano')
+      expect(parado.lastError).toBe('portal desativado')
+      expect(parado.nextRetryAt! > NOW).toBe(true)
+      expect(repo.get(db, novo.id)?.status).toBe('pendente')
+    } finally {
+      close()
+    }
+  })
+
+  it('agruparRequerHumano agrupa por EMPRESA sem esconder jobs', () => {
+    const { db, close, client } = setup()
+    try {
+      const a = repo.enqueue(db, { companyId: client.id, cnpj: CNPJ, chaveAcesso: CHAVE_A })
+      const b = repo.enqueue(db, { companyId: client.id, cnpj: CNPJ, chaveAcesso: CHAVE_B })
+      const c = repo.enqueue(db, { companyId: client.id, cnpj: CNPJ, chaveAcesso: CHAVE_C })
+      repo.release(db, a.id, { status: 'captcha', lastError: 'captcha no portal' })
+      repo.release(db, b.id, { status: 'captcha', lastError: 'captcha no portal' })
+      repo.release(db, c.id, { status: 'captcha', lastError: 'sessão expirada' })
+
+      const grupos = repo.agruparRequerHumano(db)
+      expect(grupos).toHaveLength(1)
+      expect(grupos[0]).toMatchObject({
+        companyId: client.id,
+        motivos: ['captcha no portal', 'sessão expirada'],
+        total: 3,
+      })
+      expect(grupos[0]?.proximaVerificacao).not.toBeNull()
+      expect(repo.empresasComRequerHumano(db)).toEqual([client.id])
     } finally {
       close()
     }
@@ -226,6 +324,7 @@ describe('repositório dfe_portal_jobs', () => {
         ja_arquivado: 0,
         erro: 1,
         captcha: 0,
+        'requer-humano': 0,
         cancelado: 1,
       })
     } finally {

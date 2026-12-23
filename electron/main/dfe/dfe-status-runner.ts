@@ -1,15 +1,17 @@
 import os from 'node:os'
 import path from 'node:path'
+import { and, eq } from 'drizzle-orm'
 import type { AppSettings } from '../../../shared/types'
 import type { AppDatabase } from '../db/database'
+import { dfeStatusChecks } from '../db/schema'
 import { logger } from '../logger'
 import { withCompanyLease } from './dfe-company-lease'
-import { absorverEventoDfe } from './dfe-eventos'
+import type { MandatoRuntime } from './dfe-saida-status'
+import { ingerirEventoDfe, registrarQuarentenaDfe, validarXmlDfe } from './dfe-ingestao'
 import { classificarCStat } from './dfe-error-classification'
 import { sanitizeDfePortalError } from './dfe-error-sanitize'
-import { parseProcNFe } from './dfe-parser'
-import { resolverStatusPersistido } from './dfe-status-policy'
-import { saveRawXml, isCompleteDfeXml } from './dfe-storage'
+import { statusDeXmlCompleto, resolverStatusPersistido } from './dfe-status-policy'
+import { saveRawXml } from './dfe-storage'
 import { resolveDfeEventoSubDir } from './dfe-sync'
 import { resolveDfeTransportsAsync } from './dfe-transport'
 import {
@@ -69,6 +71,12 @@ export interface DfeStatusRunnerDeps {
     fetchImpl: typeof fetch
     tpAmb: '1' | '2'
   }) => Promise<ConsultaProtocoloResultado>
+  /**
+   * Mandato em runtime (pausa global/por empresa e modo efetivo). Empresa
+   * bloqueada não é reivindicada: sem transporte, sem consulta e sem tentativa;
+   * a linha é rechecada em 15 min.
+   */
+  mandato?: MandatoRuntime
 }
 
 export interface DfeStatusRunnerResult {
@@ -85,6 +93,10 @@ export interface DfeStatusRunnerResult {
   eventosAbsorvidos: number
   /** Nota local CANCELADO/DENEGADO mas SEFAZ diz autorizada (ou o inverso). */
   divergencias: number
+  /** Linhas adiadas (15 min) por pausa global/empresa ou mandato ilegível. */
+  pausadas: number
+  /** Linhas puladas por modo `on`/`off` (agenda intocada: dono é outro). */
+  bloqueadasPorModo: number
 }
 
 function vazio(skipped: string): DfeStatusRunnerResult {
@@ -101,7 +113,34 @@ function vazio(skipped: string): DfeStatusRunnerResult {
     xmlsIngeridos: 0,
     eventosAbsorvidos: 0,
     divergencias: 0,
+    pausadas: 0,
+    bloqueadasPorModo: 0,
   }
+}
+
+/**
+ * Adia UMA linha da agenda para o recheck do mandato.
+ *
+ * Escrita mínima: só `proxima_consulta_at` (e updated_at). NÃO mexe em
+ * tentativas, situação, veredito, última consulta nem lock — uma pausa não é
+ * uma consulta e não pode apagar o histórico da chave.
+ */
+function adiarCheck(
+  db: AppDatabase,
+  check: { companyId: string; chaveAcesso: string; ambiente: string },
+  proximaConsultaAt: string,
+  nowIso: string,
+): void {
+  db.update(dfeStatusChecks)
+    .set({ proximaConsultaAt, updatedAt: nowIso })
+    .where(
+      and(
+        eq(dfeStatusChecks.companyId, check.companyId),
+        eq(dfeStatusChecks.chaveAcesso, check.chaveAcesso),
+        eq(dfeStatusChecks.ambiente, check.ambiente),
+      ),
+    )
+    .run()
 }
 
 export async function runDfeStatusTick(deps: DfeStatusRunnerDeps): Promise<DfeStatusRunnerResult> {
@@ -120,9 +159,39 @@ export async function runDfeStatusTick(deps: DfeStatusRunnerDeps): Promise<DfeSt
 
   statusRepo.ensureFromDocuments(db, nowIso)
   statusRepo.recoverStale(db, nowIso)
-  const due = statusRepo.listDue(db, nowIso, maxPerTick)
+  const devidos = statusRepo.listDue(db, nowIso, maxPerTick)
   const result: DfeStatusRunnerResult = { ...vazio(''), ran: true, skipped: undefined }
-  if (due.length === 0) return { ...result, ran: false, skipped: 'sem-status-pendente' }
+  const due: DfeStatusCheck[] = []
+  for (const check of devidos) {
+    // Mandato: a empresa não é reivindicada. Pausa empurra a próxima consulta
+    // (15 min) sem tentativa, transporte ou mudança de veredito; modo `on`/`off`
+    // só pula, porque a agenda é do orquestrador ou está desligada.
+    const estado = deps.mandato?.estado(check.companyId)
+    if (estado?.pausada) {
+      try {
+        adiarCheck(db, check, deps.mandato!.recheckEm(nowMs), nowIso)
+      } catch {
+        /* adiamento nunca derruba o tick */
+      }
+      result.pausadas += 1
+      continue
+    }
+    if (estado && estado.modo !== 'shadow') {
+      result.bloqueadasPorModo += 1
+      continue
+    }
+    due.push(check)
+  }
+  if (due.length === 0) {
+    return {
+      ...result,
+      ran: false,
+      skipped:
+        result.pausadas > 0 || result.bloqueadasPorModo > 0
+          ? 'empresas-bloqueadas-pelo-mandato'
+          : 'sem-status-pendente',
+    }
+  }
 
   const transporteCache = new Map<string, Array<{ fetchImpl: typeof fetch; cnpj: string }>>()
   const transportesDe = async (companyId: string) => {
@@ -149,7 +218,7 @@ export async function runDfeStatusTick(deps: DfeStatusRunnerDeps): Promise<DfeSt
 
   for (const check of due) {
     if (!statusRepo.claim(db, check, nowIso, LEASE_MS)) continue
-    const dentroDoLease = await withCompanyLease(check.companyId, async () => {
+    const dentroDoLease = await withCompanyLease(db, check.companyId, async () => {
       try {
         await processarCheck({
           deps,
@@ -192,6 +261,8 @@ export async function runDfeStatusTick(deps: DfeStatusRunnerDeps): Promise<DfeSt
     xmlsIngeridos: result.xmlsIngeridos,
     eventosAbsorvidos: result.eventosAbsorvidos,
     divergencias: result.divergencias,
+    pausadas: result.pausadas,
+    bloqueadasPorModo: result.bloqueadasPorModo,
   })
   return result
 }
@@ -431,46 +502,71 @@ async function processarCheck(input: {
     for (const evento of protocolo.eventos ?? []) {
       if (evento.chaveAcesso && evento.chaveAcesso !== check.chaveAcesso) continue
       try {
-        const absorvido = await absorverEventoDfe(db, {
-          chaveAcesso: check.chaveAcesso,
-          tpEvento: evento.tpEvento,
-          nSeqEvento: evento.nSeqEvento,
+        const nome = `${check.chaveAcesso}-ev-${evento.tpEvento}`
+        // Ponto único: XMLDSig do evento antes de absorver. Evento sem
+        // assinatura válida não muda status nem entra na trilha.
+        const ingestao = await ingerirEventoDfe({
+          db,
+          companyId: doc.companyId,
+          xml: evento.xml,
+          posse: 'evento',
+          chaveEsperada: check.chaveAcesso,
+          rootPath: input.rootPath,
+          subDir: resolveDfeEventoSubDir(db, check.companyId, check.chaveAcesso, doc, 'ENTRADA'),
+          fileName: `${nome}.xml`,
           dfeDocumentId: doc.id,
-          salvarXml: async () => {
-            const nome = `${check.chaveAcesso}-ev-${evento.tpEvento}`
-            const stored = await saveRawXml(input.rootPath, check.companyId, nome, evento.xml, {
-              subDir: resolveDfeEventoSubDir(
-                db,
-                check.companyId,
-                check.chaveAcesso,
-                doc,
-                'ENTRADA',
-              ),
-              fileName: `${nome}.xml`,
-            })
-            return { relativePath: stored.relativePath, hash: stored.hash }
-          },
         })
-        if (absorvido.novo) result.eventosAbsorvidos += 1
-      } catch {
-        /* evento não bloqueia o status */
+        if (!ingestao.ok) {
+          logger.warn('dfe.status.evento_quarentena', {
+            documentId: doc.id,
+            motivo: ingestao.motivo,
+            detalhe: ingestao.detalhe,
+          })
+          await registrarQuarentenaDfe({
+            db,
+            rootPath: input.rootPath,
+            companyId: doc.companyId,
+            service: 'nfe',
+            ambiente: 'producao',
+            cnpjConsulta,
+            xml: evento.xml,
+            falha: ingestao,
+          })
+        } else if (ingestao.absorvido.novo) {
+          result.eventosAbsorvidos += 1
+        }
+      } catch (err) {
+        // E2: falha de quarentena/gravação do evento não pode sumir em silêncio;
+        // o status da nota segue pela consulta (a trilha é acessória).
+        logger.warn('dfe.status.evento_falhou', {
+          documentId: doc.id,
+          erro: sanitizeDfePortalError(err instanceof Error ? err.message : String(err), 240),
+        })
       }
     }
   }
 
-  // Se o protocolo devolveu a nota completa, arquiva (idempotente).
+  // Se o protocolo devolveu a nota completa, arquiva (idempotente) pelo ponto
+  // único: DV, limites, XMLDSig e posse antes de qualquer gravação.
   if (protocolo.xml && doc) {
     const texto = protocolo.xml.toString('utf8')
-    const parsed = parseProcNFe(texto)
-    if (parsed?.chaveAcesso === check.chaveAcesso && isCompleteDfeXml(texto)) {
+    const validado = validarXmlDfe({
+      db,
+      companyId: check.companyId,
+      xml: texto,
+      posse: 'polos',
+      chaveEsperada: check.chaveAcesso,
+    })
+    if (validado.ok && validado.tipo === 'documento') {
       try {
         const stored = await saveRawXml(input.rootPath, check.companyId, check.chaveAcesso, texto, {
           overwriteIfComplete: true,
         })
+        // updateStatus aplica a política (terminal nunca regride).
         docRepo.updateStatus(
           db,
           doc.id,
-          parsed.status === 'CANCELADO' ? 'CANCELADO' : 'COMPLETO',
+          statusDeXmlCompleto(validado.resumo.status),
           stored.relativePath,
           stored.hash,
         )
@@ -478,6 +574,31 @@ async function processarCheck(input: {
       } catch {
         /* XML do protocolo é bônus */
       }
+    } else {
+      const falha = validado.ok
+        ? {
+            ok: false as const,
+            motivo: 'nao_classificavel' as const,
+            detalhe: 'documento completo esperado',
+            chaveAcesso: check.chaveAcesso,
+            quarentena: true,
+          }
+        : validado
+      logger.warn('dfe.status.xml_quarentena', {
+        documentId: doc.id,
+        motivo: falha.motivo,
+        detalhe: falha.detalhe,
+      })
+      await registrarQuarentenaDfe({
+        db,
+        rootPath: input.rootPath,
+        companyId: check.companyId,
+        service: 'nfe',
+        ambiente: 'producao',
+        cnpjConsulta,
+        xml: texto,
+        falha,
+      })
     }
   }
 

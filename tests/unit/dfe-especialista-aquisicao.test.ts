@@ -132,13 +132,13 @@ describe('especialista aquisicao-xml', () => {
     },
   )
 
-  it('sem resultado da fonte: aguarda 5 min', async () => {
+  it('sem resultado da fonte: aguarda 30 min sem laço quente', async () => {
     const processarChave = async (): Promise<Resultado> => null
     const desfecho = await criarAquisicaoXml({ processarChave }).agir(fatos(), contexto())
     expect(desfecho).toEqual({
       tipo: 'aguardar',
       motivo: 'sem-resultado',
-      proximoEm: '2026-12-19T12:05:00.000Z',
+      proximoEm: '2026-12-19T12:30:00.000Z',
     })
   })
 

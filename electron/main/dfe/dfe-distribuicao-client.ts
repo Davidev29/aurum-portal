@@ -1,4 +1,10 @@
-import { gunzipSync } from 'node:zlib'
+import {
+  DFE_MAX_HTTP_BYTES,
+  DFE_MAX_INFLATE_AGREGADO_BYTES,
+  DFE_MAX_XML_BYTES,
+  gunzipComLimite,
+  readResponseText,
+} from './dfe-http-limits'
 
 export interface DfeDocZip {
   nsu: string
@@ -72,11 +78,22 @@ export async function consultarDistribuicao(
   if (!res.ok) {
     throw new Error(`HTTP ${res.status} na distribuicao DF-e`)
   }
-  const text = await res.text()
+  const text = await readResponseText(res, DFE_MAX_HTTP_BYTES)
   return parseDistribuicaoXml(text, ultNsu)
 }
 
-export function parseDistribuicaoXml(text: string, ultNsuFallback: string): DistribuicaoResult {
+/**
+ * Parse do `retDistDFeInt`. `tetoInflado` é o orçamento AGREGADO de bytes
+ * descomprimidos da resposta: cada docZip respeita o teto individual no
+ * `gunzip`, mas a soma também é limitada (vários docZips não podem inflar sem
+ * limite). Ao estourar, os docZips seguintes são ignorados e o lote já lido
+ * permanece.
+ */
+export function parseDistribuicaoXml(
+  text: string,
+  ultNsuFallback: string,
+  tetoInflado: number = DFE_MAX_INFLATE_AGREGADO_BYTES,
+): DistribuicaoResult {
   const cStatMatch = text.match(/<(?:\w+:)?cStat>([^<]+)<\/(?:\w+:)?cStat>/)
   const xMotivoMatch = text.match(/<(?:\w+:)?xMotivo>([^<]+)<\/(?:\w+:)?xMotivo>/)
   const ultNsuMatch = text.match(/<(?:\w+:)?ultNSU>([^<]+)<\/(?:\w+:)?ultNSU>/)
@@ -88,6 +105,7 @@ export function parseDistribuicaoXml(text: string, ultNsuFallback: string): Dist
   const max = maxNsuMatch?.[1]?.trim() ?? ultNsuFallback
 
   const documentos: DfeDocZip[] = []
+  let totalInflado = 0
   const docRegex = /<(?:\w+:)?docZip\b([^>]*)>([\s\S]*?)<\/(?:\w+:)?docZip>/gi
   let m: RegExpExecArray | null
   while ((m = docRegex.exec(text)) !== null) {
@@ -104,7 +122,8 @@ export function parseDistribuicaoXml(text: string, ultNsuFallback: string): Dist
       const b64 = rawContent.replace(/\s+/g, '')
       try {
         const buf = Buffer.from(b64, 'base64')
-        const descompactado = gunzipSync(buf).toString('utf8')
+        // Teto no inflate: gzip bomb de poucos KB não pode expandir sem limite.
+        const descompactado = gunzipComLimite(buf, DFE_MAX_XML_BYTES).toString('utf8')
         xml = descompactado.trim().startsWith('<') ? descompactado : ''
       } catch {
         try {
@@ -116,6 +135,10 @@ export function parseDistribuicaoXml(text: string, ultNsuFallback: string): Dist
           xml = ''
         }
       }
+    }
+    if (xml) {
+      totalInflado += Buffer.byteLength(xml, 'utf8')
+      if (totalInflado > tetoInflado) break
     }
     documentos.push({ nsu, schema, xml })
   }
@@ -183,6 +206,6 @@ export async function consultarPorChave(
   if (!res.ok) {
     throw new Error(`HTTP ${res.status} na consulta por chave DF-e`)
   }
-  const text = await res.text()
+  const text = await readResponseText(res, DFE_MAX_HTTP_BYTES)
   return parseDistribuicaoXml(text, '000000000000000')
 }

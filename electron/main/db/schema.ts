@@ -1659,6 +1659,8 @@ export const dfeChaveJobs = sqliteTable(
       .references(() => clients.id, { onDelete: 'cascade' }),
     cnpj: text('cnpj').notNull(),
     chaveAcesso: text('chave_acesso').notNull(),
+    /** producao | homologacao (v71): a mesma chave pode existir nos dois. */
+    ambiente: text('ambiente').notNull().default('producao'),
     /** pendente | consultando | baixado | portal | nao_encontrado | erro | cancelado */
     status: text('status').notNull().default('pendente'),
     /** manual | lote | arquivo */
@@ -1672,7 +1674,11 @@ export const dfeChaveJobs = sqliteTable(
     updatedAt: text('updated_at').notNull(),
   },
   (table) => [
-    uniqueIndex('dfe_chave_jobs_company_chave_unique').on(table.companyId, table.chaveAcesso),
+    uniqueIndex('dfe_chave_jobs_company_chave_ambiente_unique').on(
+      table.companyId,
+      table.chaveAcesso,
+      table.ambiente,
+    ),
     index('dfe_chave_jobs_status_idx').on(table.status, table.nextRetryAt),
     index('dfe_chave_jobs_company_idx').on(table.companyId),
   ],
@@ -1696,7 +1702,7 @@ export const dfePortalJobs = sqliteTable(
     chaveAcesso: text('chave_acesso').notNull(),
     /** siga | siget | manual */
     origem: text('origem').notNull().default('siga'),
-    /** pendente | baixando | importado | ja_arquivado | erro | captcha | cancelado */
+    /** pendente | baixando | importado | ja_arquivado | erro | requer-humano | cancelado */
     status: text('status').notNull().default('pendente'),
     attempts: integer('attempts').notNull().default(0),
     nextRetryAt: text('next_retry_at'),
@@ -1835,6 +1841,8 @@ export const dfeDocuments = sqliteTable(
       .notNull()
       .references(() => clients.id, { onDelete: 'cascade' }),
     chaveAcesso: text('chave_acesso').notNull(),
+    /** producao | homologacao (v71). */
+    ambiente: text('ambiente').notNull().default('producao'),
     modelo: text('modelo').notNull(),
     tipo: text('tipo').notNull(),
     nsu: text('nsu'),
@@ -1874,7 +1882,11 @@ export const dfeDocuments = sqliteTable(
     updatedAt: text('updated_at').notNull(),
   },
   (table) => [
-    uniqueIndex('dfe_documents_company_chave_unique').on(table.companyId, table.chaveAcesso),
+    uniqueIndex('dfe_documents_company_chave_ambiente_unique').on(
+      table.companyId,
+      table.chaveAcesso,
+      table.ambiente,
+    ),
     index('dfe_documents_company_modelo_idx').on(table.companyId, table.modelo),
     index('dfe_documents_status_idx').on(table.status),
     index('dfe_documents_data_emissao_idx').on(table.dataEmissao),
@@ -2249,6 +2261,8 @@ export const dfeOrcamentos = sqliteTable(
     limite: integer('limite').notNull(),
     bloqueadoAte: text('bloqueado_ate'),
     atualizadoEm: text('atualizado_em').notNull(),
+    /** Último motivo de bloqueio/erro observado (painel); não substitui bloqueio maior. */
+    ultimoErro: text('ultimo_erro'),
   },
   (table) => [primaryKey({ columns: [table.dimensao, table.chave] })],
 )
@@ -2285,6 +2299,34 @@ export const dfeSigaRecuperacao = sqliteTable('dfe_siga_recuperacao', {
   atualizadoEm: text('atualizado_em').notNull(),
 })
 
+/**
+ * Histórico append-only por tentativa das filas fiscais (v68). Os contadores
+ * `attempts` continuam nas filas; aqui fica a trilha de cada transição, imutável
+ * por trigger (sem UPDATE/DELETE), para nunca perder o porquê de um estado.
+ */
+export const dfeFilaTentativas = sqliteTable(
+  'dfe_fila_tentativas',
+  {
+    seq: integer('seq').primaryKey({ autoIncrement: true }),
+    /** chave | portal */
+    fila: text('fila').notNull(),
+    jobId: text('job_id').notNull(),
+    companyId: text('company_id'),
+    chaveAcesso: text('chave_acesso'),
+    /** enfileirado | reaberto | reivindicado | liberado | recuperado | estacionado | migrado */
+    evento: text('evento').notNull(),
+    statusAnterior: text('status_anterior'),
+    statusNovo: text('status_novo'),
+    tentativa: integer('tentativa'),
+    motivo: text('motivo'),
+    em: text('em').notNull(),
+  },
+  (table) => [
+    index('dfe_fila_tentativas_job_idx').on(table.fila, table.jobId, table.seq),
+    index('dfe_fila_tentativas_em_idx').on(table.em),
+  ],
+)
+
 export type DfeColetaCasoRow = typeof dfeColetaCasos.$inferSelect
 export type NewDfeColetaCasoRow = typeof dfeColetaCasos.$inferInsert
 export type DfeColetaEventoRow = typeof dfeColetaEventos.$inferSelect
@@ -2297,3 +2339,5 @@ export type DfeLeaseRow = typeof dfeLeases.$inferSelect
 export type NewDfeLeaseRow = typeof dfeLeases.$inferInsert
 export type DfeSigaRecuperacaoRow = typeof dfeSigaRecuperacao.$inferSelect
 export type NewDfeSigaRecuperacaoRow = typeof dfeSigaRecuperacao.$inferInsert
+export type DfeFilaTentativaRow = typeof dfeFilaTentativas.$inferSelect
+export type NewDfeFilaTentativaRow = typeof dfeFilaTentativas.$inferInsert

@@ -1,5 +1,10 @@
 import { createHash } from 'node:crypto'
 import { extractZipEntries } from './dfe-saida-ingest'
+import { chaveNFeDVValido } from './dfe-chave'
+
+// Fonte única em dfe-chave.ts; reexportado aqui porque é a API histórica do
+// parser SIGA (testes e chamadores importam deste módulo).
+export { chaveNFeDVValido, dvEsperadoChave } from './dfe-chave'
 
 /**
  * Parser do XLSX exportado pelo SIGA/SEFAZ-CE (Informações Fiscais > NF-e/NFC-e,
@@ -81,23 +86,6 @@ export interface ParseSigaXlsxResult {
   rejeitadas: SigaChaveRejeitada[]
   indicadores?: SigaIndicadoresLinha[]
   diagnosticos: string[]
-}
-
-/** DV módulo-11 da chave de acesso (43 dígitos base → DV esperado). */
-export function dvEsperadoChave(base43: string): number {
-  let soma = 0
-  let peso = 2
-  for (let i = base43.length - 1; i >= 0; i -= 1) {
-    soma += Number(base43[i]) * peso
-    peso = peso === 9 ? 2 : peso + 1
-  }
-  const resto = soma % 11
-  return resto < 2 ? 0 : 11 - resto
-}
-
-export function chaveNFeDVValido(chave: string): boolean {
-  if (!/^\d{44}$/.test(chave)) return false
-  return dvEsperadoChave(chave.slice(0, 43)) === Number(chave[43])
 }
 
 export function mascararChave(chave: string): string {

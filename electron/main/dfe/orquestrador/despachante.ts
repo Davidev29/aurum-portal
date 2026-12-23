@@ -18,6 +18,7 @@ import {
   caminhoMaisCurto,
   MAX_DELEGACOES,
   estadoEhTerminal,
+  estadoRegride,
   type CasoEstado,
   type Desfecho,
   type Especialista,
@@ -31,8 +32,11 @@ import {
  *
  * - materialização total antes de escolher (nenhuma linha de fila invisível);
  * - política pura decide; este módulo só executa a decisão;
- * - lease por certificado → partição → empresa → caso, sempre try-lock;
- * - prazo da ação menor que o TTL do lease: não há renovação dentro da ação;
+ * - `podeAgir` do especialista é honrado antes de qualquer invocação;
+ * - lease por certificado → partição → empresa → caso, sempre try-lock, com
+ *   validação de fencing antes de cada chamada e heartbeat durante a ação;
+ * - perda de lease aborta a ação pelo AbortSignal; nenhuma escrita acontece
+ *   depois de perder o fencing;
  * - todo desfecho é persistido na trilha encadeada, inclusive falha.
  */
 
@@ -53,12 +57,31 @@ export interface DespachanteDeps {
   leaseTtlMs?: number
   /** Prazo de uma ativação; deve ser menor que o TTL do lease. */
   prazoAcaoMs?: number
+  /** Intervalo do heartbeat do lease; default = TTL/3 (sempre menor que o TTL). */
+  heartbeatMs?: number
   dono?: string
   /**
    * `shadow` (default do app) só materializa e corrige projeção, sem ação
    * externa; `on` despacha de verdade. Espelha o padrão de flags do projeto.
    */
   modo?: 'shadow' | 'on'
+  /** Sinal externo de parada (worker) propagado à ação em voo. */
+  sinalAborto?: AbortSignal
+  /**
+   * Reconciliação de boot idempotente. O worker chama uma vez por início;
+   * aqui só existe o contrato para injeção (o wiring é do worker).
+   */
+  reconciliarBoot?: (
+    db: AppDatabase,
+    agoraIso: string,
+  ) => {
+    casosAnalisados?: number
+    divergencias: number
+    corrigidas: number
+    estacionadas: number
+  }
+  /** Erros que não podem ser engolidos (entram em `TickResumo.erros`). */
+  onErro?: (mensagem: string) => void
 }
 
 export interface TickResumo {
@@ -78,6 +101,9 @@ export interface TickResumo {
 const MIN = 60_000
 const HORA = 60 * MIN
 const DIA = 24 * HORA
+const RECHECK_PODE_AGIR_MS = 15 * MIN
+const RECHECK_LEASE_PERDIDO_MS = 10 * MIN
+const RECHECK_SEM_EVIDENCIA_MS = HORA
 
 /** Dimensões de CONCORRÊNCIA: o crédito volta ao fim da ativação. */
 const DIMENSOES_CONCORRENCIA = new Set(['empresa', 'certificado', 'siga'])
@@ -86,9 +112,20 @@ function iso(ms: number): string {
   return new Date(ms).toISOString()
 }
 
+function mensagemErro(erro: unknown): string {
+  return erro instanceof Error ? erro.message : String(erro)
+}
+
 function backoffFalha(tentativas: number): number {
   const tabela = [15 * MIN, HORA, 6 * HORA, 24 * HORA]
   return tabela[Math.min(Math.max(tentativas - 1, 0), tabela.length - 1)]!
+}
+
+/** UNIQUE (caso_id, evento_chave): a evidência repetida não é erro novo. */
+function ehConflitoDeEvento(erro: unknown): boolean {
+  if (!(erro instanceof Error)) return false
+  const codigo = 'code' in erro && typeof erro.code === 'string' ? erro.code : null
+  return codigo === 'SQLITE_CONSTRAINT_UNIQUE' || erro.message.includes('UNIQUE constraint failed')
 }
 
 export async function executarTick(deps: DespachanteDeps): Promise<TickResumo> {
@@ -107,27 +144,36 @@ export async function executarTick(deps: DespachanteDeps): Promise<TickResumo> {
     censo: 0,
     erros: [],
   }
+  const registrarErro = (origem: string, erro: unknown): void => {
+    resumo.erros.push(`${origem}:${mensagemErro(erro)}`.slice(0, 200))
+  }
+  // Todo erro que o despachante não pode engolir volta ao resumo (e ao dono).
+  const depsComErro: DespachanteDeps = {
+    ...deps,
+    onErro: (mensagem) => {
+      deps.onErro?.(mensagem)
+      resumo.erros.push(mensagem.slice(0, 200))
+    },
+  }
   try {
     const mat = materializarCasos(deps.db, agoraIso)
     resumo.materializados = mat.casosCriados + mat.reaperEstacionados + mat.reaperConciliados
   } catch (err) {
-    resumo.erros.push(
-      `materializacao:${err instanceof Error ? err.message : String(err)}`.slice(0, 200),
-    )
+    registrarErro('materializacao', err)
   }
   // Modo sombra: observa e materializa sem nenhuma ação externa.
-  if (deps.modo === 'shadow') return resumo
+  if ((deps.modo ?? 'shadow') !== 'on') return resumo
   let devidos: casoRepo.DfeColetaCaso[]
   try {
     devidos = casoRepo.listarDevidos(deps.db, agoraIso, deps.maxCasosPorTick ?? 25)
   } catch (err) {
-    resumo.erros.push(`lista:${err instanceof Error ? err.message : String(err)}`.slice(0, 200))
+    registrarErro('lista', err)
     return resumo
   }
   for (const caso of devidos) {
     resumo.casos += 1
     try {
-      const desfecho = await processarCaso(deps, caso, agoraIso)
+      const desfecho = await processarCaso(depsComErro, caso, agoraIso)
       if (desfecho === 'despachado') resumo.despachados += 1
       else if (desfecho === 'resolvido') resumo.resolvidos += 1
       else if (desfecho === 'estacionado') resumo.estacionados += 1
@@ -135,9 +181,7 @@ export async function executarTick(deps: DespachanteDeps): Promise<TickResumo> {
       else if (desfecho === 'falha') resumo.falhas += 1
       else if (desfecho === 'delegado') resumo.delegacoes += 1
     } catch (err) {
-      resumo.erros.push(
-        `caso:${caso.id}:${err instanceof Error ? err.message : String(err)}`.slice(0, 200),
-      )
+      registrarErro(`caso:${caso.id}`, err)
     }
   }
   return resumo
@@ -153,7 +197,7 @@ async function processarCaso(
 ): Promise<ResultadoCaso> {
   let caso = casoInicial
   if (estadoEhTerminal(caso.estado)) return 'sem-acao'
-  const fatos = carregarFatos(deps, caso, agoraIso)
+  let fatos = carregarFatos(deps, caso, agoraIso)
   const despacho = escolherDespacho(fatos)
 
   if (despacho.tipo === 'resolver') {
@@ -182,7 +226,45 @@ async function processarCaso(
     return ok ? 'estacionado' : 'sem-acao'
   }
 
-  // Execução: reserva leases e orçamento antes de acordar o especialista.
+  // Execução: podeAgir é honrado ANTES de lease, orçamento e invocação.
+  const inicial = deps.especialistas(despacho.agente)
+  if (!inicial) {
+    aplicarDesfecho(
+      deps,
+      caso,
+      {
+        tipo: 'estacionar',
+        motivo: `especialista-ausente:${despacho.agente}`,
+        recheckEm: iso(deps.agora().getTime() + DIA),
+      },
+      agoraIso,
+    )
+    return 'estacionado'
+  }
+  if (!inicial.podeAgir(fatos)) {
+    registrarPodeAgirNegado(deps, caso, despacho.agente, agoraIso)
+    aplicarDesfecho(
+      deps,
+      caso,
+      {
+        tipo: 'estacionar',
+        motivo: `pode-agir-negado:${despacho.agente}`,
+        recheckEm: iso(deps.agora().getTime() + RECHECK_PODE_AGIR_MS),
+      },
+      agoraIso,
+    )
+    return 'estacionado'
+  }
+
+  // Reentrada automática no recheck: um caso estacionado que voltou a ser
+  // despachável retorna a `em_coleta` antes da ação (doc §4.5).
+  if (caso.estado === 'estacionado') {
+    if (casoRepo.reabrir(deps.db, caso, agoraIso, 'reentrada-por-despacho')) {
+      caso = casoRepo.getById(deps.db, caso.id) ?? caso
+      fatos = carregarFatos(deps, caso, agoraIso)
+    }
+  }
+
   const leases = adquirirLeases(deps, caso, agoraIso)
   if (!leases.ok) {
     casoRepo.aplicarTransicao(deps.db, {
@@ -206,6 +288,21 @@ async function processarCaso(
     })
     return 'aguardando'
   }
+
+  const dono = deps.dono ?? 'orquestrador'
+  const ttlMs = deps.leaseTtlMs ?? 10 * MIN
+  const prazoMs = deps.prazoAcaoMs ?? 5 * MIN
+  const guarda = abrirGuardaDeLease({
+    leases: leases.chaves,
+    dono,
+    ttlMs,
+    prazoMs,
+    heartbeatMs: deps.heartbeatMs,
+    sinalExterno: deps.sinalAborto,
+    agoraIso: () => deps.agora().toISOString(),
+    validar: (input) => leaseRepo.validar(deps.db, input),
+    renovar: (input) => leaseRepo.renovar(deps.db, input),
+  })
 
   // Reservas da ativação: as de taxa (SEFAZ/SVRS) são consumidas; as de
   // concorrência (empresa/certificado/sessão) voltam no finally.
@@ -256,20 +353,82 @@ async function processarCaso(
         )
         return 'estacionado'
       }
+      // Delegação também passa por podeAgir: nenhum especialista é acordado
+      // fora do próprio contrato.
+      if (!especialista.podeAgir(fatos)) {
+        registrarPodeAgirNegado(deps, caso, agente, agoraIso)
+        aplicarDesfecho(
+          deps,
+          caso,
+          {
+            tipo: 'estacionar',
+            motivo: `pode-agir-negado:${agente}`,
+            recheckEm: iso(deps.agora().getTime() + RECHECK_PODE_AGIR_MS),
+          },
+          agoraIso,
+        )
+        return 'estacionado'
+      }
+      // Fencing antes de toda chamada externa/escrita.
+      if (!guarda.validarAgora()) {
+        aplicarDesfecho(
+          deps,
+          caso,
+          {
+            tipo: 'estacionar',
+            motivo: 'lease-perdido',
+            recheckEm: iso(deps.agora().getTime() + RECHECK_LEASE_PERDIDO_MS),
+          },
+          agoraIso,
+          { leaseTokenEsperado: caso.leaseToken },
+        )
+        return 'estacionado'
+      }
+      // Sinal já abortado (lease perdido, prazo ou parada externa): não invoca.
+      if (guarda.sinal.aborted) {
+        aplicarDesfecho(
+          deps,
+          caso,
+          {
+            tipo: 'estacionar',
+            motivo: guarda.abortadoPorLease() ? 'lease-perdido' : 'acao-abortada',
+            recheckEm: iso(deps.agora().getTime() + RECHECK_LEASE_PERDIDO_MS),
+          },
+          agoraIso,
+          { leaseTokenEsperado: caso.leaseToken },
+        )
+        return 'estacionado'
+      }
       const claim = casoRepo.claim(deps.db, caso.id, caso.versao, agoraIso)
       if (!claim) return 'sem-acao'
       caso = { ...caso, versao: caso.versao + 1, leaseToken: claim.token }
       const desfecho = await invocar(especialista, fatos, {
         agora: deps.agora(),
-        prazoMs: deps.prazoAcaoMs ?? 5 * MIN,
-        sinalAborto: AbortSignal.timeout(deps.prazoAcaoMs ?? 5 * MIN),
+        prazoMs,
+        sinalAborto: guarda.sinal,
         lease: {
           token: leases.certificadoToken,
           certificadoId: fatos.certificadoId ?? `empresa:${caso.companyId}`,
-          dono: deps.dono ?? 'orquestrador',
+          dono,
         },
       })
       persistirDesfecho(deps, caso, agente, desfecho, agoraIso)
+      // Lease perdido no meio da ação: o resultado não é aplicado como
+      // progresso; a guarda de fencing já abortou a próxima chamada.
+      if (guarda.abortadoPorLease()) {
+        aplicarDesfecho(
+          deps,
+          caso,
+          {
+            tipo: 'estacionar',
+            motivo: 'lease-perdido',
+            recheckEm: iso(deps.agora().getTime() + RECHECK_LEASE_PERDIDO_MS),
+          },
+          agoraIso,
+          { leaseTokenEsperado: caso.leaseToken },
+        )
+        return 'estacionado'
+      }
       if (desfecho.tipo === 'delegar') {
         delegacoes += 1
         if (delegacoes > MAX_DELEGACOES) {
@@ -282,13 +441,16 @@ async function processarCaso(
               recheckEm: iso(deps.agora().getTime() + HORA),
             },
             agoraIso,
+            { leaseTokenEsperado: caso.leaseToken },
           )
           return 'estacionado'
         }
         agente = desfecho.para
         continue
       }
-      aplicarDesfecho(deps, caso, desfecho, agoraIso)
+      aplicarDesfecho(deps, caso, desfecho, agoraIso, {
+        leaseTokenEsperado: caso.leaseToken,
+      })
       if (desfecho.tipo === 'resolvido') return 'resolvido'
       if (desfecho.tipo === 'estacionar') return 'estacionado'
       if (desfecho.tipo === 'falha') return 'falha'
@@ -296,15 +458,123 @@ async function processarCaso(
       return 'despachado'
     }
   } finally {
+    guarda.parar()
     const concorrencia = reservasDaAtivacao.filter((r) => DIMENSOES_CONCORRENCIA.has(r.dimensao))
     if (concorrencia.length > 0) {
       try {
         devolverReservas(deps.db, concorrencia, agoraIso)
-      } catch {
-        /* devolução não pode mascarar o desfecho */
+      } catch (erro) {
+        // A devolução não mascara o desfecho, mas também não some.
+        deps.onErro?.(`devolucao:${mensagemErro(erro)}`)
       }
     }
     liberarLeases(deps, leases)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Guarda de lease: fencing + heartbeat + prazo/aborto
+// ---------------------------------------------------------------------------
+
+export interface LeaseAtivo {
+  dimensao: leaseRepo.DimensaoLease
+  chave: string
+  token: number
+}
+
+export interface GuardaDeLeaseDeps {
+  leases: readonly LeaseAtivo[]
+  dono: string
+  ttlMs: number
+  prazoMs: number
+  heartbeatMs?: number
+  sinalExterno?: AbortSignal
+  agoraIso: () => string
+  validar: (input: {
+    dimensao: leaseRepo.DimensaoLease
+    chave: string
+    dono: string
+    token: number
+    agoraIso: string
+  }) => boolean
+  renovar: (input: {
+    dimensao: leaseRepo.DimensaoLease
+    chave: string
+    dono: string
+    token: number
+    agoraIso: string
+    ttlMs: number
+  }) => boolean
+}
+
+export interface GuardaDeLease {
+  /** Sinal entregue ao especialista: aborta em prazo, parada externa ou lease perdido. */
+  sinal: AbortSignal
+  /** Valida agora (antes de cada chamada externa/escrita). */
+  validarAgora: () => boolean
+  /** O aborto veio de perda de fencing? */
+  abortadoPorLease: () => boolean
+  parar: () => void
+}
+
+/**
+ * Abre a guarda de uma ativação.
+ *
+ * O heartbeat renova TODOS os leases com o próprio token; a primeira renovação
+ * que falhar aborta o sinal. O prazo também aborta, mas só a perda de lease
+ * invalida o resultado (o prazo é um teto de tempo, não uma prova de perda).
+ */
+export function abrirGuardaDeLease(deps: GuardaDeLeaseDeps): GuardaDeLease {
+  const controlador = new AbortController()
+  let perdeuLease = false
+  const abortarPorLease = (): void => {
+    if (perdeuLease) return
+    perdeuLease = true
+    controlador.abort(new Error('lease-perdido'))
+  }
+  const validarAgora = (): boolean => {
+    const agoraIso = deps.agoraIso()
+    return deps.leases.every((lease) => deps.validar({ ...lease, dono: deps.dono, agoraIso }))
+  }
+
+  const timerPrazo = setTimeout(
+    () => {
+      controlador.abort(new Error('prazo-expirado'))
+    },
+    Math.max(1, deps.prazoMs),
+  )
+  timerPrazo.unref?.()
+
+  const aoAbortarExterno = (): void => {
+    controlador.abort(deps.sinalExterno?.reason ?? new Error('aborto-externo'))
+  }
+  if (deps.sinalExterno) {
+    if (deps.sinalExterno.aborted) aoAbortarExterno()
+    else deps.sinalExterno.addEventListener('abort', aoAbortarExterno, { once: true })
+  }
+
+  const heartbeatMs = Math.max(1, deps.heartbeatMs ?? Math.floor(deps.ttlMs / 3))
+  const timerHeartbeat = setInterval(() => {
+    const agoraIso = deps.agoraIso()
+    const renovou = deps.leases.every((lease) =>
+      deps.renovar({ ...lease, dono: deps.dono, agoraIso, ttlMs: deps.ttlMs }),
+    )
+    if (!renovou) abortarPorLease()
+  }, heartbeatMs)
+  timerHeartbeat.unref?.()
+
+  // Antes da primeira chamada, o fencing já vale.
+  if (!validarAgora()) abortarPorLease()
+
+  return {
+    sinal: controlador.signal,
+    validarAgora,
+    abortadoPorLease: () => perdeuLease,
+    parar: () => {
+      clearTimeout(timerPrazo)
+      clearInterval(timerHeartbeat)
+      deps.sinalExterno?.removeEventListener('abort', aoAbortarExterno)
+    },
   }
 }
 
@@ -319,8 +589,30 @@ async function invocar(
     return {
       tipo: 'falha',
       classe: 'DESCONHECIDO',
-      erro: err instanceof Error ? err.message : String(err),
+      erro: mensagemErro(err),
     }
+  }
+}
+
+function registrarPodeAgirNegado(
+  deps: DespachanteDeps,
+  caso: casoRepo.DfeColetaCaso,
+  agente: EspecialistaId,
+  agoraIso: string,
+): void {
+  try {
+    registrarEvento(deps.db, {
+      casoId: caso.id,
+      eventoChave: `${caso.id}:${caso.versao}:${agente}:pode-agir-negado`,
+      agente,
+      agenteVersao: deps.especialistas(agente)?.versao ?? '1',
+      acao: 'pode-agir',
+      desfecho: 'aguardar',
+      detalhe: { motivo: 'podeAgir=false' },
+      ocorridoEm: agoraIso,
+    })
+  } catch (erro) {
+    if (!ehConflitoDeEvento(erro)) deps.onErro?.(`pode-agir:${mensagemErro(erro)}`)
   }
 }
 
@@ -356,8 +648,9 @@ function persistirDesfecho(
       chaveAcesso: caso.chaveAcesso,
       ocorridoEm: agoraIso,
     })
-  } catch {
-    /* evento duplicado de retomada não pode derrubar o despacho */
+  } catch (erro) {
+    // Retomada idempotente: o mesmo evento já existe. Outra falha não some.
+    if (!ehConflitoDeEvento(erro)) deps.onErro?.(`evento:${mensagemErro(erro)}`)
   }
   deps.audit?.('dfe.orquestrador.desfecho', 'dfe_coleta_casos', caso.id, {
     agente,
@@ -370,16 +663,40 @@ function aplicarDesfecho(
   caso: casoRepo.DfeColetaCaso,
   desfecho: Desfecho,
   agoraIso: string,
+  opcoes: { leaseTokenEsperado?: number } = {},
 ): void {
   const agoraMs = Date.parse(agoraIso)
   switch (desfecho.tipo) {
-    case 'resolvido':
+    case 'resolvido': {
+      // "Resolvido" só com prova: sem evidência o caso estaciona nomeado.
+      const evidencia = desfecho.evidencia?.trim()
+      if (!evidencia) {
+        transitarAte(deps, caso, 'estacionado', agoraIso, {
+          motivo: 'resolvido-sem-evidencia',
+          proximoEm: iso(agoraMs + RECHECK_SEM_EVIDENCIA_MS),
+          agente: 'verificador',
+          leaseTokenEsperado: opcoes.leaseTokenEsperado,
+        })
+        return
+      }
       transitarAte(deps, caso, 'resolvido', agoraIso, {
         motivo: desfecho.motivo ?? 'resolvido',
         agente: 'verificador',
-        evidencia: desfecho.evidencia,
+        evidencia,
+        leaseTokenEsperado: opcoes.leaseTokenEsperado,
       })
+      // Caminho recusado (concorrência ou monotonicidade): nunca deixa o caso
+      // devido no passado; estaciona com motivo até o próximo recheck.
+      if (casoRepo.getById(deps.db, caso.id)?.estado === caso.estado) {
+        transitarAte(deps, caso, 'estacionado', agoraIso, {
+          motivo: 'resolvido-bloqueado',
+          proximoEm: iso(agoraMs + RECHECK_SEM_EVIDENCIA_MS),
+          agente: 'verificador',
+          leaseTokenEsperado: opcoes.leaseTokenEsperado,
+        })
+      }
       return
+    }
     case 'progresso': {
       const alvo: CasoEstado =
         caso.estado === 'em_coleta'
@@ -391,6 +708,7 @@ function aplicarDesfecho(
         motivo: desfecho.motivo ?? 'progresso',
         proximoEm: desfecho.proximoEm,
         agente: 'reconciliador',
+        leaseTokenEsperado: opcoes.leaseTokenEsperado,
       })
       return
     }
@@ -405,22 +723,26 @@ function aplicarDesfecho(
         motivo: desfecho.motivo,
         proximoEm: desfecho.proximoEm,
         agente: 'reconciliador',
+        leaseTokenEsperado: opcoes.leaseTokenEsperado,
       })
       return
     }
-    case 'estacionar':
+    case 'estacionar': {
+      const motivo = desfecho.motivo?.trim() || 'estacionado-sem-motivo'
       transitarAte(
         deps,
         caso,
         caminhoMaisCurto(caso.estado, 'estacionado') ? 'estacionado' : caso.estado,
         agoraIso,
         {
-          motivo: desfecho.motivo,
+          motivo,
           proximoEm: desfecho.recheckEm,
           agente: 'reconciliador',
+          leaseTokenEsperado: opcoes.leaseTokenEsperado,
         },
       )
       return
+    }
     case 'falha': {
       const tentativas = caso.tentativas + 1
       const classe = desfecho.classe
@@ -433,24 +755,52 @@ function aplicarDesfecho(
         alvo = 'aguardando_janela'
         proximoEm = iso(agoraMs + HORA)
       } else if (classe === 'PERMANENTE') proximoEm = iso(agoraMs + 7 * DIA)
-      if (classe === 'DESCONHECIDO') {
+
+      const aplicarFalha = (): boolean =>
+        transitarAte(deps, caso, alvo, agoraIso, {
+          motivo: `falha:${classe}`,
+          proximoEm,
+          agente: 'reconciliador',
+          tentativas,
+          leaseTokenEsperado: opcoes.leaseTokenEsperado,
+        })
+      if (classe !== 'DESCONHECIDO') {
+        if (!aplicarFalha()) deps.onErro?.('transicao:falha-nao-aplicada')
+        return
+      }
+
+      // Censo e transição na MESMA transação: ou o erro fica registrado e o
+      // caso avança, ou nada é gravado pela metade.
+      const registrarCenso = (): void => {
+        registrarDesconhecido(deps.db, {
+          lane: caso.tipo,
+          corpo: desfecho.erro,
+          classe,
+          agoraIso,
+        })
+      }
+      let transicionou = false
+      try {
+        deps.db.transaction(() => {
+          registrarCenso()
+          transicionou = aplicarFalha()
+        })
+        if (!transicionou) deps.onErro?.('transicao:falha-nao-aplicada')
+      } catch (erro) {
+        // A transação desfez o censo junto: registra o erro e tenta o censo
+        // de novo fora dela, depois a transição. Nada é engolido.
+        deps.onErro?.(`censo:${mensagemErro(erro)}`)
         try {
-          registrarDesconhecido(deps.db, {
-            lane: caso.tipo,
-            corpo: desfecho.erro,
-            classe,
-            agoraIso,
-          })
-        } catch {
-          /* o censo não pode derrubar o despacho; falha fica na trilha */
+          registrarCenso()
+        } catch (erroCenso) {
+          deps.onErro?.(`censo:${mensagemErro(erroCenso)}`)
+        }
+        try {
+          if (!aplicarFalha()) deps.onErro?.('transicao:falha-nao-aplicada')
+        } catch (erroTransicao) {
+          deps.onErro?.(`transicao:${mensagemErro(erroTransicao)}`)
         }
       }
-      transitarAte(deps, caso, alvo, agoraIso, {
-        motivo: `falha:${classe}`,
-        proximoEm,
-        agente: 'reconciliador',
-        tentativas,
-      })
       return
     }
     case 'delegar':
@@ -461,7 +811,7 @@ function aplicarDesfecho(
 function transitarAte(
   deps: DespachanteDeps,
   casoInicial: casoRepo.DfeColetaCaso,
-  alvo: CasoEstado,
+  alvoPedido: CasoEstado,
   agoraIso: string,
   opcoes: {
     motivo: string
@@ -469,10 +819,17 @@ function transitarAte(
     agente: string
     tentativas?: number
     evidencia?: string
+    leaseTokenEsperado?: number
   },
 ): boolean {
+  // Terminal nunca é ponto de partida: write-once.
+  if (estadoEhTerminal(casoInicial.estado)) return false
+  // Monotonicidade: fora de um fechamento terminal, um estado com documento
+  // nunca regride para coleta. O caso fica no estado atual, só reagendado.
+  const alvo = estadoRegride(casoInicial.estado, alvoPedido) ? casoInicial.estado : alvoPedido
   const caminho = caminhoMaisCurto(casoInicial.estado, alvo)
   if (!caminho) return false
+  const permitirRegressao = estadoEhTerminal(alvo)
   // Mesmo estado: a transição ainda é aplicada para gravar proximoEm/motivo
   // (progresso em `em_coleta` precisa reagendar, senão vira busy loop).
   if (caminho.length === 1) {
@@ -485,11 +842,13 @@ function transitarAte(
       motivo: opcoes.motivo,
       proximoEm: opcoes.proximoEm ?? agoraIso,
       tentativas: opcoes.tentativas,
+      leaseTokenEsperado: opcoes.leaseTokenEsperado,
     })
   }
   let caso = casoInicial
   for (let i = 1; i < caminho.length; i++) {
     const para = caminho[i]!
+    if (!permitirRegressao && estadoRegride(caso.estado, para)) return false
     const ultimo = i === caminho.length - 1
     const ok = casoRepo.aplicarTransicao(deps.db, {
       id: caso.id,
@@ -500,6 +859,7 @@ function transitarAte(
       motivo: opcoes.motivo,
       proximoEm: ultimo ? (opcoes.proximoEm ?? agoraIso) : agoraIso,
       tentativas: ultimo ? opcoes.tentativas : undefined,
+      leaseTokenEsperado: opcoes.leaseTokenEsperado,
     })
     if (!ok) return false
     caso = {
@@ -524,8 +884,9 @@ function transitarAte(
         chaveAcesso: caso.chaveAcesso,
         ocorridoEm: agoraIso,
       })
-    } catch {
-      /* evidência já registrada */
+    } catch (erro) {
+      // Evidência repetida é idempotente; qualquer outra falha é reportada.
+      if (!ehConflitoDeEvento(erro)) deps.onErro?.(`evidencia:${mensagemErro(erro)}`)
     }
   }
   return true
@@ -544,7 +905,12 @@ function carregarFatos(
   const cliente = getClient(db, caso.companyId)
   const documento = caso.chaveAcesso
     ? (db
-        .select({ status: dfeDocuments.status, xmlPath: dfeDocuments.xmlPath })
+        .select({
+          status: dfeDocuments.status,
+          xmlPath: dfeDocuments.xmlPath,
+          xmlHash: dfeDocuments.xmlHash,
+          emitenteCnpj: dfeDocuments.emitenteCnpj,
+        })
         .from(dfeDocuments)
         .where(
           and(
@@ -643,6 +1009,13 @@ function carregarFatos(
     cnpjConsulta: cnpjEfetivo,
     ipPortal: deps.ipPortal?.() ?? null,
     certificadoId,
+    ultimaAcao: ultimoEvento
+      ? {
+          agente: ultimoEvento.agente,
+          acao: ultimoEvento.acao,
+          desfecho: ultimoEvento.desfecho,
+        }
+      : null,
   }
 }
 

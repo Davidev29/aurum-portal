@@ -8,10 +8,11 @@ import { createClient } from '../../electron/main/db/repositories/clients'
 import * as docRepo from '../../electron/main/dfe/repositories/dfe-documents'
 import * as nsuRepo from '../../electron/main/dfe/repositories/dfe-nsu-control'
 import { fetchCompleteXmlByChaveDetailed } from '../../electron/main/dfe/dfe-sync'
+import { assinarElementoDfe, chaveComDv, materialAssinatura } from './dfe-signing-fixtures'
 
 const ALPHA = '11222333000181'
 const EMITENTE = '12345678000199'
-const CHAVE = '35261112345678000199550030000012341000012340'
+const CHAVE = chaveComDv('3526111234567800019955003000001234100001234')
 const CHAVE_PROPRIA = `${CHAVE.slice(0, 6)}${ALPHA}${CHAVE.slice(20)}`
 const CHAVE_65 = `${CHAVE.slice(0, 20)}65${CHAVE.slice(22)}`
 
@@ -141,7 +142,10 @@ describe('XML por chave (DF-e) — classificação do desfecho', () => {
         emitenteCnpj: EMITENTE,
         destinatarioCnpj: ALPHA,
       })
-      const evento = `<procEventoNFe xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.00"><evento versao="1.00"><infEvento><chNFe>${CHAVE}</chNFe><tpEvento>110111</tpEvento><nSeqEvento>1</nSeqEvento></infEvento></evento></procEventoNFe>`
+      const evento = assinarElementoDfe(
+        `<procEventoNFe xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.00"><evento versao="1.00"><infEvento Id="ID110111${CHAVE}01"><chNFe>${CHAVE}</chNFe><tpEvento>110111</tpEvento><nSeqEvento>1</nSeqEvento></infEvento></evento><retEvento versao="1.00"><infEvento Id="ID110111${CHAVE}01"><chNFe>${CHAVE}</chNFe><tpEvento>110111</tpEvento><cStat>155</cStat><xMotivo>Cancelamento homologado</xMotivo></infEvento></retEvento></procEventoNFe>`,
+        { material: materialAssinatura(EMITENTE), elemento: 'infEvento' },
+      )
       const res = await fetchCompleteXmlByChaveDetailed(
         db,
         client.id,

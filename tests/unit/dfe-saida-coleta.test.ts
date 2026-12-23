@@ -10,6 +10,7 @@ import * as docRepo from '../../electron/main/dfe/repositories/dfe-documents'
 import * as eventRepo from '../../electron/main/dfe/repositories/dfe-events'
 import * as inboxRepo from '../../electron/main/dfe/repositories/dfe-inbox'
 import * as nsuRepo from '../../electron/main/dfe/repositories/dfe-nsu-control'
+import { assinarElementoDfe, chaveComDv, materialAssinatura } from './dfe-signing-fixtures'
 
 /**
  * Critério de aceite QA — bug "empresa só traz entrada".
@@ -46,7 +47,7 @@ const pad = (n: number) => String(n).padStart(15, '0')
 /** Chave de acesso 44d no mesmo formato dos harnesses existentes (cDV fictício). */
 function chave55(emitenteCnpj: string, numero: number): string {
   const nn = String(numero).padStart(9, '0')
-  const chave = `35` + `2601` + emitenteCnpj + `55` + `001` + nn + `1` + `00000001` + `0`
+  const chave = chaveComDv(`35` + `2601` + emitenteCnpj + `55` + `001` + nn + `1` + `00000001`)
   expect(chave).toHaveLength(44)
   return chave
 }
@@ -86,7 +87,12 @@ function procNFeXml(
     `<dhRecbto>2026-11-20T10:31:00-03:00</dhRecbto><nProt>135260000000001</nProt>` +
     `<cStat>100</cStat><xMotivo>Autorizado o uso da NF-e</xMotivo></infProt></protNFe>` +
     `</nfeProc>`
-  return { chave, xml }
+  // XML completo legítimo é assinado pelo emitente: o ponto único recusa
+  // documento completo sem XMLDSig válida.
+  return {
+    chave,
+    xml: assinarElementoDfe(xml, { material: materialAssinatura(emitenteCnpj) }),
+  }
 }
 
 function eventoCancelamentoXml(chave: string, autorCnpj: string): string {
@@ -147,7 +153,10 @@ describe('DF-e — aceite QA saída/entrada (QA-03/05/07a/10)', () => {
       const procSaidaCpf = procNFeXml(9104, ALPHA, 'ALPHA LTDA', 'CPF', CPF_DEST, 'CONSUMIDOR PF')
       const resEmitido = resNFeXml(9105, ALPHA, 'ALPHA LTDA')
       const procAmbas = procNFeXml(9106, BETA, 'BETA S/A', 'CNPJ', ALPHA, 'ALPHA LTDA')
-      const evento = eventoCancelamentoXml(procEntrada.chave, EXT)
+      const evento = assinarElementoDfe(eventoCancelamentoXml(procEntrada.chave, EXT), {
+        material: materialAssinatura(EXT),
+        elemento: 'infEvento',
+      })
 
       const fetchImpl = singleBatchFetch([
         { nsu: 1, schema: 'resNFe_v1.01.xsd', xml: resEntrada.xml },

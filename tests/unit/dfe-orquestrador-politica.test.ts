@@ -134,9 +134,18 @@ describe('escolherDespacho', () => {
     }
   })
 
-  it('documento COMPLETO com XML vai ao verificador; sem XML ainda manda adquirir', () => {
+  it('documento COMPLETO com XML passa pelo guardião; sem XML ainda manda adquirir', () => {
     expect(
       escolherDespacho(fatos({ documento: { status: 'COMPLETO', xmlPath: '/acervo/a.xml' } })),
+    ).toMatchObject({ tipo: 'executar', agente: 'guardiao-integridade' })
+    // Depois do guardião, a prova final é do verificador.
+    expect(
+      escolherDespacho(
+        fatos({
+          documento: { status: 'COMPLETO', xmlPath: '/acervo/a.xml' },
+          ultimaAcao: { agente: 'guardiao-integridade', acao: 'agir', desfecho: 'delegar' },
+        }),
+      ),
     ).toMatchObject({ tipo: 'executar', agente: 'verificador', motivo: 'documento-completo' })
     expect(
       escolherDespacho(fatos({ documento: { status: 'COMPLETO', xmlPath: null } })),
@@ -239,6 +248,30 @@ describe('escolherDespacho', () => {
     })
   })
 
+  it('recurso de fila terminal não re-despacha: estaciona por 7 dias', () => {
+    const em7Dias = new Date(AGORA_MS + 7 * 24 * 60 * 60_000).toISOString()
+    for (const status of ['nao_encontrado', 'cancelado'] as const) {
+      expect(
+        escolherDespacho(fatos({ filaChave: { status, attempts: 3, nextRetryAt: null } })),
+      ).toEqual({ tipo: 'estacionar', motivo: `fila-terminal:${status}`, recheckEm: em7Dias })
+    }
+    for (const status of ['sem-dados', 'cancelado'] as const) {
+      expect(
+        escolherDespacho(
+          fatos({
+            caso: caso({ tipo: 'competencia', chaveAcesso: null, competencia: '2026-11' }),
+            filaChave: null,
+            competencia: { status, attempts: 1, nextRetryAt: null },
+          }),
+        ),
+      ).toEqual({
+        tipo: 'estacionar',
+        motivo: `competencia-terminal:${status}`,
+        recheckEm: em7Dias,
+      })
+    }
+  })
+
   it('precedência: terminal > documento > janela > captcha > sessão > crônico', () => {
     const todosOsProblemas = fatos({
       caso: caso({ estado: 'resolvido' }),
@@ -256,7 +289,7 @@ describe('escolherDespacho', () => {
     })
     expect(escolherDespacho(documentoAntesDaJanela)).toMatchObject({
       tipo: 'executar',
-      agente: 'verificador',
+      agente: 'guardiao-integridade',
     })
 
     const janelaAntesDoCaptcha = fatos({

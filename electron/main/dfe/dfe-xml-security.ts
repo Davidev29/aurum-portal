@@ -25,11 +25,25 @@ import type {
 
 export type XmlSafety = { ok: true } | { ok: false; reason: 'doctype' | 'entity' }
 
+/**
+ * Elemento efetivamente coberto por uma assinatura válida (digest + RSA).
+ * O ponto único usa esta lista para amarrar o PARSER à mesma subárvore que a
+ * assinatura verificou: ler a primeira ocorrência global do documento
+ * permitiria assinar um infNFe e interpretar outro.
+ */
+export interface DfeSignedElement {
+  localName: string
+  id: string
+  element: XmlElement
+}
+
 export interface NfeSignatureResult {
   ok: boolean
   reason?: string
   /** CNPJ do CN do certificado (vazio quando o CN não traz CNPJ). */
   signerCnpj?: string
+  /** Elementos assinados (presente quando a verificação passou). */
+  signed?: DfeSignedElement[]
 }
 
 const XMLDSIG_NS = 'http://www.w3.org/2000/09/xmldsig#'
@@ -242,8 +256,21 @@ function parseXmlDocument(xml: string): XmlDocument | null {
   }
 }
 
-function findElementById(doc: XmlDocument, id: string): XmlElement | null {
-  const list = doc.getElementsByTagName('*')
+/**
+ * Alvo de uma Reference por Id, restrito ao escopo da assinatura.
+ *
+ * `procEventoNFe` carrega DUAS assinaturas (evento e retEvento) com o mesmo Id
+ * de infEvento no mesmo documento. Resolver o Id no documento inteiro tornaria
+ * a referência ambígua e a assinatura legítima seria recusada; no escopo (o
+ * ancestral direto da Signature: evento/retEvento/NFe) cada uma resolve para o
+ * próprio elemento assinado.
+ */
+function findElementById(
+  doc: XmlDocument,
+  id: string,
+  scope: XmlDocument | XmlElement = doc,
+): XmlElement | null {
+  const list = scope.getElementsByTagName('*')
   for (let i = 0; i < list.length; i++) {
     const el = list.item(i)
     if (!el) continue
@@ -255,6 +282,10 @@ function findElementById(doc: XmlDocument, id: string): XmlElement | null {
 /** Chave de acesso (44 dígitos) embutida no Id: NFe…, CTe…, ID<evento>… */
 function chaveFromId(id: string): string | null {
   const digits = id.replace(/\D/g, '')
+  // Id de evento: ID + tpEvento(6) + chave(44) + nSeqEvento(2, opcional).
+  if (/^ID/i.test(id.trim()) && (digits.length === 50 || digits.length === 52)) {
+    return digits.slice(6, 50)
+  }
   return digits.length >= 44 ? digits.slice(-44) : null
 }
 
@@ -275,9 +306,41 @@ function certificateCn(subject: string): string | null {
   return match?.[1]?.trim() ?? null
 }
 
-function verifyOneSignature(doc: XmlDocument, signature: XmlElement): NfeSignatureResult {
+export interface DfeSignatureOptions {
+  /**
+   * CNPJs aceitos no CN do certificado do signatário. Quando o campo é
+   * informado (mesmo vazio), é a lista completa: vazio recusa qualquer
+   * certificado com CNPJ. Omitido: emitente embutido na chave. Em evento, o
+   * ponto único passa o autor legítimo pelo tipo (emitente no cancelamento,
+   * destinatário na manifestação) e a assinatura do retEvento (SEFAZ) fica
+   * fora da checagem de CNPJ.
+   */
+  expectedCnpjs?: string[]
+  /**
+   * Exige CNPJ no CN do certificado do signatário. Usado na importação LOCAL
+   * de XML (acervo/portal): o certificado embutido é a âncora e não há cadeia
+   * ICP-Brasil validada, então exigir o CNPJ no CN ao menos amarra o
+   * signatário ao titular esperado. A distribuição (SEFAZ) mantém o
+   * comportamento legado de aceitar CN sem CNPJ.
+   */
+  exigirCnpjNoCertificado?: boolean
+}
+
+function verifyOneSignature(
+  doc: XmlDocument,
+  signature: XmlElement,
+  options?: DfeSignatureOptions,
+): NfeSignatureResult {
   const signedInfo = firstChild(signature, 'SignedInfo')
   if (!signedInfo) return { ok: false, reason: 'signedinfo_ausente' }
+
+  // Escopo da resolução de Id: o ancestral direto da Signature. No layout
+  // DF-e a Signature é irmã do infNFe/infEvento assinado dentro de NFe/
+  // evento/retEvento, então o Id nunca atravessa para outro documento.
+  const scope =
+    signature.parentNode && signature.parentNode.nodeType === 1
+      ? (signature.parentNode as XmlElement)
+      : doc
 
   const canonMethod = firstChild(signedInfo, 'CanonicalizationMethod')?.getAttribute('Algorithm')
   if (canonMethod && canonMethod !== C14N_INCLUSIVE) {
@@ -291,18 +354,32 @@ function verifyOneSignature(doc: XmlDocument, signature: XmlElement): NfeSignatu
   const references = directChildren(signedInfo, 'Reference')
   if (references.length === 0) return { ok: false, reason: 'referencia_ausente' }
 
+  // Assinatura do retEvento é da SEFAZ (não do contribuinte): a lista de
+  // CNPJs esperados do evento não se aplica a ela.
+  const scopeLocal = (() => {
+    if (!scope || scope === doc) return ''
+    const el = scope as XmlElement
+    return (el.localName || el.nodeName.split(':').pop() || '').toLowerCase()
+  })()
+  const aplicarCnpjEsperado = !scopeLocal.startsWith('retevento')
+
   let chave: string | null = null
+  const signed: DfeSignedElement[] = []
   for (const reference of references) {
     const uri = reference.getAttribute('URI') ?? ''
     if (!uri.startsWith('#') || uri.length < 2) return { ok: false, reason: 'referencia_invalida' }
     const id = uri.slice(1)
-    const target = findElementById(doc, id)
+    const target = findElementById(doc, id, scope)
     if (!target) return { ok: false, reason: 'referencia_invalida' }
     const local = (target.localName || target.nodeName.split(':').pop() || '').toLowerCase()
     if (!SIGNED_ELEMENTS.has(local)) return { ok: false, reason: 'referencia_invalida' }
-    // O alvo assinado precisa ser o primeiro elemento desse tipo: senão o
-    // parser poderia ler um infNFe/infEvento NÃO assinado anterior.
-    if (byLocalName(doc, local)[0] !== target) return { ok: false, reason: 'referencia_ambigua' }
+    // Exatamente UM elemento desse tipo DENTRO DO ESCOPO: dois infNFe (ou dois
+    // infEvento) no mesmo bloco assinado tornam o parse ambíguo mesmo que o
+    // alvo da Reference seja o primeiro.
+    const noEscopo = byLocalName(scope, local)
+    if (noEscopo.length !== 1 || noEscopo[0] !== target) {
+      return { ok: false, reason: 'referencia_ambigua' }
+    }
 
     // Transformações aceitas: enveloped (no-op no layout DF-e, onde a
     // Signature é irmã do infNFe/infEvento) e C14N inclusiva, aplicada por
@@ -328,6 +405,7 @@ function verifyOneSignature(doc: XmlDocument, signature: XmlElement): NfeSignatu
     if (!digestValue || calculated !== digestValue) {
       return { ok: false, reason: 'digest_divergente' }
     }
+    signed.push({ localName: local, id, element: target })
     chave ??= chaveFromId(id)
   }
 
@@ -371,27 +449,43 @@ function verifyOneSignature(doc: XmlDocument, signature: XmlElement): NfeSignatu
   }
 
   // CN sem CNPJ (ex.: certificado de PF sem e-CNPJ): a assinatura criptográfica
-  // vale, mas NÃO inventamos um CNPJ. Com CNPJ no CN ele precisa bater com o
-  // emitente embutido na chave (posições 6–20).
+  // vale, mas NÃO inventamos um CNPJ. Com CNPJ no CN ele precisa estar entre os
+  // CNPJs esperados (default: emitente embutido na chave, posições 6–20).
+  // IMPORTANTE: a cadeia ICP-Brasil NÃO é validada aqui — o certificado
+  // embutido no XML é a âncora, então um certificado autoassinado é aceito
+  // (limitação documentada). Na importação local o chamador pode exigir CNPJ
+  // no CN (`exigirCnpjNoCertificado`).
   const signerCnpj = cnpjFromCertificateCn(certificateCn(certificate.subject)) ?? ''
-  if (signerCnpj) {
-    if (!chave) return { ok: false, reason: 'chave_ausente' }
-    if (chave.slice(6, 20) !== signerCnpj) {
-      return { ok: false, reason: 'certificado_cnpj_divergente' }
+  if (aplicarCnpjEsperado) {
+    if (signerCnpj) {
+      if (!chave) return { ok: false, reason: 'chave_ausente' }
+      const esperados = (
+        options?.expectedCnpjs !== undefined ? options.expectedCnpjs : [chave.slice(6, 20)]
+      )
+        .map((v) => v.replace(/\D/g, ''))
+        .filter((v) => v.length === 14)
+      if (!esperados.includes(signerCnpj)) {
+        return { ok: false, reason: 'certificado_cnpj_divergente' }
+      }
+    } else if (options?.exigirCnpjNoCertificado) {
+      return { ok: false, reason: 'certificado_sem_cnpj' }
     }
   }
 
-  return { ok: true, signerCnpj }
+  return { ok: true, signerCnpj, signed }
 }
 
 /**
- * Verifica a(s) assinatura(s) XMLDSig de uma NF-e/DF-e completo.
+ * Verifica a(s) assinatura(s) XMLDSig de um XML DF-e (documento ou evento).
  *
  * Suporta RSA-SHA1 (padrão NF-e) e RSA-SHA256, C14N 1.0 inclusiva e digest
  * SHA-1/SHA-256. A cadeia ICP-Brasil NÃO é validada (o certificado embutido é
  * a âncora): confere-se a assinatura, a janela de validade e o CNPJ do CN.
  */
-export function verifyNfeXmlSignature(xml: string): NfeSignatureResult {
+export function verifyDfeXmlSignature(
+  xml: string,
+  options?: DfeSignatureOptions,
+): NfeSignatureResult {
   const safety = assertSafeXml(xml)
   if (!safety.ok) {
     return {
@@ -408,10 +502,17 @@ export function verifyNfeXmlSignature(xml: string): NfeSignatureResult {
   if (signatures.length === 0) return { ok: false, reason: 'assinatura_namespace_invalido' }
 
   let signerCnpj: string | undefined
+  const signed: DfeSignedElement[] = []
   for (const signature of signatures) {
-    const result = verifyOneSignature(doc, signature)
+    const result = verifyOneSignature(doc, signature, options)
     if (!result.ok) return result
+    signed.push(...(result.signed ?? []))
     if (signerCnpj === undefined) signerCnpj = result.signerCnpj
   }
-  return { ok: true, signerCnpj: signerCnpj ?? '' }
+  return { ok: true, signerCnpj: signerCnpj ?? '', signed }
+}
+
+/** Compatibilidade: verificação de NF-e/NFC-e (CNPJ esperado = emitente da chave). */
+export function verifyNfeXmlSignature(xml: string): NfeSignatureResult {
+  return verifyDfeXmlSignature(xml)
 }

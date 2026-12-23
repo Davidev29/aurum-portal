@@ -5,9 +5,19 @@ import { describe, expect, it } from 'vitest'
 import { createDatabase } from '../../electron/main/db/database'
 import { createClient } from '../../electron/main/db/repositories/clients'
 import * as nsuRepo from '../../electron/main/dfe/repositories/dfe-nsu-control'
-import { syncCompany } from '../../electron/main/dfe/dfe-sync'
+import { syncCompany, sanitizeError } from '../../electron/main/dfe/dfe-sync'
 
 describe('DF-e sync — backoff, intervalo e lock', () => {
+  it('F1: sanitizeError mascara chave de 44 dígitos como o sanitizador do portal', () => {
+    const chave = '35261211222333000181550010000005011000000100'
+    const msg = sanitizeError(
+      new Error(`falha na chave ${chave} do CNPJ 11222333000181`),
+      '11222333000181',
+    )
+    expect(msg).not.toContain(chave)
+    expect(msg).not.toContain('11222333000181')
+    expect(msg).toContain('[REDACTED]')
+  })
   it('respeita backoff, intervalo e lock por CNPJ', async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'dfe-'))
     const { db } = createDatabase(path.join(dir, 'test.db'))

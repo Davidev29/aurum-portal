@@ -14,11 +14,20 @@ export interface AbsorverEventoDfeInput {
   /** Documento-pai já conhecido (opcional: o vínculo é refeito pela chave). */
   dfeDocumentId?: string | null
   /**
+   * Confirmação do evento pelo `retEvento` (cStat 135/155 = confirmado).
+   * `rejeitado` nunca altera status; `sem-retorno` fica pendente para uma
+   * confirmação/consulta posterior. Default conservador: sem-retorno.
+   */
+  confirmacao?: DfeEventoConfirmacao
+  /**
    * Salva o XML do evento no acervo. Só é chamado quando o evento é novo
-   * (nunca duplica arquivo em reentrega).
+   * (nunca duplica arquivo em reentrega). Falha de gravação PROPAGA: evento
+   * sem XML não é aplicado.
    */
   salvarXml?: () => Promise<{ relativePath: string; hash: string } | null>
 }
+
+export type DfeEventoConfirmacao = 'confirmado' | 'rejeitado' | 'sem-retorno'
 
 export interface EventoDfeAbsorvido {
   novo: boolean
@@ -55,13 +64,17 @@ export async function absorverEventoDfe(
   if (!/^\d{44}$/.test(chave) || !/^\d{6}$/.test(tpEvento)) return VAZIO
 
   const dedupeKey = `${chave}|${tpEvento}|${input.nSeqEvento ?? input.nsu ?? 'manual'}`
+  const confirmacao = input.confirmacao ?? 'sem-retorno'
   let event = eventRepo.getByDedupeKey(db, dedupeKey)
   let novo = false
   let xmlArquivado = false
   if (!event) {
     let xmlPath: string | null = null
     if (input.salvarXml) {
-      const saved = await input.salvarXml().catch(() => null)
+      // E3: falha ao arquivar o XML do evento NÃO pode ser engolida e o evento
+      // não pode virar `aplicado` sem XML. Propaga para o chamador (infra:
+      // NSU retido / retry) em vez de perder o XML em memória em silêncio.
+      const saved = await input.salvarXml()
       if (saved) {
         xmlPath = saved.relativePath
         xmlArquivado = true
@@ -81,13 +94,51 @@ export async function absorverEventoDfe(
     novo = true
   } else if (!event.xmlPath && input.salvarXml) {
     // Evento já indexado numa rodada anterior sem XML (falha de disco):
-    // completa uma única vez, agora que o acervo está disponível.
-    const saved = await input.salvarXml().catch(() => null)
+    // completa uma única vez, agora que o acervo está disponível. Falha propaga.
+    const saved = await input.salvarXml()
     if (saved) {
       eventRepo.setXmlPath(db, event.id, saved.relativePath)
       event = { ...event, xmlPath: saved.relativePath }
       xmlArquivado = true
     }
+  }
+  // A5: só um retEvento de sucesso (ou resumo de evento da SEFAZ) autoriza o
+  // efeito. RetEvento rejeitado nunca altera status; sem retorno fica pendente.
+  if (confirmacao !== 'confirmado') {
+    if (confirmacao === 'rejeitado') {
+      eventRepo.updateStatus(db, event.id, 'ignorado', null)
+      return {
+        novo,
+        xmlArquivado,
+        aplicado: false,
+        pendente: false,
+        ignorado: true,
+        statusDocumento: null,
+      }
+    }
+    if (event.status === 'pendente') {
+      return {
+        novo,
+        xmlArquivado,
+        aplicado: false,
+        pendente: true,
+        ignorado: false,
+        statusDocumento: null,
+      }
+    }
+    return {
+      novo,
+      xmlArquivado,
+      aplicado: false,
+      pendente: false,
+      ignorado: true,
+      statusDocumento: null,
+    }
+  }
+  if (event.status === 'ignorado') {
+    // Retorno de sucesso chegou depois: reabre para aplicação.
+    eventRepo.updateStatus(db, event.id, 'pendente', null)
+    event = { ...event, status: 'pendente' }
   }
   const aplicacao = aplicarEventoDfe(db, event)
   return { novo, xmlArquivado, ...aplicacao }
@@ -102,6 +153,11 @@ export function aplicarEventoDfe(
   db: AppDatabase,
   evento: DfeEvent,
 ): Omit<EventoDfeAbsorvido, 'novo' | 'xmlArquivado'> {
+  // Evento marcado como ignorado (sem efeito fiscal OU retEvento rejeitado)
+  // nunca é reaplicado por reconciliação: só uma confirmação explícita o reabre.
+  if (evento.status === 'ignorado') {
+    return { aplicado: false, pendente: false, ignorado: true, statusDocumento: null }
+  }
   // Vínculo direto quando já existe; senão localiza pela chave (o evento pode
   // ter chegado antes do documento e o documento pode ter sido reindexado).
   const vinculo = evento.dfeDocumentId

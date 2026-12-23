@@ -78,6 +78,7 @@ import * as nsuRepo from './repositories/dfe-nsu-control'
 import * as serviceNsuRepo from './repositories/dfe-service-nsu-control'
 import { reconciliarColetaDfe, type DfeReconciliationKind } from './dfe-reconciliation'
 import { loadDfeCompanyOwnership } from './dfe-ownership'
+import { resolverStatusPersistido } from './dfe-status-policy'
 
 /** Intervalo padrão entre varreduras locais do Worker Bot (60s). */
 export const DEFAULT_DFE_WORKER_INTERVAL_MS = 60_000
@@ -608,6 +609,45 @@ export interface DfeCnpjSweepResult {
   documentos: number
   eventos: number
   nextRetryAt: string | null
+}
+
+export interface DfeCasUpdateResult {
+  status: string
+  /** true quando o CAS no status da leitura venceu (sem corrida). */
+  casAplicado: boolean
+}
+
+/**
+ * Reparo de documento com CAS no status (D2): o patch foi calculado sobre uma
+ * leitura antiga (`row.status`); se outra lane gravou um terminal nesse meio
+ * tempo, um UPDATE cego sobrescreveria CANCELADO com o status velho. O UPDATE
+ * condiciona-se ao status lido; perdendo o CAS, relê o valor ATUAL e reaplica a
+ * política (terminal nunca regride) antes de gravar o restante do patch.
+ */
+export function aplicarPatchDocumentoComCas(
+  db: AppDatabase,
+  row: Pick<DfeDocumentRow, 'id' | 'status'>,
+  patch: Partial<DfeDocumentRow>,
+  statusDesejado: string,
+): DfeCasUpdateResult {
+  const statusCas = resolverStatusPersistido(row.status, statusDesejado)
+  const res = db
+    .update(dfeDocuments)
+    .set({ ...patch, status: statusCas })
+    .where(and(eq(dfeDocuments.id, row.id), eq(dfeDocuments.status, row.status)))
+    .run()
+  if (Number(res.changes) > 0) return { status: statusCas, casAplicado: true }
+  const atual = db
+    .select({ status: dfeDocuments.status })
+    .from(dfeDocuments)
+    .where(eq(dfeDocuments.id, row.id))
+    .get()
+  const final = resolverStatusPersistido(atual?.status, statusDesejado)
+  db.update(dfeDocuments)
+    .set({ ...patch, status: final })
+    .where(eq(dfeDocuments.id, row.id))
+    .run()
+  return { status: final, casAplicado: false }
 }
 
 export async function runDfeIntegritySweep(
@@ -2415,6 +2455,9 @@ export async function runDfeIntegritySweep(
               }
             }
 
+            // Política de status: o reparo nunca regride terminal nem rebaixa
+            // completude (mesma regra do upsert/updateStatus).
+            const nextStatusPersistido = resolverStatusPersistido(row.status, nextStatus)
             const metadataChanged =
               nextModelo !== row.modelo ||
               nextEmitenteCnpj !== row.emitenteCnpj ||
@@ -2428,7 +2471,7 @@ export async function runDfeIntegritySweep(
               nextSerie !== row.serie ||
               nextValorTotal !== row.valorTotal ||
               nextDataEmissao !== row.dataEmissao ||
-              nextStatus !== row.status
+              nextStatusPersistido !== row.status
 
             const pathOrHashChanged =
               currentXmlPath !== row.xmlPath || currentXmlHash !== row.xmlHash
@@ -2447,7 +2490,6 @@ export async function runDfeIntegritySweep(
                 serie: nextSerie,
                 valorTotal: nextValorTotal,
                 dataEmissao: nextDataEmissao,
-                status: nextStatus,
                 xmlPath: currentXmlPath,
                 xmlHash: currentXmlHash,
                 // Metadados materializados da paginação: uma correção de
@@ -2464,7 +2506,9 @@ export async function runDfeIntegritySweep(
                   extractEmissionYmd(row.updatedAt),
                 updatedAt: new Date(nowFn()).toISOString(),
               }
-              db.update(dfeDocuments).set(updatePatch).where(eq(dfeDocuments.id, row.id)).run()
+              // CAS: nunca regrava um status antigo sobre terminal escrito
+              // por outra lane entre a leitura e este ponto (D2).
+              aplicarPatchDocumentoComCas(db, row, updatePatch, nextStatusPersistido)
 
               // Cópia na pasta antiga: removida só DEPOIS do UPDATE persistir
               // (nunca antes — janela FS≠BD do worker) e apenas quando nenhuma

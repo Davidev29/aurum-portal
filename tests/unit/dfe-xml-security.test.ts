@@ -10,6 +10,7 @@ import {
   assertSafeXml,
   canonicalizeXmlElement,
   cnpjFromCertificateCn,
+  verifyDfeXmlSignature,
   verifyNfeXmlSignature,
 } from '../../electron/main/dfe/dfe-xml-security'
 
@@ -30,7 +31,7 @@ interface SigningMaterial {
 let material: SigningMaterial
 let materialOutroCnpj: SigningMaterial
 
-function gerarMaterial(cnpj: string): SigningMaterial {
+function gerarMaterial(cnpj: string | null): SigningMaterial {
   const keys = forge.pki.rsa.generateKeyPair(2048)
   const cert = forge.pki.createCertificate()
   cert.publicKey = keys.publicKey
@@ -38,7 +39,10 @@ function gerarMaterial(cnpj: string): SigningMaterial {
   cert.validity.notBefore = new Date(Date.now() - 60_000)
   cert.validity.notAfter = new Date(Date.now() + 60 * 60_000)
   const subject = [
-    { name: 'commonName', value: `EMPRESA TESTE LTDA:${cnpj}` },
+    {
+      name: 'commonName',
+      value: cnpj ? `EMPRESA TESTE LTDA:${cnpj}` : 'AUTORIDADE TESTE',
+    },
     { name: 'countryName', value: 'BR' },
   ]
   cert.setSubject(subject)
@@ -215,7 +219,7 @@ describe('DF-e XMLDSig — assinatura da NF-e', () => {
   it('aceita NF-e assinada com RSA-SHA1 e CNPJ do certificado igual ao da chave', () => {
     const assinada = assinarNFe(nfeXml(chave, CNPJ_EMISSOR), material)
     const res = verifyNfeXmlSignature(assinada)
-    expect(res).toEqual({ ok: true, signerCnpj: CNPJ_EMISSOR })
+    expect(res).toMatchObject({ ok: true, signerCnpj: CNPJ_EMISSOR })
   })
 
   it('aceita RSA-SHA256 (digest SHA-256)', () => {
@@ -268,6 +272,46 @@ describe('DF-e XMLDSig — assinatura da NF-e', () => {
     expect(cnpjFromCertificateCn('EMPRESA LTDA:11.222.333/0001-81')).toBe(CNPJ_EMISSOR)
     expect(cnpjFromCertificateCn('FULANO DE TAL')).toBeNull()
   })
+
+  it('certificado AUTOASSINADO é aceito: o certificado embutido é a âncora (cadeia ICP-Brasil não validada) — comportamento documentado', () => {
+    // Todos os materiais deste arquivo são autoassinados (issuer == subject).
+    // A verificação confere digest + RSA + validade + CNPJ do CN; NÃO valida a
+    // cadeia ICP-Brasil nem revogação. Este teste fixa o comportamento atual.
+    const assinada = assinarNFe(nfeXml(chave, CNPJ_EMISSOR), material)
+    expect(verifyNfeXmlSignature(assinada)).toMatchObject({ ok: true })
+  })
+
+  it('CN sem CNPJ: aceito por padrão (documentado), recusado quando o chamador exige CNPJ (importação local)', () => {
+    const materialSemCnpj = gerarMaterial(null)
+    const assinada = assinarNFe(nfeXml(chave, CNPJ_EMISSOR), materialSemCnpj)
+    // Comportamento legado da distribuição: assinatura criptográfica vale.
+    expect(verifyDfeXmlSignature(assinada)).toMatchObject({ ok: true, signerCnpj: '' })
+    // Importação local (A2): o certificado é a âncora, então exige CNPJ no CN.
+    expect(verifyDfeXmlSignature(assinada, { exigirCnpjNoCertificado: true })).toMatchObject({
+      ok: false,
+      reason: 'certificado_sem_cnpj',
+    })
+  })
+
+  it('múltiplas Signature com uma inválida: o XML inteiro é recusado', () => {
+    const assinada = assinarNFe(nfeXml(chave, CNPJ_EMISSOR), material)
+    const bogus =
+      `<Signature xmlns="http://www.w3.org/2000/09/xmldsig#">` +
+      `<SignedInfo>` +
+      `<CanonicalizationMethod Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315"/>` +
+      `<SignatureMethod Algorithm="http://www.w3.org/2000/09/xmldsig#rsa-sha1"/>` +
+      `<Reference URI="#NFe${chave}">` +
+      `<Transforms><Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/><Transform Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315"/></Transforms>` +
+      `<DigestMethod Algorithm="http://www.w3.org/2000/09/xmldsig#sha1"/>` +
+      `<DigestValue>AAAA</DigestValue>` +
+      `</Reference></SignedInfo>` +
+      `<SignatureValue>AAAA</SignatureValue>` +
+      `</Signature>`
+    const duas = assinada.replace('</NFe>', `${bogus}</NFe>`)
+    const res = verifyNfeXmlSignature(duas)
+    expect(res.ok).toBe(false)
+    expect(res.reason).toBe('digest_divergente')
+  })
 })
 
 describe('DF-e XMLDSig — C14N inclusiva', () => {
@@ -278,6 +322,46 @@ describe('DF-e XMLDSig — C14N inclusiva', () => {
     )
     const child = doc.documentElement!.firstChild as XmlElement
     expect(canonicalizeXmlElement(child)).toBe('<b xmlns="urn:x"></b>')
+  })
+
+  it('vetor conhecido do W3C (C14N 1.0 §3.3): ordem namespace→atributo e atributo por namespace URI', () => {
+    // Entrada do exemplo §3.3 da REC (elemento e5, sem o DOCTYPE/default attr).
+    const xml =
+      `<e5 a:attr="out" b:attr="sorted" attr2="all" attr="I'm"\n` +
+      `      xmlns:b="http://www.ietf.org"\n` +
+      `      xmlns:a="http://www.w3.org"\n` +
+      `      xmlns="http://example.org"/>`
+    const doc = new DOMParser().parseFromString(xml, 'text/xml')
+    const e5 = firstByLocalName(doc, 'e5')!
+    // Forma canônica publicada no §3.3 da especificação.
+    expect(canonicalizeXmlElement(e5)).toBe(
+      `<e5 xmlns="http://example.org" xmlns:a="http://www.w3.org" xmlns:b="http://www.ietf.org" attr="I'm" attr2="all" b:attr="sorted" a:attr="out"></e5>`,
+    )
+  })
+
+  it('vetor conhecido do W3C (C14N 1.0 §3.2): todo o whitespace de conteúdo é preservado', () => {
+    const xml =
+      '<doc>\n' +
+      '   <clean>   </clean>\n' +
+      '   <dirty>   A   B   </dirty>\n' +
+      '   <mixed>\n' +
+      '      A\n' +
+      '      <clean>   </clean>\n' +
+      '      B\n' +
+      '      <dirty>   A   B   </dirty>\n' +
+      '      C\n' +
+      '   </mixed>\n' +
+      '</doc>'
+    const doc = new DOMParser().parseFromString(xml, 'text/xml')
+    // No exemplo §3.2 a forma canônica é idêntica à entrada.
+    expect(canonicalizeXmlElement(doc.documentElement!)).toBe(xml)
+  })
+
+  it('escapa tab/quebra de linha em atributo e CR em texto (C14N §2.3)', () => {
+    // Referências de caractere não são normalizadas no atributo; literais
+    // viram espaço. Na saída canônica: #x9/#xA em atributo e #xD em texto.
+    const doc = new DOMParser().parseFromString('<a x="1&#9;2&#10;3">t&#13;x</a>', 'text/xml')
+    expect(canonicalizeXmlElement(doc.documentElement!)).toBe('<a x="1&#x9;2&#xA;3">t&#xD;x</a>')
   })
 })
 
@@ -294,6 +378,12 @@ describe('DF-e XML inseguro — DOCTYPE/ENTITY', () => {
     expect(assertSafeXml('<x><!ENTITY foo "bar"></x>')).toEqual({ ok: false, reason: 'entity' })
     expect(parseProcNFe(bomb)).toBeNull()
     expect(verifyNfeXmlSignature(bomb).ok).toBe(false)
+  })
+
+  it('recusa ENTITY declarada mesmo SEM DOCTYPE (antes do parse)', () => {
+    const xml = '<a><!ENTITY x "y"></a>'
+    expect(assertSafeXml(xml)).toEqual({ ok: false, reason: 'entity' })
+    expect(verifyDfeXmlSignature(xml).reason).toBe('xml_com_entity')
   })
 })
 

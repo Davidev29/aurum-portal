@@ -67,6 +67,47 @@ export function transicoesDe(estado: CasoEstado): readonly CasoEstado[] {
 }
 
 /**
+ * Ordem de avanço do caso. Estados laterais (`estacionado`,
+ * `aguardando_janela`, `recuperado`) não provam posse de documento e podem
+ * reentrar em `em_coleta`; os estados abaixo de posse de XML são os que nunca
+ * podem regredir.
+ */
+const ORDEM_ESTADO: Record<CasoEstado, number> = {
+  novo: 0,
+  em_coleta: 1,
+  aguardando_janela: 1,
+  recuperado: 1,
+  estacionado: 1,
+  quarentena: 3,
+  xml_recebido: 3,
+  ingerido: 4,
+  divergente: 4,
+  conciliado: 5,
+  resolvido: 6,
+  fundido: 6,
+  cancelado: 6,
+}
+
+/** Estados que afirmam um documento já recebido: não podem voltar a coletar. */
+const ESTADOS_COM_DOCUMENTO: ReadonlySet<CasoEstado> = new Set([
+  'xml_recebido',
+  'ingerido',
+  'conciliado',
+])
+
+/**
+ * A transição `de → para` abandona um estado de posse de documento e volta a
+ * um estado anterior? Terminal e `estacionado` explícito nunca contam como
+ * regressão: fechar e estacionar são decisões auditadas, não perda de estado.
+ */
+export function estadoRegride(de: CasoEstado, para: CasoEstado): boolean {
+  if (de === para) return false
+  if (!ESTADOS_COM_DOCUMENTO.has(de)) return false
+  if (para === 'estacionado' || estadoEhTerminal(para)) return false
+  return ORDEM_ESTADO[para] < ORDEM_ESTADO[de]
+}
+
+/**
  * Caminho mais curto entre dois estados pela máquina (BFS). O despachante usa
  * para aplicar um desfecho sem pular etapa: `resolvido` a partir de
  * `em_coleta` percorre xml_recebido → ingerido → conciliado → resolvido.
@@ -165,7 +206,14 @@ export interface CasoResumo {
 export interface FatosDoCaso {
   caso: CasoResumo
   agoraMs: number
-  documento: { status: string; xmlPath: string | null } | null
+  documento: {
+    status: string
+    xmlPath: string | null
+    /** Hash gravado do XML; ausente = projeção antiga sem prova. */
+    xmlHash?: string | null
+    /** Emitente projetado do documento (posse). */
+    emitenteCnpj?: string | null
+  } | null
   filaChave: { status: string; attempts: number; nextRetryAt: string | null } | null
   competencia: { status: string; attempts: number; nextRetryAt: string | null } | null
   statusCheck: { situacao: string; proximaConsultaAt: string | null } | null
@@ -179,6 +227,8 @@ export interface FatosDoCaso {
   ipPortal: string | null
   /** Certificado que será usado na ativação (chave do lease). */
   certificadoId: string | null
+  /** Último evento da trilha do caso (roteamento e diagnóstico). */
+  ultimaAcao?: { agente: string; acao: string; desfecho: string } | null
 }
 
 export type Despacho =

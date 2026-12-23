@@ -12,6 +12,7 @@ import { createClient } from '../../electron/main/db/repositories/clients'
 import { ingestEmittedBatch } from '../../electron/main/dfe/dfe-saida-ingest'
 import { canonicalizeXmlElement } from '../../electron/main/dfe/dfe-xml-security'
 import * as docRepo from '../../electron/main/dfe/repositories/dfe-documents'
+import { assinarElementoDfe, chaveComDv, materialAssinatura } from './dfe-signing-fixtures'
 
 /**
  * Ingestão de NF-e emitidas (SAÍDA): a distribuição nacional nunca entrega a
@@ -26,7 +27,7 @@ const CPF_TITULAR = '01035637332'
 
 function chave55(emitenteCnpj: string, numero: number): string {
   const nn = String(numero).padStart(9, '0')
-  const chave = `35` + `2612` + emitenteCnpj + `55` + `001` + nn + `1` + `00000001` + `0`
+  const chave = chaveComDv(`35` + `2612` + emitenteCnpj + `55` + `001` + nn + `1` + `00000001`)
   expect(chave).toHaveLength(44)
   return chave
 }
@@ -277,6 +278,32 @@ describe('DF-e SAÍDA — ingestão de notas emitidas do portal', () => {
     }
   })
 
+  it('importação local (A2) exige CNPJ no CN do certificado e nunca arquiva sem ele', async () => {
+    const { db, close, rootPath } = setup()
+    try {
+      const client = createClient(db, { name: 'ALPHA EMISSORA LTDA', document: ALPHA, type: 'PJ' })
+      const própria = procNFeXml(510, ALPHA, 'ALPHA EMISSORA LTDA')
+      // Assinatura criptograficamente válida, mas certificado SEM CNPJ no CN.
+      const semCnpjNoCn = assinarElementoDfe(própria.xml, {
+        material: materialAssinatura(null),
+      })
+      const res = await ingestEmittedBatch(db, rootPath, client.id, [
+        { name: 'sem-cnpj-no-cn.xml', data: Buffer.from(semCnpjNoCn, 'utf8') },
+      ])
+      expect(res.importados).toBe(0)
+      expect(res.rejeitados).toEqual([
+        {
+          origem: 'sem-cnpj-no-cn.xml',
+          reason: 'assinatura_invalida',
+          chaveAcesso: própria.chave,
+        },
+      ])
+      expect(docRepo.listAllOrFiltered(db, { companyId: client.id })).toHaveLength(0)
+    } finally {
+      close()
+    }
+  })
+
   it('rejeita filial de mesma raiz sem vínculo explícito e PF sem e-CNPJ vinculado', async () => {
     const { db, close, rootPath } = setup()
     try {
@@ -353,7 +380,13 @@ describe('DF-e SAÍDA — ingestão de notas emitidas do portal', () => {
       const ev = await ingestEmittedBatch(db, rootPath, client.id, [
         {
           name: 'cancelamento.xml',
-          data: Buffer.from(eventoCancelamentoXml(n1.chave, ALPHA), 'utf8'),
+          data: Buffer.from(
+            assinarElementoDfe(eventoCancelamentoXml(n1.chave, ALPHA), {
+              material: materialAssinatura(ALPHA),
+              elemento: 'infEvento',
+            }),
+            'utf8',
+          ),
         },
       ])
       expect(ev.eventos).toBe(1)

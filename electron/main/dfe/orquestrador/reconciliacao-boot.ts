@@ -4,6 +4,7 @@ import { dfeChaveJobs, dfeSigaCompetencias, dfeStatusChecks } from '../../db/sch
 import {
   aplicarTransicao,
   listarAtivos,
+  listarLimbo,
   type DfeColetaCaso,
 } from '../repositories/dfe-coleta-casos'
 import { append } from '../repositories/dfe-coleta-eventos'
@@ -144,7 +145,47 @@ export function reconciliarNoBoot(db: AppDatabase, agoraIso: string): Reconcilia
     estacionadas: 0,
   }
 
+  // Limbo: caso ativo vencido há mais de 24 h sem ativação. Ele volta a ser
+  // devido AGORA em vez de dormir para sempre (KPI de autonomia). Isso vale
+  // mesmo quando o alvo seria o mesmo estacionamento: o prazo é estendido.
+  const limbo = listarLimbo(db, agoraIso)
+  const limboIds = new Set(limbo.map((caso) => caso.id))
+  for (const caso of limbo) {
+    resumo.casosAnalisados += 1
+    resumo.divergencias += 1
+    let seq: number | null = null
+    try {
+      seq = append(db, {
+        casoId: caso.id,
+        eventoChave: `boot:${agoraIso}`,
+        agente: 'reconciliador',
+        agenteVersao: '1',
+        acao: 'boot',
+        desfecho: 'progresso',
+        detalhe: { motivo: 'limbo', estado: caso.estado, tipo: caso.tipo },
+        chaveAcesso: caso.chaveAcesso,
+        ocorridoEm: agoraIso,
+      }).seq
+    } catch (erro) {
+      // UNIQUE (caso_id, evento_chave): a evidência deste boot já existe.
+      if (!ehConflitoDeEvento(erro)) throw erro
+    }
+    const ok = aplicarTransicao(db, {
+      id: caso.id,
+      de: caso.estado,
+      para: caso.estado,
+      versaoEsperada: caso.versao,
+      agoraIso,
+      // Preserva o motivo do estacionamento: limbo é prazo vencido, não motivo novo.
+      motivo: caso.motivo ?? 'limbo',
+      proximoEm: agoraIso,
+      lastEventId: seq,
+    })
+    if (ok) resumo.corrigidas += 1
+  }
+
   for (const caso of listarAtivos(db)) {
+    if (limboIds.has(caso.id)) continue
     resumo.casosAnalisados += 1
     const alvo = analisarCaso(db, caso)
     if (!alvo) continue
@@ -161,6 +202,8 @@ export function reconciliarNoBoot(db: AppDatabase, agoraIso: string): Reconcilia
 
     resumo.divergencias += 1
     let seq: number | null = null
+    const motivo = alvo.tipo === 'estacionar' ? alvo.motivo : 'documento-terminal'
+    const desfecho = alvo.tipo === 'estacionar' ? 'estacionado' : 'conciliado'
     try {
       seq = append(db, {
         casoId: caso.id,
@@ -168,9 +211,9 @@ export function reconciliarNoBoot(db: AppDatabase, agoraIso: string): Reconcilia
         agente: 'reconciliador',
         agenteVersao: '1',
         acao: 'boot',
-        desfecho: alvo.tipo === 'estacionar' ? 'estacionado' : 'conciliado',
+        desfecho,
         detalhe: {
-          motivo: alvo.tipo === 'estacionar' ? alvo.motivo : 'documento-terminal',
+          motivo,
           estado: caso.estado,
           tipo: caso.tipo,
         },

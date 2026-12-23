@@ -213,14 +213,25 @@ export interface AplicarTransicaoInput {
   proximoEm?: string
   tentativas?: number
   lastEventId?: number | null
+  /**
+   * Fencing do lease: quando informado, a transição só acontece se o token
+   * vigente do caso for este. Um dono que perdeu o lease não escreve.
+   */
+  leaseTokenEsperado?: number
 }
 
 /**
  * Transição com concorrência otimista e máquina de estados como guarda.
  * Recusa transição inválida em vez de gravar estado impossível.
+ *
+ * Terminal é write-once na aplicação (o trigger de banco é migração à parte):
+ * nenhuma escrita parte de um estado terminal. `estacionado` exige motivo
+ * nomeado — estacionar sem motivo é o limbo que o contrato proíbe.
  */
 export function aplicarTransicao(db: AppDatabase, input: AplicarTransicaoInput): boolean {
   if (input.de !== input.para && !podeTransitar(input.de, input.para)) return false
+  if (estadoEhTerminal(input.de)) return false
+  if (input.para === 'estacionado' && !input.motivo?.trim()) return false
   const res = db
     .update(dfeColetaCasos)
     .set({
@@ -237,6 +248,9 @@ export function aplicarTransicao(db: AppDatabase, input: AplicarTransicaoInput):
         eq(dfeColetaCasos.id, input.id),
         eq(dfeColetaCasos.versao, input.versaoEsperada),
         eq(dfeColetaCasos.estado, input.de),
+        input.leaseTokenEsperado === undefined
+          ? undefined
+          : eq(dfeColetaCasos.leaseToken, input.leaseTokenEsperado),
       ),
     )
     .run()

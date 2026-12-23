@@ -10,6 +10,8 @@
  * `nfeProc`/`procNFe`, o XML é extraído e ingerido.
  */
 
+import { DFE_MAX_XML_BYTES, readResponseText } from './dfe-http-limits'
+
 export const NFE_CONSULTA_PROTOCOLO_URLS = {
   producao: 'https://nfe.svrs.rs.gov.br/ws/NfeConsulta/NfeConsulta4.asmx',
   homologacao: 'https://nfe-homologacao.svrs.rs.gov.br/ws/NfeConsulta/NfeConsulta4.asmx',
@@ -158,7 +160,7 @@ export async function consultarProtocoloNfe(input: {
     },
     body: buildConsultaProtocoloEnvelope(input.chave, tpAmb),
   })
-  const texto = await res.text().catch(() => '')
+  const texto = await readResponseText(res, DFE_MAX_XML_BYTES).catch(() => '')
   if (!res.ok) throw new Error(`HTTP ${res.status} na consulta de protocolo NF-e`)
   return parseConsultaProtocolo(texto)
 }

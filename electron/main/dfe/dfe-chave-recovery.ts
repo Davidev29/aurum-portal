@@ -23,7 +23,11 @@ import * as nsuRepo from './repositories/dfe-nsu-control'
 import { portalBloqueadoAte } from './repositories/dfe-portal-consumo'
 import { classificarCStat } from './dfe-error-classification'
 import { withCompanyLease } from './dfe-company-lease'
+import type { MandatoRuntime } from './dfe-saida-status'
 import { sanitizeDfePortalError } from './dfe-error-sanitize'
+import { registrar as registrarCenso } from './repositories/dfe-erro-censo'
+import { updateStatus as atualizarStatusDocumento } from './repositories/dfe-documents'
+import { garantir, registrarBloqueio } from './repositories/dfe-orcamentos'
 
 /**
  * Orquestrador da recuperação de NF-e por chave de acesso.
@@ -69,6 +73,12 @@ export interface DfeChaveRecoveryDeps {
   /** Intervalo entre chaves (default 0; o worker passa ~1500 ms). */
   pacingMs?: number
   rootPath?: string
+  /**
+   * Mandato em runtime (pausa global/por empresa e modo efetivo). Quando a
+   * empresa está bloqueada o job NÃO é reivindicado: sem sessão, sem orçamento
+   * e sem tentativa; a linha é rechecada em 15 min.
+   */
+  mandato?: MandatoRuntime
 }
 
 export interface DfeChaveRecoveryResult {
@@ -80,6 +90,10 @@ export interface DfeChaveRecoveryResult {
   naoEncontrados: number
   erros: number
   semCertificado: number
+  /** Jobs adiados (15 min) por pausa global/empresa ou mandato ilegível. */
+  pausadas: number
+  /** Jobs pulados por modo `on`/`off` (linhas intocadas: dono é outro). */
+  bloqueadasPorModo: number
   /** Contadores aditivos por desfecho (nunca substituem os campos acima). */
   eventos?: number
   aguardandoCiencia?: number
@@ -110,6 +124,8 @@ function vazio(skipped: string): DfeChaveRecoveryResult {
     naoEncontrados: 0,
     erros: 0,
     semCertificado: 0,
+    pausadas: 0,
+    bloqueadasPorModo: 0,
     outcomes: [],
   }
 }
@@ -146,7 +162,7 @@ async function runChaveRecoveryInternal(
 
   resetStaleConsultando(db, new Date(nowMs - STALE_CONSULTANDO_MS).toISOString())
 
-  const jobs = listDue(db, nowIso, maxPerRun, MAX_ATTEMPTS_ERRO)
+  const devidos = listDue(db, nowIso, maxPerRun, MAX_ATTEMPTS_ERRO)
   const result: DfeChaveRecoveryResult = {
     ran: true,
     processed: 0,
@@ -155,11 +171,37 @@ async function runChaveRecoveryInternal(
     naoEncontrados: 0,
     erros: 0,
     semCertificado: 0,
+    pausadas: 0,
+    bloqueadasPorModo: 0,
     outcomes: [],
+  }
+  const jobs: DfeChaveJob[] = []
+  for (const job of devidos) {
+    // Mandato: a empresa não é reivindicada. Pausa adia a linha SEM tentativa
+    // para o recheck de 15 min; modo `on`/`off` apenas pula (a linha pertence
+    // ao orquestrador ou está desligada: não se mexe nela).
+    const estado = deps.mandato?.estado(job.companyId)
+    if (estado?.pausada) {
+      try {
+        patchUnlessCancelled(db, job.id, { nextRetryAt: deps.mandato!.recheckEm(nowMs) })
+      } catch {
+        /* adiamento nunca derruba o tick */
+      }
+      result.pausadas += 1
+      continue
+    }
+    if (estado && estado.modo !== 'shadow') {
+      result.bloqueadasPorModo += 1
+      continue
+    }
+    jobs.push(job)
   }
   if (jobs.length === 0) {
     result.ran = false
-    result.skipped = 'sem-chaves-pendentes'
+    result.skipped =
+      result.pausadas > 0 || result.bloqueadasPorModo > 0
+        ? 'empresas-bloqueadas-pelo-mandato'
+        : 'sem-chaves-pendentes'
     return result
   }
 
@@ -176,7 +218,7 @@ async function runChaveRecoveryInternal(
     let done: ProcessarJobOutcome | null = null
     try {
       // Lease por empresa: a mesma empresa não usa o A1 em duas lanes.
-      done = await withCompanyLease(job.companyId, () =>
+      done = await withCompanyLease(db, job.companyId, () =>
         processarJob(deps, job, resolverTransportes, rootPath, nowMs),
       )
     } catch (err) {
@@ -231,6 +273,8 @@ async function runChaveRecoveryInternal(
       portal: result.portal,
       naoEncontrados: result.naoEncontrados,
       erros: result.erros,
+      pausadas: result.pausadas,
+      bloqueadasPorModo: result.bloqueadasPorModo,
     })
   } catch {
     /* auditoria nunca bloqueia */
@@ -258,6 +302,7 @@ async function processarJob(
   nowMs: number,
 ): Promise<ProcessarJobOutcome> {
   const db = deps.db
+  const nowIso = new Date(nowMs).toISOString()
   let transports: DfeChaveTransporte[] = []
   try {
     transports = await resolverTransportes(job.companyId)
@@ -362,6 +407,20 @@ async function processarJob(
             nextRetryAt: null,
           })
           return { status: 'baixado', saved: true, detail: 'portal-svrs' }
+        }
+        if (ing.quarentena) {
+          // XML rejeitado pelo ponto único (assinatura/DV/posse): NÃO é retry
+          // cego. Estaciona com motivo explícito e sem retry automático; a
+          // retomada é reenfileirar a chave (reabrir) depois de corrigir a
+          // origem. Nunca terminal silencioso: o motivo fica em lastError.
+          patchUnlessCancelled(db, job.id, {
+            status: 'erro',
+            attempts: MAX_ATTEMPTS_ERRO,
+            cstat: 'quarentena',
+            nextRetryAt: null,
+            lastError: `quarentena: ${ing.reason ?? 'XML rejeitado na ingestão'}`,
+          })
+          return { status: 'erro', detail: 'quarentena-svrs' }
         }
         svrsDetalhe = ing.reason ?? 'XML do portal não arquivado'
       } else if (svrs.status === 'bloqueado') {
@@ -471,17 +530,33 @@ async function processarJob(
       })
       return { status: 'nao_distribuivel', detail: res.reason }
 
-    case 'consumo-indevido':
+    case 'consumo-indevido': {
       // 656 NUNCA é terminal: aguarda a janela compartilhada e tenta de novo.
+      const retryAt =
+        nsuRepo.get(db, job.companyId, transport.cnpj, 'producao')?.backoffUntil ??
+        new Date(nowMs + HORA_MS).toISOString()
       patchUnlessCancelled(db, job.id, {
         status: 'bloqueado',
         cstat: res.cStat,
-        nextRetryAt:
-          nsuRepo.get(db, job.companyId, transport.cnpj, 'producao')?.backoffUntil ??
-          new Date(nowMs + HORA_MS).toISOString(),
+        nextRetryAt: retryAt,
         lastError: res.reason ?? 'Consumo indevido (656).',
       })
+      // Alimenta o breaker durável do orçamento SEFAZ (mesma dimensão/chave do
+      // orquestrador): a próxima reserva por este CNPJ já nasce bloqueada.
+      try {
+        garantir(db, { dimensao: 'sefaz', chave: transport.cnpj, limite: 18, agoraIso: nowIso })
+        registrarBloqueio(db, {
+          dimensao: 'sefaz',
+          chave: transport.cnpj,
+          ateIso: retryAt,
+          agoraIso: nowIso,
+          motivo: res.reason ?? 'Consumo indevido (656)',
+        })
+      } catch {
+        /* breaker nunca derruba o processamento do job */
+      }
       return { status: 'bloqueado', detail: 'consumo indevido (656)', stopBatch: true }
+    }
 
     case 'nao-encontrado': {
       if (attempts >= MAX_ATTEMPTS_NAO_ENCONTRADO) {
@@ -534,17 +609,30 @@ export interface EnqueueChavesTextResult {
 export const MAX_CHAVES_PER_ENQUEUE = 5000
 
 /**
- * Puxa para a fila de chaves os jobs do portal que ainda não são terminais
- * (pendente/captcha/erro), sem duplicar. É a migração viva do caminho
- * portal-com-captcha para o DF-e por chave: os que o DF-e resolver saem do
- * limbo; os de nota própria são classificados como sem_acesso sem gastar cota.
+ * Puxa para a fila de chaves os jobs do portal que ainda não são terminais,
+ * sem duplicar. `pendente`/`erro` entram direto; `requer-humano` (captcha com
+ * dono) só depois da próxima verificação agendada — antes dela não há retry,
+ * por regra. É a migração viva do caminho portal-com-captcha para o DF-e por
+ * chave: os que o DF-e resolver saem do limbo; os de nota própria são
+ * classificados como sem_acesso sem gastar cota.
  * Devolve quantas chaves novas entraram.
  */
-export function backfillPortalJobsToChaves(db: AppDatabase, limit = 5): number {
+export function backfillPortalJobsToChaves(
+  db: AppDatabase,
+  limit = 5,
+  agoraIso = new Date().toISOString(),
+): number {
   const rows = db.all<{ company_id: string; cnpj: string; chave_acesso: string }>(sql`
     SELECT p.company_id, p.cnpj, p.chave_acesso
       FROM dfe_portal_jobs p
-     WHERE p.status IN ('pendente', 'captcha', 'erro')
+     WHERE (
+             p.status IN ('pendente', 'erro')
+             OR (
+               p.status = 'requer-humano'
+               AND p.next_retry_at IS NOT NULL
+               AND p.next_retry_at <= ${agoraIso}
+             )
+           )
        AND NOT EXISTS (
          SELECT 1 FROM dfe_chave_jobs c
           WHERE c.company_id = p.company_id AND c.chave_acesso = p.chave_acesso
@@ -606,6 +694,101 @@ export function backfillDocumentosResumoToChaves(db: AppDatabase, limit = 5): nu
     if (r.enfileiradas > 0) criadas += 1
   }
   return criadas
+}
+
+export interface ReaperDocumentosResultado {
+  retomados: number
+  estacionados: number
+}
+
+/**
+ * Reaper de `dfe_documents` em COLETANDO sem nenhum job ativo.
+ *
+ * Um documento preso em "Em coleta" sem job nunca mais andaria sozinho. Para
+ * cada um: se a empresa tem certificado e-CNPJ, reenfileira a chave (retomada
+ * pelo mesmo caminho das outras coletas); senão, registra o motivo no censo de
+ * erros e, quando há resumo/XML arquivado, promove o status para RESUMO
+ * (monotônico) em vez de mentir "coletando". Nada é apagado.
+ *
+ * Só considera documentos parados há mais de 15 min para não atropelar uma
+ * coleta recém-iniciada que ainda vai criar o job.
+ */
+export function reaperDocumentosColetandoSemJob(
+  db: AppDatabase,
+  agoraIso: string,
+  limite = 20,
+): ReaperDocumentosResultado {
+  const limiteSeguro = Math.max(1, Math.min(limite, 200))
+  const corte = new Date(Date.parse(agoraIso) - 15 * 60_000).toISOString()
+  const rows = db.all<{
+    id: string
+    company_id: string
+    cnpj: string | null
+    chave_acesso: string
+    ambiente: string
+    tem_certificado: number
+    xml_path: string | null
+    raw_resumo_json: string | null
+  }>(sql`
+    SELECT d.id, d.company_id, cl.document AS cnpj, d.chave_acesso, d.ambiente,
+           EXISTS (
+             SELECT 1 FROM certificate_clients cc
+               JOIN certificates ce ON ce.id = cc.certificate_id
+              WHERE cc.client_id = d.company_id AND ce.document_type = 'CNPJ'
+           ) AS tem_certificado,
+           d.xml_path, d.raw_resumo_json
+      FROM dfe_documents d
+      JOIN clients cl ON cl.id = d.company_id
+     WHERE d.status = 'COLETANDO'
+       AND d.updated_at <= ${corte}
+       AND NOT EXISTS (
+         SELECT 1 FROM dfe_chave_jobs c
+          WHERE c.company_id = d.company_id AND c.chave_acesso = d.chave_acesso
+            AND c.ambiente = d.ambiente
+            AND c.status NOT IN ('baixado', 'evento', 'nao_encontrado', 'cancelado')
+            AND NOT (c.status = 'erro' AND c.next_retry_at IS NULL)
+       )
+       AND NOT EXISTS (
+         SELECT 1 FROM dfe_portal_jobs p
+          WHERE p.company_id = d.company_id AND p.chave_acesso = d.chave_acesso
+            AND p.status NOT IN ('importado', 'ja_arquivado', 'cancelado')
+       )
+     ORDER BY d.updated_at
+     LIMIT ${limiteSeguro}
+  `)
+  const res: ReaperDocumentosResultado = { retomados: 0, estacionados: 0 }
+  for (const row of rows) {
+    if (row.tem_certificado && row.cnpj) {
+      const r = enqueue(db, {
+        companyId: row.company_id,
+        cnpj: row.cnpj,
+        chaves: [row.chave_acesso],
+        origem: 'reaper-coletando',
+        ambiente: row.ambiente,
+      })
+      if (r.enfileiradas + r.reabertas > 0) {
+        res.retomados += 1
+        continue
+      }
+    }
+    const motivo = row.tem_certificado
+      ? 'chave já tem job terminal e documento segue COLETANDO'
+      : 'sem certificado e-CNPJ vinculado: coleta não pode ser retomada'
+    registrarCenso(db, {
+      fingerprint: 'reaper:documento-coletando-sem-job:sem-saida-automatica',
+      lane: 'chave',
+      endpoint: 'reaper-documentos',
+      classe: 'estacionado',
+      exemplo: `documento ${row.id} chave ${row.chave_acesso} empresa ${row.company_id}: ${motivo}`,
+      agoraIso,
+    })
+    if (row.xml_path || row.raw_resumo_json) {
+      // Há resumo/XML arquivado: RESUMO é a verdade, não "coletando".
+      atualizarStatusDocumento(db, row.id, 'RESUMO')
+    }
+    res.estacionados += 1
+  }
+  return res
 }
 
 /** Enfileira chaves coladas/importadas para uma empresa (idempotente). */

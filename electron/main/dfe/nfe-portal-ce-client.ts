@@ -1,3 +1,5 @@
+import { DFE_MAX_PORTAL_BYTES, readResponseBytes } from './dfe-http-limits'
+
 /** Superfície mínima de `fetch` usada pelos clientes mTLS (testável). */
 export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>
 
@@ -250,7 +252,7 @@ export class NfePortalCeClient {
   private async getText(url: string): Promise<{ html: string; finalUrl: string }> {
     const response = await this.request(url)
     if (!response.ok) throw new Error(`portal respondeu ${response.status}`)
-    const bytes = new Uint8Array(await response.arrayBuffer())
+    const bytes = await readResponseBytes(response, DFE_MAX_PORTAL_BYTES)
     return {
       html: decodePortalHtml(bytes, response.headers.get('content-type')),
       finalUrl: response.url || url,
@@ -307,7 +309,7 @@ export class NfePortalCeClient {
         body: body.toString(),
       })
       if (!response.ok) return { status: 'erro', detail: `portal respondeu ${response.status}` }
-      const bytes = new Uint8Array(await response.arrayBuffer())
+      const bytes = await readResponseBytes(response, DFE_MAX_PORTAL_BYTES)
       const html = decodePortalHtml(bytes, response.headers.get('content-type'))
       const finalUrl = response.url || this.actionUrl
       this.lastHtml = html
@@ -323,7 +325,7 @@ export class NfePortalCeClient {
         const download = await this.request(downloadUrl)
         if (!download.ok)
           return { status: 'erro', detail: `download respondeu ${download.status}`, html }
-        const data = Buffer.from(await download.arrayBuffer())
+        const data = await readResponseBytes(download, DFE_MAX_PORTAL_BYTES)
         const text = decodePortalHtml(data, download.headers.get('content-type'))
         const xml = extrairXml(text) ?? (pareceXml(text) ? data : null)
         if (xml) return { status: 'xml', detail: 'xml-baixado', xml: Buffer.from(xml), html }

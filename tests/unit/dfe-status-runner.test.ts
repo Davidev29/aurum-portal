@@ -8,9 +8,10 @@ import * as docRepo from '../../electron/main/dfe/repositories/dfe-documents'
 import * as nsuRepo from '../../electron/main/dfe/repositories/dfe-nsu-control'
 import { runDfeStatusTick } from '../../electron/main/dfe/dfe-status-runner'
 import type { ConsultaProtocoloResultado } from '../../electron/main/dfe/nfe-consulta-protocolo-client'
+import { assinarElementoDfe, chaveComDv, materialAssinatura } from './dfe-signing-fixtures'
 
 const ALPHA = '11222333000181'
-const CHAVE = '35261112345678000199550030000012341000012340'
+const CHAVE = chaveComDv('3526111234567800019955003000001234100001234')
 
 function resposta(patch: Partial<ConsultaProtocoloResultado>): ConsultaProtocoloResultado {
   return {
@@ -100,7 +101,10 @@ describe('verificação autônoma de status (consSitNFe)', () => {
   it('cancelada: marca o documento CANCELADO, absorve o evento e não reconsulta', async () => {
     const { db, close, base, client } = setup()
     try {
-      const eventoXml = `<procEventoNFe><evento><infEvento><chNFe>${CHAVE}</chNFe><tpEvento>110111</tpEvento><nSeqEvento>1</nSeqEvento></infEvento></evento></procEventoNFe>`
+      const eventoXml = assinarElementoDfe(
+        `<procEventoNFe><evento><infEvento Id="ID110111${CHAVE}01"><chNFe>${CHAVE}</chNFe><tpEvento>110111</tpEvento><nSeqEvento>1</nSeqEvento></infEvento></evento></procEventoNFe>`,
+        { material: materialAssinatura('12345678000199'), elemento: 'infEvento' },
+      )
       const out = await runDfeStatusTick({
         ...base,
         consultarProtocolo: async () =>

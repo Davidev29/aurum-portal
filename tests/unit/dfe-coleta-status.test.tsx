@@ -42,6 +42,19 @@ describe('DfeColetaStatus', () => {
     expect(container.querySelector('.animate-spin')).toBeNull()
   })
 
+  it('não gira na fila; gira quando a nota começa a ser processada', () => {
+    const { container, rerender } = render(
+      <DfeColetaStatus status="COLETANDO" progresso={progresso({ fase: 'na-fila' })} />,
+    )
+    expect(screen.getByText('Na fila')).toBeTruthy()
+    expect(container.querySelector('.animate-spin')).toBeNull()
+
+    rerender(<DfeColetaStatus status="COLETANDO" progresso={progresso({ fase: 'baixando' })} />)
+    expect(screen.getByText('Baixando XML')).toBeTruthy()
+    expect(container.querySelector('.animate-spin')).toBeTruthy()
+    expect(container.querySelector('[data-coleta-pct]')?.getAttribute('data-coleta-pct')).toBe('70')
+  })
+
   it('job concluído com documento ainda em coleta não vira check verde final', () => {
     const { container } = render(
       <DfeColetaStatus status="COLETANDO" progresso={progresso({ fase: 'concluido' })} />,

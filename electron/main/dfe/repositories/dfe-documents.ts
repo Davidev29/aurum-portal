@@ -64,6 +64,8 @@ export interface DfeDocument {
   companyName?: string | null
   companyCnpj?: string | null
   chaveAcesso: string
+  /** producao | homologacao (v71): a mesma chave pode existir nos dois. */
+  ambiente?: string
   modelo: string
   tipo: string
   nsu: string | null
@@ -250,6 +252,7 @@ function map(row: DfeDocumentRow): DfeDocument {
     id: row.id,
     companyId: row.companyId,
     chaveAcesso: row.chaveAcesso,
+    ambiente: row.ambiente ?? 'producao',
     modelo: row.modelo,
     tipo: row.tipo,
     nsu: row.nsu,
@@ -1049,16 +1052,30 @@ export function getByChaveRaw(
   db: AppDatabase,
   companyId: string,
   chaveAcesso: string,
-): { id: string; status: string; pdfStatus: string | null; rawResumoJson: string | null } | null {
+  ambiente = 'producao',
+): {
+  id: string
+  status: string
+  nsu: string | null
+  pdfStatus: string | null
+  rawResumoJson: string | null
+} | null {
   const row = db
     .select({
       id: dfeDocuments.id,
       status: dfeDocuments.status,
+      nsu: dfeDocuments.nsu,
       pdfStatus: dfeDocuments.pdfStatus,
       rawResumoJson: dfeDocuments.rawResumoJson,
     })
     .from(dfeDocuments)
-    .where(and(eq(dfeDocuments.companyId, companyId), eq(dfeDocuments.chaveAcesso, chaveAcesso)))
+    .where(
+      and(
+        eq(dfeDocuments.companyId, companyId),
+        eq(dfeDocuments.chaveAcesso, chaveAcesso),
+        eq(dfeDocuments.ambiente, ambiente),
+      ),
+    )
     .get()
   return row ?? null
 }
@@ -1067,11 +1084,18 @@ export function getByChave(
   db: AppDatabase,
   companyId: string,
   chaveAcesso: string,
+  ambiente = 'producao',
 ): DfeDocument | null {
   const row = db
     .select()
     .from(dfeDocuments)
-    .where(and(eq(dfeDocuments.companyId, companyId), eq(dfeDocuments.chaveAcesso, chaveAcesso)))
+    .where(
+      and(
+        eq(dfeDocuments.companyId, companyId),
+        eq(dfeDocuments.chaveAcesso, chaveAcesso),
+        eq(dfeDocuments.ambiente, ambiente),
+      ),
+    )
     .get()
   if (!row) return null
   return enrichDocument(map(row), loadSingleCompany(db, companyId), loadDirecaoContext(db))
@@ -1139,6 +1163,7 @@ export function upsert(
         and(
           eq(dfeDocuments.companyId, input.companyId),
           eq(dfeDocuments.chaveAcesso, input.chaveAcesso),
+          eq(dfeDocuments.ambiente, input.ambiente ?? 'producao'),
         ),
       )
       .get()
@@ -1151,6 +1176,7 @@ export function upsert(
       id: existing?.id ?? input.id ?? randomUUID(),
       companyId: input.companyId,
       chaveAcesso: input.chaveAcesso,
+      ambiente: input.ambiente ?? existing?.ambiente ?? 'producao',
       modelo: input.modelo,
       tipo: input.tipo,
       nsu: input.nsu ?? existing?.nsu ?? null,
@@ -1241,6 +1267,7 @@ export function upsert(
     id: draft.id,
     companyId: draft.companyId,
     chaveAcesso: draft.chaveAcesso,
+    ambiente: draft.ambiente,
     modelo: draft.modelo,
     tipo: draft.tipo,
     nsu: draft.nsu,
@@ -1283,6 +1310,11 @@ export function upsert(
   return created
 }
 
+/**
+ * Atualiza o status de UM documento SEMPRE pela política (`dfe-status-policy`):
+ * terminal (CANCELADO/DENEGADO) nunca regride e completude é monotônica.
+ * É o único escritor de status fora do `upsert` (que aplica a mesma política).
+ */
 export function updateStatus(
   db: AppDatabase,
   id: string,
@@ -1290,9 +1322,15 @@ export function updateStatus(
   xmlPath?: string | null,
   xmlHash?: string | null,
 ): void {
+  const atual = db
+    .select({ status: dfeDocuments.status })
+    .from(dfeDocuments)
+    .where(eq(dfeDocuments.id, id))
+    .get()
+  const efetivo = resolverStatusPersistido(atual?.status, status)
   db.update(dfeDocuments)
     .set({
-      status,
+      status: efetivo,
       xmlPath: xmlPath ?? undefined,
       xmlHash: xmlHash ?? undefined,
       updatedAt: new Date().toISOString(),

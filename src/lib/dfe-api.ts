@@ -1,4 +1,16 @@
 import { aurumBitPortal } from './api'
+import type {
+  DfeAutonomiaSnapshot,
+  DfeOrquestradorControlesView,
+  DfeOrquestradorModoEmpresaInput,
+  DfeOrquestradorPausaInput,
+  DfeOrquestradorRetomadaInput,
+  DfeQuarantineRetomarInput,
+  DfeQuarantineRetomarResult,
+  DfeRequerHumanoRetomarInput,
+  DfeRequerHumanoRetomarResult,
+  DfeRequerHumanoSnapshot,
+} from '@shared/contracts'
 import type { DfeDirecao } from '@shared/dfe-direcao'
 import {
   dedupeDfeDocumentsByChave,
@@ -331,6 +343,22 @@ type ExtendedDfeApi = BaseDfeApi & {
       periodoFim?: string
     }) => Promise<unknown>
   }
+  orquestrador?: {
+    autonomia?: () => Promise<DfeAutonomiaSnapshot>
+    controles?: () => Promise<DfeOrquestradorControlesView>
+    pausar?: (input: DfeOrquestradorPausaInput) => Promise<DfeOrquestradorControlesView>
+    retomar?: (input: DfeOrquestradorRetomadaInput) => Promise<DfeOrquestradorControlesView>
+    definirModoEmpresa?: (
+      input: DfeOrquestradorModoEmpresaInput,
+    ) => Promise<DfeOrquestradorControlesView>
+  }
+  portal?: {
+    requerHumano?: () => Promise<DfeRequerHumanoSnapshot>
+    retomarRequerHumano?: (
+      input: DfeRequerHumanoRetomarInput,
+    ) => Promise<DfeRequerHumanoRetomarResult>
+  }
+  quarantineRetomar?: (input: DfeQuarantineRetomarInput) => Promise<DfeQuarantineRetomarResult>
   chaves?: NonNullable<BaseDfeApi['chaves']>
 }
 
@@ -1382,6 +1410,9 @@ export interface DfeSaidaStatus {
       ultimoErro: string | null
       proximaEm: string | null
       ultimaAtividade: string | null
+      modo: string
+      pausada: boolean
+      motivoBloqueio: string | null
     }>
     recuperacao: Array<{
       companyId: string
@@ -1391,10 +1422,18 @@ export interface DfeSaidaStatus {
       proximaEm: string
       motivo: string | null
     }>
+    /** Empresas com competências abertas bloqueadas pelo mandato. */
+    pausadas: number
   }
   chaves: {
     porStatus: Array<{ status: string; total: number }>
     devidosAgora: number
+    /** Devidos que a lane antiga pode tocar (modo `shadow` e sem pausa). */
+    devidosLegado: number
+    /** Devidos de empresas em `on`: quem coleta é o orquestrador. */
+    devidosOrquestrador: number
+    /** Devidos de empresas pausadas/`off`: nenhuma lane coleta. */
+    devidosBloqueados: number
     total: number
   }
   svrs: {
@@ -1405,7 +1444,23 @@ export interface DfeSaidaStatus {
     bloqueadoAte: string | null
     ultimoErro: string | null
   }
-  orquestrador: { modo: string; casos: Array<{ estado: string; total: number }> }
+  orquestrador: {
+    modo: string
+    modoAmbiente: string
+    pausado: boolean
+    pausaGlobal: { motivo: string; ator: string; em: string } | null
+    empresas: Array<{
+      companyId: string
+      nome: string | null
+      modoConfigurado: string | null
+      modoEfetivo: string
+      pausa: { motivo: string; ator: string; em: string } | null
+      pausada: boolean
+    }>
+    mandatoCorrompido: boolean
+    motivoMandato: string | null
+    casos: Array<{ estado: string; total: number }>
+  }
   ultimaAtividade: string | null
 }
 
@@ -1434,6 +1489,89 @@ function saidasApi() {
     )
   }
   return saidas
+}
+
+/**
+ * Snapshot agregado do painel de autonomia (K1–K10, censo, estacionamento,
+ * fila e janela). Somente leitura; o Main valida o contrato estrito antes de
+ * responder.
+ */
+export async function dfeOrquestradorAutonomia(): Promise<DfeAutonomiaSnapshot> {
+  const fn = dfeApi().orquestrador?.autonomia
+  if (typeof fn !== 'function') throw new Error('Painel de autonomia indisponível nesta versão.')
+  return fn()
+}
+
+function orquestradorApi() {
+  const orquestrador = dfeApi().orquestrador
+  if (!orquestrador) throw new Error('Controles do orquestrador indisponíveis nesta versão.')
+  return orquestrador
+}
+
+/** Estado do mandato/kill switch (pausas e modo efetivo por empresa). */
+export async function dfeOrquestradorControles(): Promise<DfeOrquestradorControlesView> {
+  const fn = orquestradorApi().controles
+  if (typeof fn !== 'function') throw new Error('Controles do orquestrador indisponíveis.')
+  return fn()
+}
+
+/** Pausa global ou por empresa; o Main audita ator, motivo e instante. */
+export async function dfeOrquestradorPausar(
+  input: DfeOrquestradorPausaInput,
+): Promise<DfeOrquestradorControlesView> {
+  const fn = orquestradorApi().pausar
+  if (typeof fn !== 'function') throw new Error('Pausa do orquestrador indisponível.')
+  return fn(input)
+}
+
+/** Retomada global ou por empresa (auditada). */
+export async function dfeOrquestradorRetomar(
+  input: DfeOrquestradorRetomadaInput,
+): Promise<DfeOrquestradorControlesView> {
+  const fn = orquestradorApi().retomar
+  if (typeof fn !== 'function') throw new Error('Retomada do orquestrador indisponível.')
+  return fn(input)
+}
+
+/** Fixa/limpa o modo de uma empresa para o piloto (auditado). */
+export async function dfeOrquestradorDefinirModoEmpresa(
+  input: DfeOrquestradorModoEmpresaInput,
+): Promise<DfeOrquestradorControlesView> {
+  const fn = orquestradorApi().definirModoEmpresa
+  if (typeof fn !== 'function') throw new Error('Modo por empresa indisponível.')
+  return fn(input)
+}
+
+/** Captcha/requer-humano agrupado por empresa+motivo. */
+export async function dfeRequerHumano(): Promise<DfeRequerHumanoSnapshot> {
+  const fn = dfeApi().portal?.requerHumano
+  if (typeof fn !== 'function') throw new Error('Fila requer-humano indisponível nesta versão.')
+  return fn()
+}
+
+/** Retomada explícita de um grupo requer-humano (nunca automática). */
+export async function dfeRetomarRequerHumano(
+  input: DfeRequerHumanoRetomarInput,
+): Promise<DfeRequerHumanoRetomarResult> {
+  const fn = dfeApi().portal?.retomarRequerHumano
+  if (typeof fn !== 'function') throw new Error('Retomada requer-humano indisponível.')
+  return fn(input)
+}
+
+/** Retomada explícita de um item em quarentena (auditada no Main). */
+export async function dfeQuarantineRetomar(
+  input: DfeQuarantineRetomarInput,
+): Promise<DfeQuarantineRetomarResult> {
+  const fn = dfeApi().quarantineRetomar
+  if (typeof fn !== 'function') throw new Error('Retomada de quarentena indisponível.')
+  return fn(input)
+}
+
+export type {
+  DfeAutonomiaSnapshot,
+  DfeOrquestradorControlesView,
+  DfeQuarantineRetomarResult,
+  DfeRequerHumanoSnapshot,
 }
 
 export async function dfeSaidasImportar(companyId: string): Promise<DfeSaidasImportResult> {

@@ -12,6 +12,8 @@
  * pedir, falha fechado.
  */
 
+import { DFE_MAX_PORTAL_BYTES, readResponseText } from './dfe-http-limits'
+
 const BASE = 'https://dfe-portal.svrs.rs.gov.br'
 
 export const SVRS_DOWNLOAD_XML_URLS = {
@@ -193,7 +195,7 @@ async function obterFormulario(
     signal: sinalDeTimeout(),
   })
   if (!res.ok) throw new Error(`HTTP ${res.status} na página de download XML da SVRS`)
-  const html = await res.text()
+  const html = await readResponseText(res, DFE_MAX_PORTAL_BYTES)
   const formHtml = html.match(/<form[^>]*id="frmDownloadXmlDfe"[\s\S]*?<\/form>/i)?.[0] ?? ''
   const formTag = formHtml.match(/<form[^>]*>/i)?.[0] ?? ''
   const action = formTag.match(/\baction="([^"]+)"/i)?.[1]
@@ -285,7 +287,7 @@ export async function baixarXmlSvrs(input: BaixarXmlSvrsInput): Promise<SvrsDown
       httpStatus: 0,
     }
   }
-  const html = await res.text()
+  const html = await readResponseText(res, DFE_MAX_PORTAL_BYTES)
   const xml = extrairXmlDaResposta(html)
   if (xml && xml.includes(chave)) {
     return { status: 'xml', xml, mensagem: null, httpStatus: res.status }

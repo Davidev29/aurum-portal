@@ -16,12 +16,14 @@ import {
 import { syncAllCompanies, type DfeProgressEvent } from '../../electron/main/dfe/dfe-sync'
 import * as docRepo from '../../electron/main/dfe/repositories/dfe-documents'
 import * as nsuRepo from '../../electron/main/dfe/repositories/dfe-nsu-control'
+import { assinarElementoDfe, chaveComDv, materialAssinatura } from './dfe-signing-fixtures'
 
-const CHAVE_NFE_PROC = '35261112345678000199550030000012341000012340'
+const CHAVE_NFE_PROC = chaveComDv('3526111234567800019955003000001234100001234')
 const CHAVE_CTE_PROC = '35261122334455000166570010000007891000007890'
 const CHAVE_NFE_RESUMO = '35261199887766000155550020000000771000000770'
 
-const SAMPLE_NFE_PROC_XML = `<?xml version="1.0" encoding="UTF-8"?>
+const SAMPLE_NFE_PROC_XML = assinarElementoDfe(
+  `<?xml version="1.0" encoding="UTF-8"?>
 <nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">
   <NFe xmlns="http://www.portalfiscal.inf.br/nfe">
     <infNFe Id="NFe${CHAVE_NFE_PROC}" versao="4.00">
@@ -73,7 +75,9 @@ const SAMPLE_NFE_PROC_XML = `<?xml version="1.0" encoding="UTF-8"?>
       <xMotivo>Autorizado o uso da NF-e</xMotivo>
     </infProt>
   </protNFe>
-</nfeProc>`
+</nfeProc>`,
+  { material: materialAssinatura('12345678000199') },
+)
 
 const SAMPLE_CTE_PROC_XML = `<?xml version="1.0" encoding="UTF-8"?>
 <cteProc xmlns="http://www.portalfiscal.inf.br/cte" versao="4.00">

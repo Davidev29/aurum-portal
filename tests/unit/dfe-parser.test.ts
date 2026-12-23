@@ -52,6 +52,40 @@ describe('DF-e parser', () => {
     expect(r?.serie).toBe('1')
   })
 
+  it('A4: cStat do protNFe (não assinado) NÃO fixa terminal; só a consulta de status confirma', () => {
+    const chave = '35200112345678000199550010000000011000000019'
+    const xml = `<?xml version="1.0"?>
+<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">
+  <NFe><infNFe Id="NFe${chave}" versao="4.00">
+    <ide><mod>55</mod><nNF>1</nNF></ide>
+    <emit><CNPJ>12345678000199</CNPJ><xNome>EMITENTE</xNome></emit>
+    <dest><CNPJ>11222333000181</CNPJ></dest>
+  </infNFe></NFe>
+  <protNFe><infProt><chNFe>${chave}</chNFe><cStat>101</cStat><xMotivo>Cancelamento de NF-e homologado</xMotivo></infProt></protNFe>
+</nfeProc>`
+    // Protocolo não é coberto pela XMLDSig: não pode encerrar o documento.
+    expect(parseProcNFe(xml)?.status).toBe('COMPLETO')
+    // O resumo da SEFAZ (cSitNFe) continua sendo fonte de terminal.
+    expect(
+      parseResNFe(RESUMO_XML.replace('<cSitNFe>1</cSitNFe>', '<cSitNFe>2</cSitNFe>'))?.status,
+    ).toBe('DENEGADO')
+    expect(
+      parseResNFe(RESUMO_XML.replace('<cSitNFe>1</cSitNFe>', '<cSitNFe>3</cSitNFe>'))?.status,
+    ).toBe('CANCELADO')
+  })
+
+  it('A1: <emit> duplicado torna o documento ilegível (nunca "o primeiro em silêncio")', () => {
+    const xml = `<?xml version="1.0"?>
+<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">
+  <NFe><infNFe Id="NFe35260112345678000199550020000012341000012340" versao="4.00">
+    <ide><mod>55</mod></ide>
+    <emit><CNPJ>12345678000199</CNPJ><xNome>PRIMEIRO</xNome></emit>
+    <emit><CNPJ>99887766000155</CNPJ><xNome>SEGUNDO</xNome></emit>
+  </infNFe></NFe>
+</nfeProc>`
+    expect(parseProcNFe(xml)).toBeNull()
+  })
+
   it('parse procNFe completo extrai emitente, destinatario, tomador, CFOP, numero e serie', () => {
     const fullXml = `<?xml version="1.0" encoding="UTF-8"?>
 <nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">

@@ -11,10 +11,9 @@ import {
 import { loadDfeCompanyOwnership } from './dfe-ownership'
 import { DFE_INBOX_PARSER_VERSION } from './repositories/dfe-inbox'
 import * as docRepo from './repositories/dfe-documents'
-import { absorverEventoDfe } from './dfe-eventos'
 import { efeitoDoEvento } from './dfe-status-policy'
 import { enqueuePdfJob, processPdfJobs } from './dfe-pdf-queue'
-import { verifyNfeXmlSignature } from './dfe-xml-security'
+import { validarChaveDfe, validarXmlDfe, ingerirEventoDfe } from './dfe-ingestao'
 import type { DfeVerifyExecutor } from './dfe-worker-client'
 
 /**
@@ -312,12 +311,9 @@ async function ingestOneXml(
 
   // Evento (cancelamento/carta de correção) de nota própria: aplica sobre o
   // documento já arquivado; evento sem documento correspondente é registrado
-  // mesmo assim (a nota pode chegar depois pelo portal).
-  //
-  // LIMITAÇÃO CONHECIDA: eventos não passam pela verificação de assinatura
-  // nesta rodada. O procEventoNFe carrega DUAS assinaturas (emitente e SEFAZ)
-  // e o retEvento repete o mesmo Id do infEvento, então o verificador de NF-e
-  // (uma referência por documento) não se aplica sem ambiguidade.
+  // mesmo assim (a nota pode chegar depois pelo portal). A assinatura do
+  // evento é verificada por `ingerirEventoDfe` (ponto único), que resolve a
+  // ambiguidade de Id entre evento e retEvento pelo escopo de cada Signature.
   const evento = /<(?:\w+:)?procEventoNFe\b|<evento\b/.test(trimmed) ? parseEvento(trimmed) : null
   if (evento) {
     await ingestEvent(db, rootPath, companyId, companySet, origem, xmlText, evento, result)
@@ -335,7 +331,8 @@ async function ingestOneXml(
     return
   }
   const chave = parsed.chaveAcesso
-  if (!/^\d{44}$/.test(chave)) {
+  const chaveInvalida = validarChaveDfe(chave)
+  if (chaveInvalida) {
     result.rejeitados.push({ origem, reason: 'chave_invalida', chaveAcesso: chave })
     return
   }
@@ -355,17 +352,25 @@ async function ingestOneXml(
     return
   }
 
-  // NF-e completa SEM assinatura válida nunca é arquivada: sem isto um XML
-  // forjado (ou adulterado) entraria como COMPLETO no acervo.
-  const assinatura = verifyNfeXmlSignature(trimmed)
-  if (!assinatura.ok) {
-    result.rejeitados.push({ origem, reason: 'assinatura_invalida', chaveAcesso: chave })
-    return
-  }
-  // A chave lida pelo parser (protocolo/resumo) precisa ser a do elemento
-  // assinado. Certificado sem CNPJ no CN não permite esta conferência.
-  if (assinatura.signerCnpj && chave.slice(6, 20) !== assinatura.signerCnpj) {
-    result.rejeitados.push({ origem, reason: 'assinatura_invalida', chaveAcesso: chave })
+  // Ponto único: formato/DV, DOCTYPE/limites, parse, XMLDSig e posse do
+  // emitente. NF-e completa SEM assinatura válida nunca é arquivada: sem isto
+  // um XML forjado (ou adulterado) entraria como COMPLETO no acervo.
+  const validado = validarXmlDfe({
+    db,
+    companyId,
+    xml: trimmed,
+    posse: 'emitente',
+    chaveEsperada: chave,
+    // Importação local: o certificado embutido é a âncora (cadeia ICP-Brasil
+    // não validada), então exigimos ao menos CNPJ no CN do signatário (A2).
+    exigirCnpjNoCertificado: true,
+  })
+  if (!validado.ok) {
+    result.rejeitados.push({
+      origem,
+      reason: validado.motivo === 'chave_invalida' ? 'chave_invalida' : 'assinatura_invalida',
+      chaveAcesso: chave,
+    })
     return
   }
 
@@ -451,25 +456,32 @@ async function ingestEvent(
     return
   }
   const eventoNome = `${chave}-ev-${evento.tpEvento}`
-  // Mesma absorção da distribuição: dedupe, XML uma vez, vínculo e status.
-  const absorvido = await absorverEventoDfe(db, {
-    chaveAcesso: chave,
-    tpEvento: evento.tpEvento,
-    descricao: evento.descricao,
-    nSeqEvento: evento.nSeqEvento,
-    dataEvento: evento.dataEvento,
+  // Ponto único também para eventos: XMLDSig do evento (e do retEvento, quando
+  // presente) + posse. Evento adulterado vai para rejeição com motivo.
+  const ingerido = await ingerirEventoDfe({
+    db,
+    companyId,
+    xml: xmlText,
+    posse: 'evento',
+    chaveEsperada: chave,
+    rootPath,
+    subDir: resolveDfeEventoSubDir(db, companyId, chave, doc, 'SAIDA'),
+    fileName: `${eventoNome}.xml`,
     dfeDocumentId: doc?.id ?? null,
-    salvarXml: async () => {
-      const stored = await saveRawXml(rootPath, companyId, eventoNome, xmlText, {
-        subDir: resolveDfeEventoSubDir(db, companyId, chave, doc, 'SAIDA'),
-        fileName: `${eventoNome}.xml`,
-      })
-      return { relativePath: stored.relativePath, hash: stored.hash }
-    },
+    // Importação local: exige CNPJ no CN do certificado (A2).
+    exigirCnpjNoCertificado: true,
   })
-  if (absorvido.novo) result.eventos++
+  if (!ingerido.ok) {
+    result.rejeitados.push({
+      origem,
+      reason: ingerido.motivo === 'chave_invalida' ? 'chave_invalida' : 'assinatura_invalida',
+      chaveAcesso: chave,
+    })
+    return
+  }
+  if (ingerido.absorvido.novo) result.eventos++
   else result.duplicados++
-  if (absorvido.aplicado && efeitoDoEvento(evento.tpEvento, doc?.modelo)) {
+  if (ingerido.absorvido.aplicado && efeitoDoEvento(evento.tpEvento, doc?.modelo)) {
     result.cancelamentos++
   }
 }

@@ -347,6 +347,9 @@ export interface SaveInboxRawXmlInput {
   xml: string
 }
 
+/** Teto do XML cru do inbox (mesmo limite do acervo: 50 MB em bytes UTF-8). */
+export const MAX_INBOX_XML_BYTES = 50 * 1024 * 1024
+
 /**
  * Grava o XML cru de um item do inbox de forma atômica (tmp + rename) num
  * caminho determinístico derivado do NSU e do hash do conteúdo. Reentregas
@@ -357,6 +360,12 @@ export async function saveInboxRawXml(
   rootPath: string,
   input: SaveInboxRawXmlInput,
 ): Promise<StoredXml> {
+  if (typeof input.xml !== 'string' || input.xml.trim().length === 0) {
+    throw new Error('xml vazio para inbox')
+  }
+  if (Buffer.byteLength(input.xml, 'utf8') > MAX_INBOX_XML_BYTES) {
+    throw new Error('xml do inbox excede limite de armazenamento')
+  }
   if (!/^[A-Za-z0-9_-]+$/.test(input.companyId)) throw new Error('companyId invalido para inbox')
   if (!['nfe', 'cte', 'mdfe'].includes(input.service))
     throw new Error('service invalido para inbox')

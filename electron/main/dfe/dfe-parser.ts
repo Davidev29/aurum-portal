@@ -104,6 +104,21 @@ function parseDoc(xml: string): XmlDocument | null {
   }
 }
 
+function localNameOf(el: { localName?: string | null; nodeName: string }): string {
+  return (el.localName || el.nodeName.split(':').pop() || '').toLowerCase()
+}
+
+/**
+ * Nome local do elemento-raiz (minúsculo) ou null quando o XML é ilegível.
+ * A classificação documento × evento usa a RAIZ, nunca "contém <evento> em
+ * algum lugar": um `<evento>` embutido numa NF-e não muda o tipo do XML.
+ */
+export function raizXmlDfe(xml: string): string | null {
+  const doc = parseDoc(xml)
+  if (!doc?.documentElement) return null
+  return localNameOf(doc.documentElement) || null
+}
+
 function allElements(root: XmlDocument | XmlElement): XmlElement[] {
   const list = root.getElementsByTagName('*')
   const out: XmlElement[] = []
@@ -134,7 +149,7 @@ function getText(root: XmlDocument | XmlElement, names: string[]): string | null
 }
 
 function extractPartyFromBlock(
-  doc: XmlDocument,
+  doc: XmlDocument | XmlElement,
   blockNames: string[],
 ): { cnpj: string | null; nome: string | null } {
   for (const bName of blockNames) {
@@ -151,7 +166,7 @@ function extractPartyFromBlock(
 }
 
 function extractTomador(
-  doc: XmlDocument,
+  doc: XmlDocument | XmlElement,
   dest: { cnpj: string | null; nome: string | null },
 ): { cnpj: string | null; nome: string | null } {
   // 1. Bloco explícito <toma4> ou <tomador> com CNPJ/CPF e xNome (CT-e / CT-e OS)
@@ -188,7 +203,15 @@ function extractTomador(
   return { cnpj: null, nome: null }
 }
 
-function extractChave(doc: XmlDocument): string | null {
+function extractChave(doc: XmlDocument | XmlElement): string | null {
+  // Raiz-elemento (subárvore verificada infNFe/infEvento): o Id do PRÓPRIO
+  // elemento não aparece em getElementsByTagName('*') (só descendentes).
+  if (doc.nodeType === 1) {
+    const el = doc as XmlElement
+    const id = el.getAttribute('Id') ?? el.getAttribute('id') ?? ''
+    const m = id.trim().match(/^(?:NFe|CTeOS|CTe|MDFe|GTVe)?(\d{44})$/i)
+    if (m?.[1]) return m[1]
+  }
   const directTags = ['chNFe', 'chCTe', 'chCTeOS', 'chMDFe', 'chNF', 'chaveAcesso', 'chave']
   for (const tag of directTags) {
     const v = getText(doc, [tag])
@@ -237,7 +260,7 @@ const CANCEL_CODES = new Set([
  * (`infNFe`/`infCTe`/`infCTeOS`/`infMDFe`) — um `autXML` fora dele não é
  * evidência de vínculo (guarda de atribuição do sync por serviço).
  */
-function extractAutXml(doc: XmlDocument): string[] {
+function extractAutXml(doc: XmlDocument | XmlElement): string[] {
   const infBlocks = [
     ...byLocalName(doc, 'infNFe'),
     ...byLocalName(doc, 'infCTe'),
@@ -266,8 +289,12 @@ function extractAutXml(doc: XmlDocument): string[] {
   return out
 }
 
-function extractCommonFields(doc: XmlDocument, ch: string) {
+function extractCommonFields(doc: XmlDocument | XmlElement, ch: string) {
   const modelo = modeloFromChave(ch)
+  // Um XML DF-e tem UM emitente. Dois blocos <emit> (mesmo dentro do infNFe
+  // assinado) tornam a leitura ambígua: o parser não pode escolher o primeiro
+  // em silêncio.
+  if (byLocalName(doc, 'emit').length > 1) throw new Error('bloco emit duplicado')
   const emitBlock = extractPartyFromBlock(doc, ['emit'])
   const destBlock = extractPartyFromBlock(doc, ['dest'])
   const remBlock = extractPartyFromBlock(doc, ['rem'])
@@ -368,13 +395,16 @@ function withServicoPoles<T extends DfeResumo>(
   return res
 }
 
-export function parseResNFe(xml: string): DfeResumo | null {
+export function parseResNFe(xml: string, scope?: XmlElement | null): DfeResumo | null {
   try {
     const doc = parseDoc(xml)
     if (!doc) return null
-    const ch = extractChave(doc)
+    // `scope` é a subárvore VERIFICADA (infNFe assinado): todos os campos são
+    // lidos dela, nunca da primeira ocorrência global do documento.
+    const root = scope ?? doc
+    const ch = extractChave(root)
     if (!ch) return null
-    const fields = extractCommonFields(doc, ch)
+    const fields = extractCommonFields(root, ch)
     let status = 'RESUMO'
     if (fields.cSit && DENEGADO_CODES.has(fields.cSit.trim().toUpperCase())) status = 'DENEGADO'
     else if (fields.cSit && CANCEL_CODES.has(fields.cSit.trim().toUpperCase())) status = 'CANCELADO'
@@ -432,18 +462,30 @@ export function parseResNFe(xml: string): DfeResumo | null {
   }
 }
 
-export function parseProcNFe(xml: string): DfeResumo | null {
+/**
+ * Parser de documento completo (`nfeProc`/`cteProc`/`mdfeProc`).
+ *
+ * `scope` é a subárvore XMLDSig-verificada (infNFe/infCTe/infMDFe). Quando
+ * informado, TODOS os campos vêm dele: o protocolo (`protNFe`) fica fora e não
+ * influencia o status.
+ *
+ * A4 (documentado): `cStat` do protocolo NÃO é assinado e NÃO fixa estado
+ * terminal aqui. CANCELADO/DENEGADO do protocolo só é aplicado pela consulta de
+ * status (`dfe-status-runner`, NFeConsultaProtocolo) ou por resumo/evento.
+ */
+export function parseProcNFe(xml: string, scope?: XmlElement | null): DfeResumo | null {
   try {
     const doc = parseDoc(xml)
     if (!doc) return null
 
-    const res = parseResNFe(xml)
-    const cStat = getText(doc, ['cStat'])
-    const cSit = getText(doc, ['cSitNFe', 'cSitCTe', 'cSitCTeOS', 'cSitMDFe', 'cSit'])
+    const res = parseResNFe(xml, scope)
+    const root = scope ?? doc
+    const cStat = getText(root, ['cStat'])
+    const cSit = getText(root, ['cSitNFe', 'cSitCTe', 'cSitCTeOS', 'cSitMDFe', 'cSit'])
 
-    let canceled = false
-    if (res?.status === 'CANCELADO') canceled = true
-    if (cStat && CANCEL_CODES.has(cStat.trim())) canceled = true
+    let canceled = res?.status === 'CANCELADO'
+    // cSit vem de resumo (resNFe/cSitNFe) e é a única fonte de terminal aceita
+    // no parse. cStat (protocolo) é evidência não assinada: ver comentário acima.
     if (cSit && CANCEL_CODES.has(cSit.trim().toUpperCase())) canceled = true
     const denegado = DENEGADO_CODES.has((cSit ?? '').trim().toUpperCase())
 
@@ -453,9 +495,9 @@ export function parseProcNFe(xml: string): DfeResumo | null {
     }
 
     // fallback when no chave found via resumo path
-    const ch = extractChave(doc)
+    const ch = extractChave(root)
     if (!ch) return null
-    const fields = extractCommonFields(doc, ch)
+    const fields = extractCommonFields(root, ch)
     return withServicoPoles(
       {
         chaveAcesso: ch,
@@ -521,19 +563,61 @@ export interface DfeEventoParseado {
   nSeqEvento: string | null
   /** dhEvento/dhRegEvento/dhProc: ordena eventos do mesmo documento. */
   dataEvento: string | null
+  /**
+   * cStat do `retEvento` (quando o XML traz exatamente um). Só com desfecho de
+   * sucesso (135/155) o efeito do evento pode ser aplicado ao documento.
+   */
+  retEventoCStat: string | null
+  /** Quantidade de blocos `<evento>` no XML (o ponto único recusa > 1). */
+  blocosEvento: number
+  /** Quantidade de blocos `<retEvento>` no XML (o ponto único recusa > 1). */
+  blocosRetEvento: number
+  /** `<resEvento>`: resumo de evento, sem XMLDSig por natureza. */
+  resumo: boolean
 }
 
-export function parseEvento(xml: string): DfeEventoParseado | null {
+/** cStat de retEvento que indicam evento registrado/vinculado (efeito válido). */
+export const RET_EVENTO_CSTAT_SUCESSO: ReadonlySet<string> = new Set(['135', '155'])
+
+/**
+ * `scope` é o infEvento XMLDSig-verificado (bloco `<evento>`, nunca o
+ * `retEvento`): tpEvento/descrição/sequência lidos dele são os que a assinatura
+ * cobre. Sem scope (resEvento/resumo) lê o documento inteiro.
+ */
+export function parseEvento(xml: string, scope?: XmlElement | null): DfeEventoParseado | null {
   try {
     const doc = parseDoc(xml)
     if (!doc) return null
-    const ch = extractChave(doc)
-    const tpEvento = getText(doc, ['tpEvento'])?.trim()
+    const root = scope ?? doc
+    const ch = extractChave(root)
+    const tpEvento = getText(root, ['tpEvento'])?.trim()
     if (!ch || !tpEvento) return null
-    const desc = getText(doc, ['descEvento', 'xEvento', 'xJust', 'motivo', 'xMotivo', 'desc'])
-    const nSeqEvento = getText(doc, ['nSeqEvento'])?.trim() ?? null
-    const dataEvento = getText(doc, ['dhEvento', 'dhRegEvento', 'dhProc'])?.trim() ?? null
-    return { chaveAcesso: ch, tpEvento, descricao: desc, nSeqEvento, dataEvento }
+    const desc = getText(root, ['descEvento', 'xEvento', 'xJust', 'motivo', 'xMotivo', 'desc'])
+    const nSeqEvento = getText(root, ['nSeqEvento'])?.trim() ?? null
+    const dataEvento = getText(root, ['dhEvento', 'dhRegEvento', 'dhProc'])?.trim() ?? null
+    const blocosEvento = allElements(doc).filter((el) => {
+      const local = localNameOf(el)
+      return local.startsWith('evento') && !local.startsWith('retevento')
+    }).length
+    const retornos = allElements(doc).filter((el) => localNameOf(el).startsWith('retevento'))
+    const resumo = doc.documentElement ? localNameOf(doc.documentElement) === 'resevento' : false
+    const retEventoCStat =
+      retornos.length === 1
+        ? (getText(retornos[0]!, ['cStat'])?.trim() ?? null)
+        : resumo && doc.documentElement
+          ? (getText(doc.documentElement, ['cStat'])?.trim() ?? null)
+          : null
+    return {
+      chaveAcesso: ch,
+      tpEvento,
+      descricao: desc,
+      nSeqEvento,
+      dataEvento,
+      retEventoCStat,
+      blocosEvento,
+      blocosRetEvento: retornos.length,
+      resumo,
+    }
   } catch {
     return null
   }

@@ -1,4 +1,16 @@
-import { and, asc, eq, inArray, isNull, lte, notInArray, sql } from 'drizzle-orm'
+import {
+  and,
+  asc,
+  eq,
+  getTableColumns,
+  gt,
+  inArray,
+  isNull,
+  lte,
+  notInArray,
+  sql,
+  type SQL,
+} from 'drizzle-orm'
 import type { AppDatabase } from '../../db/database'
 import {
   dfeChaveJobs,
@@ -37,10 +49,17 @@ const HORA_MS = 60 * 60_000
 const RECHECK_FILA_ERRO_MS = 24 * HORA_MS
 const RECHECK_COMPETENCIA_MS = 6 * HORA_MS
 const RECHECK_PORTAL_MS = 48 * HORA_MS
+const RECHECK_TERMINAL_MS = 7 * 24 * HORA_MS
 const LIMITE_ERRO_CRONICO = 5
 const LIMITE_COMPETENCIA_CRONICA = 8
 const LIMITE_PADRAO = 500
 const LIMITE_MAXIMO = 5000
+/**
+ * Teto de páginas por fonte e por tick. Cada página cheia cria casos, então o
+ * próximo tick não relê as mesmas linhas: não há ciclo de fome. O teto existe
+ * só para uma ronda não durar para sempre com um banco patológico.
+ */
+const MAX_PAGINAS_POR_FONTE = 100
 
 /** Status terminais das filas: não geram caso nem entram no reaper. */
 const COMPETENCIA_TERMINAIS = ['concluido', 'sem-dados', 'cancelado'] as const
@@ -151,7 +170,21 @@ function estacionarCaso(
 ): boolean {
   if (estadoEhTerminal(caso.estado)) return false
   // Já estacionado pelo mesmo motivo: repetir só duplicaria evento e versão.
-  if (caso.estado === 'estacionado' && caso.motivo === motivo) return false
+  // Se o prazo venceu, estende em silêncio (sem contar como novo estacionamento)
+  // para o caso não ficar "devido para sempre".
+  if (caso.estado === 'estacionado' && caso.motivo === motivo) {
+    if (caso.proximoEm > agoraIso) return false
+    aplicarTransicao(db, {
+      id: caso.id,
+      de: caso.estado,
+      para: caso.estado,
+      versaoEsperada: caso.versao,
+      agoraIso,
+      motivo,
+      proximoEm: somarMs(agoraIso, recheckMs),
+    })
+    return false
+  }
   const seq = registrarEvento(db, caso, eventoChave, 'estacionado', motivo, marcador, agoraIso)
   return aplicarTransicao(db, {
     id: caso.id,
@@ -198,6 +231,9 @@ interface TrabalhoEmpresa {
   documentos: DfeDocumentRow[]
   statusChecks: DfeStatusCheckRow[]
   portalJobs: DfePortalJobRow[]
+  /** Linhas de status terminal que ainda têm caso ativo devido. */
+  chaveJobsTerminais: DfeChaveJobRow[]
+  competenciasTerminais: DfeSigaCompetenciaRow[]
 }
 
 function trabalhoDe(trabalhos: Map<string, TrabalhoEmpresa>, companyId: string): TrabalhoEmpresa {
@@ -210,9 +246,41 @@ function trabalhoDe(trabalhos: Map<string, TrabalhoEmpresa>, companyId: string):
     documentos: [],
     statusChecks: [],
     portalJobs: [],
+    chaveJobsTerminais: [],
+    competenciasTerminais: [],
   }
   trabalhos.set(companyId, novo)
   return novo
+}
+
+/**
+ * Pagina uma fonte pelo cursor até esvaziar. O filtro SQL de cada página exclui
+ * o que já virou caso, e a materialização grava os casos ao fim da ronda; por
+ * isso o keyset é obrigatório: OFFSET releria/perderia linhas quando a projeção
+ * muda entre páginas.
+ */
+function paginar<C, T>(
+  buscar: (ultimo: C | null, limitePagina: number) => T[],
+  cursorDe: (linha: T) => C,
+  limitePagina: number,
+): T[] {
+  const linhas: T[] = []
+  let ultimo: C | null = null
+  for (let pagina = 0; pagina < MAX_PAGINAS_POR_FONTE; pagina += 1) {
+    const lote = buscar(ultimo, limitePagina)
+    if (lote.length === 0) break
+    linhas.push(...lote)
+    ultimo = cursorDe(lote[lote.length - 1]!)
+    if (lote.length < limitePagina) break
+  }
+  return linhas
+}
+
+function paginarPorId<T extends { id: string }>(
+  buscar: (ultimoId: string | null, limitePagina: number) => T[],
+  limitePagina: number,
+): T[] {
+  return paginar(buscar, (linha) => linha.id, limitePagina)
 }
 
 function casoDaChave(
@@ -384,6 +452,63 @@ function processarEmpresa(
     }
   }
 
+  // --- Reaper de recurso terminal: o caso não pode ficar devido para sempre ---
+  // Fila terminal não volta à materialização normal; sem este laço o caso
+  // re-despacharia a cada recheck curto, reservando orçamento sem chamada.
+  for (const linha of trabalho.chaveJobsTerminais) {
+    const caso = casoDaChave(db, linha.companyId, 'producao', linha.chaveAcesso)
+    if (!caso || estadoEhTerminal(caso.estado)) continue
+    const marcador: MarcadorReaper = {
+      fonte: 'dfe_chave_jobs',
+      status: linha.status,
+      tentativas: linha.attempts,
+    }
+    const documento = getByChaveRaw(db, linha.companyId, linha.chaveAcesso)
+    if (documento) {
+      // Documento existente é do despachante (verificador decide terminal):
+      // o reaper só concilia o que já está COMPLETO e não atropela o fluxo.
+      if (documento.status.trim().toUpperCase() === 'COMPLETO') {
+        if (
+          conciliarCaso(db, caso, `reaper:chave-terminal:${linha.id}:conciliar`, marcador, agoraIso)
+        ) {
+          resumo.reaperConciliados += 1
+        }
+      }
+      continue
+    }
+    if (
+      estacionarCaso(
+        db,
+        caso,
+        `fila-terminal:${linha.status}`,
+        RECHECK_TERMINAL_MS,
+        `reaper:chave-terminal:${linha.id}:estacionado`,
+        marcador,
+        agoraIso,
+      )
+    ) {
+      resumo.reaperEstacionados += 1
+    }
+  }
+
+  for (const linha of trabalho.competenciasTerminais) {
+    const caso = casoDaCompetencia(db, linha)
+    if (!caso || estadoEhTerminal(caso.estado)) continue
+    if (
+      estacionarCaso(
+        db,
+        caso,
+        `competencia-terminal:${linha.status}`,
+        RECHECK_TERMINAL_MS,
+        `reaper:competencia-terminal:${linha.id}:estacionado`,
+        { fonte: 'dfe_siga_competencias', status: linha.status, tentativas: linha.attempts },
+        agoraIso,
+      )
+    ) {
+      resumo.reaperEstacionados += 1
+    }
+  }
+
   return resumo
 }
 
@@ -405,129 +530,215 @@ export function materializarCasos(
 
   const trabalhos = new Map<string, TrabalhoEmpresa>()
 
-  const competencias = db
-    .select()
-    .from(dfeSigaCompetencias)
-    .where(
-      and(
-        notInArray(dfeSigaCompetencias.status, [...COMPETENCIA_TERMINAIS]),
-        sql`(
-          NOT EXISTS (
-            SELECT 1 FROM dfe_coleta_casos c
-            WHERE c.identidade = 'competencia:' || ${dfeSigaCompetencias.companyId} || ':producao:' || ${dfeSigaCompetencias.modelo} || ':' || ${dfeSigaCompetencias.competencia} || ':' || ${dfeSigaCompetencias.tipoOperacao}
-          )
-          OR (
-            ${dfeSigaCompetencias.status} = 'erro'
-            AND ${dfeSigaCompetencias.attempts} >= ${LIMITE_COMPETENCIA_CRONICA}
-            AND NOT EXISTS (
-              SELECT 1 FROM dfe_coleta_casos c
-              WHERE c.identidade = 'competencia:' || ${dfeSigaCompetencias.companyId} || ':producao:' || ${dfeSigaCompetencias.modelo} || ':' || ${dfeSigaCompetencias.competencia} || ':' || ${dfeSigaCompetencias.tipoOperacao}
-                AND c.estado IN ('estacionado', 'resolvido', 'fundido', 'cancelado')
-            )
-          )
-        )`,
-        ...(empresas ? [inArray(dfeSigaCompetencias.companyId, empresas)] : []),
-      ),
-    )
-    .orderBy(asc(dfeSigaCompetencias.id))
-    .limit(limite)
-    .all()
+  // --- Fontes não-terminais: paginadas até esvaziar (sem teto fixo de 500) ---
+  const competencias = paginarPorId(
+    (ultimoId, limitePagina) =>
+      db
+        .select()
+        .from(dfeSigaCompetencias)
+        .where(
+          and(
+            notInArray(dfeSigaCompetencias.status, [...COMPETENCIA_TERMINAIS]),
+            sql`(
+              NOT EXISTS (
+                SELECT 1 FROM dfe_coleta_casos c
+                WHERE c.identidade = 'competencia:' || ${dfeSigaCompetencias.companyId} || ':producao:' || ${dfeSigaCompetencias.modelo} || ':' || ${dfeSigaCompetencias.competencia} || ':' || ${dfeSigaCompetencias.tipoOperacao}
+              )
+              OR (
+                ${dfeSigaCompetencias.status} = 'erro'
+                AND ${dfeSigaCompetencias.attempts} >= ${LIMITE_COMPETENCIA_CRONICA}
+                AND NOT EXISTS (
+                  SELECT 1 FROM dfe_coleta_casos c
+                  WHERE c.identidade = 'competencia:' || ${dfeSigaCompetencias.companyId} || ':producao:' || ${dfeSigaCompetencias.modelo} || ':' || ${dfeSigaCompetencias.competencia} || ':' || ${dfeSigaCompetencias.tipoOperacao}
+                    AND c.estado IN ('estacionado', 'resolvido', 'fundido', 'cancelado')
+                )
+              )
+            )`,
+            ...(empresas ? [inArray(dfeSigaCompetencias.companyId, empresas)] : []),
+            ...(ultimoId ? [gt(dfeSigaCompetencias.id, ultimoId)] : []),
+          ),
+        )
+        .orderBy(asc(dfeSigaCompetencias.id))
+        .limit(limitePagina)
+        .all(),
+    limite,
+  )
   for (const linha of competencias) {
     trabalhoDe(trabalhos, linha.companyId).competencias.push(linha)
   }
 
-  const chaveJobs = db
-    .select()
-    .from(dfeChaveJobs)
-    .where(
-      and(
-        notInArray(dfeChaveJobs.status, [...CHAVE_TERMINAIS]),
-        sql`(
-          NOT EXISTS (
-            SELECT 1 FROM dfe_coleta_casos c
-            WHERE c.identidade = 'chave:' || ${dfeChaveJobs.companyId} || ':producao:' || ${dfeChaveJobs.chaveAcesso}
-          )
-          OR (
-            ${dfeChaveJobs.status} = 'erro'
-            AND (${dfeChaveJobs.nextRetryAt} IS NULL OR ${dfeChaveJobs.attempts} >= ${LIMITE_ERRO_CRONICO})
-            AND NOT EXISTS (
-              SELECT 1 FROM dfe_coleta_casos c
-              WHERE c.identidade = 'chave:' || ${dfeChaveJobs.companyId} || ':producao:' || ${dfeChaveJobs.chaveAcesso}
-                AND c.estado IN ('estacionado', 'resolvido', 'fundido', 'cancelado')
-            )
-          )
-        )`,
-        ...(empresas ? [inArray(dfeChaveJobs.companyId, empresas)] : []),
-      ),
-    )
-    .orderBy(asc(dfeChaveJobs.id))
-    .limit(limite)
-    .all()
+  const chaveJobs = paginarPorId(
+    (ultimoId, limitePagina) =>
+      db
+        .select()
+        .from(dfeChaveJobs)
+        .where(
+          and(
+            notInArray(dfeChaveJobs.status, [...CHAVE_TERMINAIS]),
+            sql`(
+              NOT EXISTS (
+                SELECT 1 FROM dfe_coleta_casos c
+                WHERE c.identidade = 'chave:' || ${dfeChaveJobs.companyId} || ':producao:' || ${dfeChaveJobs.chaveAcesso}
+              )
+              OR (
+                ${dfeChaveJobs.status} = 'erro'
+                AND (${dfeChaveJobs.nextRetryAt} IS NULL OR ${dfeChaveJobs.attempts} >= ${LIMITE_ERRO_CRONICO})
+                AND NOT EXISTS (
+                  SELECT 1 FROM dfe_coleta_casos c
+                  WHERE c.identidade = 'chave:' || ${dfeChaveJobs.companyId} || ':producao:' || ${dfeChaveJobs.chaveAcesso}
+                    AND c.estado IN ('estacionado', 'resolvido', 'fundido', 'cancelado')
+                )
+              )
+            )`,
+            ...(empresas ? [inArray(dfeChaveJobs.companyId, empresas)] : []),
+            ...(ultimoId ? [gt(dfeChaveJobs.id, ultimoId)] : []),
+          ),
+        )
+        .orderBy(asc(dfeChaveJobs.id))
+        .limit(limitePagina)
+        .all(),
+    limite,
+  )
   for (const linha of chaveJobs) {
     trabalhoDe(trabalhos, linha.companyId).chaveJobs.push(linha)
   }
 
-  const documentos = db
-    .select()
-    .from(dfeDocuments)
-    .where(
-      and(
-        eq(dfeDocuments.status, 'COLETANDO'),
-        sql`NOT EXISTS (
-          SELECT 1 FROM dfe_coleta_casos c
-          WHERE c.identidade = 'chave:' || ${dfeDocuments.companyId} || ':producao:' || ${dfeDocuments.chaveAcesso}
-        )`,
-        ...(empresas ? [inArray(dfeDocuments.companyId, empresas)] : []),
-      ),
-    )
-    .orderBy(asc(dfeDocuments.id))
-    .limit(limite)
-    .all()
+  const documentos = paginarPorId(
+    (ultimoId, limitePagina) =>
+      db
+        .select()
+        .from(dfeDocuments)
+        .where(
+          and(
+            eq(dfeDocuments.status, 'COLETANDO'),
+            sql`NOT EXISTS (
+              SELECT 1 FROM dfe_coleta_casos c
+              WHERE c.identidade = 'chave:' || ${dfeDocuments.companyId} || ':producao:' || ${dfeDocuments.chaveAcesso}
+            )`,
+            ...(empresas ? [inArray(dfeDocuments.companyId, empresas)] : []),
+            ...(ultimoId ? [gt(dfeDocuments.id, ultimoId)] : []),
+          ),
+        )
+        .orderBy(asc(dfeDocuments.id))
+        .limit(limitePagina)
+        .all(),
+    limite,
+  )
   for (const linha of documentos) {
     trabalhoDe(trabalhos, linha.companyId).documentos.push(linha)
   }
 
-  const statusChecks = db
-    .select()
-    .from(dfeStatusChecks)
-    .where(
-      and(
-        lte(dfeStatusChecks.proximaConsultaAt, agoraIso),
-        notInArray(dfeStatusChecks.situacao, ['cancelada', 'denegada']),
-        sql`NOT EXISTS (
-          SELECT 1 FROM dfe_coleta_casos c
-          WHERE c.identidade = 'chave:' || ${dfeStatusChecks.companyId} || ':' || ${dfeStatusChecks.ambiente} || ':' || ${dfeStatusChecks.chaveAcesso}
-        )`,
-        ...(empresas ? [inArray(dfeStatusChecks.companyId, empresas)] : []),
-      ),
-    )
-    .orderBy(asc(dfeStatusChecks.companyId), asc(dfeStatusChecks.chaveAcesso))
-    .limit(limite)
-    .all()
+  // A agenda de status não tem `id`: o cursor é o rowid (ordem estável).
+  const statusChecks = paginar<number, DfeStatusCheckRow & { rowid: number }>(
+    (ultimoRowid, limitePagina) =>
+      db
+        .select({ rowid: sql<number>`rowid`, ...getTableColumns(dfeStatusChecks) })
+        .from(dfeStatusChecks)
+        .where(
+          and(
+            lte(dfeStatusChecks.proximaConsultaAt, agoraIso),
+            notInArray(dfeStatusChecks.situacao, ['cancelada', 'denegada']),
+            sql`NOT EXISTS (
+              SELECT 1 FROM dfe_coleta_casos c
+              WHERE c.identidade = 'chave:' || ${dfeStatusChecks.companyId} || ':' || ${dfeStatusChecks.ambiente} || ':' || ${dfeStatusChecks.chaveAcesso}
+            )`,
+            ...(empresas ? [inArray(dfeStatusChecks.companyId, empresas)] : []),
+            ...(ultimoRowid !== null ? [sql`rowid > ${ultimoRowid}`] : []),
+          ),
+        )
+        .orderBy(sql`rowid`)
+        .limit(limitePagina)
+        .all(),
+    (linha) => linha.rowid,
+    limite,
+  )
   for (const linha of statusChecks) {
     trabalhoDe(trabalhos, linha.companyId).statusChecks.push(linha)
   }
 
-  const portalJobs = db
-    .select()
-    .from(dfePortalJobs)
-    .where(
-      and(
-        inArray(dfePortalJobs.status, [...PORTAL_ESTACIONAVEIS]),
-        isNull(dfePortalJobs.nextRetryAt),
-        sql`NOT EXISTS (
-          SELECT 1 FROM dfe_coleta_casos c
-          WHERE c.identidade = 'chave:' || ${dfePortalJobs.companyId} || ':producao:' || ${dfePortalJobs.chaveAcesso}
-            AND c.estado IN ('estacionado', 'resolvido', 'fundido', 'cancelado')
-        )`,
-        ...(empresas ? [inArray(dfePortalJobs.companyId, empresas)] : []),
-      ),
-    )
-    .orderBy(asc(dfePortalJobs.id))
-    .limit(limite)
-    .all()
+  const portalJobs = paginarPorId(
+    (ultimoId, limitePagina) =>
+      db
+        .select()
+        .from(dfePortalJobs)
+        .where(
+          and(
+            inArray(dfePortalJobs.status, [...PORTAL_ESTACIONAVEIS]),
+            isNull(dfePortalJobs.nextRetryAt),
+            sql`NOT EXISTS (
+              SELECT 1 FROM dfe_coleta_casos c
+              WHERE c.identidade = 'chave:' || ${dfePortalJobs.companyId} || ':producao:' || ${dfePortalJobs.chaveAcesso}
+                AND c.estado IN ('estacionado', 'resolvido', 'fundido', 'cancelado')
+            )`,
+            ...(empresas ? [inArray(dfePortalJobs.companyId, empresas)] : []),
+            ...(ultimoId ? [gt(dfePortalJobs.id, ultimoId)] : []),
+          ),
+        )
+        .orderBy(asc(dfePortalJobs.id))
+        .limit(limitePagina)
+        .all(),
+    limite,
+  )
   for (const linha of portalJobs) {
     trabalhoDe(trabalhos, linha.companyId).portalJobs.push(linha)
+  }
+
+  // --- Reaper de recurso terminal: caso ativo devido para fila que já acabou ---
+  // Sem isto, uma linha terminal (sem-dados/nao_encontrado/cancelado) nunca mais
+  // aparece na materialização e o caso re-despacha para sempre.
+  const casosAtivosDevidos = (identidade: SQL<unknown>) => sql`EXISTS (
+    SELECT 1 FROM dfe_coleta_casos c
+    WHERE c.identidade = ${identidade}
+      AND c.estado NOT IN ('conciliado', 'resolvido', 'fundido', 'cancelado')
+      AND c.proximo_em <= ${agoraIso}
+  )`
+
+  const chaveJobsTerminais = paginarPorId(
+    (ultimoId, limitePagina) =>
+      db
+        .select()
+        .from(dfeChaveJobs)
+        .where(
+          and(
+            inArray(dfeChaveJobs.status, [...CHAVE_TERMINAIS]),
+            casosAtivosDevidos(
+              sql`'chave:' || ${dfeChaveJobs.companyId} || ':producao:' || ${dfeChaveJobs.chaveAcesso}`,
+            ),
+            ...(empresas ? [inArray(dfeChaveJobs.companyId, empresas)] : []),
+            ...(ultimoId ? [gt(dfeChaveJobs.id, ultimoId)] : []),
+          ),
+        )
+        .orderBy(asc(dfeChaveJobs.id))
+        .limit(limitePagina)
+        .all(),
+    limite,
+  )
+  for (const linha of chaveJobsTerminais) {
+    trabalhoDe(trabalhos, linha.companyId).chaveJobsTerminais.push(linha)
+  }
+
+  const competenciasTerminais = paginarPorId(
+    (ultimoId, limitePagina) =>
+      db
+        .select()
+        .from(dfeSigaCompetencias)
+        .where(
+          and(
+            inArray(dfeSigaCompetencias.status, [...COMPETENCIA_TERMINAIS]),
+            casosAtivosDevidos(
+              sql`'competencia:' || ${dfeSigaCompetencias.companyId} || ':producao:' || ${dfeSigaCompetencias.modelo} || ':' || ${dfeSigaCompetencias.competencia} || ':' || ${dfeSigaCompetencias.tipoOperacao}`,
+            ),
+            ...(empresas ? [inArray(dfeSigaCompetencias.companyId, empresas)] : []),
+            ...(ultimoId ? [gt(dfeSigaCompetencias.id, ultimoId)] : []),
+          ),
+        )
+        .orderBy(asc(dfeSigaCompetencias.id))
+        .limit(limitePagina)
+        .all(),
+    limite,
+  )
+  for (const linha of competenciasTerminais) {
+    trabalhoDe(trabalhos, linha.companyId).competenciasTerminais.push(linha)
   }
 
   const ordenados = [...trabalhos.values()].sort((a, b) => a.companyId.localeCompare(b.companyId))

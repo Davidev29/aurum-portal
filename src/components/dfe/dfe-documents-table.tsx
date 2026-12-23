@@ -4,6 +4,7 @@ import * as React from 'react'
 import {
   Calendar,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -63,6 +64,12 @@ import {
 import { formatCnpjFull } from '@/lib/dfe-format'
 import { useFlipRows } from '@/lib/use-flip-rows'
 import {
+  useTransicoesDaColeta,
+  type LinhaObservada,
+  type TipoTransicao,
+} from '@/lib/dfe-transicoes'
+import { useIndicadorEstavel } from '@/hooks/use-indicador-estavel'
+import {
   compareNumber,
   compareText,
   nextSortDirection,
@@ -76,6 +83,14 @@ export type DfeDocRow = DfeDocumentItem
 /** Coluna ordenável com o rótulo do cabeçalho correspondente. */
 interface SortableColumnWithLabel extends SortableColumn<DfeResolvedRow> {
   label: string
+}
+
+/** Cor da transição na faixa viva: baixada comemora, estacionada alerta. */
+const TOM_TRANSICAO: Record<TipoTransicao, string> = {
+  baixada: 'text-[var(--pv-success)]',
+  avancou: 'text-[var(--pv-accent)]',
+  estacionou: 'text-[var(--pv-warning)]',
+  retomou: 'text-[var(--pv-accent)]',
 }
 
 /** Classes de cabeçalho por id da coluna ordenável (alinhamento original). */
@@ -480,6 +495,30 @@ export function DfeDocumentsTable({
     for (const p of progressoColeta ?? []) mapa.set(p.chaveAcesso, p)
     return mapa
   }, [progressoColeta])
+
+  // O selo "Atualizando" não pisca: rajadas de refetch só o mostram se durarem,
+  // e ele fica visível por um tempo mínimo. A tabela em si nunca desmonta
+  // (keepPreviousData), então a atualização de fundo é invisível por padrão.
+  const mostrarAtualizando = useIndicadorEstavel(isFetching)
+
+  // Transições visíveis por nota: a linha que sai de "na fila" para "baixando"
+  // ou para "XML recebido" ganha destaque temporário e entra na faixa viva.
+  const linhasObservadas = React.useMemo<LinhaObservada[]>(
+    () =>
+      paginatedRows.map((row) => ({
+        id: row.id,
+        chaveAcesso: row.chaveAcesso,
+        status: row.status,
+        fase: progressoPorChave.get(row.chaveAcesso)?.fase ?? null,
+        identificacao: [modeloLabel(row.modelo), row.numero].filter(Boolean).join(' '),
+      })),
+    [paginatedRows, progressoPorChave],
+  )
+  const {
+    porLinha: transicoesPorLinha,
+    ultima: ultimaTransicao,
+    baixadasNaSessao,
+  } = useTransicoesDaColeta(linhasObservadas)
 
   // Quando uma coleta termina (sucesso, sem acesso ou erro), atualiza a tabela
   // UMA vez para refletir o status persistido. Chaves que voltarem a coletar
@@ -965,11 +1004,21 @@ export function DfeDocumentsTable({
             </div>
 
             <div className="flex shrink-0 flex-wrap items-center gap-3 text-xs text-[var(--pv-muted)]">
-              {isFetching && (
-                <Badge variant="secondary" className="animate-pulse">
-                  Atualizando…
-                </Badge>
-              )}
+              <span
+                role="status"
+                aria-live="polite"
+                className="inline-flex min-w-[86px] items-center gap-1.5"
+              >
+                {mostrarAtualizando ? (
+                  <>
+                    <Loader2
+                      aria-hidden
+                      className="h-3 w-3 animate-spin motion-reduce:animate-none"
+                    />
+                    Atualizando
+                  </>
+                ) : null}
+              </span>
               <span>
                 Localizados:{' '}
                 <strong className="font-semibold text-[var(--pv-text)]">{total}</strong> de{' '}
@@ -1036,34 +1085,59 @@ export function DfeDocumentsTable({
         </div>
       )}
 
-      {/* AVISO VIVO DE COLETA: o usuário vê que há trabalho em andamento */}
-      {chavesEmColeta.length > 0 && (
+      {/* FAIXA VIVA: mostra o que muda de verdade na coleta, não só que algo recarregou */}
+      {(chavesEmColeta.length > 0 || ultimaTransicao) && (
         <div
           role="status"
           className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--pv-accent-soft-border)] bg-[var(--pv-accent-soft)] px-4 py-2 text-xs"
         >
-          <Loader2
-            aria-hidden
-            className="h-3.5 w-3.5 animate-spin text-[var(--pv-accent)] motion-reduce:animate-none"
-          />
+          {chavesEmColeta.length > 0 ? (
+            <Loader2
+              aria-hidden
+              className="h-3.5 w-3.5 animate-spin text-[var(--pv-accent)] motion-reduce:animate-none"
+            />
+          ) : (
+            <CheckCircle2 aria-hidden className="h-3.5 w-3.5 text-[var(--pv-success)]" />
+          )}
           <span className="font-semibold text-[var(--pv-text)]">
-            {chavesEmColeta.length} documento(s) em coleta nesta página
+            {chavesEmColeta.length > 0
+              ? `${chavesEmColeta.length} documento(s) em coleta nesta página`
+              : 'Coleta desta página concluída'}
           </span>
-          <span className="text-[var(--pv-muted)]">
-            O status e a lista se atualizam sozinhos enquanto houver coleta.
-          </span>
+          {ultimaTransicao && (
+            <span
+              className={`inline-flex items-center gap-1 font-medium ${TOM_TRANSICAO[ultimaTransicao.tipo]}`}
+            >
+              <span className="text-[var(--pv-muted)]">{ultimaTransicao.identificacao}</span>
+              <span aria-hidden>·</span>
+              {ultimaTransicao.de} → {ultimaTransicao.para}
+            </span>
+          )}
+          {baixadasNaSessao > 0 && (
+            <span className="inline-flex items-center gap-1 text-[var(--pv-muted)]">
+              <Check aria-hidden className="h-3 w-3 text-[var(--pv-success)]" />
+              {baixadasNaSessao} baixada(s) nesta sessão
+            </span>
+          )}
+          {chavesEmColeta.length > 0 && (
+            <span className="text-[var(--pv-muted)]">
+              O status e a lista se atualizam sozinhos.
+            </span>
+          )}
           <DfeColetaCandidatoLegenda candidato={candidatoColeta} />
-          <Button
-            size="sm"
-            variant="secondary"
-            className="ml-auto h-7 px-2.5 text-xs"
-            onClick={() => {
-              setPreviewDoc(null)
-              setConferenciaOpen(true)
-            }}
-          >
-            Acompanhar
-          </Button>
+          {chavesEmColeta.length > 0 && (
+            <Button
+              size="sm"
+              variant="secondary"
+              className="ml-auto h-7 px-2.5 text-xs"
+              onClick={() => {
+                setPreviewDoc(null)
+                setConferenciaOpen(true)
+              }}
+            >
+              Acompanhar
+            </Button>
+          )}
         </div>
       )}
 
@@ -1189,20 +1263,25 @@ export function DfeDocumentsTable({
                       : row.resolvedDirection === 'AMBAS'
                         ? { variant: 'secondary' as const, label: 'Entrada/Saída' }
                         : { variant: 'outline' as const, label: 'Indefinida' }
+                const transicao = transicoesPorLinha.get(row.id)
 
                 return (
                   <TableRow
                     key={row.id}
                     data-doc-id={row.id}
                     data-flip-id={row.id}
+                    data-transicao={transicao?.tipo ?? undefined}
                     onClick={(event) => handleRowClick(event, row)}
                     onContextMenu={(event) => handleRowContextMenu(event, row)}
                     onDoubleClick={(event) => handleRowDoubleClick(event, row)}
-                    className={
+                    className={[
                       isSelected
                         ? 'cursor-pointer bg-[color-mix(in_srgb,var(--pv-accent-soft)_45%,transparent)]'
-                        : 'cursor-pointer'
-                    }
+                        : 'cursor-pointer',
+                      transicao ? 'pv-row-transicao' : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
                   >
                     {/* 1. Checkbox de seleção */}
                     <TableCell className="px-2 text-center">
@@ -1330,6 +1409,7 @@ export function DfeDocumentsTable({
                           <DfeColetaStatus
                             status={row.status}
                             progresso={progressoPorChave.get(row.chaveAcesso)}
+                            arquivado={Boolean(row.xmlPath) && !statusEmColeta(row.status)}
                           />
                         </div>
                       </div>
@@ -1488,14 +1568,14 @@ export function DfeDocumentsTable({
         open={conferenciaOpen}
         onOpenChange={setConferenciaOpen}
         companyId={companyId}
-        linhas={paginatedRows
-          .filter((r) => statusEmColeta(r.status))
-          .map((r) => ({
-            chaveAcesso: r.chaveAcesso,
-            modelo: r.modelo ?? null,
-            empresa: r.resolvedEmpresaNome,
-            direcao: r.resolvedDirection ?? null,
-          }))}
+        linhas={paginatedRows.map((r) => ({
+          chaveAcesso: r.chaveAcesso,
+          modelo: r.modelo ?? null,
+          empresa: r.resolvedEmpresaNome,
+          direcao: r.resolvedDirection ?? null,
+          status: r.status,
+          arquivado: Boolean(r.xmlPath) && !statusEmColeta(r.status),
+        }))}
       />
     </div>
   )

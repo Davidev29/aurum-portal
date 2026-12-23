@@ -8,6 +8,8 @@ import { executarColetaSiga, type SigaXlsxFonte } from './dfe-siga-coleta'
 import { SigaNaoContribuinteError } from './dfe-siga-sessao-fonte'
 import { listDfeLinkedCertificateCandidates, resolveDfeAnchorCnpj } from './dfe-transport'
 import type { SigaChaveExtraida } from './dfe-siga-xlsx'
+import { withCompanyLease } from './dfe-company-lease'
+import type { MandatoRuntime } from './dfe-saida-status'
 
 /**
  * Coleta automática de chaves de acesso de saída (SAÍDA/EMISSOR) do SIGA.
@@ -40,6 +42,12 @@ export interface SigaAutomaticaTickDeps {
    * atendida no SIGA, para rotacionar sem martelar o portal.
    */
   maxEmpresas?: number
+  /**
+   * Mandato em runtime. Numa ação manual o bloqueio NÃO é contornado: empresa
+   * pausada ou fora de `shadow` é devolvida no resumo com o motivo, sem abrir
+   * sessão.
+   */
+  mandato?: MandatoRuntime
 }
 
 export interface SigaEmpresaModeloResumo {
@@ -58,6 +66,8 @@ export interface SigaEmpresaResumo {
   denegados: number
   /** A empresa não aparece como contribuinte no SIGA: nada a coletar. */
   naoContribuinte?: boolean
+  /** A empresa foi pulada pelo mandato (pausa/modo), sem abrir sessão. */
+  bloqueada?: boolean
   /** Motivo da falha da empresa (null = coleta concluída). */
   erro: string | null
   modelos: SigaEmpresaModeloResumo[]
@@ -75,6 +85,8 @@ export interface SigaAutomaticaTickResult {
   status: 'ok' | 'não-calibrada' | 'sem-empresas'
   /** Contagens por empresa processada (alimenta o dock da busca). */
   porEmpresa: SigaEmpresaResumo[]
+  /** Empresas puladas pelo mandato nesta chamada (só quando > 0). */
+  bloqueadas?: number
 }
 
 const MODELOTIPO: Record<'55' | '65', { modelo: '55' | '65'; tipo: string }> = {
@@ -138,6 +150,12 @@ export function listarEmpresasElegiveisSiga(
   db: AppDatabase,
   maxEmpresas?: number,
   companyIds?: string[],
+  /**
+   * Filtro aplicado ANTES do teto por tick. O worker usa para excluir
+   * empresas pausadas/`off` da rotação: uma empresa bloqueada não pode
+   * consumir a vaga de quem pode coletar.
+   */
+  filtrar?: (companyId: string) => boolean,
 ): SigaEmpresaElegivel[] {
   const restritas = companyIds ? new Set(companyIds) : null
   // UF do endereço decide o portal estadual: o SIGA é da SEFAZ-CE. Empresa
@@ -149,7 +167,8 @@ export function listarEmpresasElegiveisSiga(
       c.status === 'active' &&
       (c.uf ?? '').toUpperCase() === 'CE' &&
       (c.document ?? '').replace(/\D/g, '').length === 14 &&
-      (!restritas || restritas.has(c.id)),
+      (!restritas || restritas.has(c.id)) &&
+      (!filtrar || filtrar(c.id)),
   )
   // Teto por tick com rotação pelo menos recentemente atendido: evita saturar
   // o SIGA (503) e garante que todas as empresas sejam visitadas ao longo do dia.
@@ -186,7 +205,27 @@ export async function runSigaAutomaticoTick(
       porEmpresa: [],
     }
   }
-  const elegiveis = listarEmpresasElegiveisSiga(deps.db, deps.maxEmpresas, deps.companyIds)
+  const todasElegiveis = listarEmpresasElegiveisSiga(deps.db, deps.maxEmpresas, deps.companyIds)
+  // Mandato: ação manual também não fura pausa nem modo. Empresa bloqueada
+  // volta no resumo com o motivo, sem sessão e sem tentativa.
+  const elegiveis: SigaEmpresaElegivel[] = []
+  const bloqueadas: SigaEmpresaResumo[] = []
+  for (const empresa of todasElegiveis) {
+    const estado = deps.mandato?.estado(empresa.companyId)
+    if (estado && (estado.pausada || estado.modo !== 'shadow')) {
+      bloqueadas.push({
+        companyId: empresa.companyId,
+        enfileiradas: 0,
+        coletando: 0,
+        denegados: 0,
+        bloqueada: true,
+        erro: estado.motivo ?? `Modo ${estado.modo}: a lane antiga não coleta esta empresa.`,
+        modelos: [],
+      })
+      continue
+    }
+    elegiveis.push(empresa)
+  }
   const modelos = [...new Set(deps.modelos ?? ['55', '65'])].filter(
     (m): m is '55' | '65' => m === '55' || m === '65',
   )
@@ -211,18 +250,26 @@ export async function runSigaAutomaticoTick(
       modelos: [],
     }
     try {
-      const resumo = await executarColetaSiga({
-        db: deps.db,
-        fonte: deps.fonte,
-        companyId,
-        cnpj: anchor,
-        cnpjsPermitidos: [...new Set([anchor, document.replace(/\D/g, '')])].filter((c) =>
-          /^\d{14}$/.test(c),
-        ),
-        modelos,
-        periodoIni: deps.periodoIni,
-        periodoFim: deps.periodoFim,
-      })
+      const resumo = await withCompanyLease(deps.db, companyId, () =>
+        executarColetaSiga({
+          db: deps.db,
+          fonte: deps.fonte!,
+          companyId,
+          cnpj: anchor,
+          cnpjsPermitidos: [...new Set([anchor, document.replace(/\D/g, '')])].filter((c) =>
+            /^\d{14}$/.test(c),
+          ),
+          modelos,
+          periodoIni: deps.periodoIni,
+          periodoFim: deps.periodoFim,
+        }),
+      )
+      if (!resumo) {
+        // Mesmo lease durável do worker/orquestrador: uma execução por empresa.
+        daEmpresa.erro = 'empresa ocupada por outra coleta'
+        resultado.erros += 1
+        continue
+      }
       daEmpresa.modelos = resumo.modelos.map((modeloResumo) => ({
         modelo: modeloResumo.modelo,
         layout: modeloResumo.layout,
@@ -285,6 +332,10 @@ export async function runSigaAutomaticoTick(
           .join(' '),
       })
     }
+  }
+  if (bloqueadas.length > 0) {
+    resultado.bloqueadas = bloqueadas.length
+    resultado.porEmpresa.push(...bloqueadas)
   }
   if (resultado.empresas === 0) {
     resultado.status = 'sem-empresas'

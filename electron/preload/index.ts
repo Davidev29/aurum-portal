@@ -340,6 +340,15 @@ const api: Omit<AurumBitPortalApi, 'dfe'> & { dfe: DfeWithObservability } = {
       status: () => call('dfe:saidas:status'),
       reabrir: (input) => call('dfe:saidas:reabrir', input),
     },
+    orquestrador: {
+      autonomia: () => call('dfe:orquestrador:autonomia'),
+      controles: () => call('dfe:orquestrador:controles'),
+      pausar: (input) => call('dfe:orquestrador:pausar', input),
+      retomar: (input) => call('dfe:orquestrador:retomar', input),
+      definirModoEmpresa: (input) => call('dfe:orquestrador:definirModoEmpresa', input),
+    },
+    /** Retomada explícita de um item em quarentena (auditada). */
+    quarantineRetomar: (input) => call('dfe:quarantine:retomar', input),
     chaves: {
       enqueue: (input) => call('dfe:chaves:enqueue', input),
       list: (input) => call('dfe:chaves:list', input),
@@ -353,6 +362,8 @@ const api: Omit<AurumBitPortalApi, 'dfe'> & { dfe: DfeWithObservability } = {
       enqueue: (input) => call('dfe:portal:enqueue', input),
       cancel: (id) => call('dfe:portal:cancel', { id }),
       runNow: (input) => call('dfe:portal:runNow', input),
+      requerHumano: () => call('dfe:portal:requerHumano'),
+      retomarRequerHumano: (input) => call('dfe:portal:retomarRequerHumano', input),
     },
     relatorios: {
       options: (input) => call('dfe:relatorios:options', input),

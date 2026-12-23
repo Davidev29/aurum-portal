@@ -100,6 +100,10 @@ const DfeSaidaStatusDialog = dynamic(
   () => import('@/components/dfe/dfe-saida-status-dialog').then((m) => m.DfeSaidaStatusDialog),
   { ssr: false },
 )
+const DfeAutonomiaPanel = dynamic(
+  () => import('@/components/dfe/dfe-autonomia-panel').then((m) => m.DfeAutonomiaPanel),
+  { ssr: false },
+)
 
 /**
  * Verifica se o preload expõe um namespace (DF-e ou NFS-e). Síncrono via
@@ -451,6 +455,7 @@ export default function CentralNotasFiscaisPage() {
               </Button>
 
               {dfeAvailable === true ? <DfeSaidaStatusDialog companyId={clientId} /> : null}
+              {dfeAvailable === true ? <DfeAutonomiaPanel /> : null}
 
               <Button
                 size="sm"

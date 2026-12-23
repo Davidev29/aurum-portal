@@ -70,15 +70,28 @@ export function criarAquisicaoXml(deps: AquisicaoXmlDeps): Especialista {
       }
 
       if (resultado === null) {
+        // Sem job para processar: nada de laço de 5 min reservando orçamento.
         return {
           tipo: 'aguardar',
           motivo: 'sem-resultado',
-          proximoEm: em(contexto.agora, 5 * MINUTO),
+          proximoEm: em(contexto.agora, 30 * MINUTO),
         }
       }
 
       const { status, detail } = resultado
       switch (status) {
+        case 'desativado':
+          return {
+            tipo: 'aguardar',
+            motivo: 'modulo-desativado',
+            proximoEm: em(contexto.agora, HORA),
+          }
+        case 'cofre-bloqueado':
+          return {
+            tipo: 'aguardar',
+            motivo: 'cofre-bloqueado',
+            proximoEm: em(contexto.agora, 30 * MINUTO),
+          }
         case 'baixado':
         case 'evento':
           return { tipo: 'progresso', proximoEm: em(contexto.agora, MINUTO) }

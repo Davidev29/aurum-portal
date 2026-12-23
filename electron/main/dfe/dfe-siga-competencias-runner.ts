@@ -172,6 +172,23 @@ export async function processarCompetenciasSiga(
   const limite = input.limite ?? deps.limite ?? 40
 
   competenciasRepo.recoverStale(deps.db, nowIso)
+  // Lista explícita VAZIA significa "nenhuma empresa", nunca "todas": o repo
+  // trata [] como ausência de filtro e a lane antiga não pode drenar empresas
+  // que pertencem ao orquestrador (modo `on`) ou estão bloqueadas.
+  if (input.companyIds && input.companyIds.length === 0) {
+    return {
+      processados: 0,
+      concluidos: 0,
+      parciais: 0,
+      erros: 0,
+      semDados: 0,
+      adiadas: 0,
+      proximaEm: null,
+      chaves: 0,
+      enfileiradas: 0,
+      porEmpresa: [],
+    }
+  }
   const due = competenciasRepo.listDue(deps.db, nowIso, limite, {
     companyIds: input.companyIds,
     modelos: input.modelos,
@@ -262,6 +279,7 @@ export async function processarCompetenciasSiga(
     let falhaRegistrada = false
     let recuperacaoProxima: string | null = null
     const executado = await withCompanyLease(
+      deps.db,
       companyId,
       async () => {
         for (const job of jobs) {
@@ -437,7 +455,7 @@ export async function processarCompetenciasSiga(
               message: mensagem,
             })
           }
-          renewCompanyLease(companyId, { ttlMs: LEASE_TTL_MS })
+          renewCompanyLease(deps.db, companyId, { ttlMs: LEASE_TTL_MS })
         }
         return true
       },

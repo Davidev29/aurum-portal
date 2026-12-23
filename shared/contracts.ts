@@ -391,6 +391,22 @@ export const IPC = {
       /** Reabre competências encerradas como `sem-dados` (ação explícita). */
       reabrir: 'dfe:saidas:reabrir',
     },
+    /**
+     * Painel de autonomia do orquestrador. Somente LEITURA: devolve um
+     * snapshot agregado (K1–K10, censo, estacionamento, fila e janela), nunca
+     * progresso por job.
+     */
+    orquestrador: {
+      autonomia: 'dfe:orquestrador:autonomia',
+      /** Estado do mandato/kill switch (pausas e modo por empresa). */
+      controles: 'dfe:orquestrador:controles',
+      /** Pausa global ou por empresa (auditada: ator, motivo, quando). */
+      pausar: 'dfe:orquestrador:pausar',
+      /** Retomada global ou por empresa (auditada). */
+      retomar: 'dfe:orquestrador:retomar',
+      /** Fixa/limpa o modo de UMA empresa para o piloto (auditado). */
+      definirModoEmpresa: 'dfe:orquestrador:definirModoEmpresa',
+    },
     // Recuperação de NF-e por chave de acesso (fila durável).
     chaves: {
       enqueue: 'dfe:chaves:enqueue',
@@ -406,6 +422,14 @@ export const IPC = {
       enqueue: 'dfe:portal:enqueue',
       cancel: 'dfe:portal:cancel',
       runNow: 'dfe:portal:runNow',
+      /** Captcha/requer-humano agrupado por empresa+motivo (snapshot). */
+      requerHumano: 'dfe:portal:requerHumano',
+      /** Retomada EXPLÍCITA de um grupo (nunca automática). */
+      retomarRequerHumano: 'dfe:portal:retomarRequerHumano',
+    },
+    quarantine: {
+      /** Retomada explícita de UM item em quarentena (auditada). */
+      retomar: 'dfe:quarantine:retomar',
     },
     // Relatórios customizados do acervo (DF-e + NFS-e), montados no main.
     relatorios: {
@@ -2387,6 +2411,474 @@ export const emailScheduleUpdateSchema = emailScheduleInputSchema.partial().exte
 export const emailScheduleToggleSchema = z.object({ id: idSchema, enabled: z.boolean() })
 export const emailScheduleIdSchema = z.object({ id: idSchema })
 
+// ---------------------------------------------------------------------------
+// Orquestrador autônomo da coleta de saída — painel de autonomia (leitura).
+//
+// Contrato honesto do KPI: ou é `medido` (valor numérico + fonte, com evidência
+// obrigatória quando o valor é zero) ou é `nao-medido` (valor null e motivo
+// obrigatório). Um zero sem evidência é recusado pelo próprio schema: é a
+// regra do zero silencioso expressa no contrato.
+// ---------------------------------------------------------------------------
+
+export const dfeAutonomiaKpiIdSchema = z.enum([
+  'K1',
+  'K2',
+  'K3',
+  'K4',
+  'K5',
+  'K6',
+  'K7',
+  'K8',
+  'K9',
+  'K10',
+])
+
+export const dfeAutonomiaKpiSchema = z
+  .object({
+    id: dfeAutonomiaKpiIdSchema,
+    titulo: z.string().min(1).max(120),
+    estado: z.enum(['medido', 'nao-medido']),
+    /** null quando nao-medido — nunca 0 por ausência de fonte. */
+    valor: z.number().nullable(),
+    unidade: z.enum(['contagem', 'porcentagem', 'milissegundos']).nullable(),
+    meta: z.string().max(120).nullable(),
+    fonte: z.string().max(200).nullable(),
+    /** Obrigatório quando nao-medido: por que não há medida. */
+    motivo: z.string().max(600).nullable(),
+    /** Ressalva de leitura quando medido (ex.: piso do censo). */
+    observacao: z.string().max(600).nullable(),
+    evidencia: z.array(z.string().min(1).max(300)).max(20),
+    amostras: z.number().int().nonnegative().nullable(),
+  })
+  .strict()
+  .superRefine((kpi, ctx) => {
+    if (kpi.estado === 'medido') {
+      if (kpi.valor === null) {
+        ctx.addIssue({ code: 'custom', message: `${kpi.id}: medido exige valor`, path: ['valor'] })
+      }
+      if (kpi.unidade === null) {
+        ctx.addIssue({
+          code: 'custom',
+          message: `${kpi.id}: medido exige unidade`,
+          path: ['unidade'],
+        })
+      }
+      if (kpi.motivo !== null) {
+        ctx.addIssue({
+          code: 'custom',
+          message: `${kpi.id}: medido não carrega motivo de não-medida`,
+          path: ['motivo'],
+        })
+      }
+      if (kpi.valor === 0 && kpi.evidencia.length === 0) {
+        ctx.addIssue({
+          code: 'custom',
+          message: `${kpi.id}: zero exige evidência (zero silencioso proibido)`,
+          path: ['evidencia'],
+        })
+      }
+    } else {
+      if (kpi.valor !== null) {
+        ctx.addIssue({
+          code: 'custom',
+          message: `${kpi.id}: nao-medido não pode carregar valor`,
+          path: ['valor'],
+        })
+      }
+      if (kpi.unidade !== null) {
+        ctx.addIssue({
+          code: 'custom',
+          message: `${kpi.id}: nao-medido não pode carregar unidade`,
+          path: ['unidade'],
+        })
+      }
+      if (!kpi.motivo) {
+        ctx.addIssue({
+          code: 'custom',
+          message: `${kpi.id}: nao-medido exige motivo`,
+          path: ['motivo'],
+        })
+      }
+    }
+  })
+
+export const dfeAutonomiaMttrClasseSchema = z
+  .object({
+    classe: z.string().min(1).max(60),
+    amostras: z.number().int().positive(),
+    p50Ms: z.number().nonnegative(),
+    p90Ms: z.number().nonnegative(),
+  })
+  .strict()
+
+export const dfeAutonomiaMttrSchema = z.discriminatedUnion('estado', [
+  z
+    .object({
+      estado: z.literal('medido'),
+      janelaDias: z.number().int().positive(),
+      amostras: z.number().int().positive(),
+      p50Ms: z.number().nonnegative(),
+      p90Ms: z.number().nonnegative(),
+      porClasse: z.array(dfeAutonomiaMttrClasseSchema).max(50),
+    })
+    .strict(),
+  z
+    .object({
+      estado: z.literal('nao-medido'),
+      motivo: z.string().min(1).max(600),
+    })
+    .strict(),
+])
+
+export const dfeAutonomiaOrcamentoSchema = z
+  .object({
+    dimensao: z.string().min(1).max(40),
+    chave: z.string().min(1).max(160),
+    contagem: z.number().int().nonnegative(),
+    limite: z.number().int().positive(),
+    restantes: z.number().int().nonnegative(),
+    janelaInicio: z.string().nullable(),
+    bloqueadoAte: z.string().nullable(),
+    atualizadoEm: z.string().min(1),
+  })
+  .strict()
+
+export const dfeAutonomiaReconciliacaoSchema = z.discriminatedUnion('estado', [
+  z
+    .object({
+      estado: z.literal('medido'),
+      dimensao: z.string().min(1),
+      chave: z.string().min(1),
+      orcamentoContagem: z.number().int().nonnegative(),
+      portalUsadas: z.number().int().nonnegative(),
+      /** orçamento − portal: > 0 sugere débito duplo; < 0, contador separado. */
+      divergencia: z.number().int(),
+      /** As duas janelas começam no mesmo instante? Sem isso a diferença é só indício. */
+      janelaAlinhada: z.boolean(),
+    })
+    .strict(),
+  z
+    .object({
+      estado: z.literal('nao-medido'),
+      motivo: z.string().min(1).max(600),
+    })
+    .strict(),
+])
+
+export const dfeAutonomiaJanelaSchema = z
+  .object({
+    servico: z.string().min(1),
+    janelaInicio: z.string().min(1),
+    usadas: z.number().int().nonnegative(),
+    limite: z.number().int().positive(),
+    restantes: z.number().int().nonnegative(),
+    bloqueadoAte: z.string().nullable(),
+    ultimoErro: z.string().nullable(),
+    reconciliacao: dfeAutonomiaReconciliacaoSchema,
+  })
+  .strict()
+
+export const dfeAutonomiaCensoItemSchema = z
+  .object({
+    fingerprint: z.string().min(1),
+    classe: z.string().min(1),
+    lane: z.string().nullable(),
+    httpStatus: z.number().int().nullable(),
+    cstat: z.string().nullable(),
+    ocorrencias: z.number().int().positive(),
+    primeiraEm: z.string().min(1),
+    ultimaEm: z.string().min(1),
+  })
+  .strict()
+
+export const dfeAutonomiaCensoSchema = z
+  .object({
+    abertos: z.number().int().nonnegative(),
+    porClasse: z.array(
+      z.object({ classe: z.string().min(1), total: z.number().int().positive() }).strict(),
+    ),
+    itens: z.array(dfeAutonomiaCensoItemSchema).max(50),
+  })
+  .strict()
+
+export const dfeAutonomiaEstacionamentoSchema = z
+  .object({
+    total: z.number().int().nonnegative(),
+    porEstado: z.array(
+      z.object({ estado: z.string().min(1), total: z.number().int().positive() }).strict(),
+    ),
+    porMotivo: z.array(
+      z.object({ motivo: z.string().min(1), total: z.number().int().positive() }).strict(),
+    ),
+  })
+  .strict()
+
+export const dfeAutonomiaFilaSchema = z
+  .object({
+    totalCasos: z.number().int().nonnegative(),
+    ativos: z.number().int().nonnegative(),
+    devidosAgora: z.number().int().nonnegative(),
+    limbo: z.number().int().nonnegative(),
+    terminaisSemEvidencia: z.number().int().nonnegative(),
+    proximoEm: z.string().nullable(),
+    porEstado: z.array(
+      z.object({ estado: z.string().min(1), total: z.number().int().positive() }).strict(),
+    ),
+  })
+  .strict()
+
+export const dfeAutonomiaDuplicidadeSchema = z
+  .object({
+    totalExcedente: z.number().int().nonnegative(),
+    grupos: z
+      .array(
+        z
+          .object({
+            companyId: z.string().min(1),
+            chaveAcesso: z.string().min(1),
+            ambiente: z.string().min(1),
+            total: z.number().int().min(2),
+          })
+          .strict(),
+      )
+      .max(50),
+  })
+  .strict()
+
+export const dfeAutonomiaSnapshotSchema = z
+  .object({
+    geradoEm: z.string().min(1),
+    modo: z.enum(['off', 'shadow', 'on']),
+    kpis: z.array(dfeAutonomiaKpiSchema).length(10),
+    mttr: dfeAutonomiaMttrSchema,
+    censo: dfeAutonomiaCensoSchema,
+    estacionamento: dfeAutonomiaEstacionamentoSchema,
+    fila: dfeAutonomiaFilaSchema,
+    janela: dfeAutonomiaJanelaSchema,
+    orcamentos: z.array(dfeAutonomiaOrcamentoSchema).max(200),
+    duplicidade: dfeAutonomiaDuplicidadeSchema,
+  })
+  .strict()
+  .superRefine((snapshot, ctx) => {
+    const ids = new Set(snapshot.kpis.map((kpi) => kpi.id))
+    if (ids.size !== snapshot.kpis.length) {
+      ctx.addIssue({ code: 'custom', message: 'KPIs repetidos no snapshot', path: ['kpis'] })
+    }
+  })
+
+export type DfeAutonomiaKpi = z.infer<typeof dfeAutonomiaKpiSchema>
+export type DfeAutonomiaMttr = z.infer<typeof dfeAutonomiaMttrSchema>
+export type DfeAutonomiaSnapshot = z.infer<typeof dfeAutonomiaSnapshotSchema>
+
+// ---------------------------------------------------------------------------
+// Orquestrador autônomo da coleta de saída — mandato e kill switch em runtime.
+//
+// O estado é persistido no banco (settings, chave própria) e toda escrita passa
+// por um canal IPC auditado: pausar/retomar global, pausar/retomar por empresa e
+// fixar o modo por empresa (piloto: uma empresa `on` com as demais em
+// `shadow`/`off`). O modo do ambiente continua sendo o teto: `AURUMBIT_ORQUESTRADOR=off`
+// desliga o worker no boot e nenhum override o ressuscita.
+// ---------------------------------------------------------------------------
+
+export const dfeOrquestradorModoSchema = z.enum(['off', 'shadow', 'on'])
+export type DfeOrquestradorModo = z.infer<typeof dfeOrquestradorModoSchema>
+
+/** Quem pausou, por quê e quando: o mandato é sempre datado e atribuído. */
+export const dfeOrquestradorPausaSchema = z
+  .object({
+    motivo: z.string().trim().min(1).max(500),
+    ator: z.string().trim().min(1).max(120),
+    em: z.string().min(1).max(40),
+  })
+  .strict()
+
+export const dfeOrquestradorEmpresaControleSchema = z
+  .object({
+    /** Pausa vigente da empresa (null = sem pausa). */
+    pausa: dfeOrquestradorPausaSchema.nullable(),
+    /** Override do modo (null = herda o modo do ambiente). */
+    modo: dfeOrquestradorModoSchema.nullable(),
+  })
+  .strict()
+
+/** Estado persistido. Versão 1: qualquer mudança de forma exige nova versão. */
+export const dfeOrquestradorControlesSchema = z
+  .object({
+    versao: z.literal(1),
+    pausaGlobal: dfeOrquestradorPausaSchema.nullable(),
+    empresas: z.record(z.string().min(1).max(64), dfeOrquestradorEmpresaControleSchema),
+    /** null = nunca configurado (não é "agora"). */
+    atualizadoEm: z.string().min(1).max(40).nullable(),
+  })
+  .strict()
+
+export const dfeOrquestradorControleEmpresaViewSchema = z
+  .object({
+    companyId: z.string().min(1),
+    nome: z.string().nullable(),
+    /** Override fixado (null = herda). */
+    modoConfigurado: dfeOrquestradorModoSchema.nullable(),
+    /** Modo resolvido para a empresa (override ?? ambiente), sem considerar pausa. */
+    modoEfetivo: dfeOrquestradorModoSchema,
+    pausa: dfeOrquestradorPausaSchema.nullable(),
+    /** Pausa global ou da empresa: a execução está parada. */
+    pausada: z.boolean(),
+  })
+  .strict()
+
+export const dfeOrquestradorControlesViewSchema = z
+  .object({
+    modoAmbiente: dfeOrquestradorModoSchema,
+    /** Modo de despacho do worker agora (pausa global ⇒ off). */
+    modoEfetivo: dfeOrquestradorModoSchema,
+    pausaGlobal: dfeOrquestradorPausaSchema.nullable(),
+    empresas: z.array(dfeOrquestradorControleEmpresaViewSchema).max(5000),
+    atualizadoEm: z.string().min(1).nullable(),
+    /** Mandato persistido ilegível: fail-closed, nenhuma empresa coleta. */
+    mandatoCorrompido: z.boolean(),
+    /** Motivo legível quando o mandato está ilegível (null = legível). */
+    motivoMandato: z.string().nullable(),
+  })
+  .strict()
+
+export const dfeOrquestradorPausaInputSchema = z
+  .object({
+    escopo: z.enum(['global', 'empresa']),
+    companyId: z.string().min(1).max(64).optional(),
+    motivo: z.string().trim().min(1).max(500),
+    ator: z.string().trim().min(1).max(120),
+  })
+  .strict()
+  .superRefine((input, ctx) => {
+    if (input.escopo === 'empresa' && !input.companyId) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'pausa por empresa exige companyId',
+        path: ['companyId'],
+      })
+    }
+  })
+
+export const dfeOrquestradorRetomadaInputSchema = z
+  .object({
+    escopo: z.enum(['global', 'empresa']),
+    companyId: z.string().min(1).max(64).optional(),
+    ator: z.string().trim().min(1).max(120),
+  })
+  .strict()
+  .superRefine((input, ctx) => {
+    if (input.escopo === 'empresa' && !input.companyId) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'retomada por empresa exige companyId',
+        path: ['companyId'],
+      })
+    }
+  })
+
+export const dfeOrquestradorModoEmpresaInputSchema = z
+  .object({
+    companyId: z.string().min(1).max(64),
+    /** null limpa o override e a empresa volta a herdar o modo do ambiente. */
+    modo: dfeOrquestradorModoSchema.nullable(),
+    motivo: z.string().trim().min(1).max(500),
+    ator: z.string().trim().min(1).max(120),
+  })
+  .strict()
+
+export type DfeOrquestradorControles = z.infer<typeof dfeOrquestradorControlesSchema>
+export type DfeOrquestradorControlesView = z.infer<typeof dfeOrquestradorControlesViewSchema>
+export type DfeOrquestradorControleEmpresaView = z.infer<
+  typeof dfeOrquestradorControleEmpresaViewSchema
+>
+export type DfeOrquestradorPausa = z.infer<typeof dfeOrquestradorPausaSchema>
+export type DfeOrquestradorPausaInput = z.infer<typeof dfeOrquestradorPausaInputSchema>
+export type DfeOrquestradorRetomadaInput = z.infer<typeof dfeOrquestradorRetomadaInputSchema>
+export type DfeOrquestradorModoEmpresaInput = z.infer<typeof dfeOrquestradorModoEmpresaInputSchema>
+
+// ---------------------------------------------------------------------------
+// Captcha / requer-humano: uma linha por EMPRESA, retomada EXPLÍCITA.
+//
+// Captcha nunca é resolvido automaticamente: o job sai da fila automática como
+// `requer-humano` e só volta por decisão humana confirmada. Retomar reenfileira
+// os jobs da empresa (ou de todas), preservando o histórico; se o portal pedir
+// captcha de novo, eles voltam a `requer-humano` em vez de girar em retry.
+// ---------------------------------------------------------------------------
+
+export const dfeRequerHumanoGrupoSchema = z
+  .object({
+    companyId: z.string().min(1),
+    companyName: z.string().nullable(),
+    /** Portal/fonte que estacionou os jobs (ex.: SEFAZ-CE). */
+    portal: z.string().min(1).max(120),
+    /** Motivos distintos do grupo, resumidos (o total conta todos os jobs). */
+    motivos: z.array(z.string().min(1).max(8000)).max(20),
+    total: z.number().int().positive(),
+    proximaVerificacao: z.string().nullable(),
+  })
+  .strict()
+
+export const dfeRequerHumanoSnapshotSchema = z
+  .object({
+    geradoEm: z.string().min(1),
+    total: z.number().int().nonnegative(),
+    grupos: z.array(dfeRequerHumanoGrupoSchema).max(5000),
+  })
+  .strict()
+
+export const dfeRequerHumanoRetomarInputSchema = z
+  .object({
+    /** Ausente = recolocar na fila os jobs de TODAS as empresas. */
+    companyId: z.string().min(1).max(64).optional(),
+    /** Confirmação explícita: nada é retomado por engano ou em retry automático. */
+    confirmado: z.literal(true),
+  })
+  .strict()
+
+export const dfeRequerHumanoRetomarResultSchema = z
+  .object({
+    retomados: z.number().int().nonnegative(),
+    ignorados: z.number().int().nonnegative(),
+  })
+  .strict()
+
+export type DfeRequerHumanoGrupo = z.infer<typeof dfeRequerHumanoGrupoSchema>
+export type DfeRequerHumanoSnapshot = z.infer<typeof dfeRequerHumanoSnapshotSchema>
+export type DfeRequerHumanoRetomarInput = z.infer<typeof dfeRequerHumanoRetomarInputSchema>
+export type DfeRequerHumanoRetomarResult = z.infer<typeof dfeRequerHumanoRetomarResultSchema>
+
+// ---------------------------------------------------------------------------
+// Retomada de quarentena: uma tentativa explícita e auditada por item.
+//
+// Sucesso aplica o XML e resolve a quarentena; falha registra a tentativa e a
+// quarentena continua aberta (nada é apagado). O resultado devolve o estado
+// posterior para a UI nunca afirmar sucesso sem prova.
+// ---------------------------------------------------------------------------
+
+export const dfeQuarantineRetomarInputSchema = z
+  .object({
+    id: z.string().trim().min(1).max(64),
+    ator: z.string().trim().min(1).max(120),
+    motivo: z.string().trim().min(1).max(500),
+    confirmado: z.literal(true),
+  })
+  .strict()
+
+export const dfeQuarantineRetomarResultSchema = z
+  .object({
+    ok: z.boolean(),
+    motivo: z.string().max(600).nullable(),
+    documentId: z.string().nullable(),
+    evento: z.boolean(),
+    quarentenaResolvida: z.boolean(),
+    /** Estado da quarentena depois da tentativa: falha continua `open`. */
+    status: z.enum(['open', 'resolved']).nullable(),
+  })
+  .strict()
+
+export type DfeQuarantineRetomarInput = z.infer<typeof dfeQuarantineRetomarInputSchema>
+export type DfeQuarantineRetomarResult = z.infer<typeof dfeQuarantineRetomarResultSchema>
+
 export interface AurumBitPortalEvents {
   onSessionsChanged(callback: (sessions: PortalSession[]) => void): () => void
   onCertificatesChanged(callback: () => void): () => void
@@ -2994,6 +3486,16 @@ export interface AurumBitPortalApi {
         periodoFim?: string
       }): Promise<unknown>
     }
+    /** Painel de autonomia: snapshot agregado e somente leitura. */
+    orquestrador?: {
+      autonomia(): Promise<DfeAutonomiaSnapshot>
+      controles(): Promise<DfeOrquestradorControlesView>
+      pausar(input: DfeOrquestradorPausaInput): Promise<DfeOrquestradorControlesView>
+      retomar(input: DfeOrquestradorRetomadaInput): Promise<DfeOrquestradorControlesView>
+      definirModoEmpresa(
+        input: DfeOrquestradorModoEmpresaInput,
+      ): Promise<DfeOrquestradorControlesView>
+    }
     chaves?: {
       enqueue(input: { companyId: string; text: string; origem?: string }): Promise<{
         enfileiradas: number
@@ -3049,7 +3551,11 @@ export interface AurumBitPortalApi {
       }): Promise<{ id: string; inserted: boolean }>
       cancel(id: string): Promise<boolean>
       runNow(input?: { maxPerTick?: number }): Promise<unknown>
+      requerHumano(): Promise<DfeRequerHumanoSnapshot>
+      retomarRequerHumano(input: DfeRequerHumanoRetomarInput): Promise<DfeRequerHumanoRetomarResult>
     }
+    /** Retomada de quarentena (uma tentativa explícita por item). */
+    quarantineRetomar?(input: DfeQuarantineRetomarInput): Promise<DfeQuarantineRetomarResult>
     /** Relatórios customizados do acervo (DF-e + NFS-e) montados no main. */
     relatorios?: {
       options(input: unknown): Promise<unknown>

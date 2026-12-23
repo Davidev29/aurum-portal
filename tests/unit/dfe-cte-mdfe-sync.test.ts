@@ -11,6 +11,7 @@ import * as docRepo from '../../electron/main/dfe/repositories/dfe-documents'
 import * as nsuRepo from '../../electron/main/dfe/repositories/dfe-nsu-control'
 import * as serviceNsuRepo from '../../electron/main/dfe/repositories/dfe-service-nsu-control'
 import * as inboxRepo from '../../electron/main/dfe/repositories/dfe-inbox'
+import { assinarElementoDfe, chaveComDv, materialAssinatura } from './dfe-signing-fixtures'
 
 const CNPJ_A = '11222333000181' // consultado (tomador/autXML)
 const CNPJ_TRANS = '22334455000166' // transportadora
@@ -18,7 +19,7 @@ const CNPJ_OUTRO = '12345678000199'
 
 function chave(modelo: string, emitenteCnpj: string, numero: number): string {
   const nn = String(numero).padStart(9, '0')
-  return `35` + `2601` + emitenteCnpj + modelo + `001` + nn + `1` + `00000001` + `0`
+  return chaveComDv(`35` + `2601` + emitenteCnpj + modelo + `001` + nn + `1` + `00000001`)
 }
 
 function procCteXml(ch: string, tomador: string): string {
@@ -224,14 +225,18 @@ describe('DF-e serviços — sync CT-e/MDF-e', () => {
     }
   })
 
-  it('evento de cancelamento CT-e (110111) marca o documento CANCELADO e conta como evento', async () => {
+  it('evento de cancelamento CT-e (110111) assinado marca o documento CANCELADO e conta como evento', async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'dfe-cte-ev-'))
     const { db, close } = createDatabase(path.join(dir, 'test.db'))
     try {
       const a = createClient(db, { name: 'ALPHA LTDA', document: CNPJ_A, type: 'PJ' })
       const ch = chave('57', CNPJ_TRANS, 124)
-      const evXml = `<?xml version="1.0"?><procEventoCTe xmlns="http://www.portalfiscal.inf.br/cte" versao="4.00"><eventoCTe versao="4.00"><infEvento Id="ID110111${ch}01"><cOrgao>35</cOrgao><tpAmb>1</tpAmb><CNPJ>${CNPJ_TRANS}</CNPJ><chCTe>${ch}</chCTe><dhEvento>2026-11-21T10:00:00-03:00</dhEvento><tpEvento>110111</tpEvento><nSeqEvento>1</nSeqEvento><verEvento>4.00</verEvento><detEvento versao="1.00"><descEvento>Cancelamento</descEvento></detEvento></infEvento></eventoCTe></procEventoCTe>`
-      const evB64 = gzipSync(Buffer.from(evXml, 'utf8')).toString('base64')
+      const evXml = `<?xml version="1.0"?><procEventoCTe xmlns="http://www.portalfiscal.inf.br/cte" versao="4.00"><eventoCTe versao="4.00"><infEvento Id="ID110111${ch}01"><cOrgao>35</cOrgao><tpAmb>1</tpAmb><CNPJ>${CNPJ_TRANS}</CNPJ><chCTe>${ch}</chCTe><dhEvento>2026-11-21T10:00:00-03:00</dhEvento><tpEvento>110111</tpEvento><nSeqEvento>1</nSeqEvento><verEvento>4.00</verEvento><detEvento versao="1.00"><descEvento>Cancelamento</descEvento></detEvento></infEvento></eventoCTe><retEventoCTe versao="4.00"><infEvento Id="ID110111${ch}01"><tpAmb>1</tpAmb><chCTe>${ch}</chCTe><tpEvento>110111</tpEvento><cStat>155</cStat><xMotivo>Cancelamento homologado</xMotivo></infEvento></retEventoCTe></procEventoCTe>`
+      const evAssinado = assinarElementoDfe(evXml, {
+        material: materialAssinatura(CNPJ_TRANS),
+        elemento: 'infEvento',
+      })
+      const evB64 = gzipSync(Buffer.from(evAssinado, 'utf8')).toString('base64')
       const extra = `<docZip schema="procEventoCTe_v4.00.xsd" NSU="000000000000010">${evB64}</docZip>`
       const res = await syncServiceCompany(
         db,
@@ -247,6 +252,35 @@ describe('DF-e serviços — sync CT-e/MDF-e', () => {
       expect(res.qtdEventos).toBe(1)
       const docs = docRepo.listAllOrFiltered(db, { modelo: '57' })
       expect(docs[0]?.status).toBe('CANCELADO')
+    } finally {
+      close()
+    }
+  })
+
+  it('evento CT-e SEM assinatura vai para quarentena (nunca aplica cancelamento)', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'dfe-cte-ev-sem-assinatura-'))
+    const { db, close } = createDatabase(path.join(dir, 'test.db'))
+    try {
+      const a = createClient(db, { name: 'ALPHA LTDA', document: CNPJ_A, type: 'PJ' })
+      const ch = chave('57', CNPJ_TRANS, 125)
+      const evXml = `<?xml version="1.0"?><procEventoCTe xmlns="http://www.portalfiscal.inf.br/cte" versao="4.00"><eventoCTe versao="4.00"><infEvento Id="ID110111${ch}01"><cOrgao>35</cOrgao><tpAmb>1</tpAmb><CNPJ>${CNPJ_TRANS}</CNPJ><chCTe>${ch}</chCTe><dhEvento>2026-11-21T10:00:00-03:00</dhEvento><tpEvento>110111</tpEvento><nSeqEvento>1</nSeqEvento><verEvento>4.00</verEvento><detEvento versao="1.00"><descEvento>Cancelamento</descEvento></detEvento></infEvento></eventoCTe></procEventoCTe>`
+      const evB64 = gzipSync(Buffer.from(evXml, 'utf8')).toString('base64')
+      const extra = `<docZip schema="procEventoCTe_v4.00.xsd" NSU="000000000000010">${evB64}</docZip>`
+      const res = await syncServiceCompany(
+        db,
+        a.id,
+        CNPJ_A,
+        'cte',
+        'producao',
+        fetchReturning(procCteXml(ch, CNPJ_A), 'procCTe_v4.00.xsd', extra),
+        dir,
+        opts,
+      )
+      expect(res.qtdDocumentos).toBe(1)
+      expect(res.qtdEventos).toBe(0)
+      expect(res.qtdQuarentena).toBe(1)
+      const docs = docRepo.listAllOrFiltered(db, { modelo: '57' })
+      expect(docs[0]?.status).toBe('COMPLETO')
     } finally {
       close()
     }

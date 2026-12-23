@@ -25,6 +25,8 @@ import type { DfeProgressEvent, DfeSaidaStatus } from '@/lib/dfe-api'
 import { formatCnpjFull } from '@/lib/dfe-format'
 import { useDfeRealtimeBridge, useDfeSaidaReabrir, useDfeSaidaStatus } from '@/lib/dfe-queries'
 import { timeAgo } from '@/lib/utils'
+import { DfeRequerHumanoSection } from './dfe-requer-humano-section'
+import { DfeRuntimeControls } from './dfe-runtime-controls'
 
 /**
  * Painel "Coleta de saída": prova visual de que a fila anda (ou por que não
@@ -264,8 +266,10 @@ export function DfeSaidaStatusDialog({ companyId }: DfeSaidaStatusDialogProps) {
                 <Contador
                   rotulo="SIGA · abertas"
                   valor={abertas}
-                  detalhe={`${dados.siga.total} competência(s) no total`}
-                  tom={abertas > 0 ? 'ok' : 'neutro'}
+                  detalhe={`${dados.siga.total} competência(s) no total${
+                    dados.siga.pausadas > 0 ? ` · ${dados.siga.pausadas} empresa(s) pausada(s)` : ''
+                  }`}
+                  tom={dados.siga.pausadas > 0 ? 'alerta' : abertas > 0 ? 'ok' : 'neutro'}
                 />
                 <Contador
                   rotulo="SIGA · sem dados"
@@ -276,8 +280,18 @@ export function DfeSaidaStatusDialog({ companyId }: DfeSaidaStatusDialogProps) {
                 <Contador
                   rotulo="Chaves · prontas agora"
                   valor={dados.chaves.devidosAgora}
-                  detalhe={`${dados.chaves.total} na fila por chave`}
-                  tom={dados.chaves.devidosAgora > 0 ? 'ok' : 'neutro'}
+                  detalhe={`${dados.chaves.total} na fila · ${dados.chaves.devidosLegado} lane antiga · ${dados.chaves.devidosOrquestrador} orquestrador${
+                    dados.chaves.devidosBloqueados > 0
+                      ? ` · ${dados.chaves.devidosBloqueados} bloqueada(s)`
+                      : ''
+                  }`}
+                  tom={
+                    dados.chaves.devidosBloqueados > 0
+                      ? 'alerta'
+                      : dados.chaves.devidosAgora > 0
+                        ? 'ok'
+                        : 'neutro'
+                  }
                 />
                 <Contador
                   rotulo="SVRS · janela"
@@ -366,6 +380,14 @@ export function DfeSaidaStatusDialog({ companyId }: DfeSaidaStatusDialogProps) {
                               <div className="truncate text-[11px] text-[var(--pv-muted)]">
                                 CNPJ {formatCnpjFull(empresa.cnpj)}
                               </div>
+                              <Badge
+                                variant={empresa.pausada ? 'warning' : 'outline'}
+                                className="mt-1 max-w-full"
+                                title={empresa.motivoBloqueio ?? undefined}
+                              >
+                                {ORQUESTRADOR_LABEL[empresa.modo] ?? empresa.modo}
+                                {empresa.pausada ? ' · pausada' : ''}
+                              </Badge>
                             </TableCell>
                             <TableCell className="max-w-[220px] py-2 sm:py-2">
                               <StatusChips dados={empresa.porStatus} labels={COMPETENCIA_LABEL} />
@@ -479,6 +501,12 @@ export function DfeSaidaStatusDialog({ companyId }: DfeSaidaStatusDialogProps) {
                   <strong>
                     {ORQUESTRADOR_LABEL[dados.orquestrador.modo] ?? dados.orquestrador.modo}
                   </strong>{' '}
+                  {dados.orquestrador.modo !== dados.orquestrador.modoAmbiente
+                    ? `(ambiente: ${
+                        ORQUESTRADOR_LABEL[dados.orquestrador.modoAmbiente] ??
+                        dados.orquestrador.modoAmbiente
+                      })`
+                    : ''}{' '}
                   · {totalCasos} caso(s) no ledger
                   {dados.orquestrador.casos.length > 0
                     ? ` (${dados.orquestrador.casos
@@ -489,7 +517,39 @@ export function DfeSaidaStatusDialog({ companyId }: DfeSaidaStatusDialogProps) {
                     ? ' · em shadow o ledger só materializa: quem coleta são as lanes antigas.'
                     : ''}
                 </p>
+                {dados.orquestrador.pausaGlobal ? (
+                  <p className="text-[11px] leading-snug text-[var(--pv-warning)]">
+                    Pausado por {dados.orquestrador.pausaGlobal.ator} em{' '}
+                    {formatDateTime(dados.orquestrador.pausaGlobal.em)}:{' '}
+                    {dados.orquestrador.pausaGlobal.motivo}
+                  </p>
+                ) : null}
+                {dados.orquestrador.mandatoCorrompido ? (
+                  <p role="alert" className="text-[11px] leading-snug text-[var(--pv-danger)]">
+                    {dados.orquestrador.motivoMandato ??
+                      'Mandato ilegível: nenhuma empresa coleta até ser regravado.'}
+                  </p>
+                ) : null}
+                {dados.orquestrador.empresas.length > 0 ? (
+                  <ul className="flex flex-wrap gap-1.5">
+                    {dados.orquestrador.empresas.map((empresa) => (
+                      <li key={empresa.companyId}>
+                        <Badge variant={empresa.pausada ? 'warning' : 'outline'}>
+                          {empresa.nome ?? empresa.companyId} ·{' '}
+                          {ORQUESTRADOR_LABEL[empresa.modoEfetivo] ?? empresa.modoEfetivo}
+                          {empresa.pausa ? ' · pausada' : ''}
+                        </Badge>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
               </section>
+
+              {/* Mandato e kill switch: escrita auditada */}
+              {open ? <DfeRuntimeControls enabled={open} /> : null}
+
+              {/* Captcha/requer-humano: agrupado, retomada explícita */}
+              {open ? <DfeRequerHumanoSection enabled={open} /> : null}
 
               {/* Progresso ao vivo */}
               <section aria-label="Progresso ao vivo" className="space-y-1">

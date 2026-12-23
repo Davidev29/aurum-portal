@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   listarClientes: vi.fn(),
@@ -23,7 +23,9 @@ vi.mock('../../electron/main/dfe/repositories/dfe-documents', () => ({
 }))
 
 import { runSigaAutomaticoTick } from '../../electron/main/dfe/dfe-siga-automatica'
+import { criarMandatoRuntime, pausarOrquestrador } from '../../electron/main/dfe/dfe-saida-status'
 import { SigaNaoContribuinteError } from '../../electron/main/dfe/dfe-siga-sessao-fonte'
+import { createDatabase, type DatabaseContext } from '../../electron/main/db/database'
 
 const CNPJ = '54509552000159'
 
@@ -53,13 +55,20 @@ function chaveFake(situacao: ChaveFake['situacao']): ChaveFake {
   }
 }
 
+let ctx: DatabaseContext
+
 beforeEach(() => {
   vi.clearAllMocks()
+  ctx = createDatabase(':memory:')
+})
+
+afterEach(() => {
+  ctx.close()
 })
 
 describe('runSigaAutomaticoTick', () => {
   it('sem fonte registra não-calibrada e não consulta empresas', async () => {
-    const result = await runSigaAutomaticoTick({ db: {} as never })
+    const result = await runSigaAutomaticoTick({ db: ctx.db })
     expect(result).toEqual({
       empresas: 0,
       enfileiradas: 0,
@@ -80,7 +89,7 @@ describe('runSigaAutomaticoTick', () => {
       { id: 'c2', type: 'PJ', status: 'active', document: CNPJ, uf: null },
     ])
     mocks.listarCandidatos.mockReturnValue([{}])
-    const result = await runSigaAutomaticoTick({ db: {} as never, fonte: {} as never })
+    const result = await runSigaAutomaticoTick({ db: ctx.db, fonte: {} as never })
     expect(result.status).toBe('sem-empresas')
     expect(mocks.listarCandidatos).not.toHaveBeenCalled()
     expect(mocks.executarColetaSiga).not.toHaveBeenCalled()
@@ -91,7 +100,7 @@ describe('runSigaAutomaticoTick', () => {
       { id: 'c1', type: 'PJ', status: 'active', document: CNPJ, uf: 'CE' },
     ])
     mocks.listarCandidatos.mockReturnValue([])
-    const result = await runSigaAutomaticoTick({ db: {} as never, fonte: {} as never })
+    const result = await runSigaAutomaticoTick({ db: ctx.db, fonte: {} as never })
     expect(result.status).toBe('sem-empresas')
     expect(result.empresas).toBe(0)
     expect(mocks.executarColetaSiga).not.toHaveBeenCalled()
@@ -123,7 +132,7 @@ describe('runSigaAutomaticoTick', () => {
       ],
       totalEnfileiradas: 2,
     })
-    const result = await runSigaAutomaticoTick({ db: {} as never, fonte: {} as never })
+    const result = await runSigaAutomaticoTick({ db: ctx.db, fonte: {} as never })
     expect(result.status).toBe('ok')
     expect(result.empresas).toBe(1)
     expect(result.enfileiradas).toBe(2)
@@ -131,7 +140,7 @@ describe('runSigaAutomaticoTick', () => {
     expect(result.denegados).toBe(1)
     expect(mocks.executarColetaSiga).toHaveBeenCalledTimes(1)
     expect(mocks.upsertDocumento).toHaveBeenCalledTimes(3)
-    expect(mocks.upsertDocumento).toHaveBeenNthCalledWith(1, {} as never, {
+    expect(mocks.upsertDocumento).toHaveBeenNthCalledWith(1, ctx.db, {
       companyId: 'c1',
       chaveAcesso: expect.any(String),
       modelo: '55',
@@ -141,12 +150,12 @@ describe('runSigaAutomaticoTick', () => {
     })
     expect(mocks.upsertDocumento).toHaveBeenNthCalledWith(
       2,
-      {} as never,
+      ctx.db,
       expect.objectContaining({ status: 'CANCELADO' }),
     )
     expect(mocks.upsertDocumento).toHaveBeenNthCalledWith(
       3,
-      {} as never,
+      ctx.db,
       expect.objectContaining({ status: 'DENEGADO' }),
     )
   })
@@ -180,7 +189,7 @@ describe('runSigaAutomaticoTick', () => {
         ],
         totalEnfileiradas: 1,
       })
-    const result = await runSigaAutomaticoTick({ db: {} as never, fonte: {} as never })
+    const result = await runSigaAutomaticoTick({ db: ctx.db, fonte: {} as never })
     expect(result.erros).toBe(1)
     expect(result.enfileiradas).toBe(1)
     expect(result.porEmpresa).toHaveLength(2)
@@ -202,7 +211,7 @@ describe('runSigaAutomaticoTick', () => {
     mocks.executarColetaSiga
       .mockRejectedValueOnce(new SigaNaoContribuinteError())
       .mockResolvedValueOnce({ companyId: 'c2', cnpj: CNPJ, modelos: [], totalEnfileiradas: 0 })
-    const result = await runSigaAutomaticoTick({ db: {} as never, fonte: {} as never })
+    const result = await runSigaAutomaticoTick({ db: ctx.db, fonte: {} as never })
     expect(result.semContribuinte).toBe(1)
     expect(result.erros).toBe(0)
     expect(result.porEmpresa[0]).toMatchObject({
@@ -228,11 +237,45 @@ describe('runSigaAutomaticoTick', () => {
       totalEnfileiradas: 0,
     })
     const result = await runSigaAutomaticoTick({
-      db: {} as never,
+      db: ctx.db,
       fonte: {} as never,
       maxEmpresas: 2,
     })
     expect(result.empresas).toBe(2)
     expect(mocks.executarColetaSiga).toHaveBeenCalledTimes(2)
+  })
+
+  it('mandato bloqueia empresa pausada mesmo em ação manual, sem abrir sessão', async () => {
+    mocks.listarClientes.mockReturnValue([
+      { id: 'c1', type: 'PJ', status: 'active', document: CNPJ, uf: 'CE' },
+      { id: 'c2', type: 'PJ', status: 'active', document: CNPJ, uf: 'CE' },
+    ])
+    mocks.listarCandidatos.mockReturnValue([{}])
+    mocks.resolverAnchor.mockReturnValue(CNPJ)
+    mocks.executarColetaSiga.mockResolvedValue({
+      companyId: 'c2',
+      cnpj: CNPJ,
+      modelos: [],
+      totalEnfileiradas: 0,
+    })
+    pausarOrquestrador(ctx.db, {
+      escopo: 'empresa',
+      companyId: 'c1',
+      motivo: 'investigação',
+      ator: 'ana',
+    })
+    const result = await runSigaAutomaticoTick({
+      db: ctx.db,
+      fonte: {} as never,
+      mandato: criarMandatoRuntime({ db: ctx.db, modoAmbiente: 'shadow' }),
+    })
+    expect(result.bloqueadas).toBe(1)
+    expect(result.empresas).toBe(1)
+    expect(result.porEmpresa.find((empresa) => empresa.companyId === 'c1')).toMatchObject({
+      bloqueada: true,
+      erro: expect.stringContaining('investigação'),
+    })
+    expect(mocks.executarColetaSiga).toHaveBeenCalledTimes(1)
+    expect(mocks.executarColetaSiga.mock.calls[0]?.[0]).toMatchObject({ companyId: 'c2' })
   })
 })

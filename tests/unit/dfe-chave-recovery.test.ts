@@ -12,26 +12,29 @@ import { parseChavesNfe } from '../../electron/main/dfe/repositories/dfe-chave-j
 import {
   backfillDocumentosResumoToChaves,
   enqueueChavesText,
+  reaperDocumentosColetandoSemJob,
   runChaveRecoveryTick,
   type DfeChaveRecoveryDeps,
 } from '../../electron/main/dfe/dfe-chave-recovery'
+import { assinarElementoDfe, chaveComDv, materialAssinatura } from './dfe-signing-fixtures'
 
 const ALPHA = '11222333000181'
 
 /** Monta uma chave de 44 dígitos com o AAMM informado (posições 3–6). */
 function chaveCom(aamm: string, seq: number): string {
   const base = `35${aamm}1234567800019955001${String(seq).padStart(9, '0')}1${String(seq).padStart(8, '0')}`
-  return `${base}0`
+  return chaveComDv(base)
 }
 
-const CHAVE_OK = '35261112345678000199550030000012341000012340'
+const CHAVE_OK = chaveComDv('3526111234567800019955003000001234100001234')
 const CHAVE_PORTAL = chaveCom('2003', 2) // competência 2020-03
 const CHAVE_656 = chaveCom('2004', 3)
 
-const PROC_NFE = `<?xml version="1.0" encoding="UTF-8"?>
+function procNfeBase(chave: string): string {
+  return `<?xml version="1.0" encoding="UTF-8"?>
 <nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">
   <NFe xmlns="http://www.portalfiscal.inf.br/nfe">
-    <infNFe Id="NFe${CHAVE_OK}" versao="4.00">
+    <infNFe Id="NFe${chave}" versao="4.00">
       <ide>
         <cUF>35</cUF>
         <natOp>VENDA</natOp>
@@ -48,9 +51,18 @@ const PROC_NFE = `<?xml version="1.0" encoding="UTF-8"?>
     </infNFe>
   </NFe>
   <protNFe versao="4.00">
-    <infProt><chNFe>${CHAVE_OK}</chNFe><dhRecbto>2026-11-20T10:31:00-03:00</dhRecbto><nProt>999999999999999</nProt><cStat>100</cStat><xMotivo>Autorizado o uso da NF-e</xMotivo></infProt>
+    <infProt><chNFe>${chave}</chNFe><dhRecbto>2026-11-20T10:31:00-03:00</dhRecbto><nProt>999999999999999</nProt><cStat>100</cStat><xMotivo>Autorizado o uso da NF-e</xMotivo></infProt>
   </protNFe>
 </nfeProc>`
+}
+
+function procNfeAssinado(chave: string): string {
+  return assinarElementoDfe(procNfeBase(chave), {
+    material: materialAssinatura('12345678000199'),
+  })
+}
+
+const PROC_NFE = procNfeAssinado(CHAVE_OK)
 
 /** Fetch falso da SEFAZ: responde por chave conforme o cenário. */
 function fakeSefazFetch(): typeof fetch {
@@ -225,7 +237,7 @@ describe('recuperação de NF-e por chave — fluxo real', () => {
     const { db, close, client, tick } = setup()
     try {
       enqueueChavesText(db, { companyId: client.id, cnpj: ALPHA, text: CHAVE_PORTAL })
-      const xmlPortal = PROC_NFE.replaceAll(CHAVE_OK, CHAVE_PORTAL)
+      const xmlPortal = procNfeAssinado(CHAVE_PORTAL)
       const out = await tick({
         baixarXmlSvrs: async () => ({
           status: 'xml',
@@ -346,6 +358,60 @@ describe('reparo de documentos próprios presos com apenas resumo', () => {
       documento('d3', CHAVE_RESUMO, '11444777000161', semCert.id)
       expect(backfillDocumentosResumoToChaves(db, 5)).toBe(0)
       expect(chaveJobsRepo.list(db)).toHaveLength(0)
+    } finally {
+      close()
+    }
+  })
+
+  it('reaper retoma COLETANDO sem job quando há certificado', () => {
+    const { db, close, dono, documento } = setupResumo()
+    try {
+      documento('d4', CHAVE_RESUMO, ALPHA)
+      const agora = new Date().toISOString()
+      // Envelhece o documento além da carência de 15 min do reaper.
+      db.run(`UPDATE dfe_documents SET updated_at = '2020-01-01T00:00:00.000Z' WHERE id = 'd4'`)
+      const r = reaperDocumentosColetandoSemJob(db, agora, 5)
+      expect(r).toEqual({ retomados: 1, estacionados: 0 })
+      const job = chaveJobsRepo.getByCompanyChave(db, dono.id, CHAVE_RESUMO)
+      expect(job?.status).toBe('pendente')
+      expect(job?.origem).toBe('reaper-coletando')
+    } finally {
+      close()
+    }
+  })
+
+  it('reaper estaciona com motivo (e promove RESUMO) quando não há certificado', () => {
+    const { db, close, documento } = setupResumo()
+    try {
+      const semCert = createClient(db, {
+        type: 'PJ',
+        name: 'SEM CERT',
+        document: '11444777000161',
+      })
+      documento('d5', CHAVE_TERCEIRO, '99887766000111', semCert.id)
+      db.run(`UPDATE dfe_documents SET updated_at = '2020-01-01T00:00:00.000Z' WHERE id = 'd5'`)
+      const r = reaperDocumentosColetandoSemJob(db, new Date().toISOString(), 5)
+      expect(r).toEqual({ retomados: 0, estacionados: 1 })
+      expect(docRepo.getById(db, 'd5')?.status).toBe('RESUMO')
+      const censo = db.all<{ fingerprint: string; classe: string }>(
+        `SELECT fingerprint, classe FROM dfe_erro_censo`,
+      )
+      expect(censo).toHaveLength(1)
+      expect(censo[0]?.fingerprint).toContain('reaper:documento-coletando-sem-job')
+      expect(censo[0]?.classe).toBe('estacionado')
+    } finally {
+      close()
+    }
+  })
+
+  it('reaper ignora documento recente (coleta em andamento)', () => {
+    const { db, close, documento } = setupResumo()
+    try {
+      documento('d6', CHAVE_RESUMO, ALPHA)
+      expect(reaperDocumentosColetandoSemJob(db, new Date().toISOString(), 5)).toEqual({
+        retomados: 0,
+        estacionados: 0,
+      })
     } finally {
       close()
     }

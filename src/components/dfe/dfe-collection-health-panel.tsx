@@ -1,7 +1,7 @@
 'use client'
 
 import * as React from 'react'
-import { Activity, ChevronLeft, ChevronRight, Search } from 'lucide-react'
+import { Activity, ChevronLeft, ChevronRight, RotateCcw, Search } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -25,8 +25,10 @@ import {
   useDfeCollectionHealth,
   useDfeQuarantine,
   type DfeCollectionHealthItem,
+  type DfeQuarantineItemView,
 } from '@/lib/dfe-queries'
 import { timeAgo } from '@/lib/utils'
+import { DfeQuarantineRetomarDialog } from './dfe-quarantine-retomar-dialog'
 
 interface DfeCollectionHealthPanelProps {
   /** Empresa do filtro da Central (`null`/`'all'` = todas as empresas). */
@@ -231,6 +233,7 @@ export function DfeCollectionHealthPanel({ companyId }: DfeCollectionHealthPanel
   const [errPage, setErrPage] = React.useState(1)
 
   const [pageSize, setPageSize] = React.useState<number>(10)
+  const [retomarItem, setRetomarItem] = React.useState<DfeQuarantineItemView | null>(null)
 
   const healthItems = health.data?.items ?? []
   const pendenteCount = health.data?.pendenteCount ?? 0
@@ -600,13 +603,14 @@ export function DfeCollectionHealthPanel({ companyId }: DfeCollectionHealthPanel
                           <TableHead className="py-2 sm:py-2">Motivo</TableHead>
                           <TableHead className="py-2 sm:py-2">Serviço</TableHead>
                           <TableHead className="py-2 sm:py-2">Data</TableHead>
+                          <TableHead className="py-2 sm:py-2">Ação</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
                         {errPageItems.length === 0 ? (
                           <TableRow>
                             <TableCell
-                              colSpan={5}
+                              colSpan={6}
                               className="py-8 text-center text-[var(--pv-muted)]"
                             >
                               {quarantineTotal === 0
@@ -666,6 +670,18 @@ export function DfeCollectionHealthPanel({ companyId }: DfeCollectionHealthPanel
                                   {timeAgo(item.createdAt)}
                                 </div>
                               </TableCell>
+                              <TableCell className="whitespace-nowrap py-2 sm:py-2">
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="secondary"
+                                  onClick={() => setRetomarItem(item)}
+                                  title="Tentar reaplicar o XML cru preservado deste item"
+                                >
+                                  <RotateCcw className="h-3.5 w-3.5" aria-hidden />
+                                  Retomar…
+                                </Button>
+                              </TableCell>
                             </TableRow>
                           ))
                         )}
@@ -699,6 +715,15 @@ export function DfeCollectionHealthPanel({ companyId }: DfeCollectionHealthPanel
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <DfeQuarantineRetomarDialog
+        key={retomarItem?.id ?? 'sem-item'}
+        item={retomarItem}
+        open={retomarItem !== null}
+        onOpenChange={(aberto) => {
+          if (!aberto) setRetomarItem(null)
+        }}
+      />
     </>
   )
 }

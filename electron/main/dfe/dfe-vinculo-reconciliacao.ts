@@ -3,8 +3,11 @@ import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { sql } from 'drizzle-orm'
 import type { AppDatabase } from '../db/database'
-import { parseProcNFe } from './dfe-parser'
+import { logger } from '../logger'
 import { isCompleteDfeXml } from './dfe-storage'
+import { registrarQuarentenaDfe, servicoDoModelo, validarXmlDfe } from './dfe-ingestao'
+import { modeloFromChave } from './dfe-parser'
+import { statusDeXmlCompleto } from './dfe-status-policy'
 import * as docRepo from './repositories/dfe-documents'
 
 /**
@@ -96,18 +99,51 @@ export async function reconciliarVinculoXml(
       resultado.resumos += 1
       continue
     }
-    const parsed = parseProcNFe(texto)
-    if (!parsed?.chaveAcesso || parsed.chaveAcesso !== d.chave_acesso) {
+    // Ponto único: DV, limites, XMLDSig e posse antes de promover o vínculo.
+    // Falha não muda o status (a linha continua candidata na próxima ronda).
+    const validado = validarXmlDfe({
+      db,
+      companyId: d.company_id,
+      xml: texto,
+      posse: 'polos',
+      chaveEsperada: d.chave_acesso,
+    })
+    if (!validado.ok || validado.tipo !== 'documento') {
+      const falha = validado.ok
+        ? {
+            ok: false as const,
+            motivo: 'nao_classificavel' as const,
+            detalhe: 'documento completo esperado',
+            chaveAcesso: d.chave_acesso,
+            quarentena: true,
+          }
+        : validado
+      try {
+        await registrarQuarentenaDfe({
+          db,
+          rootPath: raiz,
+          companyId: d.company_id,
+          service: servicoDoModelo(modeloFromChave(d.chave_acesso)),
+          ambiente: 'producao',
+          cnpjConsulta: d.chave_acesso.slice(6, 20),
+          xml: texto,
+          falha,
+        })
+      } catch (err) {
+        // E2: a quarentena pode falhar (DB/disco). O XML já está no acervo
+        // (xml_path), então não se perde; o erro fica visível e a linha
+        // continua candidata na próxima ronda.
+        logger.warn('dfe.vinculo.quarentena_falhou', {
+          chaveAcesso: d.chave_acesso,
+          erro: (err instanceof Error ? err.message : String(err)).slice(0, 240),
+        })
+      }
       resultado.erros += 1
       continue
     }
-    const status =
-      parsed.status === 'CANCELADO'
-        ? 'CANCELADO'
-        : parsed.status === 'DENEGADO'
-          ? 'DENEGADO'
-          : 'COMPLETO'
+    const status = statusDeXmlCompleto(validado.resumo.status)
     const hash = createHash('sha256').update(texto).digest('hex')
+    // updateStatus aplica a política: terminal nunca regride.
     docRepo.updateStatus(db, d.id, status, d.xml_path, hash)
     resultado.promovidos += 1
   }

@@ -9,6 +9,7 @@ import { runDfeIntegritySweep } from '../../electron/main/dfe/dfe-integrity-work
 import { saveRawXml } from '../../electron/main/dfe/dfe-storage'
 import * as docRepo from '../../electron/main/dfe/repositories/dfe-documents'
 import * as nsuRepo from '../../electron/main/dfe/repositories/dfe-nsu-control'
+import { assinarElementoDfe, chaveComDv, materialAssinatura } from './dfe-signing-fixtures'
 
 const CNPJ_A = '11222333000181'
 const CNPJ_B = '12345678000195'
@@ -16,7 +17,7 @@ const CNPJ_X = '12345678000199'
 
 function chave(modelo: string, emitenteCnpj: string, numero: number): string {
   const nn = String(numero).padStart(9, '0')
-  return `35` + `2601` + emitenteCnpj + modelo + `001` + nn + `1` + `00000001` + `0`
+  return chaveComDv(`35` + `2601` + emitenteCnpj + modelo + `001` + nn + `1` + `00000001`)
 }
 
 describe('DF-e — modelos, multi-empresa e filtros', () => {
@@ -133,7 +134,8 @@ describe('DF-e — modelos, multi-empresa e filtros', () => {
         const body = String(init?.body ?? '')
         const consulted = body.match(/<CNPJ>(\d{14})<\/CNPJ>/)?.[1] ?? CNPJ_X
         const xmlDyn = xml.replace('<CNPJ>12345678000199</CNPJ>', `<CNPJ>${consulted}</CNPJ>`)
-        const b64 = Buffer.from(xmlDyn, 'utf8').toString('base64')
+        const assinado = assinarElementoDfe(xmlDyn, { material: materialAssinatura(CNPJ_X) })
+        const b64 = Buffer.from(assinado, 'utf8').toString('base64')
         return new Response(
           `<cStat>138</cStat><ultNSU>000000000000010</ultNSU><maxNSU>000000000000010</maxNSU><docZip schema="procNFe_v4.00.xsd" NSU="000000000000010">${b64}</docZip>`,
         )

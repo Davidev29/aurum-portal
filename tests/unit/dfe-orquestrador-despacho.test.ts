@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import { sql } from 'drizzle-orm'
 import { createDatabase } from '../../electron/main/db/database'
 import { createClient } from '../../electron/main/db/repositories/clients'
 import { executarTick } from '../../electron/main/dfe/orquestrador/despachante'
 import { criarRegistro } from '../../electron/main/dfe/orquestrador/registro-especialistas'
+import { caminhoDeTransicoes } from '../../electron/main/dfe/orquestrador/politica'
 import type {
   Desfecho,
   Especialista,
@@ -54,6 +56,8 @@ function deps(db: ReturnType<typeof setup>['db'], especialistas: Especialista[],
     leaseTtlMs: 10 * 60_000,
     prazoAcaoMs: 5 * 60_000,
     dono: 'teste',
+    // O default do app é shadow; estes testes exercitam o despacho real.
+    modo: 'on' as const,
   }
 }
 
@@ -210,7 +214,7 @@ describe('despachante do orquestrador', () => {
   it('falha desconhecida vai ao censo e nunca vira terminal silencioso', async () => {
     const { db, close } = setup()
     cleanup = close
-    await executarTick(
+    const resumo = await executarTick(
       deps(db, [
         fake(
           'aquisicao-xml',
@@ -219,9 +223,160 @@ describe('despachante do orquestrador', () => {
         ),
       ]),
     )
+    expect(resumo.erros).toEqual([])
     expect(censoRepo.contarAbertos(db)).toBeGreaterThan(0)
     const caso = casoRepo.listarAtivos(db)[0]!
     expect(caso.estado).toBe('estacionado')
     expect(caso.proximoEm > NOW).toBe(true)
+  })
+
+  it('sem modo explícito o default é shadow: materializa mas não invoca', async () => {
+    const { db, close } = setup()
+    cleanup = close
+    const chamadas: FatosDoCaso[] = []
+    const resumo = await executarTick({
+      ...deps(db, [
+        fake(
+          'aquisicao-xml',
+          { tipo: 'progresso', proximoEm: '2026-12-19T12:30:00.000Z' },
+          chamadas,
+        ),
+      ]),
+      modo: undefined,
+    })
+    expect(chamadas).toHaveLength(0)
+    expect(resumo.despachados).toBe(0)
+    // A projeção continua sendo materializada no modo sombra.
+    expect(casoRepo.listarAtivos(db)).toHaveLength(1)
+  })
+
+  it('honra podeAgir=false antes de invocar e estaciona com motivo nomeado', async () => {
+    const { db, close } = setup()
+    cleanup = close
+    let invocacoes = 0
+    const especialista: Especialista = {
+      id: 'aquisicao-xml',
+      versao: 'teste',
+      podeAgir: () => false,
+      agir: async () => {
+        invocacoes += 1
+        return { tipo: 'progresso', proximoEm: NOW }
+      },
+    }
+    const resumo = await executarTick(deps(db, [especialista]))
+    expect(invocacoes).toBe(0)
+    expect(resumo.estacionados).toBe(1)
+    const caso = casoRepo.listarAtivos(db)[0]!
+    expect(caso.estado).toBe('estacionado')
+    expect(caso.motivo).toBe('pode-agir-negado:aquisicao-xml')
+  })
+
+  it('progresso nunca regride de ingerido para em_coleta', async () => {
+    const { db, close, client } = setup()
+    cleanup = close
+    const { caso } = casoRepo.ensure(
+      db,
+      { tipo: 'chave', companyId: client.id, chaveAcesso: CHAVE },
+      NOW,
+    )
+    for (const passo of caminhoDeTransicoes('novo', 'ingerido')!) {
+      const atual = casoRepo.getById(db, caso.id)!
+      expect(
+        casoRepo.aplicarTransicao(db, {
+          id: atual.id,
+          de: atual.estado,
+          para: passo,
+          versaoEsperada: atual.versao,
+          agoraIso: NOW,
+        }),
+      ).toBe(true)
+    }
+    await executarTick(
+      deps(db, [
+        fake('aquisicao-xml', { tipo: 'progresso', proximoEm: '2026-12-19T12:30:00.000Z' }, []),
+      ]),
+    )
+    const depois = casoRepo.getById(db, caso.id)!
+    expect(depois.estado).toBe('ingerido')
+    expect(depois.proximoEm).toBe('2026-12-19T12:30:00.000Z')
+  })
+
+  it('resolvido sem evidência não fecha: estaciona com motivo', async () => {
+    const { db, close } = setup()
+    cleanup = close
+    await executarTick(
+      deps(db, [
+        fake('aquisicao-xml', { tipo: 'resolvido', evidencia: '   ' } as unknown as Desfecho, []),
+      ]),
+    )
+    const caso = casoRepo.listarAtivos(db)[0]!
+    expect(caso.estado).toBe('estacionado')
+    expect(caso.motivo).toBe('resolvido-sem-evidencia')
+  })
+
+  it('estacionar sem motivo ganha motivo nomeado em vez de limbo', async () => {
+    const { db, close } = setup()
+    cleanup = close
+    await executarTick(
+      deps(db, [
+        fake(
+          'aquisicao-xml',
+          { tipo: 'estacionar', motivo: '  ', recheckEm: '2026-12-20T12:00:00.000Z' },
+          [],
+        ),
+      ]),
+    )
+    const caso = casoRepo.listarAtivos(db)[0]!
+    expect(caso.estado).toBe('estacionado')
+    expect(caso.motivo).toBe('estacionado-sem-motivo')
+  })
+
+  it('sinal externo já abortado não invoca o especialista', async () => {
+    const { db, close } = setup()
+    cleanup = close
+    const chamadas: FatosDoCaso[] = []
+    const controlador = new AbortController()
+    controlador.abort()
+    await executarTick({
+      ...deps(db, [
+        fake(
+          'aquisicao-xml',
+          { tipo: 'progresso', proximoEm: '2026-12-19T12:30:00.000Z' },
+          chamadas,
+        ),
+      ]),
+      sinalAborto: controlador.signal,
+    })
+    expect(chamadas).toHaveLength(0)
+    expect(casoRepo.listarAtivos(db)[0]!.motivo).toBe('acao-abortada')
+  })
+
+  it('perda de lease no meio da ação aborta e estaciona, sem aplicar progresso', async () => {
+    const { db, close } = setup()
+    cleanup = close
+    let abortadoNoContexto = false
+    const especialista: Especialista = {
+      id: 'aquisicao-xml',
+      versao: 'teste',
+      podeAgir: () => true,
+      agir: async (_fatos, contexto) => {
+        // Outro dono toma os leases: o heartbeat não consegue mais renovar.
+        db.run(sql`DELETE FROM dfe_leases`)
+        await new Promise((resolve) => setTimeout(resolve, 60))
+        abortadoNoContexto = contexto.sinalAborto.aborted
+        return { tipo: 'progresso', proximoEm: '2026-12-19T12:30:00.000Z' }
+      },
+    }
+    const resumo = await executarTick({
+      ...deps(db, [especialista]),
+      leaseTtlMs: 60,
+      heartbeatMs: 5,
+      prazoAcaoMs: 5_000,
+    })
+    expect(abortadoNoContexto).toBe(true)
+    expect(resumo.estacionados).toBe(1)
+    const caso = casoRepo.listarAtivos(db)[0]!
+    expect(caso.estado).toBe('estacionado')
+    expect(caso.motivo).toBe('lease-perdido')
   })
 })

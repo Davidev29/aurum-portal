@@ -366,6 +366,69 @@ describe('materialização e reaper do ledger', () => {
     }
   })
 
+  it('pagina cada fonte até esvaziar: 501 linhas não ficam presas no teto de uma página', () => {
+    const { db, companyId, fechar } = cenario()
+    try {
+      for (let i = 0; i < 501; i += 1) {
+        inserirChaveJob(db, companyId, {
+          id: `job-pagina-${i}`,
+          chaveAcesso: String(i).padStart(44, '0'),
+        })
+      }
+      const resumo = materializarCasos(db, AGORA, { limite: 100 })
+      expect(resumo.casosCriados).toBe(501)
+      // Segunda ronda: tudo já tem caso, nada é relido.
+      expect(materializarCasos(db, AGORA, { limite: 100 }).casosCriados).toBe(0)
+    } finally {
+      fechar()
+    }
+  })
+
+  it('reaper estaciona caso ativo de competência já terminal por 7 dias', () => {
+    const { db, companyId, fechar } = cenario()
+    try {
+      inserirCompetencia(db, companyId, { status: 'sem-dados' })
+      const { caso } = ensure(
+        db,
+        {
+          tipo: 'competencia',
+          companyId,
+          modelo: '55',
+          competencia: '2026-11',
+          direcao: 'SAIDA',
+        },
+        AGORA,
+      )
+      const mais7Dias = '2026-12-26T12:00:00.000Z'
+      expect(materializarCasos(db, AGORA).reaperEstacionados).toBe(1)
+      expect(getById(db, caso.id)).toMatchObject({
+        estado: 'estacionado',
+        motivo: 'competencia-terminal:sem-dados',
+        proximoEm: mais7Dias,
+      })
+      // Já estacionado e fora do prazo: não reestaciona nem volta ao laço.
+      expect(materializarCasos(db, AGORA).reaperEstacionados).toBe(0)
+    } finally {
+      fechar()
+    }
+  })
+
+  it('reaper estaciona caso ativo de chave não encontrada/cancelada', () => {
+    const { db, companyId, fechar } = cenario()
+    try {
+      inserirChaveJob(db, companyId, { chaveAcesso: CHAVE_B, status: 'nao_encontrado' })
+      const { caso } = ensure(db, { tipo: 'chave', companyId, chaveAcesso: CHAVE_B }, AGORA)
+      expect(materializarCasos(db, AGORA).reaperEstacionados).toBe(1)
+      expect(getById(db, caso.id)).toMatchObject({
+        estado: 'estacionado',
+        motivo: 'fila-terminal:nao_encontrado',
+        proximoEm: '2026-12-26T12:00:00.000Z',
+      })
+    } finally {
+      fechar()
+    }
+  })
+
   it('máquina de estados: transição inválida nunca é aplicada', () => {
     const { db, companyId, fechar } = cenario()
     try {
@@ -488,6 +551,31 @@ describe('reconciliação de boot', () => {
         motivo: 'fila-sumiu',
         proximoEm: MAIS_24H,
       })
+    } finally {
+      fechar()
+    }
+  })
+
+  it('limbo (caso ativo vencido há 24 h) é reagendado no boot e não repete', () => {
+    const { db, companyId, fechar } = cenario()
+    try {
+      inserirChaveJob(db, companyId, { chaveAcesso: CHAVE_A, status: 'pendente' })
+      const { caso } = ensure(db, { tipo: 'chave', companyId, chaveAcesso: CHAVE_A }, AGORA)
+      const vencido = '2026-12-18T10:00:00.000Z'
+      expect(
+        aplicarTransicao(db, {
+          id: caso.id,
+          de: 'novo',
+          para: 'em_coleta',
+          versaoEsperada: caso.versao,
+          agoraIso: AGORA,
+          proximoEm: vencido,
+        }),
+      ).toBe(true)
+
+      expect(reconciliarNoBoot(db, AGORA)).toMatchObject({ divergencias: 1, corrigidas: 1 })
+      expect(getById(db, caso.id)?.proximoEm).toBe(AGORA)
+      expect(reconciliarNoBoot(db, AGORA)).toMatchObject({ divergencias: 0, corrigidas: 0 })
     } finally {
       fechar()
     }

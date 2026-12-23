@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import type { AppDatabase } from '../../db/database'
 import { dfeChaveJobs } from '../../db/schema'
 import type { DfeChaveJobRow } from '../../db/schema'
+import { registrar } from './dfe-fila-tentativas'
 
 /**
  * Fila durável de recuperação de NF-e por chave de acesso.
@@ -38,6 +39,7 @@ export interface DfeChaveJob {
   companyId: string
   cnpj: string
   chaveAcesso: string
+  ambiente: string
   status: DfeChaveJobStatus
   origem: string
   attempts: number
@@ -55,6 +57,7 @@ function map(row: DfeChaveJobRow): DfeChaveJob {
     companyId: row.companyId,
     cnpj: row.cnpj,
     chaveAcesso: row.chaveAcesso,
+    ambiente: row.ambiente ?? 'producao',
     status: (row.status as DfeChaveJobStatus) ?? 'pendente',
     origem: row.origem,
     attempts: row.attempts ?? 0,
@@ -118,6 +121,8 @@ export interface EnqueueChavesInput {
   cnpj: string
   chaves: string[]
   origem?: string
+  /** Ambiente da consulta (producao | homologacao). Default producao. */
+  ambiente?: string
   /**
    * Reabre job terminal/em espera longa para nova consulta. Default `false`:
    * reenfileirar a mesma chave (ex.: SIGA a cada ronda) NÃO pode zerar
@@ -140,6 +145,7 @@ export interface EnqueueChavesResult {
  */
 export function enqueue(db: AppDatabase, input: EnqueueChavesInput): EnqueueChavesResult {
   const now = new Date().toISOString()
+  const ambiente = input.ambiente ?? 'producao'
   const result: EnqueueChavesResult = {
     enfileiradas: 0,
     reabertas: 0,
@@ -153,13 +159,14 @@ export function enqueue(db: AppDatabase, input: EnqueueChavesInput): EnqueueChav
       continue
     }
     // Insert-first: o caso comum (chave nova) é uma única escrita atômica.
-    const inserted = db
+    const inserido = db
       .insert(dfeChaveJobs)
       .values({
         id: randomUUID(),
         companyId: input.companyId,
         cnpj: input.cnpj,
         chaveAcesso: chave,
+        ambiente,
         status: 'pendente',
         origem: input.origem ?? 'manual',
         attempts: 0,
@@ -173,14 +180,32 @@ export function enqueue(db: AppDatabase, input: EnqueueChavesInput): EnqueueChav
       .onConflictDoNothing()
       .returning()
       .get()
-    if (inserted) {
+    if (inserido) {
       result.enfileiradas += 1
+      registrar(db, {
+        fila: 'chave',
+        jobId: inserido.id,
+        companyId: inserido.companyId,
+        chaveAcesso: inserido.chaveAcesso,
+        evento: 'enfileirado',
+        statusAnterior: null,
+        statusNovo: 'pendente',
+        tentativa: 0,
+        motivo: inserido.origem,
+        em: now,
+      })
       continue
     }
     const existing = db
       .select()
       .from(dfeChaveJobs)
-      .where(and(eq(dfeChaveJobs.companyId, input.companyId), eq(dfeChaveJobs.chaveAcesso, chave)))
+      .where(
+        and(
+          eq(dfeChaveJobs.companyId, input.companyId),
+          eq(dfeChaveJobs.chaveAcesso, chave),
+          eq(dfeChaveJobs.ambiente, ambiente),
+        ),
+      )
       .get()
     if (!existing) continue
     const current = map(existing)
@@ -198,6 +223,7 @@ export function enqueue(db: AppDatabase, input: EnqueueChavesInput): EnqueueChav
       continue
     }
     // Reabertura explícita (ação do usuário): zera o estado de tentativa.
+    const statusAnterior = current.status
     db.update(dfeChaveJobs)
       .set({
         status: 'pendente',
@@ -210,6 +236,18 @@ export function enqueue(db: AppDatabase, input: EnqueueChavesInput): EnqueueChav
       })
       .where(eq(dfeChaveJobs.id, current.id))
       .run()
+    registrar(db, {
+      fila: 'chave',
+      jobId: current.id,
+      companyId: current.companyId,
+      chaveAcesso: current.chaveAcesso,
+      evento: 'reaberto',
+      statusAnterior,
+      statusNovo: 'pendente',
+      tentativa: 0,
+      motivo: 'reabertura explícita',
+      em: now,
+    })
     result.reabertas += 1
   }
   return result
@@ -228,11 +266,18 @@ export function getByCompanyChave(
   db: AppDatabase,
   companyId: string,
   chaveAcesso: string,
+  ambiente = 'producao',
 ): DfeChaveJob | null {
   const row = db
     .select()
     .from(dfeChaveJobs)
-    .where(and(eq(dfeChaveJobs.companyId, companyId), eq(dfeChaveJobs.chaveAcesso, chaveAcesso)))
+    .where(
+      and(
+        eq(dfeChaveJobs.companyId, companyId),
+        eq(dfeChaveJobs.chaveAcesso, chaveAcesso),
+        eq(dfeChaveJobs.ambiente, ambiente),
+      ),
+    )
     .get()
   return row ? map(row) : null
 }
@@ -350,6 +395,8 @@ export function listDue(
  * concorrentes nunca processam a mesma chave. Devolve false se outro venceu.
  */
 export function claim(db: AppDatabase, id: string, nowIso = new Date().toISOString()): boolean {
+  const antes = db.select().from(dfeChaveJobs).where(eq(dfeChaveJobs.id, id)).get()
+  if (!antes) return false
   const result = db
     .update(dfeChaveJobs)
     .set({ status: 'consultando', updatedAt: nowIso })
@@ -367,7 +414,21 @@ export function claim(db: AppDatabase, id: string, nowIso = new Date().toISOStri
       ),
     )
     .run()
-  return Number(result.changes ?? 0) > 0
+  const tomou = Number(result.changes ?? 0) > 0
+  if (tomou) {
+    registrar(db, {
+      fila: 'chave',
+      jobId: id,
+      companyId: antes.companyId,
+      chaveAcesso: antes.chaveAcesso,
+      evento: 'reivindicado',
+      statusAnterior: antes.status,
+      statusNovo: 'consultando',
+      tentativa: antes.attempts,
+      em: nowIso,
+    })
+  }
+  return tomou
 }
 
 /**
@@ -382,12 +443,14 @@ export function resetStaleConsultando(db: AppDatabase, olderThanIso: string): nu
     .where(and(eq(dfeChaveJobs.status, 'consultando'), lte(dfeChaveJobs.updatedAt, olderThanIso)))
     .all()
   const now = new Date().toISOString()
+  let recuperados = 0
   for (const row of stale) {
     const attempts = (row.attempts ?? 0) + 1
     // Crash-loop: depois do teto vira DLQ explícita (erro sem retry) em vez de
     // voltar a `pendente` para sempre.
     const terminal = attempts >= 5
-    db.update(dfeChaveJobs)
+    const result = db
+      .update(dfeChaveJobs)
       .set({
         status: terminal ? 'erro' : 'pendente',
         attempts,
@@ -397,10 +460,27 @@ export function resetStaleConsultando(db: AppDatabase, olderThanIso: string): nu
           : row.lastError,
         updatedAt: now,
       })
-      .where(eq(dfeChaveJobs.id, row.id))
+      // CAS: outro reaper pode ter recuperado a mesma linha entre o select e aqui.
+      .where(and(eq(dfeChaveJobs.id, row.id), eq(dfeChaveJobs.status, 'consultando')))
       .run()
+    if (Number(result.changes ?? 0) === 0) continue
+    recuperados += 1
+    registrar(db, {
+      fila: 'chave',
+      jobId: row.id,
+      companyId: row.companyId,
+      chaveAcesso: row.chaveAcesso,
+      evento: terminal ? 'estacionado' : 'recuperado',
+      statusAnterior: 'consultando',
+      statusNovo: terminal ? 'erro' : 'pendente',
+      tentativa: attempts,
+      motivo: terminal
+        ? 'Interrompido repetidamente durante a consulta (recuperado 5x).'
+        : 'consulta presa por queda do app',
+      em: now,
+    })
   }
-  return stale.length
+  return recuperados
 }
 
 export type DfeChaveJobPatch = Partial<
@@ -411,12 +491,30 @@ export type DfeChaveJobPatch = Partial<
 >
 
 export function patch(db: AppDatabase, id: string, input: DfeChaveJobPatch): DfeChaveJob | null {
+  const antes = db.select().from(dfeChaveJobs).where(eq(dfeChaveJobs.id, id)).get()
+  if (!antes) return null
+  const agora = new Date().toISOString()
   db.update(dfeChaveJobs)
-    .set({ ...input, updatedAt: new Date().toISOString() })
+    .set({ ...input, updatedAt: agora })
     .where(eq(dfeChaveJobs.id, id))
     .run()
   const row = db.select().from(dfeChaveJobs).where(eq(dfeChaveJobs.id, id)).get()
-  return row ? map(row) : null
+  if (!row) return null
+  if (input.status !== undefined && input.status !== antes.status) {
+    registrar(db, {
+      fila: 'chave',
+      jobId: id,
+      companyId: antes.companyId,
+      chaveAcesso: antes.chaveAcesso,
+      evento: 'liberado',
+      statusAnterior: antes.status,
+      statusNovo: input.status,
+      tentativa: input.attempts ?? antes.attempts,
+      motivo: input.lastError ?? null,
+      em: agora,
+    })
+  }
+  return map(row)
 }
 
 /**

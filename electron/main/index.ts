@@ -41,8 +41,14 @@ import { startObligationReminderScheduler } from './notifications/obligations-sc
 import { startDfeIntegrityWorker } from './dfe/dfe-integrity-worker'
 import { isAppVaultUnlocked } from './app-lock-state'
 import { startDfePortalWorker } from './dfe/dfe-portal-worker'
+import { resolverIpPortal } from './dfe/repositories/dfe-portal-consumo'
 import { startDfeSigaAutomatico } from './dfe/dfe-siga-automatica-worker'
-import { modoOrquestradorDoAmbiente } from './dfe/dfe-saida-status'
+import {
+  criarMandatoRuntime,
+  criarRuntimeOrquestrador,
+  envolverSettingsComPausaGlobal,
+  modoOrquestradorDoAmbiente,
+} from './dfe/dfe-saida-status'
 import { createDfeVerifyPool } from './dfe/dfe-worker-client'
 import { criarEspecialistas } from './dfe/orquestrador/adaptadores'
 import { criarRegistro } from './dfe/orquestrador/registro-especialistas'
@@ -558,9 +564,15 @@ if (!singleInstance) {
         // materializa; `on` despacha especialistas e assume as lanes antigas
         // (dono único do agendamento). `off` desliga tudo.
         const modoOrquestrador = modoOrquestradorDoAmbiente()
+        // Kill switch em runtime: todo worker DF-e lê os settings A CADA tick,
+        // então a pausa global vale no tick seguinte (sem reiniciar o app).
+        const getSettingsWorkers = envolverSettingsComPausaGlobal(db, () => getSettings(db))
+        // Fonte ÚNICA do estado efetivo por empresa (pausa + modo), compartilhada
+        // por TODAS as lanes: portal, chave, SIGA, status e orquestrador.
+        const mandato = criarMandatoRuntime({ db, modoAmbiente: modoOrquestrador })
         stopDfeIntegrityWorkerFn = startDfeIntegrityWorker({
           db,
-          getSettings: () => getSettings(db),
+          getSettings: getSettingsWorkers,
           isVaultUnlocked: isAppVaultUnlocked,
           broadcast,
           vault,
@@ -580,7 +592,7 @@ if (!singleInstance) {
         // outra por empresa, com lease único do certificado e sem captcha.
         stopDfePortalWorkerFn = startDfePortalWorker({
           db,
-          getSettings: () => getSettings(db),
+          getSettings: getSettingsWorkers,
           isVaultUnlocked: isAppVaultUnlocked,
           vault,
           broadcast,
@@ -596,13 +608,16 @@ if (!singleInstance) {
           // captcha não é processado; a fila antiga é migrada para chaves.
           enablePortalCe: false,
           // Mesmo worker serial, mesmo A1: drena a fila de NF-e por chave
-          // (DF-e) e a verificação diária de status antes de dormir.
-          enableChaveRecovery: modoOrquestrador !== 'on',
+          // (DF-e) e a verificação diária de status antes de dormir. As lanes
+          // ficam SEMPRE ligadas: o mandato por empresa decide quem roda
+          // (`shadow` = lane antiga; `on` = orquestrador; `off`/pausa = ninguém).
+          enableChaveRecovery: true,
           // Usa a janela SVRS inteira no tick em vez de 1 chave a cada 2 min:
           // a quota horária é o limite real e o lote para sozinho ao esgotá-la.
           maxChavesPerTick: 10,
-          enableStatusCheck: modoOrquestrador !== 'on',
+          enableStatusCheck: true,
           maxStatusPerTick: 20,
+          mandato,
         })
         // Coleta automática de chaves de saída (SAÍDA/EMISSOR) do SIGA:
         // por empresa elegível, baixa o XLSX analítico, enfileira as chaves
@@ -610,7 +625,7 @@ if (!singleInstance) {
         // calibrada este tick registra "não-calibrada" e não faz nada.
         stopDfeSigaAutomaticoFn = startDfeSigaAutomatico({
           db,
-          getSettings: () => getSettings(db),
+          getSettings: getSettingsWorkers,
           isVaultUnlocked: isAppVaultUnlocked,
           // Sessão SIGA invisível: autentica por certificado e executa a
           // exportação XLSX/baixa o arquivo por dentro do app, sem UI.
@@ -633,8 +648,9 @@ if (!singleInstance) {
           // Teto por tick com rotação: não saturar o SIGA com ~60 empresas.
           maxEmpresas: 6,
           rootPath: getSettings(db).filesRoot?.path,
-          // Em `on`, o orquestrador drena as competências: aqui só se planeja.
-          somentePlanejar: modoOrquestrador === 'on',
+          // O mandato por empresa decide: `on` só planeja (o orquestrador
+          // executa), `shadow` planeja e executa, `off`/pausa não faz nada.
+          mandato,
         })
         if (modoOrquestrador !== 'off') {
           const especialistas = criarEspecialistas({
@@ -665,14 +681,26 @@ if (!singleInstance) {
             },
             agora: () => new Date(),
           })
+          // Mandato em runtime: pausa global por getSettings, pausa/modo por
+          // empresa no gate dos especialistas e modo reavaliado a cada tick
+          // pelo getter (o worker espalha `deps` a cada volta).
+          const runtimeOrquestrador = criarRuntimeOrquestrador({
+            db,
+            modoAmbiente: modoOrquestrador,
+            getSettings: () => getSettings(db),
+            especialistas: criarRegistro(especialistas),
+            mandato,
+          })
           stopOrquestradorFn = startOrquestradorWorker({
             db,
-            getSettings: () => getSettings(db),
+            getSettings: runtimeOrquestrador.getSettings,
             isVaultUnlocked: isAppVaultUnlocked,
             agora: () => new Date(),
-            especialistas: criarRegistro(especialistas),
-            ipPortal: () => null,
-            modo: modoOrquestrador,
+            especialistas: runtimeOrquestrador.especialistas,
+            ipPortal: () => resolverIpPortal(),
+            get modo(): 'shadow' | 'on' {
+              return runtimeOrquestrador.modoAtual() === 'on' ? 'on' : 'shadow'
+            },
             tickMs: 60_000,
             bootDelayMs: 90_000,
           })

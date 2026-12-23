@@ -72,6 +72,15 @@ describe('DF-e — política de status', () => {
     expect(resolverStatusPersistido('RESUMO', 'COLETANDO')).toBe('RESUMO')
     expect(resolverStatusPersistido('COLETANDO', 'RESUMO')).toBe('RESUMO')
   })
+
+  it('D1: MANIFESTADO nunca rebaixa COMPLETO e não é apagado por status desconhecido', () => {
+    expect(resolverStatusPersistido('COMPLETO', 'MANIFESTADO')).toBe('COMPLETO')
+    expect(resolverStatusPersistido('RESUMO', 'MANIFESTADO')).toBe('MANIFESTADO')
+    expect(resolverStatusPersistido('AGUARDANDO_CIENCIA', 'MANIFESTADO')).toBe('MANIFESTADO')
+    // Status fora da escala conhecida não substitui um estado conhecido.
+    expect(resolverStatusPersistido('COMPLETO', 'STATUS_NOVO')).toBe('COMPLETO')
+    expect(resolverStatusPersistido(null, 'STATUS_NOVO')).toBe('STATUS_NOVO')
+  })
 })
 
 describe('DF-e — absorção de eventos', () => {
@@ -143,6 +152,7 @@ describe('DF-e — absorção de eventos', () => {
         tpEvento: '110110',
         nSeqEvento: '1',
         descricao: 'Carta de Correção',
+        confirmacao: 'confirmado',
       })
       expect(r).toMatchObject({ aplicado: false, ignorado: true })
       expect(docRepo.getByChave(db, empresa.id, k)?.status).toBe('COMPLETO')
@@ -171,8 +181,18 @@ describe('DF-e — absorção de eventos', () => {
         tipo: 'CT-e',
         status: 'COMPLETO',
       })
-      await absorverEventoDfe(db, { chaveAcesso: k65, tpEvento: '110112', nSeqEvento: '1' })
-      await absorverEventoDfe(db, { chaveAcesso: k57, tpEvento: '110112', nSeqEvento: '1' })
+      await absorverEventoDfe(db, {
+        chaveAcesso: k65,
+        tpEvento: '110112',
+        nSeqEvento: '1',
+        confirmacao: 'confirmado',
+      })
+      await absorverEventoDfe(db, {
+        chaveAcesso: k57,
+        tpEvento: '110112',
+        nSeqEvento: '1',
+        confirmacao: 'confirmado',
+      })
       expect(docRepo.getByChave(db, empresa.id, k65)?.status).toBe('CANCELADO')
       expect(docRepo.getByChave(db, empresa.id, k57)?.status).toBe('COMPLETO')
     } finally {

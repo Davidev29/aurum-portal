@@ -1,4 +1,5 @@
 import { parseDistribuicaoXml, type DistribuicaoResult } from './dfe-distribuicao-client'
+import { DFE_MAX_HTTP_BYTES, readResponseText } from './dfe-http-limits'
 
 /**
  * Clientes de distribuição DF-e dos Ambientes Nacionais de CT-e e MDF-e.
@@ -158,7 +159,8 @@ async function postServico(
   if (!res.ok) {
     throw new Error(`HTTP ${res.status} na distribuicao ${s.rotulo}`)
   }
-  const text = await res.text()
+  // B2: leitura com teto em bytes (nunca res.text() sem limite).
+  const text = await readResponseText(res, DFE_MAX_HTTP_BYTES)
   return anexarNsuMin(parseDistribuicaoXml(text, '000000000000000'))
 }
 

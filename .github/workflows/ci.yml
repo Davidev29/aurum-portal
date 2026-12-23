@@ -54,6 +54,13 @@ jobs:
       - name: Stress tests
         run: npm run test:stress
 
+      # Gate focado de liveness do orquestrador: o soak também roda em
+      # test:stress, mas com `if: always()` este passo mostra o veredito mesmo
+      # quando outro teste de stress (ou etapa anterior) falha.
+      - name: Liveness soak (orquestrador DfE)
+        if: always()
+        run: npm run test:liveness
+
       - name: Build
         run: npm run build
 

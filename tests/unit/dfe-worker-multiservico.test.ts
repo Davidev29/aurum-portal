@@ -11,6 +11,7 @@ import * as docRepo from '../../electron/main/dfe/repositories/dfe-documents'
 import * as nsuRepo from '../../electron/main/dfe/repositories/dfe-nsu-control'
 import * as serviceNsuRepo from '../../electron/main/dfe/repositories/dfe-service-nsu-control'
 import { DEFAULT_SETTINGS, coerceSettings } from '../../shared/settings'
+import { chaveComDv } from './dfe-signing-fixtures'
 
 const CNPJ_A = '11222333000181'
 const CNPJ_B = '12345678000195'
@@ -18,7 +19,7 @@ const CNPJ_TRANS = '22334455000166'
 
 function chave(modelo: string, emitenteCnpj: string, numero: number): string {
   const nn = String(numero).padStart(9, '0')
-  return `35` + `2601` + emitenteCnpj + modelo + `001` + nn + `1` + `00000001` + `0`
+  return chaveComDv(`35` + `2601` + emitenteCnpj + modelo + `001` + nn + `1` + `00000001`)
 }
 
 const RESP_137 =

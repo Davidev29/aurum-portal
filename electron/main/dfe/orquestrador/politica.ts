@@ -20,6 +20,14 @@ const HORA_MS = 60 * 60_000
 const LIMITE_ERRO_CRONICO = 5
 const PRAZO_CAPTCHA_MS = 24 * HORA_MS
 const PRAZO_SEM_FONTE_MS = 24 * HORA_MS
+const PRAZO_RECURSO_TERMINAL_MS = 7 * 24 * HORA_MS
+
+/**
+ * Status de fila que já são terminais para o recurso: não há chamada externa
+ * nova a fazer e o caso não pode re-despachar a cada recheck curto.
+ */
+const FILA_CHAVE_TERMINAL = new Set(['nao_encontrado', 'cancelado'])
+const COMPETENCIA_TERMINAL = new Set(['sem-dados', 'cancelado'])
 
 /** ISO de `agoraMs + deltaMs` sem consultar o relógio do processo. */
 function isoEm(agoraMs: number, deltaMs: number): string {
@@ -118,7 +126,13 @@ export function escolherDespacho(fatos: FatosDoCaso): Despacho {
     if (!fatos.documento?.xmlPath) {
       return executar('aquisicao-xml', 'completo-sem-xml', fatos)
     }
-    return executar('verificador', 'documento-completo', fatos)
+    // O guardião de integridade roda UMA vez por documento completo; depois a
+    // prova final é do verificador. Sem esse marcador o guardião se chamaria
+    // para sempre (o documento não muda entre ativações).
+    if (fatos.ultimaAcao?.agente === 'guardiao-integridade') {
+      return executar('verificador', 'documento-completo', fatos)
+    }
+    return executar('guardiao-integridade', 'integridade-pendente', fatos)
   }
 
   // 3. Janela bloqueada: aguarda exatamente até o fim do bloqueio.
@@ -158,14 +172,14 @@ export function escolherDespacho(fatos: FatosDoCaso): Despacho {
     return executar('censo-erros', 'censo-aberto', fatos)
   }
 
-  // 8. Sem documento, fila ou status não há insumo para especialista algum:
+  // 7. Sem documento, fila ou status não há insumo para especialista algum:
   //    estaciona com prazo em vez de acordar um agente de mãos vazias. Esta
   //    guarda vem antes do despacho genérico para o ramo ser alcançável.
   if (!fatos.documento && !fatos.filaChave && !fatos.competencia && !fatos.statusCheck) {
     return estacionar('sem-fonte', fatos, PRAZO_SEM_FONTE_MS)
   }
 
-  // 9. Status fiscal vencido de documento já conhecido: confirma a situação
+  // 8. Status fiscal vencido de documento já conhecido: confirma a situação
   //    antes de insistir no XML. Quando o XML falta, a aquisição tem prioridade.
   if (fatos.caso.tipo === 'chave' && fatos.documento && fatos.statusCheck) {
     const proxima = fatos.statusCheck.proximaConsultaAt
@@ -174,7 +188,21 @@ export function escolherDespacho(fatos: FatosDoCaso): Despacho {
     }
   }
 
-  // 7. Há fonte: competência lista chaves; chave adquire o XML.
+  // 9. Recurso de fila já terminal: nenhuma chamada externa nova é possível e
+  //    reservar orçamento para re-despachar seria desperdício infinito. Um
+  //    recheck longo mantém o caso vivo para quando o recurso for reaberto.
+  if (fatos.filaChave && FILA_CHAVE_TERMINAL.has(fatos.filaChave.status)) {
+    return estacionar(`fila-terminal:${fatos.filaChave.status}`, fatos, PRAZO_RECURSO_TERMINAL_MS)
+  }
+  if (fatos.competencia && COMPETENCIA_TERMINAL.has(fatos.competencia.status)) {
+    return estacionar(
+      `competencia-terminal:${fatos.competencia.status}`,
+      fatos,
+      PRAZO_RECURSO_TERMINAL_MS,
+    )
+  }
+
+  // 10. Há fonte: competência lista chaves; chave adquire o XML.
   if (fatos.caso.tipo === 'competencia') {
     return executar('coleta-competencias', 'competencia-ativa', fatos)
   }

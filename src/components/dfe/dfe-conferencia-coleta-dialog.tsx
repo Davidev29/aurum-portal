@@ -1,7 +1,7 @@
 'use client'
 
 import * as React from 'react'
-import { Ban, CheckCircle2, Clock3, Loader2, Pause, Play } from 'lucide-react'
+import { Ban, CheckCircle2, Loader2, Pause, Play } from 'lucide-react'
 import {
   Dialog,
   DialogContent,
@@ -13,15 +13,16 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { useDfeColetaCandidato, useDfeColetaProgresso } from '@/lib/dfe-queries'
 import { useDfeChaveCounts } from '@/lib/dfe-recovery-queries'
-import type { DfeColetaProgresso } from '@/lib/dfe-api'
-import { DfeColetaCandidatoLegenda, DfeColetaStatus } from './dfe-coleta-status'
+import { percentualDaColeta, type PercentualColeta } from '@/lib/dfe-percentual'
+import { DfeColetaBarra, DfeColetaCandidatoLegenda, statusEmColeta } from './dfe-coleta-status'
 
 /**
  * Central de conferência da coleta: mostra, por nota, a fase REAL vinda das
  * filas (DF-e/SVRS, portal e consulta de situação) e um resumo honesto.
  *
- * Porcentagem só quando o denominador é real (notas desta janela). Nunca
- * inventa progresso de bytes: a SEFAZ não informa o tamanho antes de entregar.
+ * A barra de cada nota usa estado persistido: 100% só com o XML arquivado no
+ * acervo do cliente. Uma nota recém-concluída permanece na janela por um
+ * minuto para o 100% ser visto antes de sair da lista.
  */
 
 export interface DfeConferenciaLinha {
@@ -29,10 +30,15 @@ export interface DfeConferenciaLinha {
   modelo: string | null
   empresa: string
   direcao?: string | null
+  status: string
+  arquivado: boolean
 }
 
 type Bucket = 'andamento' | 'espera' | 'falhas' | 'resolvidas'
 type Filtro = 'todas' | Bucket
+
+/** Tempo que uma nota concluída fica visível na conferência. */
+const RECENTE_MS = 60_000
 
 const ROTULO_BUCKET: Record<Bucket, string> = {
   andamento: 'Em andamento',
@@ -41,13 +47,11 @@ const ROTULO_BUCKET: Record<Bucket, string> = {
   resolvidas: 'Resolvidas',
 }
 
-function bucketDe(progresso: DfeColetaProgresso | null): Bucket {
-  const fase = progresso?.fase
-  if (!fase) return 'espera'
-  if (fase === 'na-fila' || fase === 'consultando' || fase === 'baixando') return 'andamento'
-  if (fase === 'aguardando' || fase === 'bloqueado') return 'espera'
-  if (fase === 'erro' || fase === 'sem-acesso') return 'falhas'
-  return 'resolvidas'
+function bucketDoPercentual(percentual: PercentualColeta): Bucket {
+  if (percentual.pct === 100) return 'resolvidas'
+  if (percentual.tom === 'falha') return 'falhas'
+  if (percentual.tom === 'espera' || percentual.tom === 'neutro') return 'espera'
+  return 'andamento'
 }
 
 function mascararChave(chave: string): string {
@@ -77,16 +81,66 @@ export function DfeConferenciaColetaDialog({
 }) {
   const [pausado, setPausado] = React.useState(false)
   const [filtro, setFiltro] = React.useState<Filtro>('todas')
+  const anterioresRef = React.useRef(new Map<string, string>())
+  const [recentes, setRecentes] = React.useState<Map<string, number>>(() => new Map())
 
   // Reset ao reabrir: sempre ao vivo, sem herdar pausa/filtro antigos.
   React.useEffect(() => {
     if (open) {
       setPausado(false)
       setFiltro('todas')
+      return
     }
+    anterioresRef.current.clear()
+    setRecentes(new Map())
   }, [open])
 
-  const chaves = React.useMemo(() => linhas.map((l) => l.chaveAcesso), [linhas])
+  // Nota que termina (COLETANDO → COMPLETO) fica um minuto na conferência:
+  // sem isso ela sairia da lista exatamente quando a barra chega a 100%.
+  React.useEffect(() => {
+    if (!open) return
+    const agora = Date.now()
+    const concluidas: string[] = []
+    for (const linha of linhas) {
+      const antes = anterioresRef.current.get(linha.chaveAcesso)
+      if (antes !== undefined && antes !== 'COMPLETO' && linha.status === 'COMPLETO') {
+        concluidas.push(linha.chaveAcesso)
+      }
+      anterioresRef.current.set(linha.chaveAcesso, linha.status)
+    }
+    if (concluidas.length === 0) return
+    setRecentes((prev) => {
+      const proximo = new Map(prev)
+      for (const chave of concluidas) if (!proximo.has(chave)) proximo.set(chave, agora)
+      return proximo
+    })
+  }, [open, linhas])
+
+  // Expira a janela mesmo sem novas linhas.
+  React.useEffect(() => {
+    if (!open || recentes.size === 0) return
+    const timer = setInterval(() => {
+      const agora = Date.now()
+      setRecentes((prev) => {
+        const proximo = new Map(prev)
+        let mudou = false
+        for (const [chave, em] of proximo) {
+          if (agora - em > RECENTE_MS) {
+            proximo.delete(chave)
+            mudou = true
+          }
+        }
+        return mudou ? proximo : prev
+      })
+    }, 5_000)
+    return () => clearInterval(timer)
+  }, [open, recentes.size])
+
+  const relevantes = React.useMemo(
+    () => linhas.filter((l) => statusEmColeta(l.status) || recentes.has(l.chaveAcesso)),
+    [linhas, recentes],
+  )
+  const chaves = React.useMemo(() => relevantes.map((l) => l.chaveAcesso), [relevantes])
   const { data: progresso, isLoading } = useDfeColetaProgresso(
     companyId,
     chaves,
@@ -101,11 +155,16 @@ export function DfeConferenciaColetaDialog({
   )
   const itens = React.useMemo(
     () =>
-      linhas.map((l) => {
+      relevantes.map((l) => {
         const p = mapa.get(l.chaveAcesso) ?? null
-        return { ...l, progresso: p, bucket: bucketDe(p) }
+        const percentual = percentualDaColeta({
+          status: l.status,
+          fase: p?.fase ?? null,
+          arquivado: l.arquivado,
+        })
+        return { ...l, progresso: p, percentual, bucket: bucketDoPercentual(percentual) }
       }),
-    [linhas, mapa],
+    [relevantes, mapa],
   )
 
   const porBucket = React.useMemo(() => {
@@ -222,44 +281,53 @@ export function DfeConferenciaColetaDialog({
               </li>
             )}
             {visiveis.map((i) => (
-              <li
-                key={i.chaveAcesso}
-                className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5"
-              >
-                <code
-                  className="font-mono text-[11px] font-semibold text-[var(--pv-text)]"
-                  title={i.chaveAcesso}
-                >
-                  {mascararChave(i.chaveAcesso)}
-                </code>
-                <Badge variant="secondary" className="px-1.5 py-0 text-[10px]">
-                  {modeloLabel(i.modelo)}
-                </Badge>
-                {i.direcao && i.direcao !== 'INDETERMINADA' && (
-                  <span className="text-[10px] uppercase tracking-wide text-[var(--pv-faint)]">
-                    {i.direcao}
-                  </span>
-                )}
-                <span className="truncate text-[11px] text-[var(--pv-muted)]">{i.empresa}</span>
-                <span className="ml-auto flex items-center gap-2">
-                  <DfeColetaStatus status="COLETANDO" progresso={i.progresso ?? undefined} />
-                  {!i.progresso && (
-                    <span className="inline-flex items-center gap-1 text-[11px] text-[var(--pv-faint)]">
-                      <Clock3 className="h-3 w-3" />
-                      sem informação ainda
+              <li key={i.chaveAcesso} className="min-w-0 space-y-1.5 py-2.5">
+                <div className="flex min-w-0 items-center gap-x-3 gap-y-1">
+                  <code
+                    className="shrink-0 font-mono text-[11px] font-semibold text-[var(--pv-text)]"
+                    title={i.chaveAcesso}
+                  >
+                    {mascararChave(i.chaveAcesso)}
+                  </code>
+                  <Badge variant="secondary" className="shrink-0 px-1.5 py-0 text-[10px]">
+                    {modeloLabel(i.modelo)}
+                  </Badge>
+                  {i.direcao && i.direcao !== 'INDETERMINADA' && (
+                    <span className="shrink-0 text-[10px] uppercase tracking-wide text-[var(--pv-faint)]">
+                      {i.direcao}
                     </span>
                   )}
+                  <span
+                    className="min-w-0 flex-1 truncate text-[11px] text-[var(--pv-muted)]"
+                    title={i.empresa}
+                  >
+                    {i.empresa}
+                  </span>
                   {i.bucket === 'resolvidas' && (
-                    <CheckCircle2 className="h-3 w-3 text-[var(--pv-success)]" />
+                    <CheckCircle2
+                      aria-label="Nota arquivada"
+                      className="h-3 w-3 shrink-0 text-[var(--pv-success)]"
+                    />
                   )}
                   {i.bucket === 'falhas' && (
-                    <Ban className="h-3 w-3 text-[var(--pv-warning,#b45309)]" />
+                    <Ban
+                      aria-label="Falha na coleta"
+                      className="h-3 w-3 shrink-0 text-[var(--pv-warning,#b45309)]"
+                    />
                   )}
-                </span>
+                </div>
+                <DfeColetaBarra
+                  status={i.status}
+                  progresso={i.progresso ?? undefined}
+                  arquivado={i.arquivado}
+                />
                 {i.progresso?.detalhe && (
-                  <span className="w-full truncate text-[10.5px] text-[var(--pv-faint)]">
+                  <p
+                    className="truncate text-[10.5px] text-[var(--pv-faint)]"
+                    title={i.progresso.detalhe}
+                  >
                     {i.progresso.detalhe}
-                  </span>
+                  </p>
                 )}
               </li>
             ))}

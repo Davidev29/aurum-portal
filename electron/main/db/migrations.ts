@@ -2383,4 +2383,131 @@ ALTER TABLE client_revenue_imports ADD COLUMN source_label TEXT;
 ALTER TABLE email_accounts ADD COLUMN receive_enabled INTEGER NOT NULL DEFAULT 1;
 `,
   },
+  // v67 - contador ÚNICO do SVRS: o orçamento durável (`dfe_orcamentos`,
+  // dimensão svrs por IP) passa a ser a única fonte de verdade. O motivo do
+  // último erro ganha coluna e o conteúdo da tabela legada `dfe_portal_consumo`
+  // é copiado para o bucket conservador `desconhecido`, de onde o primeiro uso
+  // do IP real o adota. A tabela legada NÃO é apagada (histórico).
+  {
+    version: 67,
+    name: 'svrs_contador_unico',
+    sql: `
+ALTER TABLE dfe_orcamentos ADD COLUMN ultimo_erro TEXT;
+
+INSERT INTO dfe_orcamentos
+  (dimensao, chave, janela_inicio, contagem, limite, bloqueado_ate, atualizado_em, ultimo_erro)
+SELECT 'svrs', 'desconhecido', janela_inicio, janela_count, 10, bloqueado_ate, updated_at, last_error
+  FROM dfe_portal_consumo
+ WHERE servico = 'svrs-download-xml'
+   AND NOT EXISTS (
+     SELECT 1 FROM dfe_orcamentos
+      WHERE dimensao = 'svrs' AND chave = 'desconhecido'
+   );
+`,
+  },
+  // v68 - histórico append-only por tentativa das filas fiscais. Os contadores
+  // atuais (attempts) continuam nas filas; esta tabela guarda a trilha de cada
+  // transição (enfileirado/reivindicado/liberado/recuperado/migrado) e é
+  // imutável por trigger: nada de UPDATE nem DELETE.
+  {
+    version: 68,
+    name: 'dfe_fila_tentativas',
+    sql: `
+CREATE TABLE IF NOT EXISTS dfe_fila_tentativas (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  fila TEXT NOT NULL,
+  job_id TEXT NOT NULL,
+  company_id TEXT,
+  chave_acesso TEXT,
+  evento TEXT NOT NULL,
+  status_anterior TEXT,
+  status_novo TEXT,
+  tentativa INTEGER,
+  motivo TEXT,
+  em TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS dfe_fila_tentativas_job_idx
+  ON dfe_fila_tentativas(fila, job_id, seq);
+CREATE INDEX IF NOT EXISTS dfe_fila_tentativas_em_idx
+  ON dfe_fila_tentativas(em);
+
+CREATE TRIGGER IF NOT EXISTS dfe_fila_tentativas_no_update
+BEFORE UPDATE ON dfe_fila_tentativas
+BEGIN
+  SELECT RAISE(ABORT, 'dfe_fila_tentativas e append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS dfe_fila_tentativas_no_delete
+BEFORE DELETE ON dfe_fila_tentativas
+BEGIN
+  SELECT RAISE(ABORT, 'dfe_fila_tentativas e append-only');
+END;
+`,
+  },
+  // v69 - captcha com dono: os jobs em `captcha` viram `requer-humano` com
+  // motivo e próxima verificação preservados. A história é registrada ANTES
+  // do UPDATE, linha por linha, sem apagar nada. O status antigo continua
+  // aceito na entrada (release normaliza), mas nunca volta à fila automática.
+  {
+    version: 69,
+    name: 'portal_requer_humano',
+    sql: `
+INSERT INTO dfe_fila_tentativas
+  (fila, job_id, company_id, chave_acesso, evento, status_anterior, status_novo, tentativa, motivo, em)
+SELECT 'portal', id, company_id, chave_acesso, 'migrado', 'captcha', 'requer-humano',
+       attempts,
+       COALESCE(last_error, 'captcha no portal: intervencao humana'),
+       strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  FROM dfe_portal_jobs
+ WHERE status = 'captcha';
+
+UPDATE dfe_portal_jobs
+   SET status = 'requer-humano',
+       last_error = COALESCE(last_error, 'captcha no portal: intervencao humana'),
+       next_retry_at = COALESCE(
+         next_retry_at,
+         strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+24 hours')
+       ),
+       locked_at = NULL,
+       locked_until = NULL,
+       updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+ WHERE status = 'captcha';
+`,
+  },
+  // v70 - write-once do ESTADO dos casos terminais: um caso
+  // resolvido/fundido/cancelado não muda mais de estado. Complementa a máquina
+  // de estados da aplicação no nível do banco (defesa em profundidade). Escritas
+  // de metadados (ex.: last_event_id) continuam permitidas, e o DELETE via
+  // cascade da empresa não é bloqueado para não quebrar a exclusão do cliente.
+  {
+    version: 70,
+    name: 'dfe_coleta_casos_terminal_write_once',
+    sql: `
+CREATE TRIGGER IF NOT EXISTS dfe_coleta_casos_terminal_no_transicao
+BEFORE UPDATE ON dfe_coleta_casos
+WHEN OLD.estado IN ('resolvido', 'fundido', 'cancelado')
+  AND NEW.estado IS NOT OLD.estado
+BEGIN
+  SELECT RAISE(ABORT, 'dfe_coleta_casos: estado terminal e write-once');
+END;
+`,
+  },
+  // v71 - ambiente na identidade de dfe_documents e dfe_chave_jobs: a mesma
+  // chave pode existir em produção e homologação sem uma sobrescrever a outra.
+  // Toda linha existente é produção (o app só coletou produção até aqui).
+  {
+    version: 71,
+    name: 'dfe_documents_chave_jobs_ambiente',
+    sql: `
+ALTER TABLE dfe_documents ADD COLUMN ambiente TEXT NOT NULL DEFAULT 'producao';
+DROP INDEX IF EXISTS dfe_documents_company_chave_unique;
+CREATE UNIQUE INDEX IF NOT EXISTS dfe_documents_company_chave_ambiente_unique
+  ON dfe_documents(company_id, chave_acesso, ambiente);
+
+ALTER TABLE dfe_chave_jobs ADD COLUMN ambiente TEXT NOT NULL DEFAULT 'producao';
+DROP INDEX IF EXISTS dfe_chave_jobs_company_chave_unique;
+CREATE UNIQUE INDEX IF NOT EXISTS dfe_chave_jobs_company_chave_ambiente_unique
+  ON dfe_chave_jobs(company_id, chave_acesso, ambiente);
+`,
+  },
 ]

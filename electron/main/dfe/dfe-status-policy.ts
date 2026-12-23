@@ -50,8 +50,24 @@ export function statusAposEvento(
 const RANK_COMPLETUDE: Record<string, number> = {
   COLETANDO: 0,
   RESUMO: 1,
+  // Manifestação registrada (sem XML completo): mesmo patamar de
+  // AGUARDANDO_CIENCIA. NUNCA abaixo de COMPLETO (D1: MANIFESTADO rebaixava
+  // uma nota já baixada).
+  MANIFESTADO: 2,
   AGUARDANDO_CIENCIA: 2,
   COMPLETO: 3,
+}
+
+/**
+ * Status pedido por um XML completo já validado (parse): cancelamento e
+ * denegação vêm do próprio documento; o resto é COMPLETO. A regra de não
+ * regressão fica em `resolverStatusPersistido` (aplicada na persistência).
+ */
+export function statusDeXmlCompleto(statusXml: string | null | undefined): string {
+  const s = (statusXml ?? '').trim().toUpperCase()
+  if (s === 'CANCELADO') return 'CANCELADO'
+  if (s === 'DENEGADO') return 'DENEGADO'
+  return 'COMPLETO'
 }
 
 export function resolverStatusPersistido(
@@ -63,8 +79,14 @@ export function resolverStatusPersistido(
   if (!atual) return novo ?? 'RESUMO'
   if (DFE_STATUS_TERMINAIS.has(atual)) return atual
   if (!novo) return atual
+  // Terminal recebido vence a escala (CANCELADO/DENEGADO não estão nela).
+  if (DFE_STATUS_TERMINAIS.has(novo)) return novo
   const rankAtual = RANK_COMPLETUDE[atual]
   const rankNovo = RANK_COMPLETUDE[novo]
+  // Status recebido fora da escala conhecida nunca rebaixa um estado
+  // conhecido (D1: MANIFESTADO chegava como "desconhecido" e substituía
+  // COMPLETO). Estados novos precisam entrar na escala acima.
+  if (rankNovo === undefined && rankAtual !== undefined) return atual
   if (rankAtual !== undefined && rankNovo !== undefined && rankNovo < rankAtual) return atual
   return novo
 }

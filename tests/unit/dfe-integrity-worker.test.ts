@@ -12,6 +12,7 @@ import { saveRawXml } from '../../electron/main/dfe/dfe-storage'
 import * as docRepo from '../../electron/main/dfe/repositories/dfe-documents'
 import * as nsuRepo from '../../electron/main/dfe/repositories/dfe-nsu-control'
 import {
+  aplicarPatchDocumentoComCas,
   getDfeWorkerStatus,
   ORPHAN_LOCK_TTL_MS,
   runDfeIntegritySweep,
@@ -27,9 +28,10 @@ import {
 } from '../../electron/main/dfe/dfe-sync'
 
 import forge from 'node-forge'
+import { assinarElementoDfe, materialAssinatura } from './dfe-signing-fixtures'
 
 const CHAVE_NFE_1 = '35260112345678000199550010000001231000001230'
-const CHAVE_NFE_2 = '35260198765432000188550020000004561000004565'
+const CHAVE_NFE_2 = '35260198765432000188550020000004561000004561'
 
 function makeTestPfx(cnpj: string): { pfx: Buffer; password: string } {
   const keys = forge.pki.rsa.generateKeyPair(2048)
@@ -85,6 +87,62 @@ const PROC_NFE_WITH_CFOP_XML = `<?xml version="1.0" encoding="UTF-8"?>
 </nfeProc>`
 
 describe('DF-e Worker Bot de Coleta e Integridade', () => {
+  it('D2: CAS no status nunca regrava o status antigo sobre terminal escrito entre a leitura e a gravação', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'dfe-worker-cas-'))
+    const { db, close } = createDatabase(path.join(dir, 'test.db'))
+    try {
+      const client = createClient(db, {
+        name: 'EMPRESA CAS',
+        document: '11222333000181',
+        type: 'PJ',
+      })
+      const doc = docRepo.upsert(
+        db,
+        {
+          companyId: client.id,
+          chaveAcesso: CHAVE_NFE_1,
+          modelo: '55',
+          tipo: 'NF-e',
+          status: 'COMPLETO',
+        },
+        { fast: true },
+      )
+      // Leitura antiga do worker (antes de outra lane gravar o terminal).
+      const leituraAntiga = { id: doc.id, status: 'COMPLETO' }
+      docRepo.updateStatus(db, doc.id, 'CANCELADO')
+      // Worker tenta gravar o patch calculado sobre a leitura velha.
+      const res = aplicarPatchDocumentoComCas(db, leituraAntiga, { numero: '999' }, 'RESUMO')
+      expect(res.casAplicado).toBe(false)
+      expect(res.status).toBe('CANCELADO')
+      expect(docRepo.getById(db, doc.id)?.status).toBe('CANCELADO')
+      // O restante do patch (metadados) é aplicado.
+      expect(docRepo.getById(db, doc.id)?.numero).toBe('999')
+
+      // Caminho sem corrida: CAS aplica o status desejado.
+      const doc2 = docRepo.upsert(
+        db,
+        {
+          companyId: client.id,
+          chaveAcesso: CHAVE_NFE_2,
+          modelo: '55',
+          tipo: 'NF-e',
+          status: 'RESUMO',
+        },
+        { fast: true },
+      )
+      const ok = aplicarPatchDocumentoComCas(
+        db,
+        { id: doc2.id, status: 'RESUMO' },
+        { numero: '123' },
+        'COMPLETO',
+      )
+      expect(ok.casAplicado).toBe(true)
+      expect(docRepo.getById(db, doc2.id)?.status).toBe('COMPLETO')
+    } finally {
+      close()
+    }
+  })
+
   it('destrava status running órfão (> 10 min) e limpa backoff expirado em dfe_nsu_control', async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'dfe-worker-lock-'))
     const { db, close } = createDatabase(path.join(dir, 'test.db'))
@@ -921,9 +979,12 @@ describe('DF-e Worker Bot de Coleta e Integridade', () => {
         status: 'idle',
       })
 
-      const procXmlWithDest = PROC_NFE_WITH_CFOP_XML.replace(
-        '</emit>',
-        '</emit><dest><CNPJ>11222333000181</CNPJ><xNome>Empresa Completude Por Chave LTDA</xNome></dest>',
+      const procXmlWithDest = assinarElementoDfe(
+        PROC_NFE_WITH_CFOP_XML.replace(
+          '</emit>',
+          '</emit><dest><CNPJ>11222333000181</CNPJ><xNome>Empresa Completude Por Chave LTDA</xNome></dest>',
+        ),
+        { material: materialAssinatura('98765432000188') },
       )
       const b64Proc = Buffer.from(procXmlWithDest, 'utf8').toString('base64')
       let consChNfeCalls = 0

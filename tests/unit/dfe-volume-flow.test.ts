@@ -11,13 +11,14 @@ import * as docRepo from '../../electron/main/dfe/repositories/dfe-documents'
 import * as nsuRepo from '../../electron/main/dfe/repositories/dfe-nsu-control'
 import * as inboxRepo from '../../electron/main/dfe/repositories/dfe-inbox'
 import * as jobsRepo from '../../electron/main/dfe/repositories/dfe-jobs'
+import { chaveComDv } from './dfe-signing-fixtures'
 
 const CNPJ = '11222333000181'
 const EMIT = '12345678000199'
 
 function chave55(numero: number): string {
-  return (
-    `35` + `2601` + EMIT + `55` + `001` + String(numero).padStart(9, '0') + `1` + `00000001` + `0`
+  return chaveComDv(
+    `35` + `2601` + EMIT + `55` + `001` + String(numero).padStart(9, '0') + `1` + `00000001`,
   )
 }
 

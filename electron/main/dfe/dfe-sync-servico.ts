@@ -1,5 +1,5 @@
 import { parseEvento, parseProcNFe, modeloFromChave, type DfeResumo } from './dfe-parser'
-import { isCompleteDfeXml, saveRawXml, saveInboxRawXml } from './dfe-storage'
+import { isCompleteDfeXml, saveInboxRawXml } from './dfe-storage'
 import * as inboxRepo from './repositories/dfe-inbox'
 import { enqueuePdfJob, processPdfJobs } from './dfe-pdf-queue'
 import type { DfeVerifyExecutor } from './dfe-worker-client'
@@ -28,7 +28,12 @@ import {
 import * as serviceNsuRepo from './repositories/dfe-service-nsu-control'
 import * as docRepo from './repositories/dfe-documents'
 import * as logRepo from './repositories/dfe-sync-logs'
-import { absorverEventoDfe } from './dfe-eventos'
+import {
+  ingerirEventoDfe,
+  motivoQuarentenaDfe,
+  persistirDocumentoDfe,
+  validarXmlDfe,
+} from './dfe-ingestao'
 import type { AppDatabase } from '../db/database'
 
 /**
@@ -140,8 +145,25 @@ async function saveCompleteServicoDocument(
   ownership: DfeCompanyOwnership,
 ): Promise<docRepo.DfeDocument> {
   const servico = servicoDistribuicao(servicoId)
-  const parsed = parseProcNFe(xml)
-  if (!parsed) throw new Error('documento completo ilegive (parse)')
+  // Ponto único: formato/DV, DOCTYPE/limites, parse, XMLDSig (quando presente
+  // ou obrigatória p/ NF-e/NFC-e) e posse pelos polos reais.
+  const validado = validarXmlDfe({
+    db,
+    companyId,
+    xml,
+    posse: 'polos',
+    posseEmpresa: 'qualquer',
+  })
+  if (!validado.ok || validado.tipo !== 'documento') {
+    throw validado.ok
+      ? new DfeQuarantineError('nao_classificavel', 'documento completo esperado', null)
+      : new DfeQuarantineError(
+          motivoQuarentenaDfe(validado.motivo),
+          validado.detalhe,
+          validado.chaveAcesso,
+        )
+  }
+  const parsed = validado.resumo
   if (!servico.modelosAceitos.includes(parsed.modelo)) {
     throw new Error(`modelo ${parsed.modelo} fora do servico ${servico.rotulo}`)
   }
@@ -158,8 +180,13 @@ async function saveCompleteServicoDocument(
   const clientFolder = resolveClientFolder(db, ownerCompanyId)
   const companyCnpjs = companyCnpjSet(db, ownerCompanyId, ownership)
   const ownerMain = [...companyCnpjs][0] ?? consulted
-  const stored = await saveRawXml(rootPath, ownerCompanyId, parsed.chaveAcesso, xml, {
-    overwriteIfComplete: true,
+  // Gravação por repositório e status pela política (ponto único).
+  const { doc: savedDoc } = await persistirDocumentoDfe({
+    db,
+    rootPath,
+    companyId: ownerCompanyId,
+    xml,
+    validado,
     subDir: buildDfeSubDir(
       clientFolder,
       parsed.modelo,
@@ -181,59 +208,14 @@ async function saveCompleteServicoDocument(
       ),
     ),
     fileName: buildDfeFileName(parsed.numero, 'xml', parsed.modelo),
+    nsu: nsuDoc,
+    consultaCnpj: consulted,
   })
-
-  const existing = docRepo.getByChaveRaw(db, ownerCompanyId, parsed.chaveAcesso)
-  const savedDoc = docRepo.upsert(
-    db,
-    {
-      companyId: ownerCompanyId,
-      chaveAcesso: parsed.chaveAcesso,
-      modelo: parsed.modelo,
-      tipo: parsed.tipo,
-      nsu: nsuDoc,
-      status:
-        parsed.status === 'CANCELADO'
-          ? 'CANCELADO'
-          : parsed.status === 'DENEGADO'
-            ? 'DENEGADO'
-            : 'COMPLETO',
-      emitenteCnpj: parsed.emitenteCnpj,
-      emitenteNome: parsed.emitenteNome,
-      destinatarioCnpj: parsed.destinatarioCnpj,
-      destinatarioNome: parsed.destinatarioNome,
-      tomadorCnpj: parsed.tomadorCnpj,
-      tomadorNome: parsed.tomadorNome,
-      remetenteCnpj: parsed.remetenteCnpj ?? null,
-      remetenteNome: parsed.remetenteNome ?? null,
-      expedidorCnpj: parsed.expedidorCnpj ?? null,
-      expedidorNome: parsed.expedidorNome ?? null,
-      recebedorCnpj: parsed.recebedorCnpj ?? null,
-      recebedorNome: parsed.recebedorNome ?? null,
-      consultaCnpj: consulted,
-      parserVersion: inboxRepo.DFE_INBOX_PARSER_VERSION,
-      pdfStatus: existing?.pdfStatus === 'ok' ? 'ok' : 'pendente',
-      cfop: parsed.cfop,
-      numero: parsed.numero,
-      serie: parsed.serie,
-      valorTotal: parsed.valorTotal,
-      dataEmissao: parsed.dataEmissao,
-      xmlPath: stored.relativePath,
-      xmlHash: stored.hash,
-      rawResumoJson: JSON.stringify({
-        ...parsed.raw,
-        autXmlCnpjs: parsed.autXmlCnpjs ?? [],
-        consultaCnpj: consulted,
-      }),
-    },
-    { fast: true },
-  )
 
   // PDF (DACTE/DAMDFE) pela fila \u2014 GTV-e (64) fora do escopo de layout, como hoje.
   if (parsed.modelo === '57' || parsed.modelo === '67' || parsed.modelo === '58') {
     enqueuePdfJob(db, savedDoc, { service: servicoId, priority: 100 })
   }
-  void existing
   return savedDoc
 }
 
@@ -527,25 +509,28 @@ export async function syncServiceCompany(
               }
               const safeEvName = `${ev.chaveAcesso}-ev-${ev.tpEvento}-${(d.nsu || '1').replace(/\D/g, '') || '1'}`
               const ddoc = docRepo.getByChave(db, companyId, ev.chaveAcesso)
-              // Mesma absorção da NF-e: dedupe, XML uma vez, vínculo com a
-              // nota e status por allowlist (110111/110112 = cancelado).
-              const absorvido = await absorverEventoDfe(db, {
-                chaveAcesso: ev.chaveAcesso,
-                tpEvento: ev.tpEvento,
-                descricao: ev.descricao,
+              // Mesma absorção da NF-e pelo ponto único: XMLDSig do evento,
+              // dedupe, XML uma vez, vínculo e status pela política.
+              const ingestao = await ingerirEventoDfe({
+                db,
+                companyId,
+                xml: d.xml,
+                posse: 'evento',
+                chaveEsperada: ev.chaveAcesso,
+                rootPath,
+                subDir: resolveDfeEventoSubDir(db, companyId, ev.chaveAcesso, ddoc),
+                fileName: `${safeEvName}.xml`,
                 nsu: d.nsu,
-                nSeqEvento: ev.nSeqEvento,
-                dataEvento: ev.dataEvento,
                 dfeDocumentId: ddoc?.id ?? null,
-                salvarXml: async () => {
-                  const stored = await saveRawXml(rootPath, companyId, safeEvName, d.xml, {
-                    subDir: resolveDfeEventoSubDir(db, companyId, ev.chaveAcesso, ddoc),
-                    fileName: `${safeEvName}.xml`,
-                  })
-                  return { relativePath: stored.relativePath, hash: stored.hash }
-                },
               })
-              if (absorvido.novo) qtdEv++
+              if (!ingestao.ok) {
+                throw new DfeQuarantineError(
+                  motivoQuarentenaDfe(ingestao.motivo),
+                  ingestao.detalhe,
+                  ingestao.chaveAcesso,
+                )
+              }
+              if (ingestao.absorvido.novo) qtdEv++
               else qtdDuplicados++
               inboxRepo.markApplied(db, inboxItem.id)
             } else if (isCompleteDfeXml(d.xml)) {

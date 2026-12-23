@@ -95,13 +95,14 @@ function jobFor(chave: string) {
 }
 
 describe('DF-e portal download — um job', () => {
-  it('captcha nunca é resolvido: marca captcha e agenda retry longo', async () => {
+  it('captcha nunca é resolvido: vira requer-humano com motivo e próxima verificação', async () => {
     setup()
     const job = jobFor(CHAVE)
     const outcome = await processarJobPortal(deps(), job)
     expect(outcome.status).toBe('captcha')
     const saved = jobRepo.get(db, job.id)!
-    expect(saved.status).toBe('captcha')
+    expect(saved.status).toBe('requer-humano')
+    expect(saved.lastError).toContain('captcha')
     expect(saved.nextRetryAt).toBeTruthy()
     expect(saved.lockedUntil).toBeNull()
   })
@@ -246,7 +247,7 @@ describe('DF-e portal worker — tick', () => {
     const result = await runDfePortalTick({ ...deps(), maxPerTick: 1 })
     expect(result.processed).toBe(1)
     expect(result.outcomes).toHaveLength(1)
-    expect(jobRepo.counts(db).captcha).toBe(1)
+    expect(jobRepo.counts(db)['requer-humano']).toBe(1)
     expect(jobRepo.counts(db).pendente).toBe(1)
   })
 

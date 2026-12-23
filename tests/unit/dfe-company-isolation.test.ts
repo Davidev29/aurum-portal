@@ -9,6 +9,7 @@ import { certificateClients, certificates } from '../../electron/main/db/schema'
 import { syncCompany } from '../../electron/main/dfe/dfe-sync'
 import { listDfeCertificateCandidates } from '../../electron/main/dfe/dfe-transport'
 import * as docRepo from '../../electron/main/dfe/repositories/dfe-documents'
+import { assinarElementoDfe, chaveComDv, materialAssinatura } from './dfe-signing-fixtures'
 
 /**
  * Isolamento por empresa: o certificado consulta, mas a nota é da empresa dona
@@ -25,7 +26,7 @@ const pad = (n: number) => String(n).padStart(15, '0')
 
 function chave55(emitenteCnpj: string, numero: number): string {
   const nn = String(numero).padStart(9, '0')
-  const chave = `35` + `2601` + emitenteCnpj + `55` + `001` + nn + `1` + `00000001` + `0`
+  const chave = chaveComDv(`35` + `2601` + emitenteCnpj + `55` + `001` + nn + `1` + `00000001`)
   expect(chave).toHaveLength(44)
   return chave
 }
@@ -55,7 +56,10 @@ function procNFeXml(
     `<dhRecbto>2026-11-20T10:31:00-03:00</dhRecbto><nProt>135260000000001</nProt>` +
     `<cStat>100</cStat><xMotivo>Autorizado o uso da NF-e</xMotivo></infProt></protNFe>` +
     `</nfeProc>`
-  return { chave, xml }
+  return {
+    chave,
+    xml: assinarElementoDfe(xml, { material: materialAssinatura(emitenteCnpj) }),
+  }
 }
 
 function singleBatchFetch(xml: string, schema = 'procNFe_v4.00') {

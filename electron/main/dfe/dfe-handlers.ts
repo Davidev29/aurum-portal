@@ -4,7 +4,19 @@ import path from 'node:path'
 import os from 'node:os'
 import { createHash } from 'node:crypto'
 import type { IpcMainInvokeEvent } from 'electron'
-import { IPC } from '../../../shared/contracts'
+import {
+  IPC,
+  dfeAutonomiaSnapshotSchema,
+  dfeOrquestradorControlesViewSchema,
+  dfeOrquestradorModoEmpresaInputSchema,
+  dfeOrquestradorPausaInputSchema,
+  dfeOrquestradorRetomadaInputSchema,
+  dfeQuarantineRetomarInputSchema,
+  dfeQuarantineRetomarResultSchema,
+  dfeRequerHumanoRetomarInputSchema,
+  dfeRequerHumanoRetomarResultSchema,
+  dfeRequerHumanoSnapshotSchema,
+} from '../../../shared/contracts'
 import type { AppSettings } from '../../../shared/types'
 import type { AppDatabase } from '../db/database'
 import { AppError } from '../errors'
@@ -16,7 +28,7 @@ import * as nsuRepo from './repositories/dfe-nsu-control'
 import * as serviceNsuRepo from './repositories/dfe-service-nsu-control'
 import * as syncLogRepo from './repositories/dfe-sync-logs'
 import * as inboxRepo from './repositories/dfe-inbox'
-import { syncCompany, syncAllCompanies } from './dfe-sync'
+import { retomarQuarentenaDfe, syncAllCompanies, syncCompany } from './dfe-sync'
 import { syncServiceCompany } from './dfe-sync-servico'
 import { enviarManifestacao } from './dfe-manifestacao-client'
 import { processarCiencia } from './dfe-manifestacao-job'
@@ -35,7 +47,17 @@ import * as portalJobsRepo from './repositories/dfe-portal-jobs'
 import { runDfePortalTick } from './dfe-portal-worker'
 import { enqueueChavesText, runChaveRecoveryTick } from './dfe-chave-recovery'
 import { runSigaAutomaticoTick } from './dfe-siga-automatica'
-import { montarStatusSaida, modoOrquestradorDoAmbiente } from './dfe-saida-status'
+import {
+  criarMandatoRuntime,
+  definirModoOrquestradorEmpresa,
+  montarControlesView,
+  montarStatusSaida,
+  modoOrquestradorDoAmbiente,
+  modoOrquestradorEfetivo,
+  pausarOrquestrador,
+  retomarOrquestrador,
+} from './dfe-saida-status'
+import { montarAutonomia } from './repositories/dfe-autonomia'
 import * as competenciasRepo from './repositories/dfe-siga-competencias'
 import { createSigaSessaoFonte } from './dfe-siga-sessao-fonte'
 import { isCompleteDfeXml, readStoredXml } from './dfe-storage'
@@ -259,6 +281,9 @@ async function ensureDocumentXml(
 
 export function registerDfeHandlers(deps: DfeHandlerDeps): void {
   const { handle, db } = deps
+  // Mandato em runtime compartilhado pelos disparos manuais: pausa e modo são
+  // kill switch, não podem ser contornados por um botão "rodar agora".
+  const mandato = criarMandatoRuntime({ db, modoAmbiente: modoOrquestradorDoAmbiente() })
 
   // Coalescência de eventos em massa: um sync de milhares de documentos não
   // pode emitir um `dfeChanged` por documento (o renderer invalidaria a lista
@@ -1087,6 +1112,40 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
     },
   )
 
+  // Retomada EXPLÍCITA de UM item em quarentena: relê o XML cru preservado,
+  // revalida pelo ponto único e, se passar, aplica e resolve. Em nova falha a
+  // quarentena continua aberta com a tentativa registrada (nada é apagado).
+  handle(IPC.dfe.quarantine.retomar, dfeQuarantineRetomarInputSchema, async (input) => {
+    assertEnabled(deps)
+    const item = inboxRepo.getQuarantineById(db, input.id)
+    if (!item) throw new AppError('NOT_FOUND', 'Item de quarentena nao encontrado')
+    if (item.status !== 'open') {
+      throw new AppError('VALIDATION', 'Item de quarentena ja resolvido')
+    }
+    const resultado = await retomarQuarentenaDfe(db, getRootPath(deps), input.id)
+    const depois = inboxRepo.getQuarantineById(db, input.id)
+    const view = dfeQuarantineRetomarResultSchema.parse({
+      ok: resultado.ok,
+      motivo: resultado.motivo ?? null,
+      documentId: resultado.documentId ?? null,
+      evento: resultado.evento ?? false,
+      quarentenaResolvida: resultado.quarentenaResolvida ?? false,
+      status: depois ? (depois.status === 'resolved' ? 'resolved' : 'open') : null,
+    })
+    deps.audit?.('dfe.quarantine_retomada', 'dfe_quarantine', input.id, {
+      ator: input.ator,
+      motivo: input.motivo,
+      ok: view.ok,
+      resultado: view.motivo,
+      companyId: item.companyId,
+      reasonCode: item.reasonCode,
+      quarentenaResolvida: view.quarentenaResolvida,
+      status: view.status,
+    })
+    if (view.ok) deps.broadcast?.(IPC.events.dfeChanged, { companyId: item.companyId })
+    return view
+  })
+
   handle(IPC.dfe.workerStatus, null, async () => {
     assertEnabled(deps)
     return getDfeWorkerStatus(db)
@@ -1295,6 +1354,7 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
         broadcast: deps.broadcast,
         audit: deps.audit,
         maxPerRun: input?.maxPerRun,
+        mandato,
       })
     },
   )
@@ -1377,9 +1437,11 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
         modelos: input?.modelos,
         periodoIni: input?.periodoIni,
         periodoFim: input?.periodoFim,
+        mandato,
       })
       deps.audit?.('dfe.siga_coleta_manual', 'client', input?.companyId ?? null, {
         empresas: resultado.empresas,
+        bloqueadas: resultado.bloqueadas ?? 0,
         enfileiradas: resultado.enfileiradas,
         coletando: resultado.coletando,
         denegados: resultado.denegados,
@@ -1413,7 +1475,7 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
   // não anda), sem precisar de log.
   handle(IPC.dfe.saidas.status, null, async () => {
     assertEnabled(deps)
-    return montarStatusSaida(db, { orquestradorModo: modoOrquestradorDoAmbiente() })
+    return montarStatusSaida(db, { modoAmbiente: modoOrquestradorDoAmbiente() })
   })
 
   // Reabre meses encerrados como `sem-dados`. Ação EXPLÍCITA do operador: o
@@ -1445,6 +1507,181 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
       return { reabertas }
     },
   )
+  // ---------------------------------------------------------------------------
+  // Painel de autonomia do orquestrador: snapshot AGREGADO e somente leitura
+  // (K1–K10, censo, estacionamento, fila e janela). Nunca progresso por job:
+  // um evento por caso no IPC seria um barramento disfarçado de painel.
+  // ---------------------------------------------------------------------------
+  handle(IPC.dfe.orquestrador.autonomia, null, async () => {
+    assertEnabled(deps)
+    // Modo EFETIVO (override por empresa e pausa), não só a variável do boot.
+    const snapshot = montarAutonomia(db, { modo: modoOrquestradorEfetivo(db) })
+    // Contrato estrito na fronteira: o renderer nunca recebe um zero sem
+    // evidência nem um KPI "medido" sem valor.
+    return dfeAutonomiaSnapshotSchema.parse(snapshot)
+  })
+
+  // ---------------------------------------------------------------------------
+  // Mandato e kill switch do orquestrador: leitura do estado + escrita SEMPRE
+  // auditada (ator, motivo, instante) e persistida. Pausa responde no próximo
+  // tick do worker; nada aqui dispara coleta.
+  // ---------------------------------------------------------------------------
+  const controlesView = () =>
+    dfeOrquestradorControlesViewSchema.parse(
+      montarControlesView(db, { modoAmbiente: modoOrquestradorDoAmbiente() }),
+    )
+
+  handle(IPC.dfe.orquestrador.controles, null, async () => {
+    assertEnabled(deps)
+    return controlesView()
+  })
+
+  handle(IPC.dfe.orquestrador.pausar, dfeOrquestradorPausaInputSchema, async (input) => {
+    assertEnabled(deps)
+    if (input.escopo === 'empresa' && input.companyId && !getClient(db, input.companyId)) {
+      throw new AppError('NOT_FOUND', 'Cliente nao encontrado')
+    }
+    const { antes, depois, mudou } = pausarOrquestrador(db, input)
+    deps.audit?.(
+      'dfe.orquestrador.pausa',
+      input.escopo === 'global' ? 'app' : 'client',
+      input.companyId ?? null,
+      {
+        ator: input.ator,
+        motivo: input.motivo,
+        escopo: input.escopo,
+        mudou,
+        pausaGlobalAntes: antes.pausaGlobal,
+        pausaGlobalDepois: depois.pausaGlobal,
+        pausaEmpresaAntes: input.companyId
+          ? (antes.empresas[input.companyId]?.pausa ?? null)
+          : null,
+        pausaEmpresaDepois: input.companyId
+          ? (depois.empresas[input.companyId]?.pausa ?? null)
+          : null,
+      },
+    )
+    deps.broadcast?.(IPC.events.dfeChanged, { companyId: input.companyId ?? null })
+    return controlesView()
+  })
+
+  handle(IPC.dfe.orquestrador.retomar, dfeOrquestradorRetomadaInputSchema, async (input) => {
+    assertEnabled(deps)
+    if (input.escopo === 'empresa' && input.companyId && !getClient(db, input.companyId)) {
+      throw new AppError('NOT_FOUND', 'Cliente nao encontrado')
+    }
+    const { antes, depois, mudou } = retomarOrquestrador(db, input)
+    deps.audit?.(
+      'dfe.orquestrador.retomada',
+      input.escopo === 'global' ? 'app' : 'client',
+      input.companyId ?? null,
+      {
+        ator: input.ator,
+        escopo: input.escopo,
+        mudou,
+        pausaGlobalAntes: antes.pausaGlobal,
+        pausaGlobalDepois: depois.pausaGlobal,
+        pausaEmpresaAntes: input.companyId
+          ? (antes.empresas[input.companyId]?.pausa ?? null)
+          : null,
+        pausaEmpresaDepois: input.companyId
+          ? (depois.empresas[input.companyId]?.pausa ?? null)
+          : null,
+      },
+    )
+    deps.broadcast?.(IPC.events.dfeChanged, { companyId: input.companyId ?? null })
+    return controlesView()
+  })
+
+  handle(
+    IPC.dfe.orquestrador.definirModoEmpresa,
+    dfeOrquestradorModoEmpresaInputSchema,
+    async (input) => {
+      assertEnabled(deps)
+      if (!getClient(db, input.companyId)) throw new AppError('NOT_FOUND', 'Cliente nao encontrado')
+      const { depois, modoAnterior } = definirModoOrquestradorEmpresa(db, input)
+      deps.audit?.('dfe.orquestrador.modo_empresa', 'client', input.companyId, {
+        ator: input.ator,
+        motivo: input.motivo,
+        modoAnterior,
+        modoNovo: depois.empresas[input.companyId]?.modo ?? null,
+        modoAmbiente: modoOrquestradorDoAmbiente(),
+        modoDespacho: modoOrquestradorEfetivo(db),
+      })
+      deps.broadcast?.(IPC.events.dfeChanged, { companyId: input.companyId })
+      return controlesView()
+    },
+  )
+
+  // ---------------------------------------------------------------------------
+  // Captcha / requer-humano: UMA linha por empresa e retomada explícita. O
+  // captcha nunca é resolvido pelo app: retomar apenas reenfileira os jobs;
+  // nova exigência do portal volta a estacionar em `requer-humano`.
+  // ---------------------------------------------------------------------------
+  handle(IPC.dfe.portal.requerHumano, null, async () => {
+    assertEnabled(deps)
+    const grupos = portalJobsRepo.agruparRequerHumano(db)
+    const snapshot = {
+      geradoEm: new Date().toISOString(),
+      total: grupos.reduce((acc, grupo) => acc + grupo.total, 0),
+      grupos: grupos.slice(0, 5000).map((grupo) => ({
+        companyId: grupo.companyId,
+        companyName: getClient(db, grupo.companyId)?.name ?? null,
+        portal: 'SEFAZ-CE',
+        motivos: grupo.motivos,
+        total: grupo.total,
+        proximaVerificacao: grupo.proximaVerificacao,
+      })),
+    }
+    return dfeRequerHumanoSnapshotSchema.parse(snapshot)
+  })
+
+  handle(IPC.dfe.portal.retomarRequerHumano, dfeRequerHumanoRetomarInputSchema, async (input) => {
+    assertEnabled(deps)
+    if (input.companyId && !getClient(db, input.companyId)) {
+      throw new AppError('NOT_FOUND', 'Cliente nao encontrado')
+    }
+    // Sem companyId, o botão global recoloca na fila os jobs de todas as
+    // empresas que tenham algo parado em requer-humano.
+    const alvos = input.companyId ? [input.companyId] : portalJobsRepo.empresasComRequerHumano(db)
+    const agoraIso = new Date().toISOString()
+    let retomados = 0
+    let ignorados = 0
+    for (const companyId of alvos) {
+      // Lotes sucessivos por empresa: retomar tira o job de `requer-humano`,
+      // então o próximo lote traz os seguintes. Para quando não houver
+      // progresso (jobs com lock de outro processo ocupariam a janela para
+      // sempre).
+      for (let rodada = 0; rodada < 20; rodada++) {
+        const jobs = portalJobsRepo.listarRequerHumano(db, { companyId, limite: 5000 })
+        if (jobs.length === 0) break
+        let nestaRodada = 0
+        for (const job of jobs) {
+          if (portalJobsRepo.retomarRequerHumano(db, job.id, agoraIso)) nestaRodada += 1
+        }
+        retomados += nestaRodada
+        ignorados += jobs.length - nestaRodada
+        if (nestaRodada === 0) break
+      }
+    }
+    const resultado = dfeRequerHumanoRetomarResultSchema.parse({ retomados, ignorados })
+    deps.audit?.(
+      'dfe.portal_retomar_requer_humano',
+      input.companyId ? 'client' : 'dfe_portal_jobs',
+      input.companyId ?? 'todas',
+      {
+        ator: os.userInfo().username,
+        empresas: alvos.length,
+        retomados: resultado.retomados,
+        ignorados: resultado.ignorados,
+      },
+    )
+    if (resultado.retomados > 0) {
+      for (const companyId of alvos) deps.broadcast?.(IPC.events.dfeChanged, { companyId })
+    }
+    return resultado
+  })
+
   // ---------------------------------------------------------------------------
   // Fila dedicada do portal (SIGA / 641): download por chave com o A1.
   // ---------------------------------------------------------------------------
@@ -1499,6 +1736,7 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
         broadcast: deps.broadcast,
         audit: deps.audit,
         maxPerTick: input?.maxPerTick,
+        mandato,
       })
     },
   )

@@ -7,15 +7,20 @@ import { createClient } from '../../electron/main/db/repositories/clients'
 import { dfeChaveJobs } from '../../electron/main/db/schema'
 import * as docRepo from '../../electron/main/dfe/repositories/dfe-documents'
 import { reconciliarVinculoXml } from '../../electron/main/dfe/dfe-vinculo-reconciliacao'
+import { assinarElementoDfe, chaveComDv, materialAssinatura } from './dfe-signing-fixtures'
 
 const ALPHA = '11222333000181'
-const CHAVE = '35261112345678000199550030000012341000012340'
+const CHAVE = chaveComDv('3526111234567800019955003000001234100001234')
+const EMITENTE_CHAVE = CHAVE.slice(6, 20)
 
-const PROC = `<?xml version="1.0" encoding="UTF-8"?>
+const PROC = assinarElementoDfe(
+  `<?xml version="1.0" encoding="UTF-8"?>
 <nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">
   <NFe><infNFe Id="NFe${CHAVE}" versao="4.00"><ide><mod>55</mod><serie>1</serie><nNF>1</nNF><dhEmi>2026-11-20T10:30:00-03:00</dhEmi></ide><emit><CNPJ>${ALPHA}</CNPJ><xNome>ALFA</xNome></emit><dest><CNPJ>11444777000161</CNPJ></dest><total><ICMSTot><vNF>10.00</vNF></ICMSTot></total></infNFe></NFe>
   <protNFe versao="4.00"><infProt><chNFe>${CHAVE}</chNFe><cStat>100</cStat><xMotivo>Autorizado</xMotivo></infProt></protNFe>
-</nfeProc>`
+</nfeProc>`,
+  { material: materialAssinatura(EMITENTE_CHAVE) },
+)
 
 const RESUMO = `<resNFe xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.01"><chNFe>${CHAVE}</chNFe></resNFe>`
 

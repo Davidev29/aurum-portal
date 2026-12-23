@@ -8,6 +8,7 @@ import { syncCompany } from '../../electron/main/dfe/dfe-sync'
 import * as docRepo from '../../electron/main/dfe/repositories/dfe-documents'
 import * as nsuRepo from '../../electron/main/dfe/repositories/dfe-nsu-control'
 import * as inboxRepo from '../../electron/main/dfe/repositories/dfe-inbox'
+import { dvEsperadoChave } from '../../electron/main/dfe/dfe-chave'
 
 const CNPJ = '11222333000181'
 const EMIT = '12345678000199'
@@ -15,9 +16,9 @@ const TOTAL = 20_000
 const POISON_NSU = 13_777
 
 function chave55(numero: number): string {
-  return (
-    `35` + `2601` + EMIT + `55` + `001` + String(numero).padStart(9, '0') + `1` + `00000001` + `0`
-  )
+  const base =
+    `35` + `2601` + EMIT + `55` + `001` + String(numero).padStart(9, '0') + `1` + `00000001`
+  return base + String(dvEsperadoChave(base))
 }
 
 function resumoXml(nsu: number): string {

@@ -29,6 +29,7 @@
     "format:check": "prettier --check .",
     "test": "vitest run",
     "test:stress": "vitest run --config vitest.stress.config.ts",
+    "test:liveness": "vitest run --config vitest.stress.config.ts tests/stress/dfe-orquestrador-soak.test.ts",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:e2e": "npm run build && playwright test",

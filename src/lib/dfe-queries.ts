@@ -1,5 +1,12 @@
 import * as React from 'react'
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query'
+import type {
+  DfeOrquestradorModoEmpresaInput,
+  DfeOrquestradorPausaInput,
+  DfeOrquestradorRetomadaInput,
+  DfeQuarantineRetomarInput,
+  DfeRequerHumanoRetomarInput,
+} from '@shared/contracts'
 import * as dfeApi from './dfe-api'
 import { aurumBitPortal } from './api'
 import { createThrottledTask } from './throttle'
@@ -82,6 +89,9 @@ export function useDfeColetaProgresso(
     refetchIntervalInBackground: false,
     staleTime: 0,
     gcTime: 60_000,
+    // Mudou a página/chaves: mantém o progresso anterior visível em vez de
+    // apagar a coluna inteira por um instante.
+    placeholderData: keepPreviousData,
   })
 }
 
@@ -98,6 +108,7 @@ export function useDfeColetaCandidato(companyId: string | null | undefined, enab
     refetchIntervalInBackground: false,
     staleTime: 0,
     gcTime: 60_000,
+    placeholderData: keepPreviousData,
   })
 }
 
@@ -440,6 +451,87 @@ export function useDfeSaidaStatus(enabled = true) {
     staleTime: 10_000,
     refetchInterval: enabled ? 15_000 : false,
   })
+}
+
+/**
+ * Snapshot do painel de autonomia. Como o status da saída, só polla enquanto o
+ * painel está aberto: é diagnóstico ao vivo, não um relógio permanente.
+ */
+export function useDfeOrquestradorAutonomia(enabled = true) {
+  return useQuery({
+    queryKey: ['dfe', 'orquestradorAutonomia'] as const,
+    queryFn: () => dfeApi.dfeOrquestradorAutonomia(),
+    enabled,
+    staleTime: 10_000,
+    refetchInterval: enabled ? 15_000 : false,
+  })
+}
+
+/**
+ * Mandato/kill switch do orquestrador: pausas global/por empresa e modo por
+ * empresa. Só polla com o painel aberto; toda escrita invalida a árvore DF-e.
+ */
+export function useDfeOrquestradorControles(enabled = true) {
+  return useQuery({
+    queryKey: ['dfe', 'orquestradorControles'] as const,
+    queryFn: () => dfeApi.dfeOrquestradorControles(),
+    enabled,
+    staleTime: 10_000,
+    refetchInterval: enabled ? 15_000 : false,
+  })
+}
+
+function useInvalidaDfeAoConcluir<TInput, TResult>(fn: (input: TInput) => Promise<TResult>) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['dfe'] })
+    },
+  })
+}
+
+export function useDfeOrquestradorPausar() {
+  return useInvalidaDfeAoConcluir((input: DfeOrquestradorPausaInput) =>
+    dfeApi.dfeOrquestradorPausar(input),
+  )
+}
+
+export function useDfeOrquestradorRetomar() {
+  return useInvalidaDfeAoConcluir((input: DfeOrquestradorRetomadaInput) =>
+    dfeApi.dfeOrquestradorRetomar(input),
+  )
+}
+
+export function useDfeOrquestradorDefinirModoEmpresa() {
+  return useInvalidaDfeAoConcluir((input: DfeOrquestradorModoEmpresaInput) =>
+    dfeApi.dfeOrquestradorDefinirModoEmpresa(input),
+  )
+}
+
+/** Captcha/requer-humano agrupado por empresa+motivo. */
+export function useDfeRequerHumano(enabled = true) {
+  return useQuery({
+    queryKey: ['dfe', 'requerHumano'] as const,
+    queryFn: () => dfeApi.dfeRequerHumano(),
+    enabled,
+    staleTime: 10_000,
+    refetchInterval: enabled ? 30_000 : false,
+  })
+}
+
+/** Retomada explícita de um grupo requer-humano (nunca automática). */
+export function useDfeRetomarRequerHumano() {
+  return useInvalidaDfeAoConcluir((input: DfeRequerHumanoRetomarInput) =>
+    dfeApi.dfeRetomarRequerHumano(input),
+  )
+}
+
+/** Retomada explícita de um item em quarentena. */
+export function useDfeQuarantineRetomar() {
+  return useInvalidaDfeAoConcluir((input: DfeQuarantineRetomarInput) =>
+    dfeApi.dfeQuarantineRetomar(input),
+  )
 }
 
 /** Reabre competências `sem-dados`; invalida a árvore DF-e ao terminar. */

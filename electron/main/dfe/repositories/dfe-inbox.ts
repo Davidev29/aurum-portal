@@ -262,6 +262,63 @@ export function resolveQuarantine(db: AppDatabase, inboxItemId: string): void {
     .run()
 }
 
+export function getQuarantineById(db: AppDatabase, id: string): DfeQuarantineItem | null {
+  const row = db.select().from(dfeQuarantine).where(eq(dfeQuarantine.id, id)).get()
+  return row ? mapQuarantine(row) : null
+}
+
+export function getQuarantineByInboxItemId(
+  db: AppDatabase,
+  inboxItemId: string,
+): DfeQuarantineItem | null {
+  const row = db
+    .select()
+    .from(dfeQuarantine)
+    .where(eq(dfeQuarantine.inboxItemId, inboxItemId))
+    .get()
+  return row ? mapQuarantine(row) : null
+}
+
+/**
+ * Reabre a quarentena de um item para uma nova tentativa (retomada manual ou
+ * automática). O XML cru continua em `xml_path`; nada é apagado. Retorna false
+ * quando o item não está mais em quarentena (alguém já aplicou/resolveu).
+ */
+export function reopenQuarantineForRetry(db: AppDatabase, quarantineId: string): boolean {
+  const now = nowIso()
+  const res = db
+    .update(dfeQuarantine)
+    .set({ status: 'open', resolvedAt: null, updatedAt: now })
+    .where(and(eq(dfeQuarantine.id, quarantineId), eq(dfeQuarantine.status, 'open')))
+    .run()
+  return Number(res.changes) > 0
+}
+
+/**
+ * Quarentena ABERTA do mesmo conteúdo (hash) e motivo para a empresa. Evita
+ * duplicar a fila quando a mesma falha se repete a cada tentativa de retry.
+ */
+export function findOpenQuarantineByHash(
+  db: AppDatabase,
+  companyId: string,
+  xmlHash: string,
+  reasonCode: string,
+): DfeQuarantineItem | null {
+  const row = db
+    .select()
+    .from(dfeQuarantine)
+    .where(
+      and(
+        eq(dfeQuarantine.companyId, companyId),
+        eq(dfeQuarantine.xmlHash, xmlHash),
+        eq(dfeQuarantine.reasonCode, reasonCode),
+        eq(dfeQuarantine.status, 'open'),
+      ),
+    )
+    .get()
+  return row ? mapQuarantine(row) : null
+}
+
 /** Incrementa tentativas sem mudar o estado (falha de infra durante a aplicação). */
 export function recordAttemptFailure(db: AppDatabase, id: string, reasonMessage: string): void {
   db.update(dfeInboxItems)

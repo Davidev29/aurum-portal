@@ -4,6 +4,7 @@ import { createDatabase } from '../../electron/main/db/database'
 import { createClient } from '../../electron/main/db/repositories/clients'
 import * as casoRepo from '../../electron/main/dfe/repositories/dfe-coleta-casos'
 import * as eventoRepo from '../../electron/main/dfe/repositories/dfe-coleta-eventos'
+import type { CasoEstado } from '../../electron/main/dfe/orquestrador/tipos'
 
 const CNPJ = '11222333000181'
 const CHAVE = '35261112345678000199550030000012341000012340'
@@ -146,5 +147,103 @@ describe('fundação do orquestrador (v56)', () => {
     const verificacao = eventoRepo.verificarCadeia(db)
     expect(verificacao.ok).toBe(false)
     expect(verificacao.quebradoEm).toBe(a.seq)
+  })
+
+  it('transição exige o lease_token do claim (fencing)', () => {
+    const { db, close, client } = setup()
+    cleanup = close
+    const { caso } = casoRepo.ensure(
+      db,
+      { tipo: 'chave', companyId: client.id, chaveAcesso: CHAVE },
+      NOW,
+    )
+    const claim = casoRepo.claim(db, caso.id, caso.versao, NOW)
+    expect(claim).not.toBeNull()
+    if (!claim) return
+    expect(
+      casoRepo.aplicarTransicao(db, {
+        id: caso.id,
+        de: 'novo',
+        para: 'em_coleta',
+        versaoEsperada: caso.versao + 1,
+        agoraIso: NOW,
+        leaseTokenEsperado: claim.token - 1,
+      }),
+    ).toBe(false)
+    expect(
+      casoRepo.aplicarTransicao(db, {
+        id: caso.id,
+        de: 'novo',
+        para: 'em_coleta',
+        versaoEsperada: caso.versao + 1,
+        agoraIso: NOW,
+        leaseTokenEsperado: claim.token,
+      }),
+    ).toBe(true)
+  })
+
+  it('terminal é write-once e estacionado exige motivo', () => {
+    const { db, close, client } = setup()
+    cleanup = close
+    const { caso } = casoRepo.ensure(
+      db,
+      { tipo: 'chave', companyId: client.id, chaveAcesso: CHAVE },
+      NOW,
+    )
+    // Estacionar sem motivo é recusado; com motivo é aceito.
+    expect(
+      casoRepo.aplicarTransicao(db, {
+        id: caso.id,
+        de: 'novo',
+        para: 'estacionado',
+        versaoEsperada: caso.versao,
+        agoraIso: NOW,
+      }),
+    ).toBe(false)
+    expect(
+      casoRepo.aplicarTransicao(db, {
+        id: caso.id,
+        de: 'novo',
+        para: 'estacionado',
+        versaoEsperada: caso.versao,
+        agoraIso: NOW,
+        motivo: 'captcha',
+        proximoEm: NOW,
+      }),
+    ).toBe(true)
+
+    // Do estacionado até resolvido, terminal não aceita mais escrita.
+    const caminho: CasoEstado[] = [
+      'em_coleta',
+      'xml_recebido',
+      'ingerido',
+      'conciliado',
+      'resolvido',
+    ]
+    let versao = caso.versao + 1
+    let de: CasoEstado = 'estacionado'
+    for (const para of caminho) {
+      expect(
+        casoRepo.aplicarTransicao(db, {
+          id: caso.id,
+          de,
+          para,
+          versaoEsperada: versao,
+          agoraIso: NOW,
+        }),
+      ).toBe(true)
+      de = para
+      versao += 1
+    }
+    expect(
+      casoRepo.aplicarTransicao(db, {
+        id: caso.id,
+        de: 'resolvido',
+        para: 'resolvido',
+        versaoEsperada: versao,
+        agoraIso: NOW,
+        motivo: 'reabertura indevida',
+      }),
+    ).toBe(false)
   })
 })

@@ -1,5 +1,6 @@
 import { SignedXml } from 'xml-crypto'
 import { pfxToPem } from '../nfse/infrastructure/xml-dsig'
+import { DFE_MAX_HTTP_BYTES, readResponseText } from './dfe-http-limits'
 
 const RSA_SHA1 = 'http://www.w3.org/2000/09/xmldsig#rsa-sha1'
 const INCLUSIVE_C14N = 'http://www.w3.org/TR/2001/REC-xml-c14n-20010315'
@@ -116,11 +117,12 @@ export async function enviarManifestacao(
   })
   if (!res.ok) {
     // Inclui o fault SOAP (sem dados sensíveis) para diagnóstico em log.
-    const fault = await res.text().catch(() => '')
+    // Leitura com teto em bytes (nunca res.text() sem limite).
+    const fault = await readResponseText(res, DFE_MAX_HTTP_BYTES).catch(() => '')
     const detail = fault.replace(/\s+/g, ' ').trim().slice(0, 1200)
     throw new Error(`HTTP ${res.status} na manifestacao DF-e${detail ? `: ${detail}` : ''}`)
   }
-  const text = await res.text()
+  const text = await readResponseText(res, DFE_MAX_HTTP_BYTES)
   // A resposta traz o cStat do LOTE (128 = processado) e o cStat do EVENTO
   // dentro de <infEvento> (135 = registrado e vinculado). Vale o do evento.
   const cStats = [...text.matchAll(/<cStat>([^<]+)<\/cStat>/g)].map((m) => (m[1] ?? '').trim())

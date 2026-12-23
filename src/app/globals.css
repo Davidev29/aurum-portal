@@ -595,6 +595,62 @@ body::after {
   animation: pv-fade-up 0.32s var(--pv-ease-out-expo) both;
 }
 
+/* Transição de linha na coleta: um pulso curto de cor some sozinho, para o
+ * usuário ver QUAL nota mudou sem a tabela inteira piscar. */
+@keyframes pv-row-flash {
+  0% {
+    background-color: var(--pv-accent-soft);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+@keyframes pv-row-flash-success {
+  0% {
+    background-color: var(--pv-success-soft);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+@keyframes pv-row-flash-alert {
+  0% {
+    background-color: var(--pv-warning-soft);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+tr[data-transicao] {
+  animation: pv-row-flash 2.4s ease-out;
+}
+
+tr[data-transicao='baixada'] {
+  animation-name: pv-row-flash-success;
+}
+
+tr[data-transicao='estacionou'] {
+  animation-name: pv-row-flash-alert;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  tr[data-transicao] {
+    animation: none;
+    box-shadow: inset 3px 0 0 var(--pv-accent);
+  }
+
+  tr[data-transicao='baixada'] {
+    box-shadow: inset 3px 0 0 var(--pv-success);
+  }
+
+  tr[data-transicao='estacionou'] {
+    box-shadow: inset 3px 0 0 var(--pv-warning);
+  }
+}
+
 /* Onda líquida dos steps de emissão: fica contida no pill (overflow:hidden)
  * e varre da esquerda para a direita a cada avanço de progresso. */
 @keyframes pv-step-wave {

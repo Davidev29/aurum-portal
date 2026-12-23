@@ -7,13 +7,17 @@ import {
   type DfePortalJobOutcome,
 } from './dfe-portal-download'
 import * as jobRepo from './repositories/dfe-portal-jobs'
+import * as chaveJobRepo from './repositories/dfe-chave-jobs'
 import {
   runChaveRecoveryTick,
   backfillPortalJobsToChaves,
   backfillDocumentosResumoToChaves,
+  reaperDocumentosColetandoSemJob,
   type DfeChaveRecoveryResult,
+  type ReaperDocumentosResultado,
 } from './dfe-chave-recovery'
 import { runDfeStatusTick, type DfeStatusRunnerResult } from './dfe-status-runner'
+import type { MandatoRuntime } from './dfe-saida-status'
 import {
   reconciliarVinculoXml,
   type ReconciliacaoVinculoResultado,
@@ -48,6 +52,11 @@ export interface DfePortalWorkerDeps extends DfePortalDownloadDeps {
    * Os jobs antigos continuam no banco e são migrados para `dfe_chave_jobs`.
    */
   enablePortalCe?: boolean
+  /**
+   * Mandato em runtime (pausa global/por empresa e modo efetivo), compartilhado
+   * com as lanes de chave e status. Empresa bloqueada não é reivindicada.
+   */
+  mandato?: MandatoRuntime
 }
 
 export interface DfePortalTickResult {
@@ -55,10 +64,18 @@ export interface DfePortalTickResult {
   skipped?: string
   processed: number
   recovered: number
+  /** Jobs antigos estacionados como requer-humano (portal desligado). */
+  estacionados: number
+  /** Jobs adiados (15 min) por pausa global/empresa ou mandato ilegível. */
+  pausadas: number
+  /** Jobs pulados por modo `on`/`off` (linha intocada: dono é outro). */
+  bloqueadasPorModo: number
   outcomes: DfePortalJobOutcome[]
   errors: string[]
   /** Resumo da lane de recuperação por chave (quando habilitada). */
   chaves?: DfeChaveRecoveryResult
+  /** Reaper de documentos COLETANDO sem job (retomada ou estacionamento). */
+  documentos?: ReaperDocumentosResultado
   /** Resumo da lane de verificação de status (quando habilitada). */
   status?: DfeStatusRunnerResult
   /** Reparo de vínculo documento × arquivo já baixado. */
@@ -72,6 +89,9 @@ export async function runDfePortalTick(deps: DfePortalWorkerDeps): Promise<DfePo
     ranAt: nowIso,
     processed: 0,
     recovered: 0,
+    estacionados: 0,
+    pausadas: 0,
+    bloqueadasPorModo: 0,
     outcomes: [],
     errors: [],
   }
@@ -80,8 +100,28 @@ export async function runDfePortalTick(deps: DfePortalWorkerDeps): Promise<DfePo
   if (!deps.isVaultUnlocked()) return { ...base, skipped: 'cofre-bloqueado' }
 
   let recovered = 0
+  let estacionados = 0
   try {
     recovered = jobRepo.recoverStale(deps.db, nowIso)
+    // Fila por chave presa em `consultando` (queda durante a consulta) é
+    // recuperada mesmo com a lane legada desligada: retoma ou estaciona com
+    // motivo no teto, nunca fica no limbo.
+    recovered += chaveJobRepo.resetStaleConsultando(
+      deps.db,
+      // 30 min: uma consulta SIGA longa não pode ser dada como morta; queda
+      // real fica parada muito mais tempo que isso.
+      new Date(nowMs - 30 * 60_000).toISOString(),
+    )
+    if (deps.enablePortalCe === false) {
+      // Lane do portal desligada: jobs antigos sem saída automática não podem
+      // ficar "pendentes" para sempre sem motivo nem prazo.
+      estacionados = jobRepo.estacionarSemPortal(
+        deps.db,
+        nowIso,
+        'portal CE desativado (captcha): requer decisão humana ou rota por chave',
+        100,
+      )
+    }
   } catch (err) {
     base.errors.push(`recover:${err instanceof Error ? err.message : String(err)}`.slice(0, 200))
   }
@@ -99,9 +139,29 @@ export async function runDfePortalTick(deps: DfePortalWorkerDeps): Promise<DfePo
 
   for (const job of jobs) {
     if (deps.shouldStop?.()) break
+    // Mandato: a empresa não é reivindicada. Pausa adia o job 15 min sem
+    // tentativa, sem lease e sem portal; modo `on`/`off` só pula (o job é do
+    // orquestrador ou está desligado, não se mexe nele).
+    const estado = deps.mandato?.estado(job.companyId)
+    if (estado?.pausada) {
+      try {
+        jobRepo.release(deps.db, job.id, {
+          status: job.status,
+          nextRetryAt: deps.mandato!.recheckEm(nowMs),
+        })
+      } catch {
+        /* adiamento nunca derruba o tick */
+      }
+      base.pausadas += 1
+      continue
+    }
+    if (estado && estado.modo !== 'shadow') {
+      base.bloqueadasPorModo += 1
+      continue
+    }
     try {
       // Lease por empresa: SIGA e portal nunca usam o mesmo A1 juntos.
-      const outcome = await withCompanyLease(job.companyId, async () => {
+      const outcome = await withCompanyLease(deps.db, job.companyId, async () => {
         if (!jobRepo.claim(deps.db, job.id, nowIso, PORTAL_LEASE_MS)) return null
         return processarJobPortal(deps, job)
       })
@@ -141,12 +201,15 @@ export async function runDfePortalTick(deps: DfePortalWorkerDeps): Promise<DfePo
   // depois (nunca em paralelo) e compartilham o breaker anti-656.
   // ---------------------------------------------------------------------
   let chaves: DfeChaveRecoveryResult | undefined
+  let documentos: ReaperDocumentosResultado | undefined
   if (!deps.shouldStop?.() && deps.enableChaveRecovery) {
     try {
       // Migra aos poucos o limbo do portal (captcha) para o caminho DF-e.
       backfillPortalJobsToChaves(deps.db, 50)
       // Devolve à fila documentos próprios presos com apenas resumo no acervo.
       backfillDocumentosResumoToChaves(deps.db, 50)
+      // Nenhum documento fica "Em coleta" sem job: retoma ou estaciona com motivo.
+      documentos = reaperDocumentosColetandoSemJob(deps.db, nowIso, 20)
       chaves = await runChaveRecoveryTick({
         db: deps.db,
         getSettings: deps.getSettings,
@@ -158,6 +221,7 @@ export async function runDfePortalTick(deps: DfePortalWorkerDeps): Promise<DfePo
         maxPerRun: deps.maxChavesPerTick ?? 5,
         pacingMs: 1_500,
         now: deps.now,
+        mandato: deps.mandato,
       })
     } catch (err) {
       base.errors.push(`chaves:${err instanceof Error ? err.message : String(err)}`.slice(0, 200))
@@ -184,19 +248,26 @@ export async function runDfePortalTick(deps: DfePortalWorkerDeps): Promise<DfePo
         now: deps.now,
         maxPerTick: deps.maxStatusPerTick ?? 20,
         rootPath: settings.filesRoot?.path,
+        mandato: deps.mandato,
       })
     } catch (err) {
       base.errors.push(`status:${err instanceof Error ? err.message : String(err)}`.slice(0, 200))
     }
   }
 
-  if (base.processed > 0 || recovered > 0 || base.errors.length > 0) {
+  if (
+    base.processed > 0 ||
+    recovered > 0 ||
+    estacionados > 0 ||
+    base.pausadas > 0 ||
+    base.errors.length > 0
+  ) {
     deps.broadcast?.(IPC.events.dfeProgress, {
       stage: base.errors.length > 0 ? 'error' : 'completed',
-      message: `Fila do portal: ${base.processed} processado(s) · ${recovered} recuperado(s)${base.errors.length ? ` · ${base.errors.length} erro(s)` : ''}.`,
+      message: `Fila do portal: ${base.processed} processado(s) · ${recovered} recuperado(s) · ${base.pausadas} adiado(s) pelo mandato${base.errors.length ? ` · ${base.errors.length} erro(s)` : ''}.`,
     })
   }
-  return { ...base, recovered, chaves, status, vinculo }
+  return { ...base, recovered, estacionados, chaves, documentos, status, vinculo }
 }
 
 let activeStop: (() => Promise<void>) | null = null
