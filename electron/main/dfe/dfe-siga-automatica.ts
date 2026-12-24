@@ -97,7 +97,7 @@ const MODELOTIPO: Record<'55' | '65', { modelo: '55' | '65'; tipo: string }> = {
 /** Cria (ou confirma) o registro do documento para uma chave coletada. */
 function registrarDocumentoPendente(
   db: AppDatabase,
-  input: { companyId: string; chave: SigaChaveExtraida },
+  input: { companyId: string; chave: SigaChaveExtraida; consultaCnpj?: string | null },
 ): void {
   const meta = MODELOTIPO[input.chave.modelo]
   const status =
@@ -106,6 +106,10 @@ function registrarDocumentoPendente(
       : input.chave.situacao === 'denegada'
         ? 'DENEGADO'
         : 'COLETANDO'
+  // Proveniência: a coleta SIGA é feita pelo CNPJ-âncora da empresa (que pode
+  // ser o e-CNPJ da contabilidade vinculado ao cliente). Gravar esse CNPJ como
+  // consulta preserva a rastreabilidade e evita que a nota seja tratada como
+  // coletada pelo próprio emitente quando não for.
   documentsRepo.upsert(db, {
     companyId: input.companyId,
     chaveAcesso: input.chave.chaveAcesso,
@@ -113,6 +117,7 @@ function registrarDocumentoPendente(
     tipo: meta.tipo,
     status,
     emitenteCnpj: input.chave.emitenteCnpj,
+    consultaCnpj: input.consultaCnpj ?? null,
   })
 }
 
@@ -292,6 +297,7 @@ export async function runSigaAutomaticoTick(
           registrarDocumentoPendente(deps.db, {
             companyId,
             chave,
+            consultaCnpj: anchor,
           })
         }
       }

@@ -147,6 +147,7 @@ describe('runSigaAutomaticoTick', () => {
       tipo: 'NF-e',
       status: 'COLETANDO',
       emitenteCnpj: CNPJ,
+      consultaCnpj: CNPJ,
     })
     expect(mocks.upsertDocumento).toHaveBeenNthCalledWith(
       2,
