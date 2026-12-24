@@ -337,7 +337,7 @@ describe('ponta a ponta: SIGA → fila de chaves → SVRS → ingestão', () => 
       expect(t1.errors).toEqual([])
       expect(t1.estacionados).toBe(1)
       expect(t1.documentos?.retomados).toBe(1)
-      expect(portalJobsRepo.listarRequerHumano(db, { limite: 10 })[0]?.status).toBe('requer-humano')
+      expect(portalJobsRepo.counts(db)['requer-humano']).toBe(1)
       const retomado = chaveJobsRepo.getByCompanyChave(db, client.id, chaveReaper)!
       expect(retomado.origem).toBe('reaper-coletando')
       expect(retomado.status).toBe('erro')
