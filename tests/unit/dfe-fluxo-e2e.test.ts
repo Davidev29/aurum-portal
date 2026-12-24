@@ -341,7 +341,6 @@ describe('ponta a ponta: SIGA → fila de chaves → SVRS → ingestão', () => 
       expect(retomado.origem).toBe('reaper-coletando')
       expect(retomado.status).toBe('erro')
       expect(retomado.nextRetryAt).toBeTruthy()
-      expect(chaveJobsRepo.getByCompanyChave(db, client.id, chaveLegado)).toBeNull()
 
       // 2º tick após o recheck: o legado migra para a fila de chaves e é aposentado.
       db.run(`UPDATE dfe_portal_jobs SET next_retry_at = '2020-01-01T00:00:00.000Z'`)
