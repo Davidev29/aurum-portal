@@ -9,6 +9,9 @@ import type { ContextoAcao, Desfecho, Especialista, FatosDoCaso } from '../tipos
  * captcha estaciona o caso. Nunca lança: exceção da dependência vira `Desfecho`.
  */
 export interface AquisicaoXmlDeps {
+  // Fronteira deliberadamente tolerante: status fora do vocabulário conhecido
+  // vira falha DESCONHECIDO no `switch`, nunca exceção. O produtor tipado é
+  // `ChaveDoCasoResultado` em `dfe-chave-recovery.ts`.
   processarChave: (input: {
     companyId: string
     chaveAcesso: string
@@ -105,6 +108,14 @@ export function criarAquisicaoXml(deps: AquisicaoXmlDeps): Especialista {
           return {
             tipo: 'estacionar',
             motivo: 'captcha',
+            recheckEm: em(contexto.agora, 24 * HORA),
+          }
+        case 'requer_humano':
+          // Captcha real do SVRS: o job estacionou como requer_humano; o caso
+          // estaciona junto, sem retry automático.
+          return {
+            tipo: 'estacionar',
+            motivo: detail ?? 'requer-humano',
             recheckEm: em(contexto.agora, 24 * HORA),
           }
         case 'sem_acesso':
