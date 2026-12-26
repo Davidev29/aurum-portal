@@ -49,6 +49,9 @@ function faseDaChave(status: string, nextRetryAt: string | null): DfeColetaFase 
       return 'sem-acesso'
     case 'bloqueado':
       return 'bloqueado'
+    case 'requer_humano':
+      // Captcha do SVRS: parado aguardando o humano; o detalhe traz o motivo.
+      return 'aguardando'
     case 'nao_encontrado':
       return 'erro'
     case 'erro':

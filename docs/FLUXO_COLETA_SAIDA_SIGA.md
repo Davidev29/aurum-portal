@@ -1,13 +1,15 @@
 # Fluxo de coleta de saída pelo SIGA/SEFAZ-CE
 
-> **Status:** vivo · **Data:** 20/12/2026 · **Público:** desenvolvimento, arquitetura e QA ·
+> **Status:** vivo · **Data:** 25/12/2026 · **Público:** desenvolvimento, arquitetura e QA ·
 > **Fonte de verdade:** `electron/main/dfe/dfe-siga-automatica.ts`,
 > `electron/main/dfe/dfe-siga-automatica-worker.ts`,
 > `electron/main/dfe/dfe-siga-competencias-runner.ts`,
-> `electron/main/dfe/dfe-siga-sessao-fonte.ts`, `electron/main/dfe/dfe-siga-coleta.ts`,
+> `electron/main/dfe/dfe-siga-sessao-fonte.ts`, `electron/main/dfe/siga-api-client.ts`,
+> `electron/main/dfe/dfe-siga-coleta.ts`,
 > `electron/main/dfe/dfe-siga-xlsx.ts`,
 > `electron/main/dfe/repositories/dfe-siga-recuperacao.ts`,
-> `electron/main/dfe/dfe-chave-recovery.ts`, `electron/main/dfe/dfe-portal-worker.ts` e
+> `electron/main/dfe/dfe-chave-recovery.ts`, `electron/main/dfe/svrs-download-xml-client.ts`,
+> `electron/main/dfe/dfe-svrs-consumo.ts`, `electron/main/dfe/dfe-portal-worker.ts` e
 > `electron/main/index.ts`.
 
 Este documento descreve como o app coleta chaves de saída no SIGA da SEFAZ-CE, valida cada chave
@@ -175,6 +177,7 @@ regras:
 | Situação | `status` | `attempts` | `nextRetryAt` |
 | --- | --- | --- | --- |
 | Competência igual ou posterior ao mês corrente | `parcial` | 0 | 03:00 do dia seguinte |
+| Coleta incompleta (`itens-parcial`, `itens-total-N-sem-chaves`) | `parcial` | 0 | 03:00 do dia seguinte |
 | Mês fechado com chaves ou XML importado | `concluido` | 0 | nulo |
 | Mês fechado sem chaves e sem XML | `sem-dados` (com o diagnóstico do SIGA em `last_error`) | 0 | nulo |
 | Falha comum | `erro` | `attempts + 1` | maior entre backoff da linha e recuperação |
@@ -342,6 +345,14 @@ acumulados voltam com `aviso: itens-parcial (<motivo>)`. Sem itens e sem exporta
 | `siga-solicitacao-sumiu` / `siga-solicitacao-falhou` | Pedido cancelado ou em erro |
 | `siga-download-timeout` | Arquivo não ficou pronto no prazo |
 | `siga-exportacao-e-itens-falharam` | Exportação e listagem falharam |
+| `siga-contrato` | Resposta da API fora da forma do cliente tipado (`siga-api-client.ts`, Zod) |
+
+O cliente tipado (`siga-api-client.ts`) valida com Zod toda resposta dos scripts
+intra-página antes do uso: forma inesperada vira `siga-contrato` (classe
+`CONTRATO`, sem limpar a partição), nunca um cast confiado. Na fila de
+solicitações, só sinônimos conhecidos de conclusão baixam o arquivo; status
+desconhecido é `desconhecida` e fail-closed (aguarda até o timeout, com o status
+bruto no erro).
 
 ## 6. Parsing e validação fail-closed
 
@@ -455,6 +466,19 @@ obtido passa por `ingerirXmlCompletoDfe` e vira documento no acervo.
 | 656 ou bloqueio de IP no SVRS | `bloqueado` | janela compartilhada ou 1 h |
 | Não encontrado | `erro` até 3 tentativas, depois `nao_encontrado` | backoff |
 | Outro `cStat` | `erro` até 5 tentativas ou classe terminal | `classificarCStat` |
+
+Quando a DF-e é inútil por contrato (nota própria ou modelo ≠ 55), o desfecho do
+Portal SVRS `SvrsDownloadXmlResult` (união discriminada em
+`svrs-download-xml-client.ts`) decide o status do job — nunca um genérico derivado
+do modelo:
+
+| Desfecho do SVRS (via primária) | Status do job | Retomada |
+| --- | --- | --- |
+| `captcha` | `requer_humano` (`cstat: captcha-svrs`, lote interrompido) | só retomada explícita na Central (seção “Captcha / requer humano”, grupo SVRS) |
+| `nao-encontrado` | `erro` até 3 tentativas, depois `nao_encontrado` (`cstat: svrs`) | backoff |
+| `sem-acesso` | `sem_acesso` (`cstat: svrs`, motivo do portal em `last_error`) | 48 h |
+| `erro` (rede/5xx) | `erro` | backoff curto de tentativa |
+| `bloqueado` | `bloqueado` | `bloqueadoAte` real do resultado |
 
 O backoff por tentativa é 1 h, 4 h, 12 h, 24 h e 72 h. Estados de espera longa
 (`aguardando_ciencia`, `sem_acesso`, `nao_distribuivel`, `bloqueado`) voltam à fila enquanto

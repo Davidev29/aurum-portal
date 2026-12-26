@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/dfe-queries', () => ({
   useDfeRequerHumano: () => mocks.fila(),
   useDfeRetomarRequerHumano: () => ({ mutateAsync: mocks.retomar, isPending: false }),
+  useDfeAbrirPortalCaptchaSvrs: () => ({ mutateAsync: mocks.retomar, isPending: false }),
 }))
 
 vi.mock('sonner', () => ({
@@ -62,7 +63,7 @@ describe('DfeRequerHumanoSection', () => {
     mocks.fila.mockReturnValue(fila())
     render(<DfeRequerHumanoSection />)
     expect(screen.getByText('ALFA')).toBeTruthy()
-    expect(screen.getByText(/SEFAZ-CE/)).toBeTruthy()
+    expect(screen.getAllByText(/SEFAZ-CE/).length).toBeGreaterThanOrEqual(1)
     expect(screen.getAllByText(/3 nota/).length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText(/1 empresa/)).toBeTruthy()
     expect(screen.getByText('captcha no portal')).toBeTruthy()
@@ -85,7 +86,11 @@ describe('DfeRequerHumanoSection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Recolocar na fila' }))
 
     await waitFor(() =>
-      expect(mocks.retomar).toHaveBeenCalledWith({ companyId: 'c1', confirmado: true }),
+      expect(mocks.retomar).toHaveBeenCalledWith({
+        companyId: 'c1',
+        portal: 'SEFAZ-CE',
+        confirmado: true,
+      }),
     )
   })
 

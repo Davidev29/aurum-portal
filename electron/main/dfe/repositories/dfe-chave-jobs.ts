@@ -24,6 +24,7 @@ export type DfeChaveJobStatus =
   | 'portal'
   | 'bloqueado'
   | 'nao_encontrado'
+  | 'requer_humano'
   | 'erro'
   | 'cancelado'
 
@@ -210,6 +211,7 @@ export function enqueue(db: AppDatabase, input: EnqueueChavesInput): EnqueueChav
     if (!existing) continue
     const current = map(existing)
     // Só reabre estados de espera/erro; ativo ou terminal permanece como está.
+    // `requer_humano` (captcha) só volta com reabertura explícita: nunca sozinho.
     const reabrivel = [
       'erro',
       'sem_acesso',
@@ -217,6 +219,7 @@ export function enqueue(db: AppDatabase, input: EnqueueChavesInput): EnqueueChav
       'aguardando_ciencia',
       'bloqueado',
       'portal',
+      'requer_humano',
     ].includes(current.status)
     if (!input.reabrir || !reabrivel) {
       result.duplicadas += 1
@@ -310,6 +313,7 @@ export interface DfeChaveJobCounts {
   baixados: number
   portal: number
   naoEncontrados: number
+  requerHumanos: number
   erros: number
   cancelados: number
 }
@@ -328,6 +332,7 @@ export function counts(db: AppDatabase, companyId?: string | null): DfeChaveJobC
     baixados: 0,
     portal: 0,
     naoEncontrados: 0,
+    requerHumanos: 0,
     erros: 0,
     cancelados: 0,
   }
@@ -338,6 +343,7 @@ export function counts(db: AppDatabase, companyId?: string | null): DfeChaveJobC
     else if (status === 'baixado') out.baixados++
     else if (status === 'portal') out.portal++
     else if (status === 'nao_encontrado') out.naoEncontrados++
+    else if (status === 'requer_humano') out.requerHumanos++
     else if (status === 'erro') out.erros++
     else if (status === 'cancelado') out.cancelados++
   }
@@ -366,6 +372,8 @@ export function dueWhere(nowIso: string, maxAttempts = 5) {
       lt(dfeChaveJobs.attempts, maxAttempts * 6),
       or(isNull(dfeChaveJobs.nextRetryAt), lte(dfeChaveJobs.nextRetryAt, nowIso)),
     ),
+    // `requer_humano` (captcha do SVRS) nunca é devido: só a retomada
+    // explícita (`retry`/`enqueue` com `reabrir`) devolve o job à fila.
     // `bloqueado` (SVRS) só reentra quando o bloqueio real (nextRetryAt)
     // vencer: um job antigo não monopoliza a fila.
     and(
@@ -508,7 +516,8 @@ export function patch(db: AppDatabase, id: string, input: DfeChaveJobPatch): Dfe
       jobId: id,
       companyId: antes.companyId,
       chaveAcesso: antes.chaveAcesso,
-      evento: 'liberado',
+      // Captcha estaciona com dono (humano retoma); o resto é transição comum.
+      evento: input.status === 'requer_humano' ? 'estacionado' : 'liberado',
       statusAnterior: antes.status,
       statusNovo: input.status,
       tentativa: input.attempts ?? antes.attempts,
@@ -564,6 +573,102 @@ export function reabrirBloqueiosSvrs(
     )
     .run()
   return Number(result.changes ?? 0)
+}
+
+/**
+ * Retomada EXPLÍCITA de um job `requer_humano` da fila de chaves (decisão
+ * humana, espelho de `dfe-portal-jobs.retomarRequerHumano`): volta a
+ * `pendente` preservando tentativas e o último erro como histórico. O
+ * próximo tick tenta de novo; se o SVRS pedir captcha outra vez, o job
+ * estaciona de novo — nunca gira em retry automático.
+ */
+export function retomarRequerHumano(db: AppDatabase, id: string, nowIso: string): boolean {
+  const antes = db.select().from(dfeChaveJobs).where(eq(dfeChaveJobs.id, id)).get()
+  if (!antes || antes.status !== 'requer_humano') return false
+  const result = db
+    .update(dfeChaveJobs)
+    .set({ status: 'pendente', nextRetryAt: null, updatedAt: nowIso })
+    .where(and(eq(dfeChaveJobs.id, id), eq(dfeChaveJobs.status, 'requer_humano')))
+    .run()
+  if (Number(result.changes ?? 0) === 0) return false
+  registrar(db, {
+    fila: 'chave',
+    jobId: id,
+    companyId: antes.companyId,
+    chaveAcesso: antes.chaveAcesso,
+    evento: 'reaberto',
+    statusAnterior: 'requer_humano',
+    statusNovo: 'pendente',
+    tentativa: antes.attempts ?? 0,
+    motivo: 'retomada manual (requer-humano)',
+    em: nowIso,
+  })
+  return true
+}
+
+/** Jobs estacionados aguardando humano, mais antigos primeiro. */
+export function listarRequerHumano(
+  db: AppDatabase,
+  filtro: { companyId?: string | null; limite?: number } = {},
+): DfeChaveJob[] {
+  const where = [
+    eq(dfeChaveJobs.status, 'requer_humano'),
+    ...(filtro.companyId ? [eq(dfeChaveJobs.companyId, filtro.companyId)] : []),
+  ]
+  return db
+    .select()
+    .from(dfeChaveJobs)
+    .where(and(...where))
+    .orderBy(asc(dfeChaveJobs.updatedAt))
+    .limit(Math.max(1, Math.min(filtro.limite ?? 500, 5000)))
+    .all()
+    .map(map)
+}
+
+export interface GrupoRequerHumanoChave {
+  companyId: string
+  motivos: string[]
+  total: number
+  /** Fila de chaves não agenda rechecagem automática: sempre null. */
+  proximaVerificacao: string | null
+}
+
+/**
+ * Agrupamento pronto para a Central (uma linha por empresa): soma dos grupos
+ * é o total de `requer_humano` da fila — nenhum job é escondido. Espelho de
+ * `agruparRequerHumano` do portal.
+ */
+export function agruparRequerHumano(db: AppDatabase): GrupoRequerHumanoChave[] {
+  const rows = db.select().from(dfeChaveJobs).where(eq(dfeChaveJobs.status, 'requer_humano')).all()
+  const grupos = new Map<string, GrupoRequerHumanoChave>()
+  for (const row of rows) {
+    const motivo = row.lastError ?? 'sem motivo registrado'
+    const atual = grupos.get(row.companyId)
+    if (!atual) {
+      grupos.set(row.companyId, {
+        companyId: row.companyId,
+        motivos: [motivo],
+        total: 1,
+        proximaVerificacao: null,
+      })
+      continue
+    }
+    atual.total += 1
+    if (!atual.motivos.includes(motivo) && atual.motivos.length < 20) atual.motivos.push(motivo)
+  }
+  return [...grupos.values()].sort(
+    (a, b) => b.total - a.total || a.companyId.localeCompare(b.companyId),
+  )
+}
+
+/** Empresas com ao menos um job de chave em `requer_humano`. */
+export function empresasComRequerHumano(db: AppDatabase): string[] {
+  return db
+    .selectDistinct({ companyId: dfeChaveJobs.companyId })
+    .from(dfeChaveJobs)
+    .where(eq(dfeChaveJobs.status, 'requer_humano'))
+    .all()
+    .map((row) => row.companyId)
 }
 
 /** Reabre um job terminal para nova consulta manual. */

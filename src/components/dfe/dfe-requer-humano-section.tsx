@@ -1,7 +1,7 @@
 'use client'
 
 import * as React from 'react'
-import { Hand, Loader2, RotateCcw } from 'lucide-react'
+import { ExternalLink, Hand, Loader2, RotateCcw } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import {
@@ -13,15 +13,21 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import type { DfeRequerHumanoGrupo } from '@shared/contracts'
-import { useDfeRequerHumano, useDfeRetomarRequerHumano } from '@/lib/dfe-queries'
+import {
+  useDfeRequerHumano,
+  useDfeabrirPortalCaptchaSvrs,
+  useDfeRetomarRequerHumano,
+} from '@/lib/dfe-queries'
 
 /**
- * Captcha / requer-humano da fila do portal, UMA linha por empresa.
+ * Captcha / requer-humano das filas do portal SEFAZ-CE e de chaves (SVRS),
+ * UMA linha por empresa por fonte.
  *
- * O app NUNCA resolve captcha: o job sai da fila automática como
- * `requer-humano` e só volta por uma retomada explícita, confirmada e
- * auditada. Retomar reenfileira os jobs da empresa (ou de todas); se o portal
- * exigir captcha de novo, eles voltam a estacionar em vez de girar em retry.
+ * O app NUNCA resolve captcha: o job sai da fila automática estacionado e só
+ * volta por uma retomada explícita, confirmada e auditada. O humano pode
+ * resolver o captcha no portal com o certificado da empresa ou importar o
+ * XML manualmente na Central; depois retoma — se o portal exigir captcha de
+ * novo, o job volta a estacionar em vez de girar em retry.
  */
 
 type Alvo = { tipo: 'empresa'; grupo: DfeRequerHumanoGrupo } | { tipo: 'todas' } | null
@@ -29,16 +35,38 @@ type Alvo = { tipo: 'empresa'; grupo: DfeRequerHumanoGrupo } | { tipo: 'todas' }
 export function DfeRequerHumanoSection({ enabled = true }: { enabled?: boolean }) {
   const fila = useDfeRequerHumano(enabled)
   const retomar = useDfeRetomarRequerHumano()
+  const resolver = useDfeabrirPortalCaptchaSvrs()
+  const [resolvendo, setResolvendo] = React.useState<string | null>(null)
   const [alvo, setAlvo] = React.useState<Alvo>(null)
   const dados = fila.data
   const grupos = dados?.grupos ?? []
   const total = dados?.total ?? 0
 
+  const portais = [...new Set(grupos.map((grupo) => grupo.portal))]
+
+  const resolverNoPortal = async (companyId: string, jobId?: string) => {
+    setResolvendo(jobId ?? companyId)
+    try {
+      const resultado = await resolver.mutateAsync({ companyId, jobId })
+      toast.info('Janela do portal aberta', {
+        description: `Resolva o captcha na janela do portal. A nota volta à fila ao concluir (sessão ${resultado.sessionId.slice(0, 8)}…).`,
+      })
+    } catch (erro) {
+      toast.error('Não foi possível abrir o portal', {
+        description: erro instanceof Error ? erro.message : String(erro),
+      })
+    } finally {
+      setResolvendo(null)
+    }
+  }
+
   const confirmar = async () => {
     if (!alvo) return
     try {
       const resultado = await retomar.mutateAsync({
-        ...(alvo.tipo === 'empresa' ? { companyId: alvo.grupo.companyId } : {}),
+        ...(alvo.tipo === 'empresa'
+          ? { companyId: alvo.grupo.companyId, portal: alvo.grupo.portal }
+          : {}),
         confirmado: true,
       })
       toast.success('Notas recolocadas na fila', {
@@ -60,7 +88,8 @@ export function DfeRequerHumanoSection({ enabled = true }: { enabled?: boolean }
           Captcha / requer humano
         </h3>
         <span className="min-w-0 truncate text-[10.5px] text-[var(--pv-faint)]">
-          SEFAZ-CE · {total} nota(s) · {grupos.length} empresa(s)
+          {(portais.length > 0 ? portais : ['SEFAZ-CE', 'SVRS']).join(' · ')} · {total} nota(s) ·{' '}
+          {grupos.length} empresa(s)
         </span>
         {fila.isFetching ? (
           <Loader2
@@ -83,7 +112,7 @@ export function DfeRequerHumanoSection({ enabled = true }: { enabled?: boolean }
       </div>
       <p className="text-[10.5px] leading-snug text-[var(--pv-muted)]">
         {total > 0
-          ? 'O captcha não é resolvido pelo aplicativo. Estas notas saíram da fila automática e só voltam por retomada.'
+          ? 'O captcha não é resolvido pelo aplicativo. Estas notas saíram da fila automática e só voltam por retomada. Resolva o captcha no portal com o certificado da empresa ou importe o XML manualmente na Central e depois retome.'
           : 'Nenhuma nota aguardando intervenção.'}
       </p>
       {fila.isLoading ? (
@@ -121,6 +150,27 @@ export function DfeRequerHumanoSection({ enabled = true }: { enabled?: boolean }
                 >
                   {resumo}
                 </span>
+                <span className="hidden shrink-0 text-[10.5px] font-medium text-[var(--pv-muted)] md:inline">
+                  {item.portal}
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="h-6 shrink-0 px-2 text-[10.5px] text-[var(--pv-muted)]"
+                  aria-label={`Resolver o captcha de ${item.companyName ?? item.companyId} no portal`}
+                  disabled={
+                    resolver.isPending && resolvendo !== null && resolvendo !== item.companyId
+                  }
+                  onClick={() => void resolverNoPortal(item.companyId)}
+                >
+                  {resolver.isPending && resolvendo === item.companyId ? (
+                    <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
+                  ) : (
+                    <ExternalLink className="h-3 w-3" aria-hidden />
+                  )}
+                  Resolver no portal
+                </Button>
                 <Button
                   type="button"
                   size="sm"
@@ -145,9 +195,10 @@ export function DfeRequerHumanoSection({ enabled = true }: { enabled?: boolean }
               {alvo?.tipo === 'empresa' ? (
                 <>
                   Isto reenfileira {alvo.grupo.total} nota(s) de{' '}
-                  <strong>{alvo.grupo.companyName ?? alvo.grupo.companyId}</strong>. O captcha NÃO é
-                  resolvido automaticamente: se o portal exigir de novo, elas voltam para
-                  requer-humano.
+                  <strong>{alvo.grupo.companyName ?? alvo.grupo.companyId}</strong> (
+                  {alvo.grupo.portal}
+                  ). O captcha NÃO é resolvido automaticamente: se {alvo.grupo.portal} exigir de
+                  novo, elas voltam para requer-humano.
                 </>
               ) : (
                 <>

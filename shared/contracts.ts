@@ -415,6 +415,8 @@ export const IPC = {
       runNow: 'dfe:chaves:runNow',
       retry: 'dfe:chaves:retry',
       cancel: 'dfe:chaves:cancel',
+      /** Abre a sessão visível do Portal SVRS para o operador resolver o captcha. */
+      abrirPortalCaptcha: 'dfe:chaves:abrirPortalCaptcha',
     },
     // Fila dedicada de download por chave no portal SEFAZ-CE (SIGA/641).
     portal: {
@@ -437,6 +439,7 @@ export const IPC = {
       generate: 'dfe:relatorios:generate',
     },
   },
+
   jobs: {
     submit: 'jobs:submit',
     commit: 'jobs:commit',
@@ -2800,17 +2803,18 @@ export type DfeOrquestradorModoEmpresaInput = z.infer<typeof dfeOrquestradorModo
 // Captcha / requer-humano: uma linha por EMPRESA, retomada EXPLÍCITA.
 //
 // Captcha nunca é resolvido automaticamente: o job sai da fila automática como
-// `requer-humano` e só volta por decisão humana confirmada. Retomar reenfileira
-// os jobs da empresa (ou de todas), preservando o histórico; se o portal pedir
-// captcha de novo, eles voltam a `requer-humano` em vez de girar em retry.
+// `requer-humano` (portal SEFAZ-CE) ou `requer_humano` (fila de chaves/SVRS) e
+// só volta por decisão humana confirmada. Retomar reenfileira os jobs da
+// empresa (ou de todas), preservando o histórico; se o portal pedir captcha de
+// novo, eles voltam a estacionar em vez de girar em retry.
 // ---------------------------------------------------------------------------
 
 export const dfeRequerHumanoGrupoSchema = z
   .object({
     companyId: z.string().min(1),
     companyName: z.string().nullable(),
-    /** Portal/fonte que estacionou os jobs (ex.: SEFAZ-CE). */
-    portal: z.string().min(1).max(120),
+    /** Fonte que estacionou os jobs: fila do portal CE ou fila de chaves (SVRS). */
+    portal: z.enum(['SEFAZ-CE', 'SVRS']),
     /** Motivos distintos do grupo, resumidos (o total conta todos os jobs). */
     motivos: z.array(z.string().min(1).max(8000)).max(20),
     total: z.number().int().positive(),
@@ -2830,6 +2834,11 @@ export const dfeRequerHumanoRetomarInputSchema = z
   .object({
     /** Ausente = recolocar na fila os jobs de TODAS as empresas. */
     companyId: z.string().min(1).max(64).optional(),
+    /**
+     * Fonte/portal do grupo (`SEFAZ-CE` = fila do portal; `SVRS` = fila de
+     * chaves estacionada por captcha do Portal SVRS). Ausente = ambas.
+     */
+    portal: z.enum(['SEFAZ-CE', 'SVRS']).optional(),
     /** Confirmação explícita: nada é retomado por engano ou em retry automático. */
     confirmado: z.literal(true),
   })
@@ -2846,6 +2855,35 @@ export type DfeRequerHumanoGrupo = z.infer<typeof dfeRequerHumanoGrupoSchema>
 export type DfeRequerHumanoSnapshot = z.infer<typeof dfeRequerHumanoSnapshotSchema>
 export type DfeRequerHumanoRetomarInput = z.infer<typeof dfeRequerHumanoRetomarInputSchema>
 export type DfeRequerHumanoRetomarResult = z.infer<typeof dfeRequerHumanoRetomarResultSchema>
+
+// ---------------------------------------------------------------------------
+// Resolução manual do captcha do Portal SVRS (sessão visível no app).
+//
+// O renderer só pede a abertura (empresa e, opcionalmente, o job): o main
+// deriva chave/modelo/certificado do banco, abre a janela do portal com a
+// chave pré-preenchida e captura a resposta quando o operador enviar. O
+// captcha é resolvido pelo humano na janela — nunca pelo código.
+// ---------------------------------------------------------------------------
+
+export const dfeabrirPortalCaptchaSvrsInputSchema = z
+  .object({
+    companyId: z.string().min(1).max(64),
+    /** Job específico `requer_humano`; ausente = o mais antigo da empresa. */
+    jobId: z.string().min(1).max(64).optional(),
+  })
+  .strict()
+
+export const dfeabrirPortalCaptchaSvrsResultSchema = z
+  .object({
+    sessionId: z.string().min(1),
+    jobId: z.string().min(1),
+    /** true quando uma resolução já estava em andamento e só foi focada. */
+    reused: z.boolean(),
+  })
+  .strict()
+
+export type DfeabrirPortalCaptchaSvrsInput = z.infer<typeof dfeabrirPortalCaptchaSvrsInputSchema>
+export type DfeabrirPortalCaptchaSvrsResult = z.infer<typeof dfeabrirPortalCaptchaSvrsResultSchema>
 
 // ---------------------------------------------------------------------------
 // Retomada de quarentena: uma tentativa explícita e auditada por item.
@@ -3536,12 +3574,26 @@ export interface AurumBitPortalApi {
         baixados: number
         portal: number
         naoEncontrados: number
+        requerHumanos: number
         erros: number
         cancelados: number
       }>
       runNow(input?: { maxPerRun?: number }): Promise<unknown>
       retry(id: string): Promise<unknown>
       cancel(id: string): Promise<unknown>
+      abrirPortalCaptcha(input: DfeabrirPortalCaptchaSvrsInput): Promise<DfeabrirPortalCaptchaSvrsResult>
+    }
+    simplesNacional?: {
+      list(): Promise<unknown>
+      consultarAgora(): Promise<{
+        ran: boolean
+        skipped?: string
+        processados: number
+        comDados: number
+        erros: number
+        proximaExecucao: string | null
+      }>
+      limpar(companyId: string): Promise<{ ok: boolean }>
     }
     portal?: {
       counts(): Promise<Record<string, number>>

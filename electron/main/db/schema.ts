@@ -1661,7 +1661,7 @@ export const dfeChaveJobs = sqliteTable(
     chaveAcesso: text('chave_acesso').notNull(),
     /** producao | homologacao (v71): a mesma chave pode existir nos dois. */
     ambiente: text('ambiente').notNull().default('producao'),
-    /** pendente | consultando | baixado | portal | nao_encontrado | erro | cancelado */
+    /** pendente | consultando | baixado | evento | aguardando_ciencia | sem_acesso | nao_distribuivel | portal | bloqueado | nao_encontrado | requer_humano | erro | cancelado */
     status: text('status').notNull().default('pendente'),
     /** manual | lote | arquivo */
     origem: text('origem').notNull().default('manual'),

@@ -16,7 +16,10 @@ import {
   dfeRequerHumanoRetomarInputSchema,
   dfeRequerHumanoRetomarResultSchema,
   dfeRequerHumanoSnapshotSchema,
+  dfeabrirPortalCaptchaSvrsInputSchema,
+  dfeabrirPortalCaptchaSvrsResultSchema,
 } from '../../../shared/contracts'
+import { BUILTIN_SERVICE_IDS } from '../../../shared/constants'
 import type { AppSettings } from '../../../shared/types'
 import type { AppDatabase } from '../db/database'
 import { AppError } from '../errors'
@@ -46,6 +49,7 @@ import * as chaveJobsRepo from './repositories/dfe-chave-jobs'
 import * as portalJobsRepo from './repositories/dfe-portal-jobs'
 import { runDfePortalTick } from './dfe-portal-worker'
 import { enqueueChavesText, runChaveRecoveryTick } from './dfe-chave-recovery'
+import { criarResolucaoCaptchaSvrs } from './dfe-svrs-resolucao-captcha'
 import { runSigaAutomaticoTick } from './dfe-siga-automatica'
 import {
   criarMandatoRuntime,
@@ -1614,20 +1618,29 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
   )
 
   // ---------------------------------------------------------------------------
-  // Captcha / requer-humano: UMA linha por empresa e retomada explícita. O
-  // captcha nunca é resolvido pelo app: retomar apenas reenfileira os jobs;
-  // nova exigência do portal volta a estacionar em `requer-humano`.
+  // Captcha / requer-humano: UMA linha por empresa por FONTE (portal SEFAZ-CE
+  // e fila de chaves estacionada pelo captcha do SVRS) e retomada explícita.
+  // O captcha nunca é resolvido pelo app: retomar apenas reenfileira os jobs;
+  // nova exigência do portal volta a estacionar.
   // ---------------------------------------------------------------------------
   handle(IPC.dfe.portal.requerHumano, null, async () => {
     assertEnabled(deps)
-    const grupos = portalJobsRepo.agruparRequerHumano(db)
+    const grupos = [
+      ...portalJobsRepo.agruparRequerHumano(db).map((grupo) => ({ ...grupo, portal: 'SEFAZ-CE' })),
+      ...chaveJobsRepo.agruparRequerHumano(db).map((grupo) => ({ ...grupo, portal: 'SVRS' })),
+    ].sort(
+      (a, b) =>
+        b.total - a.total ||
+        a.companyId.localeCompare(b.companyId) ||
+        a.portal.localeCompare(b.portal),
+    )
     const snapshot = {
       geradoEm: new Date().toISOString(),
       total: grupos.reduce((acc, grupo) => acc + grupo.total, 0),
       grupos: grupos.slice(0, 5000).map((grupo) => ({
         companyId: grupo.companyId,
         companyName: getClient(db, grupo.companyId)?.name ?? null,
-        portal: 'SEFAZ-CE',
+        portal: grupo.portal,
         motivos: grupo.motivos,
         total: grupo.total,
         proximaVerificacao: grupo.proximaVerificacao,
@@ -1642,27 +1655,63 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
       throw new AppError('NOT_FOUND', 'Cliente nao encontrado')
     }
     // Sem companyId, o botão global recoloca na fila os jobs de todas as
-    // empresas que tenham algo parado em requer-humano.
-    const alvos = input.companyId ? [input.companyId] : portalJobsRepo.empresasComRequerHumano(db)
+    // empresas que tenham algo parado em requer-humano. O filtro por portal
+    // escolhe a fila (SEFAZ-CE = portal; SVRS = chaves); ausente = ambas.
+    const querPortal = !input.portal || input.portal === 'SEFAZ-CE'
+    const querChaves = !input.portal || input.portal === 'SVRS'
+    const alvos = input.companyId
+      ? [input.companyId]
+      : [
+          ...new Set([
+            ...(querPortal ? portalJobsRepo.empresasComRequerHumano(db) : []),
+            ...(querChaves ? chaveJobsRepo.empresasComRequerHumano(db) : []),
+          ]),
+        ]
     const agoraIso = new Date().toISOString()
     let retomados = 0
     let ignorados = 0
-    for (const companyId of alvos) {
-      // Lotes sucessivos por empresa: retomar tira o job de `requer-humano`,
-      // então o próximo lote traz os seguintes. Para quando não houver
-      // progresso (jobs com lock de outro processo ocupariam a janela para
-      // sempre).
-      for (let rodada = 0; rodada < 20; rodada++) {
-        const jobs = portalJobsRepo.listarRequerHumano(db, { companyId, limite: 5000 })
-        if (jobs.length === 0) break
-        let nestaRodada = 0
-        for (const job of jobs) {
-          if (portalJobsRepo.retomarRequerHumano(db, job.id, agoraIso)) nestaRodada += 1
+    let retomadosPortal = 0
+    let retomadosChave = 0
+    // Lotes sucessivos por empresa e por fila: retomar tira o job do estado
+    // estacionado, então o próximo lote traz os seguintes. Para quando não
+    // houver progresso (jobs travados ocupariam a janela para sempre).
+    const retomarLotes = (
+      listar: (companyId: string) => Array<{ id: string }>,
+      retomarUm: (id: string) => boolean,
+      somarDaFila: (n: number) => void,
+    ): void => {
+      for (const companyId of alvos) {
+        for (let rodada = 0; rodada < 20; rodada++) {
+          const jobs = listar(companyId)
+          if (jobs.length === 0) break
+          let nestaRodada = 0
+          for (const job of jobs) {
+            if (retomarUm(job.id)) nestaRodada += 1
+          }
+          somarDaFila(nestaRodada)
+          retomados += nestaRodada
+          ignorados += jobs.length - nestaRodada
+          if (nestaRodada === 0) break
         }
-        retomados += nestaRodada
-        ignorados += jobs.length - nestaRodada
-        if (nestaRodada === 0) break
       }
+    }
+    if (querPortal) {
+      retomarLotes(
+        (companyId) => portalJobsRepo.listarRequerHumano(db, { companyId, limite: 5000 }),
+        (id) => portalJobsRepo.retomarRequerHumano(db, id, agoraIso),
+        (n) => {
+          retomadosPortal += n
+        },
+      )
+    }
+    if (querChaves) {
+      retomarLotes(
+        (companyId) => chaveJobsRepo.listarRequerHumano(db, { companyId, limite: 5000 }),
+        (id) => chaveJobsRepo.retomarRequerHumano(db, id, agoraIso),
+        (n) => {
+          retomadosChave += n
+        },
+      )
     }
     const resultado = dfeRequerHumanoRetomarResultSchema.parse({ retomados, ignorados })
     deps.audit?.(
@@ -1672,7 +1721,10 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
       {
         ator: os.userInfo().username,
         empresas: alvos.length,
+        portal: input.portal ?? 'ambas',
         retomados: resultado.retomados,
+        retomadosPortal,
+        retomadosChave,
         ignorados: resultado.ignorados,
       },
     )
@@ -1680,6 +1732,48 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
       for (const companyId of alvos) deps.broadcast?.(IPC.events.dfeChanged, { companyId })
     }
     return resultado
+  })
+
+  // Resolução MANUAL do captcha do Portal SVRS (sessão visível no app): o
+  // operador resolve o captcha na janela do portal e o main captura a
+  // resposta. Instância única: uma sessão manual por vez no processo.
+  const resolucaoCaptchaSvrs = deps.sessions
+    ? criarResolucaoCaptchaSvrs({
+        db,
+        sessions: deps.sessions,
+        serviceId: BUILTIN_SERVICE_IDS.svrsPortalDfe,
+        resolveCertificate: (companyId, chaveAcesso) => {
+          // O portal atende o EMITENTE: o certificado precisa ser exatamente
+          // o do emitente embutido na chave (fail-closed, como no SIGA).
+          const cert = escolherCertificadoSiga(db, companyId, chaveAcesso.slice(6, 20))
+          if (!cert) return null
+          return {
+            certificateId: cert.id,
+            cnpj: (cert.document ?? '').replace(/\D/g, ''),
+          }
+        },
+        getRootPath: () => getRootPath(deps),
+        audit: deps.audit,
+        broadcast: deps.broadcast,
+      })
+    : null
+
+  handle(IPC.dfe.chaves.abrirPortalCaptcha, dfeabrirPortalCaptchaSvrsInputSchema, async (input) => {
+    assertEnabled(deps)
+    if (!resolucaoCaptchaSvrs) {
+      throw new AppError(
+        'UNAVAILABLE',
+        'Sessões de portal indisponíveis nesta sessão',
+        'Reinicie o aplicativo para resolver o captcha pelo portal do aplicativo.',
+      )
+    }
+    if (!getClient(db, input.companyId)) throw new AppError('NOT_FOUND', 'Cliente nao encontrado')
+    const resultado = await resolucaoCaptchaSvrs.resolver({
+      companyId: input.companyId,
+      jobId: input.jobId,
+      ator: os.userInfo().username,
+    })
+    return dfeabrirPortalCaptchaSvrsResultSchema.parse(resultado)
   })
 
   // ---------------------------------------------------------------------------

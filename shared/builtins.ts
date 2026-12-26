@@ -1856,6 +1856,32 @@ export function speedGovParacuruRecipe(): RecipeDefinition {
   }
 }
 
+/**
+ * Portal DFe da SVRS para resolução MANUAL de captcha (sessão visível).
+ *
+ * Não há login/SSO: a autenticação é o mTLS direto do certificado na página
+ * de download XML. A receita é vazia de propósito — quem interage é o
+ * operador (pré-preenchimento da chave é feito pelo orquestrador DF-e, nunca
+ * clique/submit/captcha automáticos). O pós-login reconhece o próprio
+ * formulário, o que revela a view do portal assim que ele carrega.
+ */
+export function svrsPortalDfeRecipe(): RecipeDefinition {
+  return {
+    version: 1,
+    seedRevision: 1,
+    service: 'svrs-portal-dfe',
+    auth: 'certificate',
+    steps: [],
+    postLogin: {
+      selectors: ['form#frmDownloadXmlDfe', 'input[name="ChaveAcessoDfe"]'],
+      timeoutMs: 10_000,
+    },
+    autoSubmit: false,
+    onFailure: 'manual',
+    captchaSelectors: ['.g-recaptcha', '[data-sitekey]'],
+  }
+}
+
 export const BUILTIN_SERVICES: BuiltinServiceSeed[] = [
   {
     id: 'builtin-govbr',
@@ -2117,5 +2143,26 @@ export const BUILTIN_SERVICES: BuiltinServiceSeed[] = [
     notes:
       'ISS/NFS-e do Governo Municipal de Paracuru (SpeedGov). Acesso exclusivo por login e senha: Inscrição ou CNPJ/CPF e Senha. A automação preenche #inscricao e #senha e envia o formulário; captcha/2FA pausam para o operador.',
     recipe: speedGovParacuruRecipe(),
+  },
+  {
+    id: 'builtin-svrs-portal-dfe',
+    slug: 'svrs-portal-dfe',
+    name: 'Portal DFe SVRS (download XML)',
+    category: 'Governo Estadual',
+    // Página de NF-e (55) como abertura; as demais variantes (NFC-e/CT-e/
+    // MDF-e) são navegadas pelo orquestrador de resolução de captcha.
+    baseUrl: 'https://dfe-portal.svrs.rs.gov.br/NFESSL/DownloadXMLDFe',
+    allowedDomains: [
+      'dfe-portal.svrs.rs.gov.br',
+      // Assets/iframe do widget reCAPTCHA renderizados na página.
+      'www.google.com',
+      'www.gstatic.com',
+      'www.recaptcha.net',
+    ],
+    authMethods: ['certificate'],
+    defaultAuth: 'certificate',
+    notes:
+      'Portal DFe da SVRS para download do XML por certificado (mTLS). Usado na resolução manual de captcha de notas estacionadas: a sessão abre visível, o operador resolve o captcha e envia a consulta; o app captura a resposta e ingere o XML.',
+    recipe: svrsPortalDfeRecipe(),
   },
 ]

@@ -36,6 +36,7 @@ export async function baixarXmlSvrsComLimite(
       mensagem: `Portal SVRS bloqueado até ${bloqueado}.`,
       httpStatus: 0,
       bloqueadoAte: bloqueado,
+      origemBloqueio: 'portal',
     }
   }
   // Semáforo global por IP: uma consulta a cada 61–70 min, persistido no
@@ -49,11 +50,17 @@ export async function baixarXmlSvrsComLimite(
       mensagem: `Intervalo mínimo entre consultas ao SVRS: próxima a partir de ${ate}.`,
       httpStatus: 0,
       bloqueadoAte: ate,
+      origemBloqueio: 'intervalo-minimo',
     }
   }
   const quota = consumirPortal(db, agora)
   if (!quota.permitido) {
     if (quota.bloqueadoAte) sincronizarBloqueioSvrs(quota.bloqueadoAte)
+    // Janela estourada sem bloqueio formal: o retry é no fim da janela corrente.
+    const janelaFimMs = Date.parse(quota.janelaInicio) + 60 * 60_000
+    const ateMs = quota.bloqueadoAte
+      ? Date.parse(quota.bloqueadoAte)
+      : (proximaConsultaSvrsPermitida(db) ?? (Number.isFinite(janelaFimMs) ? janelaFimMs : agora))
     return {
       status: 'bloqueado',
       xml: null,
@@ -61,7 +68,8 @@ export async function baixarXmlSvrsComLimite(
         ? `Portal SVRS bloqueado até ${quota.bloqueadoAte}.`
         : 'Limite horário de consultas ao Portal SVRS atingido; aguardando a próxima janela.',
       httpStatus: 0,
-      bloqueadoAte: quota.bloqueadoAte ?? null,
+      bloqueadoAte: new Date(ateMs).toISOString(),
+      origemBloqueio: 'limite-local',
     }
   }
   const res = await baixarXmlSvrs(input)

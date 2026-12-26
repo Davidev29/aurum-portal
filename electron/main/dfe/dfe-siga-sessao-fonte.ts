@@ -1,7 +1,31 @@
 import { BUILTIN_SERVICE_IDS } from '../../../shared/constants'
 import { formatDocument } from '../../../shared/validation'
 import { logger } from '../logger'
-import type { SigaTipoOperacao, SigaXlsxArquivo, SigaXlsxFonte } from './dfe-siga-coleta'
+import type { SigaXlsxArquivo, SigaXlsxFonte } from './dfe-siga-coleta'
+import {
+  avaliarSolicitacao,
+  casarSolicitacao,
+  classificarFalhaSiga,
+  maiorListaDeObjetos,
+  mascararSegredos,
+  mesesDoPeriodo,
+  parseSigaBaixarResult,
+  parseSigaItensResult,
+  parseSigaListarResult,
+  parseSigaSolicitarResult,
+  scriptBaixarSiga,
+  scriptItensSiga,
+  scriptListarSiga,
+  scriptSolicitarSiga,
+  sigaModeloSlug,
+  situacaoSolicitacao,
+  solicitacaoExpirada,
+  SigaNaoContribuinteError,
+  SigaSessaoError,
+  type SigaListarResult,
+  type SigaSolicitacaoItem,
+  type SigaTipoOperacao,
+} from './siga-api-client'
 import {
   conduzirSiga,
   interpretarEstadoSiga,
@@ -9,6 +33,32 @@ import {
   scriptAcaoSiga,
   SIGA_PERCEBER_SCRIPT,
 } from './siga-driver'
+
+/**
+ * O contrato tipado da API do SIGA (scripts, schemas Zod, códigos de erro e
+ * situação da fila) vive em `siga-api-client.ts`. Este módulo mantém o ciclo
+ * de vida da sessão e reexporta a superfície histórica para os chamadores.
+ */
+export {
+  avaliarSolicitacao,
+  casarSolicitacao,
+  classificarFalhaSiga,
+  maiorListaDeObjetos,
+  mascararSegredos,
+  mesesDoPeriodo,
+  situacaoSolicitacao,
+  SigaNaoContribuinteError,
+  SigaSessaoError,
+}
+export type {
+  AvaliacaoSolicitacao,
+  SigaCodigoErro,
+  SigaFalhaClasse,
+  SigaModelo,
+  SigaModeloSlug,
+  SigaSolicitacaoItem,
+  SituacaoSolicitacao,
+} from './siga-api-client'
 
 /**
  * Fonte SIGA baseada na SESSÃO invisível do app (builtin-siga-sefaz-ce).
@@ -88,93 +138,6 @@ export interface SigaSessaoFonteDeps {
   /** Teto de páginas da listagem por documento (itens, size 100). */
   maxPaginasItens?: number
   sleep?: (ms: number) => Promise<void>
-}
-
-export class SigaSessaoError extends Error {
-  readonly code: string
-  constructor(code: string, message: string) {
-    super(message)
-    this.code = code
-    this.name = 'SigaSessaoError'
-  }
-}
-
-/**
- * A empresa não aparece na seleção de contribuintes do SIGA (lista vazia e
- * estável). Não é falha de rede, token ou certificado: não adianta retentar o
- * mesmo mês; o chamador encerra a empresa e segue para a próxima.
- */
-export class SigaNaoContribuinteError extends SigaSessaoError {
-  constructor(detalhe?: string) {
-    super(
-      'siga-nao-contribuinte',
-      `A empresa não aparece como contribuinte no SIGA (seleção vazia para este certificado).${detalhe ? ` ${detalhe}` : ''}`,
-    )
-    this.name = 'SigaNaoContribuinteError'
-  }
-}
-
-/**
- * Classe estável de uma falha da coleta SIGA (nunca carrega segredo). Decide a
- * política durável de recuperação: SESSAO/CERTIFICADO escalam a cascata
- * L1→L4; CONTRATO, THROTTLE, CAPTCHA e TRANSIENTE têm prazo próprio e não
- * limpam a partição.
- */
-export type SigaFalhaClasse =
-  'SESSAO' | 'CERTIFICADO' | 'CAPTCHA' | 'THROTTLE' | 'CONTRATO' | 'TRANSIENTE' | 'DESCONHECIDO'
-
-/** Códigos do SIGA que são fila/porta instável, não quebra de sessão ou contrato. */
-const CODIGOS_TRANSITORIOS = new Set([
-  'siga-download-timeout',
-  'siga-solicitacao-duplicada',
-  'siga-solicitacao-sumiu',
-  'siga-solicitacao-falhou',
-])
-
-/**
- * Classifica a falha pelo tipo/código primeiro e pelo texto depois.
- * Determinística: a mesma entrada vira sempre a mesma classe.
- */
-export function classificarFalhaSiga(erro: unknown): SigaFalhaClasse {
-  const texto = (erro instanceof Error ? erro.message : String(erro ?? '')).toLowerCase()
-  if (erro instanceof SigaSessaoError) {
-    // Código explícito vence o texto: a mensagem genérica de sessão cita
-    // "certificado, captcha ou desafio" e não pode virar CAPTCHA/CERTIFICADO.
-    switch (erro.code) {
-      case 'siga-certificado-ausente':
-        return 'CERTIFICADO'
-      case 'siga-nao-contribuinte':
-        return 'CONTRATO'
-      case 'siga-sessao-sem-token':
-      case 'siga-sessao-nao-autenticada':
-      case 'siga-sessao-timeout':
-      case 'siga-contribuinte-nao-abriu':
-        return 'SESSAO'
-    }
-    if (CODIGOS_TRANSITORIOS.has(erro.code)) {
-      // HTTP explícito na mensagem ainda vence (401/429/5xx têm política própria).
-      if (/http\s*40[13]|bearer ausente|bearer inv/.test(texto)) return 'SESSAO'
-      if (/http\s*429|consumo indevido/.test(texto)) return 'THROTTLE'
-      if (/http\s*5\d\d/.test(texto)) return 'TRANSIENTE'
-      return 'TRANSIENTE'
-    }
-  }
-  if (/http\s*40[13]|bearer ausente|bearer inv[aá]lido/.test(texto)) return 'SESSAO'
-  if (/http\s*429|consumo indevido|m[uú]ltiplas consultas/.test(texto)) return 'THROTTLE'
-  if (
-    /http\s*5\d\d|etimedout|econnreset|enotfound|timeout|socket hang up|rede inst[aá]vel/.test(
-      texto,
-    )
-  ) {
-    return 'TRANSIENTE'
-  }
-  if (/captcha|rob[oô]/.test(texto)) return 'CAPTCHA'
-  if (/certificad|e-cnpj/.test(texto)) return 'CERTIFICADO'
-  if (/sess[aã]o|login|autentic|bearer|sso|token/.test(texto)) return 'SESSAO'
-  if (/planilha|xlsx|layout|cab[eç]alho|parse|schema|contrato|exporta[cç][aã]o/.test(texto)) {
-    return 'CONTRATO'
-  }
-  return 'DESCONHECIDO'
 }
 
 /**
@@ -317,31 +280,6 @@ export const SIGA_TOKEN_HOOK_SCRIPT = String.raw`(() => {
   } catch {}
 })()`
 
-/**
- * Header de autenticação dentro dos scripts. O token vem do main no momento
- * da chamada (imune a navegação que apaga `window`); o global da página fica
- * só como fallback do hook.
- */
-function authHeaderJs(token: string | null): string {
-  return `const expiraMs = (v) => {
-  try {
-    const partes = String(v || '').replace(/^Bearer\\s+/i, '').split('.');
-    if (partes.length !== 3) return 0;
-    const b64 = partes[1].replace(/-/g, '+').replace(/_/g, '/');
-    const dados = JSON.parse(atob(b64 + '==='.slice((b64.length + 3) % 4)));
-    return typeof dados.exp === 'number' ? dados.exp * 1000 : 0;
-  } catch { return 0; }
-};
-// Fallback da página só se ainda estiver vivo: token vencido não é repetido.
-const daPagina = window.__pvSigaToken && expiraMs(window.__pvSigaToken) > Date.now() ? window.__pvSigaToken : null;
-const token = ${token ? JSON.stringify(token) : 'null'} || daPagina || null;
-const auth = token ? { Authorization: token } : {};
-// O Angular HttpClient manda X-XSRF-TOKEN lendo o cookie XSRF-TOKEN; o fetch
-// cru não faz isso sozinho.
-const xsrf = (document.cookie.match(/(?:^|;\\s*)XSRF-TOKEN=([^;]+)/) || [])[1];
-if (xsrf) auth['X-XSRF-TOKEN'] = decodeURIComponent(xsrf);`
-}
-
 /** Classifica o 401 sem expor o token: ausente × inválido/expirado × recusado. */
 function classificarAuth(comAuth: boolean, wwwAuth?: string | null): string {
   if (!comAuth) return 'Bearer ausente'
@@ -367,375 +305,6 @@ function erroTransitorioSiga(err: unknown): boolean {
 
 function mesCorrente(data: Date): string {
   return `${data.getFullYear()}-${String(data.getMonth() + 1).padStart(2, '0')}`
-}
-
-/**
- * Remove segredos de um texto vindo do portal antes de log/auditoria/UI:
- * Bearer, cookies, parâmetros de token/código. Defesa em profundidade (o
- * token só vive em memória, mas o corpo de erro pode ecoá-lo).
- */
-export function mascararSegredos(texto: string): string {
-  return (
-    texto
-      // Só tokens de verdade (JWT/opaco longo); "Bearer ausente/recusado" é
-      // classificação útil e não pode ser mascarada.
-      .replace(
-        /Bearer\s+(?:[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|[A-Za-z0-9._~+/=-]{20,})/gi,
-        'Bearer [REDACTED]',
-      )
-      // JSON de token (ex.: corpo do endpoint do Keycloak) antes da regra solta.
-      .replace(
-        /(["']?(?:access_token|refresh_token|id_token|session_code)["']?\s*:\s*["']?)[^"'&\s,}]+/gi,
-        '$1[REDACTED]',
-      )
-      // JWT solto, sem o prefixo Bearer.
-      .replace(/\b[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}\b/g, '[REDACTED]')
-      .replace(
-        /((?:access_token|refresh_token|id_token|session_code|JSESSIONID|token|code)=)[^&;\s"']+/gi,
-        '$1[REDACTED]',
-      )
-      .replace(/((?:Cookie|Set-Cookie)["']?\s*[:=]\s*)[^,}\n]+/gi, '$1[REDACTED]')
-  )
-}
-
-function scriptSolicitar(input: {
-  cnpj: string
-  modeloSlug: 'nf-e' | 'nfc-e'
-  periodo: string
-  formato: 'XLSX' | 'XML'
-  tipoOperacao: SigaTipoOperacao
-  token: string | null
-}): string {
-  return `(async () => {
-  ${authHeaderJs(input.token)}
-  const params = new URLSearchParams()
-  params.set('formato-arquivo', ${JSON.stringify(input.formato)})
-  params.set('tipo-operacao', ${JSON.stringify(input.tipoOperacao)})
-  params.set('dat-referencia', ${JSON.stringify(input.periodo)})
-  const url = '/api/v1/unidades/' + ${JSON.stringify(input.cnpj)} +
-    '/documentos-fiscais/' + ${JSON.stringify(input.modeloSlug)} + '/download?' + params.toString()
-  const descricao = 'AurumBit - coleta automatica de ' +
-    (${JSON.stringify(input.tipoOperacao)} === 'ENTRADA' ? 'entrada' : 'saida') + ' ' +
-    (${JSON.stringify(input.modeloSlug)} === 'nfc-e' ? 'NFC-e' : 'NF-e') + ' ' + ${JSON.stringify(input.periodo)}
-  const res = await fetch(url, {
-    method: 'POST',
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...auth },
-    body: JSON.stringify({ descricao }),
-  })
-  const contentType = (res.headers.get('content-type') || '').toLowerCase()
-  // Alguns caminhos devolvem o próprio arquivo no POST (sem fila assíncrona).
-  if (res.ok && contentType && !contentType.includes('json')) {
-    const buf = await res.arrayBuffer()
-    const bytes = new Uint8Array(buf)
-    let bin = ''
-    for (let i = 0; i < bytes.length; i += 8192) {
-      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192))
-    }
-    return {
-      stage: 'solicitar',
-      status: res.status,
-      ok: true,
-      comAuth: Boolean(token),
-      wwwAuth: null,
-      arquivoBase64: btoa(bin),
-      contentType,
-    }
-  }
-  const texto = await res.text()
-  return {
-    stage: 'solicitar',
-    status: res.status,
-    ok: res.ok,
-    comAuth: Boolean(token),
-    wwwAuth: res.headers.get('www-authenticate'),
-    body: texto.slice(0, 300),
-  }
-})()`
-}
-
-function scriptItens(input: {
-  cnpj: string
-  modeloSlug: 'nf-e' | 'nfc-e'
-  periodo: string
-  pagina: number
-  tamanho: number
-  tipoOperacao: SigaTipoOperacao
-  token: string | null
-}): string {
-  return `(async () => {
-  ${authHeaderJs(input.token)}
-  const params = new URLSearchParams()
-  params.set('size', ${JSON.stringify(String(input.tamanho))})
-  params.set('page', ${JSON.stringify(String(input.pagina))})
-  params.set('sort', 'datEmissao,desc')
-  params.set('dat-referencia', ${JSON.stringify(input.periodo)})
-  params.set('tipo-operacao', ${JSON.stringify(input.tipoOperacao)})
-  const url = '/api/v1/unidades/' + ${JSON.stringify(input.cnpj)} +
-    '/documentos-fiscais/' + ${JSON.stringify(input.modeloSlug)} + '?' + params.toString()
-  const res = await fetch(url, { credentials: 'include', headers: { Accept: 'application/json', ...auth } })
-  let corpo = null
-  try { corpo = await res.json() } catch {}
-  let total = null
-  try { total = corpo && (corpo.totalElements ?? corpo.total ?? corpo.count ?? null) } catch {}
-  return { stage: 'itens', status: res.status, ok: res.ok, total, corpo }
-})()`
-}
-
-function scriptListar(token: string | null): string {
-  return `(async () => {
-  ${authHeaderJs(token)}
-  const res = await fetch('/api/v1/solicitacoes?sort=criacao,desc&size=200', {
-    credentials: 'include',
-    headers: { Accept: 'application/json', ...auth },
-  })
-  if (!res.ok)
-    return {
-      stage: 'listar',
-      status: res.status,
-      ok: false,
-      comAuth: Boolean(token),
-      wwwAuth: res.headers.get('www-authenticate'),
-      itens: [],
-    }
-  const corpo = await res.json()
-  // Shape não versionado: aceita array puro ou a maior lista de objetos com id
-  // dentro de data/content/itens/items/results.
-  const acharLista = (v) => {
-    if (Array.isArray(v)) {
-      return v.some((i) => i && typeof i === 'object' && 'id' in i) ? v : null
-    }
-    if (!v || typeof v !== 'object') return null
-    for (const nome of ['data', 'content', 'itens', 'items', 'results']) {
-      const achado = acharLista(v[nome])
-      if (achado) return achado
-    }
-    for (const valor of Object.values(v)) {
-      const achado = acharLista(valor)
-      if (achado) return achado
-    }
-    return null
-  }
-  const itens = acharLista(corpo) || []
-  return {
-    stage: 'listar',
-    status: res.status,
-    ok: true,
-    itens: itens.slice(0, 100).map((i) => ({
-      id: i.id,
-      nomeArquivo: i.nomeArquivo ?? '',
-      status: typeof i.status === 'string' ? i.status : (i.status?.value ?? ''),
-      cnpj: String(i.cnpj ?? '').replace(/\\D/g, ''),
-      descricao: String(i.descricao ?? '').slice(0, 200),
-      criacao: i.criacao ?? null,
-      expiracao: i.expiracao ?? null,
-      filtro: i.filtro && typeof i.filtro === 'object' ? {
-        'dat-referencia': i.filtro['dat-referencia'] ?? i.filtro.datReferencia ?? null,
-        'tipo-operacao': i.filtro['tipo-operacao'] ?? i.filtro.tipoOperacao ?? null,
-      } : {},
-    })),
-  }
-})()`
-}
-
-function scriptBaixar(id: string, token: string | null): string {
-  return `(async () => {
-  ${authHeaderJs(token)}
-  const res = await fetch('/api/v1/solicitacoes/' + encodeURIComponent(${JSON.stringify(id)}) + '/download', {
-    credentials: 'include',
-    headers: { Accept: 'application/octet-stream', ...auth },
-  })
-  if (!res.ok) return { stage: 'baixar', status: res.status, base64: null }
-  const buf = await res.arrayBuffer()
-  const bytes = new Uint8Array(buf)
-  let bin = ''
-  for (let i = 0; i < bytes.length; i += 8192) {
-    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192))
-  }
-  return { stage: 'baixar', status: res.status, base64: btoa(bin) }
-})()`
-}
-
-interface SolicitacaoItem {
-  id: string | number
-  nomeArquivo: string
-  status: string
-  cnpj?: string
-  descricao?: string
-  criacao?: unknown
-  expiracao?: unknown
-  filtro?: { 'dat-referencia'?: unknown; 'tipo-operacao'?: unknown }
-}
-
-type SituacaoSolicitacao = 'pronta' | 'andamento' | 'erro'
-
-/** Rótulos da fila variam: só "em andamento" espera; "erro" nunca baixa. */
-function situacaoSolicitacao(status: string): SituacaoSolicitacao {
-  if (/erro|falha|cancel|recusad|expirad/i.test(status)) return 'erro'
-  if (/process|pendente|solicitad|aguard|fila|gerando/i.test(status)) return 'andamento'
-  return 'pronta'
-}
-
-/**
- * Casa uma solicitação da fila com a empresa/período/modelo pedidos. Só aceita
- * quando o CNPJ e o período vêm no item e o modelo aparece na descrição: na
- * dúvida (campo ausente) NÃO casa, para nunca baixar o arquivo de outro mês.
- */
-export interface AvaliacaoSolicitacao {
-  cnpjItem: string
-  cnpjAlvo: string
-  cnpjOk: boolean
-  refDig: string
-  alvoDig: string
-  periodoOk: boolean
-  modeloItem: 'nf-e' | 'nfc-e' | null
-  modeloOk: boolean
-  tipoItem: string
-  tipoOk: boolean
-  casa: boolean
-}
-
-/** Avaliação detalhada do casamento (diagnóstico da fila sem expor o CNPJ). */
-export function avaliarSolicitacao(
-  item: SolicitacaoItem,
-  alvo: {
-    cnpj: string
-    periodo: string
-    modeloSlug: 'nf-e' | 'nfc-e'
-    tipoOperacao?: SigaTipoOperacao
-  },
-): AvaliacaoSolicitacao {
-  const cnpjItem = item.cnpj ?? ''
-  // Mesmo CNPJ ou mesma raiz-8 (matriz/filial): o parser ainda valida o
-  // emitente de cada chave contra os CNPJs permitidos da empresa.
-  const cnpjOk =
-    cnpjItem !== '' &&
-    (cnpjItem === alvo.cnpj ||
-      (cnpjItem.length >= 8 && cnpjItem.slice(0, 8) === alvo.cnpj.slice(0, 8)))
-  const ref = item.filtro?.['dat-referencia']
-  const refTexto = typeof ref === 'string' || typeof ref === 'number' ? String(ref) : ''
-  const refDig = refTexto.replace(/\D/g, '')
-  const alvoDig = alvo.periodo.replace(/\D/g, '')
-  // Aceita mês exato ou só o ano (a API pode devolver a referência reduzida).
-  const periodoOk = refDig.length >= 4 && (refDig.startsWith(alvoDig) || alvoDig.startsWith(refDig))
-  const descricao = `${item.descricao ?? ''} ${item.nomeArquivo ?? ''}`
-  const modeloItem = /NFC-e/i.test(descricao) ? 'nfc-e' : /NF-e/i.test(descricao) ? 'nf-e' : null
-  // Modelo desconhecido: aceita (o parser valida o modelo das chaves depois);
-  // só recusa quando a fila afirma ser o OUTRO modelo.
-  const modeloOk = modeloItem === null || modeloItem === alvo.modeloSlug
-  // Direção: um item de ENTRADA nunca pode ser baixado por uma coleta de SAÍDA
-  // (e vice-versa). Item legado sem o campo só serve para SAÍDA.
-  const alvoTipo = alvo.tipoOperacao ?? 'SAIDA'
-  const tipoBruto = item.filtro?.['tipo-operacao']
-  const tipoItem = typeof tipoBruto === 'string' ? tipoBruto.trim().toUpperCase() : ''
-  const tipoOk = tipoItem ? tipoItem === alvoTipo : alvoTipo === 'SAIDA'
-  return {
-    cnpjItem,
-    cnpjAlvo: alvo.cnpj,
-    cnpjOk,
-    refDig,
-    alvoDig,
-    periodoOk,
-    modeloItem,
-    modeloOk,
-    tipoItem,
-    tipoOk,
-    casa: cnpjOk && periodoOk && modeloOk && tipoOk,
-  }
-}
-
-export function casarSolicitacao(
-  item: SolicitacaoItem,
-  alvo: {
-    cnpj: string
-    periodo: string
-    modeloSlug: 'nf-e' | 'nfc-e'
-    tipoOperacao?: SigaTipoOperacao
-  },
-): boolean {
-  return avaliarSolicitacao(item, alvo).casa
-}
-
-/** Solicitação vencida (expiração de 2 dias no SIGA) não pode ser reaproveitada. */
-function solicitacaoExpirada(item: SolicitacaoItem, agoraMs = Date.now()): boolean {
-  if (typeof item.expiracao !== 'string') return false
-  const exp = Date.parse(item.expiracao)
-  return Number.isFinite(exp) && exp <= agoraMs
-}
-
-function lerItens(valor: unknown): SolicitacaoItem[] {
-  if (!valor || typeof valor !== 'object') return []
-  const itens = (valor as { itens?: unknown }).itens
-  if (!Array.isArray(itens)) return []
-  return itens.filter(
-    (i): i is SolicitacaoItem => Boolean(i) && typeof i === 'object' && 'id' in i && 'status' in i,
-  )
-}
-
-/**
- * Lista de objetos de uma resposta JSON não versionada. Prioriza chaves
- * conhecidas (`data`, `content`, `itens`, ...) e só então a maior lista
- * encontrada: um array auxiliar maior não pode esconder os documentos.
- */
-export function maiorListaDeObjetos(valor: unknown): Array<Record<string, unknown>> {
-  const objetos = (v: unknown): Array<Record<string, unknown>> | null => {
-    if (!Array.isArray(v)) return null
-    return v.filter(
-      (i): i is Record<string, unknown> => Boolean(i) && typeof i === 'object' && !Array.isArray(i),
-    )
-  }
-  const CONHECIDAS = ['data', 'content', 'itens', 'items', 'results', 'documentos']
-  const porChave = (v: unknown): Array<Record<string, unknown>> | null => {
-    if (!v || typeof v !== 'object' || Array.isArray(v)) return null
-    const o = v as Record<string, unknown>
-    for (const chave of CONHECIDAS) {
-      const lista = objetos(o[chave])
-      if (lista) return lista
-    }
-    for (const item of Object.values(o)) {
-      const achado = porChave(item)
-      if (achado) return achado
-    }
-    return null
-  }
-  const preferida = porChave(valor)
-  if (preferida) return preferida
-  let melhor: Array<Record<string, unknown>> = []
-  const visitar = (v: unknown): void => {
-    if (Array.isArray(v)) {
-      const lista = objetos(v) ?? []
-      if (lista.length > melhor.length) melhor = lista
-      for (const item of v) visitar(item)
-      return
-    }
-    if (v && typeof v === 'object') {
-      for (const item of Object.values(v as Record<string, unknown>)) visitar(item)
-    }
-  }
-  visitar(valor)
-  return melhor
-}
-
-/** Meses (AAAA-MM) entre os limites, inclusive; [] quando não há período. */
-export function mesesDoPeriodo(periodoIni?: string, periodoFim?: string, maxMeses = 36): string[] {
-  if (!periodoIni) return []
-  const fim = periodoFim && periodoFim >= periodoIni ? periodoFim : periodoIni
-  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(periodoIni) || !/^\d{4}-(0[1-9]|1[0-2])$/.test(fim)) {
-    return []
-  }
-  const meses: string[] = []
-  let [ano, mes] = periodoIni.split('-').map(Number) as [number, number]
-  const [anoFim, mesFim] = fim.split('-').map(Number) as [number, number]
-  while (meses.length < maxMeses) {
-    meses.push(`${ano}-${String(mes).padStart(2, '0')}`)
-    if (ano === anoFim && mes === mesFim) break
-    mes += 1
-    if (mes > 12) {
-      mes = 1
-      ano += 1
-    }
-  }
-  return meses
 }
 
 export function createSigaSessaoFonte(deps: SigaSessaoFonteDeps): SigaXlsxFonte {
@@ -1059,15 +628,17 @@ export function createSigaSessaoFonte(deps: SigaSessaoFonteDeps): SigaXlsxFonte 
       erro?: string
     }> => {
       try {
-        return (await deps.sessions.executeInSession(
-          input.sessionId,
-          scriptItens({
-            ...input,
-            pagina,
-            tamanho,
-            token: deps.sessions.authorizationFor?.(input.sessionId) ?? null,
-          }),
-        )) as { ok?: boolean; status?: number; total?: unknown; corpo?: unknown }
+        return parseSigaItensResult(
+          await deps.sessions.executeInSession(
+            input.sessionId,
+            scriptItensSiga({
+              ...input,
+              pagina,
+              tamanho,
+              token: deps.sessions.authorizationFor?.(input.sessionId) ?? null,
+            }),
+          ),
+        )
       } catch (err) {
         // Navegação/contexto destruído não pode virar "HTTP ?" mudo.
         return { ok: false, erro: err instanceof Error ? err.message : String(err) }
@@ -1185,19 +756,11 @@ export function createSigaSessaoFonte(deps: SigaSessaoFonteDeps): SigaXlsxFonte 
       // Snapshot da fila antes de solicitar (para achar a solicitação nova).
       // Falha de lista NUNCA vira snapshot vazio: isso faria uma solicitação
       // antiga (outro mês/visão) ser confundida com a nova.
-      type ListaResult = {
-        ok?: boolean
-        status?: number
-        comAuth?: boolean
-        wwwAuth?: string | null
-        itens?: unknown
-      }
-      let listaAntes: ListaResult | null = null
+      let listaAntes: SigaListarResult | null = null
       for (let tentativa = 0; tentativa < 2; tentativa += 1) {
-        listaAntes = (await deps.sessions.executeInSession(
-          sessionId,
-          scriptListar(tokenAtual()),
-        )) as ListaResult
+        listaAntes = parseSigaListarResult(
+          await deps.sessions.executeInSession(sessionId, scriptListarSiga(tokenAtual())),
+        )
         if (listaAntes?.ok !== false) break
         // 401 = token ainda não observado/vencido: re-semeia e tenta de novo.
         if (listaAntes.status === 401 && tentativa === 0) {
@@ -1213,8 +776,8 @@ export function createSigaSessaoFonte(deps: SigaSessaoFonteDeps): SigaXlsxFonte 
         )
       }
       const alvoCnj = { cnpj, periodo: datReferencia, modeloSlug, tipoOperacao }
-      let alvo: SolicitacaoItem | null =
-        lerItens(listaAntes).find(
+      let alvo: SigaSolicitacaoItem | null =
+        (listaAntes?.itens ?? []).find(
           (i) =>
             casarSolicitacao(i, alvoCnj) &&
             !solicitacaoExpirada(i) &&
@@ -1222,27 +785,20 @@ export function createSigaSessaoFonte(deps: SigaSessaoFonteDeps): SigaXlsxFonte 
         ) ?? null
 
       if (!alvo) {
-        type SolicitarResult = {
-          ok?: boolean
-          status?: number
-          comAuth?: boolean
-          wwwAuth?: string | null
-          body?: string
-          arquivoBase64?: string | null
-          contentType?: string
-        }
-        const solicitar = (formatoPedido: 'XLSX' | 'XML') =>
-          deps.sessions.executeInSession(
-            sessionId,
-            scriptSolicitar({
-              cnpj,
-              modeloSlug,
-              periodo: datReferencia,
-              formato: formatoPedido,
-              tipoOperacao,
-              token: tokenAtual(),
-            }),
-          ) as Promise<SolicitarResult>
+        const solicitar = async (formatoPedido: 'XLSX' | 'XML') =>
+          parseSigaSolicitarResult(
+            await deps.sessions.executeInSession(
+              sessionId,
+              scriptSolicitarSiga({
+                cnpj,
+                modeloSlug,
+                periodo: datReferencia,
+                formato: formatoPedido,
+                tipoOperacao,
+                token: tokenAtual(),
+              }),
+            ),
+          )
         let solicitacao = await solicitar(formato)
         // Bearer expirou no meio do range: renova UMA vez e repete o POST.
         if (solicitacao?.status === 401) {
@@ -1278,13 +834,12 @@ export function createSigaSessaoFonte(deps: SigaSessaoFonteDeps): SigaXlsxFonte 
         // 409 = pedido idêntico já existe (execução anterior): procura na
         // fila por até 60 s (a lista pode demorar a refletir o pedido).
         const limiteBusca = Date.now() + Math.min(downloadTimeoutMs, 60_000)
-        let ultimaFila: SolicitacaoItem[] = []
+        let ultimaFila: SigaSolicitacaoItem[] = []
         for (;;) {
-          const depois = (await deps.sessions.executeInSession(
-            sessionId,
-            scriptListar(tokenAtual()),
-          )) as ListaResult
-          ultimaFila = lerItens(depois)
+          const depois = parseSigaListarResult(
+            await deps.sessions.executeInSession(sessionId, scriptListarSiga(tokenAtual())),
+          )
+          ultimaFila = depois.itens
           alvo =
             ultimaFila.find((i) => casarSolicitacao(i, alvoCnj) && !solicitacaoExpirada(i)) ?? null
           if (alvo || Date.now() >= limiteBusca) break
@@ -1317,16 +872,18 @@ export function createSigaSessaoFonte(deps: SigaSessaoFonteDeps): SigaXlsxFonte 
         }
       }
 
-      let alvoAtual: SolicitacaoItem = alvo
+      let alvoAtual: SigaSolicitacaoItem = alvo
       const limite = Date.now() + downloadTimeoutMs
       let renovada = false
       for (;;) {
         const situacao = situacaoSolicitacao(alvoAtual.status)
         if (situacao === 'pronta') {
-          const baixado = (await deps.sessions.executeInSession(
-            sessionId,
-            scriptBaixar(String(alvoAtual.id), tokenAtual()),
-          )) as { base64?: string | null; status?: number }
+          const baixado = parseSigaBaixarResult(
+            await deps.sessions.executeInSession(
+              sessionId,
+              scriptBaixarSiga(String(alvoAtual.id), tokenAtual()),
+            ),
+          )
           if (baixado?.base64) {
             const sufixo = periodo ? `-${periodo}` : ''
             const original = alvoAtual.nomeArquivo || `siga-${modeloSlug}-download.arquivo`
@@ -1353,10 +910,9 @@ export function createSigaSessaoFonte(deps: SigaSessaoFonteDeps): SigaXlsxFonte 
           )
         }
         await sleep(downloadPollMs)
-        const atualizada = (await deps.sessions.executeInSession(
-          sessionId,
-          scriptListar(tokenAtual()),
-        )) as ListaResult
+        const atualizada = parseSigaListarResult(
+          await deps.sessions.executeInSession(sessionId, scriptListarSiga(tokenAtual())),
+        )
         if (atualizada?.ok === false) {
           if (atualizada.status === 401 && !renovada) {
             renovada = true
@@ -1364,7 +920,7 @@ export function createSigaSessaoFonte(deps: SigaSessaoFonteDeps): SigaXlsxFonte 
           }
           continue
         }
-        const atual = lerItens(atualizada).find((i) => String(i.id) === String(alvoAtual.id))
+        const atual = atualizada.itens.find((i) => String(i.id) === String(alvoAtual.id))
         if (!atual) {
           throw new SigaSessaoError(
             'siga-solicitacao-sumiu',
@@ -1432,7 +988,7 @@ export function createSigaSessaoFonte(deps: SigaSessaoFonteDeps): SigaXlsxFonte 
       // responde "No static resource .../unidades/54.509.552/0001-59/...".
       const cnpjFormatado = formatDocument(cnpj)
       const cnpjDigitos = cnpj.replace(/\D/g, '')
-      const modeloSlug = modelo === '55' ? 'nf-e' : 'nfc-e'
+      const modeloSlug = sigaModeloSlug(modelo)
       const manter = manterAberta === true
 
       let ultimoErro: unknown = null

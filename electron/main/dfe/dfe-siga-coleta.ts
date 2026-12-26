@@ -3,12 +3,16 @@ import type { AppDatabase } from '../db/database'
 import * as chaveJobsRepo from './repositories/dfe-chave-jobs'
 import * as docRepo from './repositories/dfe-documents'
 import { ingestEmittedBatch, extractZipEntries, type DfeSaidaInputFile } from './dfe-saida-ingest'
+import type { SigaTipoOperacao } from './siga-api-client'
 import {
   parseSigaItens,
   parseSigaXlsx,
   type SigaChaveExtraida,
   type SigaIndicadoresLinha,
 } from './dfe-siga-xlsx'
+
+/** Direção da coleta SIGA; o contrato canônico vive no cliente tipado. */
+export type { SigaTipoOperacao }
 
 /**
  * Orquestração da coleta de saída 100% via SIGA/SEFAZ-CE (sem DT-e/SIGET):
@@ -35,8 +39,6 @@ export class SigaFonteNaoCalibradaError extends Error {
     this.name = 'SigaFonteNaoCalibradaError'
   }
 }
-
-export type SigaTipoOperacao = 'SAIDA' | 'ENTRADA'
 
 export interface SigaXlsxArquivo {
   bytes: Buffer

@@ -26,7 +26,10 @@ import { withCompanyLease } from './dfe-company-lease'
 import type { MandatoRuntime } from './dfe-saida-status'
 import { sanitizeDfePortalError } from './dfe-error-sanitize'
 import { registrar as registrarCenso } from './repositories/dfe-erro-censo'
-import { updateStatus as atualizarStatusDocumento } from './repositories/dfe-documents'
+import {
+  getByChave as obterDocumentoPorChave,
+  updateStatus as atualizarStatusDocumento,
+} from './repositories/dfe-documents'
 import { garantir, registrarBloqueio } from './repositories/dfe-orcamentos'
 
 /**
@@ -81,6 +84,23 @@ export interface DfeChaveRecoveryDeps {
   mandato?: MandatoRuntime
 }
 
+/**
+ * Desfecho real de UMA tentativa da fila de chaves: é o status gravado no job
+ * (ou `portal`, contador histórico sem produtor atual). Tipado para nenhum
+ * consumidor precisar adivinhar string solta.
+ */
+export type ChaveRecoveryDesfecho =
+  | 'baixado'
+  | 'evento'
+  | 'aguardando_ciencia'
+  | 'sem_acesso'
+  | 'nao_distribuivel'
+  | 'bloqueado'
+  | 'nao_encontrado'
+  | 'requer_humano'
+  | 'portal'
+  | 'erro'
+
 export interface DfeChaveRecoveryResult {
   ran: boolean
   skipped?: string
@@ -90,6 +110,8 @@ export interface DfeChaveRecoveryResult {
   naoEncontrados: number
   erros: number
   semCertificado: number
+  /** Jobs estacionados por captcha do SVRS (retomada só explícita). */
+  requerHumano: number
   /** Jobs adiados (15 min) por pausa global/empresa ou mandato ilegível. */
   pausadas: number
   /** Jobs pulados por modo `on`/`off` (linhas intocadas: dono é outro). */
@@ -99,7 +121,12 @@ export interface DfeChaveRecoveryResult {
   aguardandoCiencia?: number
   semAcesso?: number
   naoDistribuivel?: number
-  outcomes: Array<{ id: string; chaveAcesso: string; status: string; detail?: string }>
+  outcomes: Array<{
+    id: string
+    chaveAcesso: string
+    status: ChaveRecoveryDesfecho
+    detail?: string
+  }>
 }
 
 let inFlight: Promise<DfeChaveRecoveryResult> | null = null
@@ -124,6 +151,7 @@ function vazio(skipped: string): DfeChaveRecoveryResult {
     naoEncontrados: 0,
     erros: 0,
     semCertificado: 0,
+    requerHumano: 0,
     pausadas: 0,
     bloqueadasPorModo: 0,
     outcomes: [],
@@ -176,6 +204,7 @@ async function runChaveRecoveryInternal(
     naoEncontrados: 0,
     erros: 0,
     semCertificado: 0,
+    requerHumano: 0,
     pausadas: 0,
     bloqueadasPorModo: 0,
     outcomes: [],
@@ -255,6 +284,7 @@ async function runChaveRecoveryInternal(
     else if (done.status === 'sem_acesso') result.semAcesso = (result.semAcesso ?? 0) + 1
     else if (done.status === 'nao_distribuivel')
       result.naoDistribuivel = (result.naoDistribuivel ?? 0) + 1
+    else if (done.status === 'requer_humano') result.requerHumano += 1
     else if (done.status === 'bloqueado') result.erros += 1
     else if (done.status === 'erro') result.erros += 1
     if (done.semCertificado) result.semCertificado += 1
@@ -277,6 +307,7 @@ async function runChaveRecoveryInternal(
       baixados: result.baixados,
       portal: result.portal,
       naoEncontrados: result.naoEncontrados,
+      requerHumanos: result.requerHumano,
       erros: result.erros,
       pausadas: result.pausadas,
       bloqueadasPorModo: result.bloqueadasPorModo,
@@ -292,7 +323,7 @@ async function runChaveRecoveryInternal(
 }
 
 interface ProcessarJobOutcome {
-  status: string
+  status: ChaveRecoveryDesfecho
   detail?: string
   saved?: boolean
   semCertificado?: boolean
@@ -308,6 +339,20 @@ async function processarJob(
 ): Promise<ProcessarJobOutcome> {
   const db = deps.db
   const nowIso = new Date(nowMs).toISOString()
+  // Já arquivado completo (ex.: o humano importou o XML enquanto o job estava
+  // estacionado em `requer_humano`): fecha sem gastar consulta nem cota do
+  // SVRS. Tentativas são preservadas — nenhuma consulta aconteceu.
+  const arquivadoCompleto = obterDocumentoPorChave(db, job.companyId, job.chaveAcesso)
+  if (arquivadoCompleto?.status === 'COMPLETO') {
+    patchUnlessCancelled(db, job.id, {
+      status: 'baixado',
+      cstat: 'acervo',
+      documentId: arquivadoCompleto.id,
+      lastError: null,
+      nextRetryAt: null,
+    })
+    return { status: 'baixado', saved: true, detail: 'ja-arquivado' }
+  }
   let transports: DfeChaveTransporte[] = []
   try {
     transports = await resolverTransportes(job.companyId)
@@ -381,8 +426,9 @@ async function processarJob(
   // Portal SVRS por certificado: cobre o emitente (641) e a NFC-e (618), que a
   // distribuição nunca entrega. É a via autônoma das notas próprias.
   let svrsDetalhe: string | null = null
-  // Falha de rede/5xx do portal não pode virar espera de 48/72 h: é transitória.
-  let svrsTransitorio = false
+  // Resultado REAL do SVRS: quando a DF-e é inútil por contrato, é ele quem
+  // decide o status do job — nunca um genérico derivado do modelo da chave.
+  let svrsResult: SvrsDownloadXmlResult | null = null
   const tentarSvrs =
     !res ||
     res.outcome === 'sem-acesso' ||
@@ -427,7 +473,7 @@ async function processarJob(
           })
           return { status: 'erro', detail: 'quarentena-svrs' }
         }
-        svrsDetalhe = ing.reason ?? 'XML do portal não arquivado'
+        svrsDetalhe = `xml-nao-arquivado: ${ing.reason ?? 'XML do portal não arquivado'}`
       } else if (svrs.status === 'bloqueado') {
         // Excesso de consultas no portal: circuit breaker durável no job e
         // no processo; interrompe o lote para não piorar o bloqueio.
@@ -441,19 +487,63 @@ async function processarJob(
         })
         return { status: 'bloqueado', detail: 'svrs-bloqueado', stopBatch: true }
       } else {
-        svrsDetalhe = svrs.mensagem ?? svrs.status
-        svrsTransitorio = svrs.status === 'erro'
+        svrsResult = svrs
+        svrsDetalhe = `${svrs.status}: ${svrs.mensagem ?? svrs.status}`
       }
     } catch (err) {
-      svrsTransitorio = true
-      svrsDetalhe = sanitizeDfePortalError(err instanceof Error ? err.message : String(err), 300)
+      // Falha de rede/5xx do portal não pode virar espera de 48/72 h: é transitória.
+      const detalheErro = sanitizeDfePortalError(
+        err instanceof Error ? err.message : String(err),
+        300,
+      )
+      svrsResult = { status: 'erro', xml: null, mensagem: detalheErro, httpStatus: 0 }
+      svrsDetalhe = detalheErro
+    }
+  }
+
+  // DF-e inútil por contrato (nota própria ou modelo ≠ 55): o desfecho do
+  // SVRS é o status real do job. Captcha estaciona como `requer_humano`
+  // (nunca retry automático); não-encontrado conta tentativas até o teto;
+  // sem-acesso aguarda a janela longa com o motivo do portal no registro.
+  if (!res && svrsResult && svrsResult.status !== 'erro') {
+    const attemptsSvrs = job.attempts + 1
+    if (svrsResult.status === 'captcha') {
+      patchUnlessCancelled(db, job.id, {
+        status: 'requer_humano',
+        attempts: attemptsSvrs,
+        cstat: 'captcha-svrs',
+        nextRetryAt: null,
+        lastError: `Portal SVRS exigiu captcha: intervenção humana necessária.${svrsResult.mensagem ? ` ${svrsResult.mensagem}` : ''}`,
+      })
+      return { status: 'requer_humano', detail: 'svrs-captcha', stopBatch: true }
+    }
+    if (svrsResult.status === 'nao-encontrado') {
+      const terminal = attemptsSvrs >= MAX_ATTEMPTS_NAO_ENCONTRADO
+      patchUnlessCancelled(db, job.id, {
+        status: terminal ? 'nao_encontrado' : 'erro',
+        attempts: attemptsSvrs,
+        cstat: 'svrs',
+        nextRetryAt: terminal ? null : new Date(nowMs + backoffMs(attemptsSvrs)).toISOString(),
+        lastError: `Portal SVRS: ${svrsResult.mensagem ?? 'documento não localizado no portal'}`,
+      })
+      return { status: terminal ? 'nao_encontrado' : 'erro', detail: 'svrs-nao-encontrado' }
+    }
+    if (svrsResult.status === 'sem-acesso') {
+      patchUnlessCancelled(db, job.id, {
+        status: 'sem_acesso',
+        attempts: attemptsSvrs,
+        cstat: 'svrs',
+        nextRetryAt: new Date(nowMs + 48 * HORA_MS).toISOString(),
+        lastError: `Portal SVRS: ${svrsResult.mensagem ?? 'certificado sem relação com a nota'}`,
+      })
+      return { status: 'sem_acesso', detail: 'svrs-sem-acesso' }
     }
   }
 
   if (!res) {
     // Sem resposta do DF-e e o SVRS falhou de forma transitória: retry curto
     // com backoff, nunca a espera longa de "sem acesso".
-    if (svrsTransitorio) {
+    if (svrsResult?.status === 'erro') {
       const attempts = job.attempts + 1
       const terminal = attempts >= MAX_ATTEMPTS_ERRO
       patchUnlessCancelled(db, job.id, {
@@ -818,7 +908,7 @@ export function enqueueChavesText(
 }
 
 export interface ChaveDoCasoResultado {
-  status: string
+  status: ChaveRecoveryDesfecho | 'desativado' | 'cofre-bloqueado'
   detail?: string
 }
 

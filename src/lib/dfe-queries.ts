@@ -6,6 +6,7 @@ import type {
   DfeOrquestradorRetomadaInput,
   DfeQuarantineRetomarInput,
   DfeRequerHumanoRetomarInput,
+  DfeabrirPortalCaptchaSvrsInput,
 } from '@shared/contracts'
 import * as dfeApi from './dfe-api'
 import { aurumBitPortal } from './api'
@@ -524,6 +525,13 @@ export function useDfeRequerHumano(enabled = true) {
 export function useDfeRetomarRequerHumano() {
   return useInvalidaDfeAoConcluir((input: DfeRequerHumanoRetomarInput) =>
     dfeApi.dfeRetomarRequerHumano(input),
+  )
+}
+
+/** Abre a sessão visível do Portal SVRS para resolver o captcha no app. */
+export function useDfeabrirPortalCaptchaSvrs() {
+  return useInvalidaDfeAoConcluir((input: DfeabrirPortalCaptchaSvrsInput) =>
+    dfeApi.dfeabrirPortalCaptchaSvrs(input),
   )
 }
 

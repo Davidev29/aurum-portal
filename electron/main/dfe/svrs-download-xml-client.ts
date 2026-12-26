@@ -16,33 +16,74 @@ import { DFE_MAX_PORTAL_BYTES, readResponseText } from './dfe-http-limits'
 
 const BASE = 'https://dfe-portal.svrs.rs.gov.br'
 
-export const SVRS_DOWNLOAD_XML_URLS = {
+/** Modelos que o Portal DFe da SVRS atende por chave (NF-e, NFC-e, CT-e, MDF-e, CT-e OS). */
+export const SVRS_MODELOS = ['55', '65', '57', '58', '67'] as const
+export type SvrsModelo = (typeof SVRS_MODELOS)[number]
+
+export const SVRS_DOWNLOAD_XML_URLS: Record<SvrsModelo, string> = {
   '55': `${BASE}/NFESSL/DownloadXMLDFe`,
   '65': `${BASE}/NFCESSL/DownloadXMLDFe`,
   '57': `${BASE}/CTESSL/DownloadXMLDFe`,
   '58': `${BASE}/MDFESSL/DownloadXMLDFe`,
   '67': `${BASE}/CTESSL/DownloadXMLDFe`,
-} as const
+}
 
-/** URL do portal por modelo da chave (fallback NF-e). */
+/** URL do portal por modelo tipado (sem fallback silencioso). */
+export function svrsUrlDoModeloTipada(modelo: SvrsModelo): string {
+  return SVRS_DOWNLOAD_XML_URLS[modelo]
+}
+
+/**
+ * URL do portal por modelo da chave (fallback NF-e).
+ * @deprecated use `svrsModeloDaChave` + `svrsUrlDoModeloTipada`; o fallback
+ * silencioso mascara modelo inesperado. Mantido para compatibilidade.
+ */
 export function svrsUrlDoModelo(modelo: string | null | undefined): string {
   const mapa = SVRS_DOWNLOAD_XML_URLS as Record<string, string>
   return mapa[String(modelo ?? '')] ?? SVRS_DOWNLOAD_XML_URLS['55']
 }
 
+/** Modelo da chave de acesso quando o portal SVRS o atende; null fora disso. */
+export function svrsModeloDaChave(chave: string | null | undefined): SvrsModelo | null {
+  const digitos = (chave ?? '').replace(/\D/g, '')
+  if (digitos.length !== 44) return null
+  const modelo = digitos.slice(20, 22)
+  return (SVRS_MODELOS as readonly string[]).includes(modelo) ? (modelo as SvrsModelo) : null
+}
+
 export type SvrsDownloadXmlStatus =
   'xml' | 'sem-acesso' | 'nao-encontrado' | 'captcha' | 'bloqueado' | 'erro'
 
-export interface SvrsDownloadXmlResult {
-  status: SvrsDownloadXmlStatus
-  /** XML completo (nfeProc) quando status = 'xml'. */
-  xml: string | null
+/**
+ * Por que o portal não atendeu por excesso de consultas:
+ * - `portal`: o portal recusou esta chamada ("múltiplas consultas");
+ * - `breaker-processo`: breaker em processo já armado, nenhuma chamada saiu;
+ * - `limite-local`: janela local (orçamento durável) esgotada antes de chamar;
+ * - `intervalo-minimo`: semáforo local de 61–70 min entre consultas do IP.
+ */
+export type SvrsBloqueioOrigem = 'portal' | 'breaker-processo' | 'limite-local' | 'intervalo-minimo'
+
+interface SvrsResultBase {
   /** Mensagem do portal (sanitizada, sem chave/CNPJ). */
   mensagem: string | null
   httpStatus: number
-  /** Instante ISO em que o bloqueio (status = 'bloqueado') termina. */
-  bloqueadoAte?: string | null
 }
+
+/**
+ * Resultado do download de UMA chave no Portal SVRS. União discriminada:
+ * `xml` só existe com XML devolvido e conferido; `bloqueado` só existe com
+ * `bloqueadoAte` e a origem do bloqueio — combinações impossíveis não são
+ * representáveis, e o chamador é forçado a tratar cada status real.
+ */
+export type SvrsDownloadXmlResult =
+  | (SvrsResultBase & { status: 'xml'; xml: string; mensagem: null })
+  | (SvrsResultBase & {
+      status: 'bloqueado'
+      xml: null
+      bloqueadoAte: string
+      origemBloqueio: SvrsBloqueioOrigem
+    })
+  | (SvrsResultBase & { status: 'sem-acesso' | 'nao-encontrado' | 'captcha' | 'erro'; xml: null })
 
 interface FormularioSvrs {
   action: string
@@ -116,6 +157,17 @@ export function extrairXmlDaResposta(html: string): string | null {
   return null
 }
 
+/**
+ * A página tem widget/campo de captcha real (não a menção `grecaptcha.reset()`
+ * do script de limpeza). Usado pelo cliente Node e pela captura da sessão
+ * manual resolvida pelo operador.
+ */
+export function svrsPaginaTemCaptcha(html: string): boolean {
+  return /class="[^"]*g-recaptcha|id="g-recaptcha"|data-sitekey=|recaptcha\/api\.js|captchaParaValidar"\s+name=/i.test(
+    html,
+  )
+}
+
 /** Mensagem visível de erro do portal. */
 export function extrairMensagemErro(html: string): string | null {
   const h4 = html.match(/<h4[^>]*class="[^"]*textoErro[^"]*"[^>]*>([\s\S]*?)<\/h4>/i)?.[1]
@@ -131,7 +183,10 @@ export function extrairMensagemErro(html: string): string | null {
   return null
 }
 
-function classificarFalha(mensagem: string | null): SvrsDownloadXmlStatus {
+/** Classifica a mensagem visível do portal no status real da recusa (nunca 'xml'). */
+export function classificarMensagemSvrs(
+  mensagem: string | null,
+): Exclude<SvrsDownloadXmlStatus, 'xml'> {
   const m = (mensagem ?? '').toLowerCase()
   if (/captcha|rob[oô]|recaptcha/.test(m)) return 'captcha'
   if (/m[uú]ltiplas consultas|ip n[aã]o autorizado|excesso de consultas|rate.?limit|429/.test(m))
@@ -220,10 +275,7 @@ async function obterFormulario(
   if (!action) throw new Error('formulário de download XML da SVRS não encontrado')
   // Captcha real = widget/campo na página, não a menção `grecaptcha.reset()`
   // no script de limpeza do formulário.
-  const temCaptcha =
-    /class="[^"]*g-recaptcha|id="g-recaptcha"|data-sitekey=|recaptcha\/api\.js|captchaParaValidar"\s+name=/i.test(
-      html,
-    )
+  const temCaptcha = svrsPaginaTemCaptcha(html)
   if (temCaptcha) {
     // Captcha é decisão humana: nunca resolver.
     return { action, campos: { __captcha__: '1' } }
@@ -251,8 +303,16 @@ export async function baixarXmlSvrs(input: BaixarXmlSvrsInput): Promise<SvrsDown
   if (chave.length !== 44) {
     return { status: 'erro', xml: null, mensagem: 'Chave inválida', httpStatus: 0 }
   }
-  const modelo = chave.slice(20, 22)
-  const url = input.url ?? svrsUrlDoModelo(modelo)
+  const modelo = svrsModeloDaChave(chave)
+  if (!modelo) {
+    return {
+      status: 'erro',
+      xml: null,
+      mensagem: `Modelo ${chave.slice(20, 22)} não é atendido pelo Portal SVRS.`,
+      httpStatus: 0,
+    }
+  }
+  const url = input.url ?? svrsUrlDoModeloTipada(modelo)
   const agoraMs = input.agoraMs ?? Date.now()
   if (bloqueadoAteMs > agoraMs) {
     return {
@@ -261,6 +321,7 @@ export async function baixarXmlSvrs(input: BaixarXmlSvrsInput): Promise<SvrsDown
       mensagem: 'Portal SVRS temporariamente bloqueado por excesso de consultas.',
       httpStatus: 0,
       bloqueadoAte: new Date(bloqueadoAteMs).toISOString(),
+      origemBloqueio: 'breaker-processo',
     }
   }
   let form: FormularioSvrs
@@ -314,20 +375,24 @@ export async function baixarXmlSvrs(input: BaixarXmlSvrsInput): Promise<SvrsDown
     return { status: 'xml', xml, mensagem: null, httpStatus: res.status }
   }
   const mensagem = extrairMensagemErro(html)
-  const status: SvrsDownloadXmlStatus = xml
+  const status: Exclude<SvrsDownloadXmlStatus, 'xml'> = xml
     ? 'erro'
     : res.status === 429 || res.status === 403
       ? 'bloqueado'
-      : classificarFalha(mensagem)
+      : classificarMensagemSvrs(mensagem)
   if (status === 'bloqueado') {
     recusasConsecutivas += 1
     bloqueadoAteMs = agoraMs + duracaoBloqueioSvrs(recusasConsecutivas)
-  } else if (
-    status === 'xml' ||
-    status === 'sem-acesso' ||
-    status === 'nao-encontrado' ||
-    status === 'captcha'
-  ) {
+    return {
+      status,
+      xml: null,
+      mensagem: xml ? 'XML devolvido não corresponde à chave pedida' : mensagem,
+      httpStatus: res.status,
+      bloqueadoAte: new Date(bloqueadoAteMs).toISOString(),
+      origemBloqueio: 'portal',
+    }
+  }
+  if (status === 'sem-acesso' || status === 'nao-encontrado' || status === 'captcha') {
     // A resposta do portal não foi uma recusa: o escalonamento reinicia.
     recusasConsecutivas = 0
   }
@@ -336,6 +401,5 @@ export async function baixarXmlSvrs(input: BaixarXmlSvrsInput): Promise<SvrsDown
     xml: null,
     mensagem: xml ? 'XML devolvido não corresponde à chave pedida' : mensagem,
     httpStatus: res.status,
-    bloqueadoAte: status === 'bloqueado' ? new Date(bloqueadoAteMs).toISOString() : null,
   }
 }

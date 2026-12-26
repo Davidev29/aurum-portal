@@ -49,6 +49,7 @@ export const BUILTIN_SERVICE_IDS = {
   registrato: 'builtin-registrato',
   dteSefazCe: 'builtin-dte-sefaz-ce',
   speedgovParacuru: 'builtin-speedgov-paracuru',
+  svrsPortalDfe: 'builtin-svrs-portal-dfe',
 } as const
 
 export const AUDIT_TYPES = [

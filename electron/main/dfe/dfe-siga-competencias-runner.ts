@@ -307,13 +307,21 @@ export async function processarCompetenciasSiga(
             const chaves = m?.chavesUnicas ?? 0
             const enfileiradas = m?.enfileiradas ?? 0
             const xmlsImportados = m?.xmlsImportados ?? 0
+            // Coleta INCOMPLETA no SIGA (página que falhou no meio da listagem
+            // ou portal anunciando N documentos sem nenhuma chave extraída)
+            // nunca é "mês vazio": vira `parcial` com rechecagem amanhã, para
+            // não fechar o mês como sem-dados só porque a coleta quebrou.
+            const diagnosticoIncompleto = (m?.diagnosticos ?? []).find(
+              (d) => d.startsWith('itens-parcial') || /^itens-total-\d+-sem-chaves$/.test(d),
+            )
+            const incompleta = diagnosticoIncompleto !== undefined
             // Mês corrente nunca fecha: notas continuam entrando.
-            const parcial = job.competencia >= mesCorrente(agora)
+            const parcial = job.competencia >= mesCorrente(agora) || incompleta
             const retomada = parcial ? amanhaCedo(agora) : null
             const semChaves = chaves === 0 && xmlsImportados === 0
             // Um mês fechado sem chaves não é silêncio: guarda o diagnóstico
-            // (indicadores sem chave, itens parciais, total sem chaves) para
-            // distinguir "mês vazio de verdade" de "coleta incompleta".
+            // (indicadores sem chave) para distinguir "mês vazio de verdade"
+            // de "coleta incompleta" (acima).
             const motivoSemDados =
               !parcial && semChaves
                 ? (m?.diagnosticos?.[0] ??
@@ -321,15 +329,19 @@ export async function processarCompetenciasSiga(
                     ? 'SIGA devolveu só Indicadores (sem chaves de acesso).'
                     : 'SIGA respondeu sem chaves nem XML para o mês.'))
                 : null
+            const motivoIncompleta = incompleta
+              ? `Coleta incompleta no SIGA: ${diagnosticoIncompleto}`
+              : null
             competenciasRepo.finalizar(deps.db, job.id, {
               status: parcial ? 'parcial' : semChaves ? 'sem-dados' : 'concluido',
               attempts: 0,
               nextRetryAt: retomada,
-              lastError: motivoSemDados,
+              lastError: motivoIncompleta ?? motivoSemDados,
               chaves,
               enfileiradas,
               documentadas: (m?.chaves.length ?? 0) + xmlsImportados,
             })
+            if (motivoIncompleta) resumoEmpresa.erro = resumoEmpresa.erro ?? motivoIncompleta
             considerarProxima(retomada)
             resumoEmpresa.chaves += chaves
             resumoEmpresa.enfileiradas += enfileiradas

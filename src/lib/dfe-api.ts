@@ -10,6 +10,8 @@ import type {
   DfeRequerHumanoRetomarInput,
   DfeRequerHumanoRetomarResult,
   DfeRequerHumanoSnapshot,
+  DfeabrirPortalCaptchaSvrsInput,
+  DfeabrirPortalCaptchaSvrsResult,
 } from '@shared/contracts'
 import type { DfeDirecao } from '@shared/dfe-direcao'
 import {
@@ -1542,7 +1544,7 @@ export async function dfeOrquestradorDefinirModoEmpresa(
   return fn(input)
 }
 
-/** Captcha/requer-humano agrupado por empresa+motivo. */
+/** Captcha/requer-humano agrupado por empresa+fonte (portal SEFAZ-CE e fila de chaves/SVRS). */
 export async function dfeRequerHumano(): Promise<DfeRequerHumanoSnapshot> {
   const fn = dfeApi().portal?.requerHumano
   if (typeof fn !== 'function') throw new Error('Fila requer-humano indisponível nesta versão.')
@@ -1555,6 +1557,15 @@ export async function dfeRetomarRequerHumano(
 ): Promise<DfeRequerHumanoRetomarResult> {
   const fn = dfeApi().portal?.retomarRequerHumano
   if (typeof fn !== 'function') throw new Error('Retomada requer-humano indisponível.')
+  return fn(input)
+}
+
+/** Abre a sessão visível do Portal SVRS para resolver o captcha no app. */
+export async function dfeabrirPortalCaptchaSvrs(
+  input: DfeabrirPortalCaptchaSvrsInput,
+): Promise<DfeabrirPortalCaptchaSvrsResult> {
+  const fn = dfeApi().chaves?.abrirPortalCaptcha
+  if (typeof fn !== 'function') throw new Error('Resolução de captcha indisponível nesta versão.')
   return fn(input)
 }
 

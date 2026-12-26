@@ -356,6 +356,7 @@ const api: Omit<AurumBitPortalApi, 'dfe'> & { dfe: DfeWithObservability } = {
       runNow: (input) => call('dfe:chaves:runNow', input),
       retry: (id) => call('dfe:chaves:retry', { id }),
       cancel: (id) => call('dfe:chaves:cancel', { id }),
+      abrirPortalCaptcha: (input) => call('dfe:chaves:abrirPortalCaptcha', input),
     },
     portal: {
       counts: () => call('dfe:portal:counts'),
