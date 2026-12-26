@@ -2105,7 +2105,6 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         sessions,
         showOpenDialog: (event, options) => openDialogFor(event, options),
       })
-
     }
   }
 
