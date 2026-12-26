@@ -196,6 +196,11 @@ interface SessionOpenRequestInterno extends SessionOpenRequest {
    * renderer nem persistido.
    */
   captureAuthorization?: boolean
+  /**
+   * URL inicial alternativa dentro da allowlist do serviço (ex.: variante por
+   * modelo do Portal SVRS). Main-only: validada contra a allowlist no open.
+   */
+  startUrl?: string
 }
 
 /** Estado main-side da gravação ativa (por sessão). */
@@ -337,6 +342,16 @@ export class SessionManager {
     if (!service.enabled) {
       throw new AppError('FORBIDDEN', 'Este servico esta desabilitado')
     }
+    // startUrl interna (main-only) precisa estar na allowlist do serviço:
+    // nenhum chamador abre sessão fora dos domínios declarados.
+    if (request.startUrl && !this.isAllowedUrl(request.startUrl, service.allowedDomains)) {
+      throw new AppError(
+        'FORBIDDEN',
+        'URL inicial fora da allowlist do servico',
+        'A URL pedida nao pertence aos dominios permitidos deste portal.',
+      )
+    }
+    const startUrl = request.startUrl ?? service.baseUrl
     if (!service.authMethods.includes(request.authMethod)) {
       throw new AppError('VALIDATION', 'Metodo de autenticacao nao aceito pelo servico')
     }
@@ -582,7 +597,7 @@ export class SessionManager {
       watcherStartedAt: 0,
       popups: new Set(),
       openedAt,
-      currentUrl: service.baseUrl,
+      currentUrl: startUrl,
       title: service.name,
       loading: true,
       closed: false,
@@ -616,7 +631,7 @@ export class SessionManager {
     // versao anterior emitia um loadURL('about:blank') no mesmo tick —
     // corrida de navegacao associada a um crash intermitente do render
     // process neste fluxo; mitigacao F-RD-4 em docs/qa/QA-STRESS-REPORT.md.)
-    view.webContents.loadURL(service.baseUrl).catch((error: unknown) => {
+    view.webContents.loadURL(startUrl).catch((error: unknown) => {
       if (record.closed) return
       record.status = 'error'
       record.lastError = error instanceof Error ? error.message : 'Falha ao abrir o portal'
