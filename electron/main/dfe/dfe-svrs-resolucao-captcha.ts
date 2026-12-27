@@ -144,7 +144,11 @@ export function criarResolucaoCaptchaSvrs(deps: ResolucaoCaptchaSvrsDeps) {
     }
   }
 
-  const avisar = (companyId: string, stage: 'completed' | 'error' | 'info', message: string): void => {
+  const avisar = (
+    companyId: string,
+    stage: 'completed' | 'error' | 'info',
+    message: string,
+  ): void => {
     try {
       deps.broadcast?.(IPC.events.dfeChanged, { companyId })
       deps.broadcast?.(IPC.events.dfeProgress, { stage, message })
@@ -249,10 +253,7 @@ export function criarResolucaoCaptchaSvrs(deps: ResolucaoCaptchaSvrsDeps) {
     } catch (err) {
       // Falha de infra ao arquivar: o job continua estacionado com o motivo —
       // o XML capturado não é persistido fora do caminho único.
-      const detalhe = sanitizeDfePortalError(
-        err instanceof Error ? err.message : String(err),
-        300,
-      )
+      const detalhe = sanitizeDfePortalError(err instanceof Error ? err.message : String(err), 300)
       patchUnlessCancelled(db, state.jobId, {
         status: 'requer_humano',
         attempts,
