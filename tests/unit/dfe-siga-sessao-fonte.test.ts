@@ -38,6 +38,17 @@ class FakeSessions {
   authorizationExp: number | null = null
   /** Primeira chamada de POST responde 401 (simula 401 atrasado). */
   post401UmaVez: boolean
+  /** Página devolvida pela percepção do driver (mudável por teste). */
+  paginaPercepcao: Record<string, unknown> = {
+    host: 'siga.sefaz.ce.gov.br',
+    path: `/ui/contribuinte/${CNPJ}/downloads-assincronos`,
+    botoesCertificado: false,
+    dialogs: [],
+    contribuintes: [],
+    textos: [],
+    menus: [],
+    carregando: false,
+  }
 
   constructor(
     opts: {
@@ -84,20 +95,12 @@ class FakeSessions {
     this.scripts.push(script)
     if (script.includes('Boolean(window.__pvSigaToken)')) return false
     if (script.includes('temCallback')) {
-      // Percepção da camada adaptativa: já estamos na página de Downloads.
+      // Percepção da camada adaptativa: por padrão já estamos em Downloads.
       this.perceptionCalls += 1
       if (this.perceptionThrowsOnce && this.perceptionCalls === 1) {
         throw new Error('Execution context was destroyed durante a navegacao')
       }
-      return {
-        host: 'siga.sefaz.ce.gov.br',
-        path: '/ui/contribuinte/54.509.552/0001-59/downloads-assincronos',
-        botoesCertificado: false,
-        dialogs: [],
-        contribuintes: [],
-        textos: [],
-        menus: [],
-      }
+      return this.paginaPercepcao
     }
     if (script.includes('location.assign')) {
       this.navCalls += 1
@@ -498,6 +501,34 @@ describe('SigaXlsxFonte por sessão invisível', () => {
       code: 'siga-exportacao-e-itens-falharam',
       message: expect.stringContaining('Listagem por documento: HTTP 400'),
     })
+  })
+
+  it('portal DTE fora do SIGA falha com motivo e ultimoEstado na mensagem (sem query)', async () => {
+    const { sessions, fonte } = setup()
+    sessions.paginaPercepcao = {
+      host: 'portal-dte.sefaz.ce.gov.br',
+      path: '/?token=segredo#x',
+      dialogs: [],
+      contribuintes: [],
+      textos: [],
+      menus: [],
+      carregando: false,
+    }
+    const erro = await fonte
+      .obter({ companyId: 'c1', cnpj: CNPJ, modelo: '55', periodoIni: '2026-12' })
+      .catch((e: unknown) => e)
+    expect(erro).toBeInstanceOf(SigaSessaoError)
+    const falha = erro as SigaSessaoError
+    expect(falha.code).toBe('siga-contribuinte-nao-abriu')
+    expect(falha.message).toContain('portal-nao-siga')
+    expect(falha.message).toContain('dte-portal:desistir')
+    expect(falha.message).toContain(
+      'ultimoEstado={"host":"portal-dte.sefaz.ce.gov.br","path":"/","carregando":false,"contribuintes":0}',
+    )
+    expect(falha.message).not.toContain('segredo')
+    // Nunca executou ação no portal errado; as sessões abertas foram fechadas.
+    expect(sessions.scripts.some((s) => s.includes('location.assign'))).toBe(false)
+    expect(sessions.fechadas.length).toBeGreaterThan(0)
   })
 
   it('orçamento de reinício esgotado falha como sessão retentável, sem laço de login', async () => {

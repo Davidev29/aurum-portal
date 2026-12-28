@@ -182,14 +182,34 @@ describe('processarCompetenciasSiga', () => {
     expect(r2.semDados).toBe(0)
     expect(repo.get(db, companyId, '55', '2026-11')?.attempts).toBe(2)
 
-    // 3º veredito: aí sim encerra todas as linhas abertas como sem-dados.
+    // 3º veredito: ainda não terminal.
     const estado2 = recuperacaoRepo.estado(db, companyId)!
     const r3 = await processarCompetenciasSiga({
       db,
       fonte,
       now: () => Date.parse(estado2.proximaEm) + 1,
     })
-    expect(r3.semDados).toBe(2)
+    expect(r3.semDados).toBe(0)
+    expect(repo.get(db, companyId, '55', '2026-11')?.attempts).toBe(3)
+
+    // 4º veredito: ainda não terminal.
+    const estado3 = recuperacaoRepo.estado(db, companyId)!
+    const r4 = await processarCompetenciasSiga({
+      db,
+      fonte,
+      now: () => Date.parse(estado3.proximaEm) + 1,
+    })
+    expect(r4.semDados).toBe(0)
+    expect(repo.get(db, companyId, '55', '2026-11')?.attempts).toBe(4)
+
+    // 5º veredito: aí sim encerra todas as linhas abertas como sem-dados.
+    const estado4 = recuperacaoRepo.estado(db, companyId)!
+    const r5 = await processarCompetenciasSiga({
+      db,
+      fonte,
+      now: () => Date.parse(estado4.proximaEm) + 1,
+    })
+    expect(r5.semDados).toBe(2)
     expect(repo.get(db, companyId, '55', '2026-11')?.status).toBe('sem-dados')
     expect(repo.get(db, companyId, '55', '2026-12')?.status).toBe('sem-dados')
   })

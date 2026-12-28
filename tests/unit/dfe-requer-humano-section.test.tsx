@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/dfe-queries', () => ({
   useDfeRequerHumano: () => mocks.fila(),
   useDfeRetomarRequerHumano: () => ({ mutateAsync: mocks.retomar, isPending: false }),
-  useDfeAbrirPortalCaptchaSvrs: () => ({ mutateAsync: mocks.retomar, isPending: false }),
+  useDfeabrirPortalCaptchaSvrs: () => ({ mutateAsync: mocks.retomar, isPending: false }),
 }))
 
 vi.mock('sonner', () => ({

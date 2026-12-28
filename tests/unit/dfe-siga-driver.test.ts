@@ -32,6 +32,10 @@ function estado(over: Partial<SigaEstadoPagina> = {}): SigaEstadoPagina {
     competencias: [],
     cnpjAtual: null,
     menus: [],
+    carregando: false,
+    totalContribuintesEsperado: null,
+    estavelDesdeMs: Date.now(),
+    naoEncontrada: false,
     ...over,
   }
 }
@@ -65,7 +69,7 @@ describe('interpretarEstadoSiga', () => {
     expect(
       interpretarEstadoSiga({
         host: 'siga.sefaz.ce.gov.br',
-        path: '/ui/contribuinte/54.509.552/0001-59/downloads-assincronos',
+        path: '/ui/contribuinte/54509552000159/downloads-assincronos',
       }).fase,
     ).toBe('downloads')
     expect(
@@ -85,11 +89,28 @@ describe('interpretarEstadoSiga', () => {
   it('deriva o CNPJ atual da rota e as competências dos textos', () => {
     const e = interpretarEstadoSiga({
       host: 'siga.sefaz.ce.gov.br',
-      path: '/ui/contribuinte/54.509.552/0001-59/downloads-assincronos',
+      path: '/ui/contribuinte/54509552000159/downloads-assincronos',
       textos: ['Período 2026-11', 'Arquivo XLSX'],
     })
     expect(e.cnpjAtual).toBe(CNPJ)
     expect(e.competencias).toEqual(['2026-11'])
+    expect(e.naoEncontrada).toBe(false)
+  })
+
+  it('remove query/hash do path e sinaliza página não encontrada', () => {
+    const e = interpretarEstadoSiga({
+      host: 'siga.sefaz.ce.gov.br',
+      path: '/ui/contribuinte/54509552000159/downloads-assincronos?token=segredo#x',
+      naoEncontrada: true,
+    })
+    expect(e.path).toBe('/ui/contribuinte/54509552000159/downloads-assincronos')
+    expect(e.naoEncontrada).toBe(true)
+    const dte = interpretarEstadoSiga({
+      host: 'portal-dte.sefaz.ce.gov.br',
+      path: '/?code=segredo',
+    })
+    expect(dte.fase).toBe('dte-portal')
+    expect(dte.path).toBe('/')
   })
 })
 
@@ -163,25 +184,53 @@ describe('planejarAcaoSiga', () => {
       motivo: 'selecao-vazia',
     })
     const naEmpresa = estado({
-      path: '/ui/contribuinte/54.509.552/0001-59/informacoes-fiscais/nfe',
+      path: '/ui/contribuinte/54509552000159/informacoes-fiscais/nfe',
       fase: 'contribuinte',
       cnpjAtual: CNPJ,
     })
+    // A rota de Downloads usa os 14 dígitos crus (contribuinte/:cnpj).
     expect(planejarAcaoSiga(naEmpresa, plano)).toEqual({
       tipo: 'abrir-downloads',
-      cnpj: CNPJ_FORMATADO,
+      cnpj: CNPJ,
     })
     expect(planejarAcaoSiga(naEmpresa, { ...plano, alvo: 'selecao' })).toEqual({ tipo: 'pronto' })
     expect(
       planejarAcaoSiga(
         estado({
-          path: '/ui/contribuinte/54.509.552/0001-59/downloads-assincronos',
+          path: '/ui/contribuinte/54509552000159/downloads-assincronos',
           fase: 'downloads',
           cnpjAtual: CNPJ,
         }),
         plano,
       ),
     ).toEqual({ tipo: 'pronto' })
+  })
+
+  it('página não encontrada desiste mesmo com pathname de downloads', () => {
+    expect(
+      planejarAcaoSiga(
+        estado({
+          path: '/ui/contribuinte/54509552000159/downloads-assincronos',
+          fase: 'downloads',
+          cnpjAtual: CNPJ,
+          naoEncontrada: true,
+        }),
+        plano,
+      ),
+    ).toEqual({ tipo: 'desistir', motivo: 'pagina-nao-encontrada' })
+  })
+
+  it('portal DTE (fora do SIGA) desiste com motivo próprio', () => {
+    expect(
+      planejarAcaoSiga(
+        estado({
+          host: 'portal-dte.sefaz.ce.gov.br',
+          path: '/',
+          fase: 'dte-portal',
+        }),
+        plano,
+      ),
+    ).toEqual({ tipo: 'desistir', motivo: 'portal-nao-siga' })
   })
 
   it('linha com CNPJ + CGF ainda casa o alvo; linha de outro CNPJ aguarda', () => {
@@ -201,7 +250,7 @@ describe('planejarAcaoSiga', () => {
     ).toEqual({ tipo: 'aguardar', motivo: 'lista-sem-alvo' })
   })
 
-  it('script de seleção dispara a sequência de ponteiro na linha e registra no trace', async () => {
+  it('script de seleção clica na célula de dado da linha (não segue o href do Pai D’Égua)', async () => {
     const rectOriginal = G.Element.prototype.getBoundingClientRect
     G.Element.prototype.getBoundingClientRect = function () {
       return {
@@ -217,17 +266,28 @@ describe('planejarAcaoSiga', () => {
       }
     }
     try {
-      G.document.body.innerHTML = `<table><tbody><tr id="linha"><td>${CNPJ_FORMATADO}</td><td>CGF 123456</td></tr></tbody></table>`
+      // Estrutura real do ed-table: o handler Angular fica no <td>; a última
+      // coluna (QTDE. jangadas / TEXT_LINK) tem âncora para o portal DTE.
+      G.document.body.innerHTML = `<table><tbody><tr id="linha">
+        <td id="cel-cnpj">${CNPJ_FORMATADO}</td>
+        <td id="cel-cgf">CGF 123456</td>
+        <td id="cel-jangadas"><a id="pai-dagua" href="https://portal-dte.sefaz.ce.gov.br">0</a></td>
+      </tr></tbody></table>`
       const recebidos: string[] = []
       const tr = G.document.getElementById('linha')
-      tr.addEventListener('click', () => recebidos.push('click'))
-      tr.dispatchEvent(new G.MouseEvent('click', { bubbles: true }))
-      expect(recebidos).toEqual(['click'])
+      const celCnpj = G.document.getElementById('cel-cnpj')
+      const ancora = G.document.getElementById('pai-dagua')
+      tr.addEventListener('click', () => recebidos.push('tr'))
+      celCnpj.addEventListener('click', () => recebidos.push('td'))
+      ancora.addEventListener('click', () => recebidos.push('ancora-externa'))
+      // O clique no <td> borbulha para o <tr> e nunca toca na âncora externa.
+      celCnpj.dispatchEvent(new G.MouseEvent('click', { bubbles: true }))
+      expect(recebidos).toEqual(['td', 'tr'])
       recebidos.length = 0
       const sequencia: SigaEstadoPagina[] = [
         estado({ contribuintes: [`RR FRIOS LTDA ${CNPJ_FORMATADO}`] }),
         estado({
-          path: '/ui/contribuinte/54.509.552/0001-59/downloads-assincronos',
+          path: '/ui/contribuinte/54509552000159/downloads-assincronos',
           fase: 'downloads',
           cnpjAtual: CNPJ,
         }),
@@ -238,8 +298,8 @@ describe('planejarAcaoSiga', () => {
         CNPJ,
       )!
       const retornoDireto = (0, eval)(scriptDireto)
-      expect(retornoDireto).toBe('clicado:tr')
-      expect(recebidos).toEqual(['click'])
+      expect(retornoDireto).toBe('clicado:td')
+      expect(recebidos).toEqual(['td', 'tr'])
       recebidos.length = 0
       const retornos: string[] = []
       const resultado = await conduzirSiga(
@@ -257,9 +317,48 @@ describe('planejarAcaoSiga', () => {
         { cnpjFormatado: CNPJ_FORMATADO, cnpjDigitos: CNPJ, alvo: 'downloads' },
       )
       expect(resultado.ok).toBe(true)
-      expect(retornos).toEqual(['clicado:tr'])
-      expect(recebidos).toEqual(['click'])
-      expect(resultado.trace).toContain('selecao:clicado:tr')
+      expect(retornos).toEqual(['clicado:td'])
+      expect(recebidos).toEqual(['td', 'tr'])
+      expect(resultado.trace).toContain('selecao:clicado:td')
+      expect(JSON.stringify(resultado)).not.toContain('portal-dte')
+    } finally {
+      G.Element.prototype.getBoundingClientRect = rectOriginal
+    }
+  })
+
+  it('script de seleção ignora href externo (DTE/ASTRA) fora de tabela', () => {
+    const rectOriginal = G.Element.prototype.getBoundingClientRect
+    G.Element.prototype.getBoundingClientRect = function () {
+      return {
+        width: 100,
+        height: 20,
+        left: 0,
+        top: 0,
+        right: 100,
+        bottom: 20,
+        x: 0,
+        y: 0,
+        toJSON() {},
+      }
+    }
+    try {
+      const script = scriptAcaoSiga(
+        { tipo: 'selecionar-contribuinte', cnpj: CNPJ_FORMATADO },
+        CNPJ,
+      )!
+      for (const href of [
+        'https://portal-dte.sefaz.ce.gov.br',
+        'http://intranet2.sefaz.ce.gov.br/astra/astraLogin.do?method=prepareLogon',
+      ]) {
+        G.document.body.innerHTML = `<a id="fora" href="${href}">${CNPJ_FORMATADO} RR FRIOS LTDA</a>`
+        let clicou = false
+        G.document.getElementById('fora').addEventListener('click', (e: Event) => {
+          e.preventDefault()
+          clicou = true
+        })
+        expect((0, eval)(script)).toBe('sem-alvo-seguro')
+        expect(clicou).toBe(false)
+      }
     } finally {
       G.Element.prototype.getBoundingClientRect = rectOriginal
     }
@@ -282,18 +381,19 @@ describe('conduzirSiga', () => {
       estado({ host: 'sso.sefaz.ce.gov.br', path: '/broker/certificado-digital', fase: 'broker' }),
       estado(),
       estado({
-        path: '/ui/contribuinte/54.509.552/0001-59/informacoes-fiscais/nfe',
+        path: '/ui/contribuinte/54509552000159/informacoes-fiscais/nfe',
         fase: 'contribuinte',
         cnpjAtual: CNPJ,
       }),
       estado({
-        path: '/ui/contribuinte/54.509.552/0001-59/downloads-assincronos',
+        path: '/ui/contribuinte/54509552000159/downloads-assincronos',
         fase: 'downloads',
         cnpjAtual: CNPJ,
       }),
     ]
     let indice = 0
     const acoes: string[] = []
+    const scriptsAcao: string[] = []
     const resultado = await conduzirSiga(
       {
         sleep: async () => {},
@@ -301,7 +401,12 @@ describe('conduzirSiga', () => {
           if (script.includes('temCallback')) {
             return sequencia[Math.min(indice++, sequencia.length - 1)]
           }
-          acoes.push(script.includes('social-certificado-digital') ? 'clicar-certificado' : 'acao')
+          if (script.includes('social-certificado-digital')) {
+            acoes.push('clicar-certificado')
+          } else {
+            acoes.push('acao')
+            scriptsAcao.push(script)
+          }
           return 'ok'
         },
       },
@@ -317,6 +422,9 @@ describe('conduzirSiga', () => {
       'downloads:pronto',
     ])
     expect(acoes).toEqual(['clicar-certificado', 'acao'])
+    // A rota aberta é a real da SPA: /ui/contribuinte/<14 dígitos>/downloads-assincronos.
+    expect(scriptsAcao[0]).toContain('/ui/contribuinte/54509552000159/downloads-assincronos')
+    expect(scriptsAcao[0]).not.toContain('54.509.552/0001-59')
   })
 
   it('seleção vazia e estável conclui "não é contribuinte" sem forçar navegação', async () => {
@@ -342,6 +450,11 @@ describe('conduzirSiga', () => {
     expect(resultado.motivo).toBe('nao-contribuinte')
     // Nunca força a rota /ui/contribuinte/<cnpj> de uma unidade inexistente.
     expect(acoes).toEqual([])
+    expect(resultado.ultimoEstado).toMatchObject({
+      host: 'siga.sefaz.ce.gov.br',
+      path: '/ui/selecao-contribuinte',
+      contribuintes: 0,
+    })
   })
 
   it('lista com itens mas sem o CNPJ alvo: encerra após 3 tentativas, sem estourar o teto', async () => {
@@ -372,7 +485,7 @@ describe('conduzirSiga', () => {
       estado(),
       estado({ contribuintes: [`${CNPJ_FORMATADO} - RR FRIOS LTDA`] }),
       estado({
-        path: '/ui/contribuinte/54.509.552/0001-59/downloads-assincronos',
+        path: '/ui/contribuinte/54509552000159/downloads-assincronos',
         fase: 'downloads',
         cnpjAtual: CNPJ,
       }),
@@ -413,6 +526,78 @@ describe('conduzirSiga', () => {
     )
     expect(resultado.ok).toBe(false)
     expect(resultado.motivo).toBe('tempo esgotado')
+    expect(resultado.ultimoEstado).toBeDefined()
+  })
+
+  it('portal DTE fora do SIGA desiste com motivo e ultimoEstado sanitizado', async () => {
+    const acoes: string[] = []
+    const resultado = await conduzirSiga(
+      {
+        sleep: async () => {},
+        execute: async (script: string) => {
+          if (script.includes('temCallback')) {
+            return {
+              host: 'portal-dte.sefaz.ce.gov.br',
+              path: '/?token=segredo#x',
+              dialogs: [],
+              contribuintes: [],
+              textos: [],
+              menus: [],
+              carregando: false,
+            }
+          }
+          acoes.push(script)
+          return 'ok'
+        },
+      },
+      { cnpjFormatado: CNPJ_FORMATADO, cnpjDigitos: CNPJ, alvo: 'downloads' },
+    )
+    expect(resultado.ok).toBe(false)
+    expect(resultado.fase).toBe('dte-portal')
+    expect(resultado.motivo).toBe('portal-nao-siga')
+    expect(resultado.trace).toEqual(['dte-portal:desistir'])
+    expect(resultado.ultimoEstado).toEqual({
+      host: 'portal-dte.sefaz.ce.gov.br',
+      path: '/',
+      carregando: false,
+      contribuintes: 0,
+    })
+    expect(JSON.stringify(resultado)).not.toContain('segredo')
+    // Desistiu sem executar ação alguma no portal errado.
+    expect(acoes).toEqual([])
+  })
+
+  it('página não encontrada não vira "pronto" e desiste com ultimoEstado', async () => {
+    const resultado = await conduzirSiga(
+      {
+        sleep: async () => {},
+        execute: async (script: string) => {
+          if (script.includes('temCallback')) {
+            return {
+              host: 'siga.sefaz.ce.gov.br',
+              path: '/ui/contribuinte/54509552000159/downloads-assincronos',
+              dialogs: [],
+              contribuintes: [],
+              textos: ['Página não encontrada!'],
+              menus: [],
+              carregando: false,
+              naoEncontrada: true,
+            }
+          }
+          return 'ok'
+        },
+      },
+      { cnpjFormatado: CNPJ_FORMATADO, cnpjDigitos: CNPJ, alvo: 'downloads' },
+    )
+    expect(resultado.ok).toBe(false)
+    expect(resultado.motivo).toBe('pagina-nao-encontrada')
+    expect(resultado.trace).toEqual(['downloads:desistir'])
+    expect(resultado.ultimoEstado).toEqual({
+      host: 'siga.sefaz.ce.gov.br',
+      path: '/ui/contribuinte/54509552000159/downloads-assincronos',
+      carregando: false,
+      contribuintes: 0,
+    })
   })
 })
 
@@ -457,5 +642,16 @@ describe('SIGA_PERCEBER_SCRIPT', () => {
     const e = interpretarEstadoSiga(bruto)
     expect(e.contribuintes).toContain(`${CNPJ_FORMATADO} CGF`)
     expect(e.contribuintes).toContain('11.222.333/0001-81 OUTRA EMPRESA')
+    expect(e.naoEncontrada).toBe(false)
+  })
+
+  it('sinaliza a tela curinga "Página não encontrada!" da SPA', () => {
+    G.history.replaceState({}, '', '/ui/contribuinte/54509552000159/downloads-assincronos')
+    G.document.body.innerHTML =
+      '<app-unauthorized><div class="text-5xl">Página não encontrada!</div></app-unauthorized>'
+    const bruto = (0, eval)(SIGA_PERCEBER_SCRIPT)
+    const e = interpretarEstadoSiga(bruto)
+    expect(e.naoEncontrada).toBe(true)
+    expect(e.path).toBe('/ui/contribuinte/54509552000159/downloads-assincronos')
   })
 })

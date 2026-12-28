@@ -127,7 +127,7 @@ describe('dfe_siga_competencias (repositório)', () => {
     expect(repo.resumo(db).concluido).toBe(1)
   })
 
-  it('veredito de não-contribuinte só é terminal na terceira conferência', () => {
+  it('veredito de não-contribuinte só é terminal na quinta conferência', () => {
     const { db, companyId } = setup()
     planejar(db, companyId, '2026-11')
     planejar(db, companyId, '2026-12')
@@ -151,7 +151,21 @@ describe('dfe_siga_competencias (repositório)', () => {
       motivo: 'seleção vazia',
       proximaEm: FUTURO,
     })
-    expect(v3).toMatchObject({ terminal: true, tentativas: 3 })
+    expect(v3).toMatchObject({ terminal: false, tentativas: 3 })
+    expect(repo.resumo(db).erro).toBe(2)
+
+    const v4 = repo.registrarVereditoSemContribuinte(db, companyId, {
+      motivo: 'seleção vazia',
+      proximaEm: FUTURO,
+    })
+    expect(v4).toMatchObject({ terminal: false, tentativas: 4 })
+    expect(repo.resumo(db).erro).toBe(2)
+
+    const v5 = repo.registrarVereditoSemContribuinte(db, companyId, {
+      motivo: 'seleção vazia',
+      proximaEm: FUTURO,
+    })
+    expect(v5).toMatchObject({ terminal: true, tentativas: 5 })
     expect(repo.resumo(db)['sem-dados']).toBe(2)
     expect(repo.resumo(db).erro).toBe(0)
   })
@@ -160,7 +174,7 @@ describe('dfe_siga_competencias (repositório)', () => {
     const { db, companyId } = setup()
     planejar(db, companyId, '2026-11')
     planejar(db, companyId, '2026-12')
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 5; i++) {
       repo.registrarVereditoSemContribuinte(db, companyId, {
         motivo: 'seleção vazia',
         proximaEm: FUTURO,

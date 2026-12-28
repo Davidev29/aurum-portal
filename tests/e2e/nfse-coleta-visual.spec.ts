@@ -13,7 +13,7 @@ import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { test, expect, type Page } from '@playwright/test'
 
-const BASE_URL = process.env['NFSE_VISUAL_BASE_URL'] ?? 'http://localhost:3002'
+const BASE_URL = process.env['NFSE_VISUAL_BASE_URL'] ?? 'http://localhost:3085'
 const EVIDENCE_DIR = path.resolve(__dirname, '../../docs/evidencias/nfse-coleta')
 mkdirSync(EVIDENCE_DIR, { recursive: true })
 
