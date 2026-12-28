@@ -25,11 +25,10 @@ import { ScreenSkeleton } from '@/components/ui/primitives'
 import { ErrorBoundary } from '@/components/error-boundary'
 import { DfeDocumentsTable } from '@/components/dfe/dfe-documents-table'
 import { DfeBuscaNotasDialog } from '@/components/dfe/dfe-busca-notas-dialog'
+import { DfeCollectionHealthPanel } from '@/components/dfe/dfe-collection-health-panel'
 import {
   loadAbaCte,
-  loadAbaCteOs,
   loadAbaMdfe,
-  loadAbaNfce,
   loadAbaNfe,
   loadNfseColetasReadPanel,
   warmRoute,
@@ -51,19 +50,11 @@ const AbaNFe = dynamic(() => loadAbaNfe().then((m) => m.AbaNFe), {
   ssr: false,
   loading: () => <ScreenSkeleton variant="table" />,
 })
-const AbaNFCe = dynamic(() => loadAbaNfce().then((m) => m.AbaNFCe), {
-  ssr: false,
-  loading: () => <ScreenSkeleton variant="table" />,
-})
 const AbaCTe = dynamic(() => loadAbaCte().then((m) => m.AbaCTe), {
   ssr: false,
   loading: () => <ScreenSkeleton variant="table" />,
 })
 const AbaMDFe = dynamic(() => loadAbaMdfe().then((m) => m.AbaMDFe), {
-  ssr: false,
-  loading: () => <ScreenSkeleton variant="table" />,
-})
-const AbaCTeOS = dynamic(() => loadAbaCteOs().then((m) => m.AbaCTeOS), {
   ssr: false,
   loading: () => <ScreenSkeleton variant="table" />,
 })
@@ -76,9 +67,7 @@ const TIPOS = [
   { value: 'todos', label: 'Todos os documentos', modelo: undefined, Component: null },
   { value: 'nfse', label: 'NFS-e', modelo: undefined, Component: null },
   { value: 'nfe', label: 'NF-e (55)', modelo: '55', Component: AbaNFe },
-  { value: 'nfce', label: 'NFC-e (65)', modelo: '65', Component: AbaNFCe },
   { value: 'cte', label: 'CT-e (57)', modelo: '57', Component: AbaCTe },
-  { value: 'cte-os', label: 'CT-e OS (67)', modelo: '67', Component: AbaCTeOS },
   { value: 'mdfe', label: 'MDF-e (58)', modelo: '58', Component: AbaMDFe },
 ] as const
 
@@ -94,14 +83,6 @@ const DfeRecoveryDialog = dynamic(
 )
 const DfeRelatoriosDialog = dynamic(
   () => import('@/components/dfe/dfe-relatorios-dialog').then((m) => m.DfeRelatoriosDialog),
-  { ssr: false },
-)
-const DfeSaidaStatusDialog = dynamic(
-  () => import('@/components/dfe/dfe-saida-status-dialog').then((m) => m.DfeSaidaStatusDialog),
-  { ssr: false },
-)
-const DfeAutonomiaPanel = dynamic(
-  () => import('@/components/dfe/dfe-autonomia-panel').then((m) => m.DfeAutonomiaPanel),
   { ssr: false },
 )
 
@@ -454,8 +435,7 @@ export default function CentralNotasFiscaisPage() {
                 <span>Recuperar</span>
               </Button>
 
-              {dfeAvailable === true ? <DfeSaidaStatusDialog companyId={clientId} /> : null}
-              {dfeAvailable === true ? <DfeAutonomiaPanel /> : null}
+              {dfeAvailable === true ? <DfeCollectionHealthPanel companyId={clientId} /> : null}
 
               <Button
                 size="sm"
@@ -653,7 +633,7 @@ export default function CentralNotasFiscaisPage() {
             clientId={clientId || 'all'}
             isActive
             onRequestManualSync={
-              tipo === 'cte' || tipo === 'cte-os'
+              tipo === 'cte'
                 ? () => void handleManualSyncCompany('cte')
                 : tipo === 'mdfe'
                   ? () => void handleManualSyncCompany('mdfe')

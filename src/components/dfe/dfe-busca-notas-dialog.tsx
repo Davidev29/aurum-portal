@@ -58,14 +58,6 @@ const GRUPOS_MODELOS: Array<{ titulo: string; descricao?: string; modelos: Model
     descricao: 'ADN Contribuintes.',
     modelos: [{ id: 'nfse', label: 'NFS-e', hint: 'Notas tomadas e prestadas' }],
   },
-  {
-    titulo: 'Saída',
-    descricao: 'Notas emitidas pela empresa no SIGA/SEFAZ-CE (só empresas com UF=CE).',
-    modelos: [
-      { id: 'saidaNfe', label: 'NF-e', hint: 'SIGA · NF-e (55) emitidas' },
-      { id: 'saidaNfce', label: 'NFC-e', hint: 'SIGA · NFC-e (65) emitidas' },
-    ],
-  },
 ]
 
 const MODELOS_TODOS = GRUPOS_MODELOS.flatMap((grupo) => grupo.modelos)
@@ -137,22 +129,6 @@ export function DfeBuscaNotasDialog({
     () => (clients ?? []).find((client) => client.id === companyId) ?? null,
     [clients, companyId],
   )
-  // O SIGA é da SEFAZ-CE: com empresa de outra UF (ou sem UF), a saída fica
-  // desabilitada. Sem empresa escolhida o backend filtra por UF.
-  const saidaHabilitada =
-    !empresaSelecionada || (empresaSelecionada.uf ?? '').toUpperCase() === 'CE'
-
-  React.useEffect(() => {
-    if (saidaHabilitada) return
-    setModelos((atual) => {
-      if (!atual.has('saidaNfe') && !atual.has('saidaNfce')) return atual
-      const next = new Set(atual)
-      next.delete('saidaNfe')
-      next.delete('saidaNfce')
-      return next
-    })
-  }, [saidaHabilitada])
-
   const gruposVisiveis = React.useMemo(
     () =>
       GRUPOS_MODELOS.map((grupo) => ({
@@ -172,9 +148,7 @@ export function DfeBuscaNotasDialog({
   }
 
   const selecionados = MODELOS_TODOS.filter((m) => modelos.has(m.id))
-  const periodoAplicavel = selecionados.some(
-    (m) => m.id === 'nfse' || m.id === 'saidaNfe' || m.id === 'saidaNfce',
-  )
+  const periodoAplicavel = selecionados.some((m) => m.id === 'nfse')
   const periodoIgnorado =
     periodoMode === 'periodo' && selecionados.some((m) => m.id === 'nfe' || m.id === 'cte')
 
@@ -239,57 +213,48 @@ export function DfeBuscaNotasDialog({
           </section>
 
           <div className="space-y-3">
-            {gruposVisiveis.map((grupo) => {
-              const bloqueado = grupo.titulo === 'Saída' && !saidaHabilitada
-              return (
-                <fieldset key={grupo.titulo} className="space-y-1.5">
-                  <legend className="text-xs font-semibold text-[var(--pv-muted)]">
-                    {grupo.titulo}
-                    {grupo.descricao ? (
-                      <span className="ml-1 font-normal text-[var(--pv-faint)]">
-                        · {grupo.descricao}
-                      </span>
-                    ) : null}
-                  </legend>
-                  <div className="grid gap-1.5">
-                    {grupo.modelos.map((modelo) => {
-                      const marcado = modelos.has(modelo.id) && !bloqueado
-                      return (
-                        <label
-                          key={modelo.id}
-                          className={`flex items-start gap-2.5 rounded-[var(--pv-radius-sm)] border px-3 py-2 transition-colors ${
-                            bloqueado
-                              ? 'cursor-not-allowed border-[var(--pv-border)] opacity-60'
-                              : marcado
-                                ? 'cursor-pointer border-[var(--pv-accent-soft-border)] bg-[var(--pv-accent-soft)]/40'
-                                : 'cursor-pointer border-[var(--pv-border)] hover:bg-[var(--pv-panel-2)]'
-                          }`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={marcado}
-                            disabled={bloqueado}
-                            onChange={() => toggleModelo(modelo.id)}
-                            className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--pv-accent-solid)]"
-                          />
-                          <span className="min-w-0">
-                            <span className="block text-xs font-semibold text-[var(--pv-text)]">
-                              {modelo.label}
-                            </span>
-                            <span className="block text-[11px] text-[var(--pv-muted)]">
-                              {modelo.hint}
-                              {bloqueado
-                                ? ' Indisponível: a empresa selecionada não é do Ceará (UF≠CE).'
-                                : ''}
-                            </span>
+            {gruposVisiveis.map((grupo) => (
+              <fieldset key={grupo.titulo} className="space-y-1.5">
+                <legend className="text-xs font-semibold text-[var(--pv-muted)]">
+                  {grupo.titulo}
+                  {grupo.descricao ? (
+                    <span className="ml-1 font-normal text-[var(--pv-faint)]">
+                      · {grupo.descricao}
+                    </span>
+                  ) : null}
+                </legend>
+                <div className="grid gap-1.5">
+                  {grupo.modelos.map((modelo) => {
+                    const marcado = modelos.has(modelo.id)
+                    return (
+                      <label
+                        key={modelo.id}
+                        className={`flex items-start gap-2.5 rounded-[var(--pv-radius-sm)] border px-3 py-2 transition-colors ${
+                          marcado
+                            ? 'cursor-pointer border-[var(--pv-accent-soft-border)] bg-[var(--pv-accent-soft)]/40'
+                            : 'cursor-pointer border-[var(--pv-border)] hover:bg-[var(--pv-panel-2)]'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={marcado}
+                          onChange={() => toggleModelo(modelo.id)}
+                          className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--pv-accent-solid)]"
+                        />
+                        <span className="min-w-0">
+                          <span className="block text-xs font-semibold text-[var(--pv-text)]">
+                            {modelo.label}
                           </span>
-                        </label>
-                      )
-                    })}
-                  </div>
-                </fieldset>
-              )
-            })}
+                          <span className="block text-[11px] text-[var(--pv-muted)]">
+                            {modelo.hint}
+                          </span>
+                        </span>
+                      </label>
+                    )
+                  })}
+                </div>
+              </fieldset>
+            ))}
           </div>
 
           <section className="space-y-1.5">
@@ -353,7 +318,7 @@ export function DfeBuscaNotasDialog({
               <p className="flex items-start gap-1.5 text-[11px] text-[var(--pv-faint)]">
                 <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
                 {periodoAplicavel
-                  ? 'O período filtra a NFS-e (ADN) e a exportação de saída no SIGA.'
+                  ? 'O período filtra a NFS-e (ADN).'
                   : 'Nenhum tipo selecionado aceita filtro de período.'}
                 {periodoIgnorado
                   ? ' NF-e/CT-e de entrada são consultadas por NSU (incremental) — o período não filtra a SEFAZ; para histórico use "Recuperar notas".'

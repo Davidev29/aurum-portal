@@ -30,10 +30,8 @@ export const loadObligationsMonthView = () =>
 export const loadConferenceDropzone = () => import('@/components/obligations/conference-dropzone')
 export const loadRobotTemplatesTab = () => import('@/components/obligations/robot-templates-tab')
 export const loadAbaNfe = () => import('@/components/dfe/aba-nfe')
-export const loadAbaNfce = () => import('@/components/dfe/aba-nfce')
 export const loadAbaCte = () => import('@/components/dfe/aba-cte')
 export const loadAbaMdfe = () => import('@/components/dfe/aba-mdfe')
-export const loadAbaCteOs = () => import('@/components/dfe/aba-cte-os')
 export const loadNfseColetasReadPanel = () => import('@/components/central/nfse-coletas-read-panel')
 export const loadDiskExplorer = () => import('@/components/files/disk-explorer')
 export const loadReportDocument = () => import('@/lib/pdf/report-document')
@@ -48,14 +46,7 @@ const routeWarmups: Record<string, readonly Warmup[]> = {
     loadConferenceDropzone,
     loadRobotTemplatesTab,
   ],
-  '/central-notas-fiscais': [
-    loadAbaNfe,
-    loadAbaNfce,
-    loadAbaCte,
-    loadAbaMdfe,
-    loadAbaCteOs,
-    loadNfseColetasReadPanel,
-  ],
+  '/central-notas-fiscais': [loadAbaNfe, loadAbaCte, loadAbaMdfe, loadNfseColetasReadPanel],
   '/arquivos': [loadDiskExplorer],
   '/assinaturas': [() => import('qrcode'), () => import('pdfjs-dist')],
   '/clients/detail': [() => import('@/components/sessions/launch-dialog')],

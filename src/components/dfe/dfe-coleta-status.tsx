@@ -52,15 +52,19 @@ export function DfeColetaStatus({
   status,
   progresso,
   arquivado = false,
+  consultandoEmpresa = false,
 }: {
   status: string
   progresso?: DfeColetaProgresso
   /** XML completo já está no acervo do cliente. */
   arquivado?: boolean
+  /** Empresa do documento está com sincronização ativa no momento. */
+  consultandoEmpresa?: boolean
 }) {
   if (statusEmColeta(status)) {
     const fase: DfeColetaProgresso['fase'] =
-      progresso?.fase ?? (status === 'COLETANDO' ? 'na-fila' : 'aguardando')
+      progresso?.fase ??
+      (consultandoEmpresa ? 'consultando' : status === 'COLETANDO' ? 'na-fila' : 'aguardando')
     // O arquivo pode ter chegado antes de o documento ser atualizado. Enquanto
     // a linha ainda está em coleta, isso NÃO é um check verde final: é um
     // vínculo em andamento (e, se travar, o usuário vê que travou ali).

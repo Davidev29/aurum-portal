@@ -116,8 +116,8 @@ describe('busca de notas com opções', () => {
 
     const state = useBuscaNotasStore.getState()
     expect(state.escopo).toBe('todas as empresas')
-    expect(state.passos.map((p) => p.id)).toEqual(['nfe', 'cte', 'nfse', 'saida'])
-    expect(dfeSigaRunNow).toHaveBeenCalledTimes(1)
+    expect(state.passos.map((p) => p.id)).toEqual(['nfe', 'cte', 'nfse'])
+    expect(dfeSigaRunNow).not.toHaveBeenCalled()
     expect(state.totalNotas).toBeGreaterThan(0)
     expect(state.executando).toBe(false)
   })

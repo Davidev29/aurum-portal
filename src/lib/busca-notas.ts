@@ -2,7 +2,7 @@
 
 import { normalizarPeriodo } from '@shared/periodo'
 import { aurumBitPortal } from './api'
-import { dfeSigaRunNow, dfeSync, dfeSyncAll, type DfeProgressEvent } from './dfe-api'
+import { dfeSync, dfeSyncAll, type DfeProgressEvent } from './dfe-api'
 import { nfseApi } from './nfse-api'
 import { useDfeSyncStore, type DfeCnpjSyncTrackerItem } from './dfe-sync-store'
 import { useBuscaNotasStore, type BuscaModelo } from './busca-notas-store'
@@ -30,10 +30,9 @@ const PASSOS = [
   { id: 'nfe' as const, label: 'NF-e (55) de entrada' },
   { id: 'cte' as const, label: 'CT-e (57) de entrada' },
   { id: 'nfse' as const, label: 'NFS-e' },
-  { id: 'saida' as const, label: 'Saída (SIGA)' },
 ]
 
-const MODELOS_PADRAO: BuscaModelo[] = ['nfe', 'cte', 'nfse', 'saidaNfe', 'saidaNfce']
+const MODELOS_PADRAO: BuscaModelo[] = ['nfe', 'cte', 'nfse']
 
 export interface BuscaNotasOpcoes {
   /** Restringe a coleta a uma empresa (id do cliente). Omitido = todas. */
@@ -83,14 +82,11 @@ async function executar(opcoes?: BuscaNotasOpcoes): Promise<void> {
     opcoes?.modelos && opcoes.modelos.length > 0 ? opcoes.modelos : MODELOS_PADRAO,
   )
   const periodo = normalizarPeriodo(opcoes?.periodo ?? null)
-  const querSaida = modelos.has('saidaNfe') || modelos.has('saidaNfce')
 
   function competenciaCorrente(): string {
     return new Date().toISOString().slice(0, 7)
   }
-  const passos = PASSOS.filter((passo) =>
-    passo.id === 'saida' ? querSaida : modelos.has(passo.id as BuscaModelo),
-  )
+  const passos = PASSOS.filter((passo) => modelos.has(passo.id as BuscaModelo))
 
   const portal = aurumBitPortal()
   const clients = await portal.clients
@@ -381,73 +377,6 @@ async function executar(opcoes?: BuscaNotasOpcoes): Promise<void> {
       }
     } catch (err) {
       busca.concluirPasso('nfse', { ok: false, mensagem: errorMessage(err) })
-    }
-  }
-
-  // -------------------------------------------------------------------------
-  // 4. SAÍDA (EMITIDAS) pelo SIGA/SEFAZ-CE, quando escolhida.
-  // -------------------------------------------------------------------------
-  if (querSaida) {
-    busca.iniciarPasso('saida')
-    const modelosSaida: Array<'55' | '65'> = []
-    if (modelos.has('saidaNfe')) modelosSaida.push('55')
-    if (modelos.has('saidaNfce')) modelosSaida.push('65')
-    try {
-      const res = await dfeSigaRunNow({
-        companyId: alvo?.id,
-        modelos: modelosSaida,
-        periodoIni: periodo?.periodoInicio,
-        periodoFim: periodo?.periodoFim,
-      })
-      const modeloDock = modelos.has('saidaNfe') ? 'saidaNfe' : 'saidaNfce'
-      let documentos = 0
-      for (const item of res.porEmpresa ?? []) {
-        const notas = item.coletando + item.denegados
-        documentos += notas
-        useBuscaNotasStore.getState().registrar({
-          companyId: item.companyId,
-          modelo: modeloDock,
-          notas,
-        })
-      }
-      useBuscaNotasStore.getState().registrarSigaResultado(res)
-      busca.concluirPasso('saida', {
-        notas: documentos,
-        ok:
-          res.status !== 'não-calibrada' &&
-          !(res.erros && res.erros > 0 && documentos === 0 && res.enfileiradas === 0),
-        mensagem:
-          res.status === 'não-calibrada'
-            ? 'Fonte SIGA não calibrada neste ambiente'
-            : res.status === 'sem-empresas'
-              ? 'Nenhuma empresa elegível (UF=CE com e-CNPJ vinculado)'
-              : res.semContribuinte && documentos === 0 && !res.enfileiradas
-                ? 'Empresa não é contribuinte no SIGA: nada a coletar'
-                : res.erros && res.erros > 0
-                  ? `Falha na coleta: ${
-                      res.porEmpresa?.find((item) => item.erro)?.erro ?? `${res.erros} empresa(s)`
-                    }`
-                  : `${res.enfileiradas} chave(s) na fila do portal · ${documentos} documento(s)`,
-      })
-      // Toast com ação para visualizar as chaves descobertas pelo SIGA.
-      if (res.status !== 'não-calibrada' && res.status !== 'sem-empresas' && !res.erros) {
-        const totalChaves = (res.porEmpresa ?? []).reduce(
-          (acc, item) => acc + (item.modelos ?? []).reduce((a, m) => a + (m.chavesUnicas ?? 0), 0),
-          0,
-        )
-        const chavesDescobertas = totalChaves > 0 ? totalChaves : res.enfileiradas
-        if (chavesDescobertas > 0) {
-          toast.success('Chaves descobertas no SIGA', {
-            description: `${chavesDescobertas} chave(s) descoberta(s) · ${res.enfileiradas} na fila para download`,
-            action: {
-              label: 'Ver chaves',
-              onClick: () => useBuscaNotasStore.getState().abrirSigaModal(),
-            },
-          })
-        }
-      }
-    } catch (err) {
-      busca.concluirPasso('saida', { ok: false, mensagem: errorMessage(err) })
     }
   }
 

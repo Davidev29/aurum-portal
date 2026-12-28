@@ -42,6 +42,7 @@ import {
   useDfeDocumentsPage,
   useDfePartyOptions,
 } from '@/lib/dfe-queries'
+import { useDfeSyncStore } from '@/lib/dfe-sync-store'
 import {
   dfeDocumentPdf,
   dfeDocumentXml,
@@ -495,6 +496,15 @@ export function DfeDocumentsTable({
     for (const p of progressoColeta ?? []) mapa.set(p.chaveAcesso, p)
     return mapa
   }, [progressoColeta])
+
+  // Empresas com sincronização de ENTRADA em andamento neste momento (reativo).
+  const empresasConsultando = React.useMemo(() => {
+    const set = new Set<string>()
+    for (const it of useDfeSyncStore.getState().items) {
+      if (it.state === 'consulting' || it.state === 'saving') set.add(it.companyId)
+    }
+    return set
+  }, [useDfeSyncStore((s) => s.items)])
 
   // O selo "Atualizando" não pisca: rajadas de refetch só o mostram se durarem,
   // e ele fica visível por um tempo mínimo. A tabela em si nunca desmonta
@@ -1410,6 +1420,7 @@ export function DfeDocumentsTable({
                             status={row.status}
                             progresso={progressoPorChave.get(row.chaveAcesso)}
                             arquivado={Boolean(row.xmlPath) && !statusEmColeta(row.status)}
+                            consultandoEmpresa={empresasConsultando.has(row.companyId)}
                           />
                         </div>
                       </div>
