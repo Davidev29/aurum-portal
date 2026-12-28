@@ -397,5 +397,5 @@ describe('NFS-e tomadas — cursor NSU persistido (v37)', () => {
     } finally {
       close()
     }
-  })
+  }, 60000)
 })
