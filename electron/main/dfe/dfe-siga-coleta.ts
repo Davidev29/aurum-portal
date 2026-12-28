@@ -4,6 +4,7 @@ import * as chaveJobsRepo from './repositories/dfe-chave-jobs'
 import * as docRepo from './repositories/dfe-documents'
 import { ingestEmittedBatch, extractZipEntries, type DfeSaidaInputFile } from './dfe-saida-ingest'
 import type { SigaTipoOperacao } from './siga-api-client'
+import { ANO_INICIO_SIGA } from '@shared/periodo'
 import {
   parseSigaItens,
   parseSigaXlsx,
@@ -16,6 +17,11 @@ export type { SigaTipoOperacao }
 
 /**
  * Orquestração da coleta de saída 100% via SIGA/SEFAZ-CE (sem DT-e/SIGET):
+ *   - Quando periodoIni/periodoFim são informados, usa-se esse range.
+ *   - Quando não informados (coleta "todo período"), usa-se o range completo
+ *     de ANO_INICIO_SIGA (2019) até o mês corrente.
+ *   - Isso garante que ABSOLUTAMENTE TODAS as chaves sejam trazidas mês a mês
+ *     de todos os anos, sem perder dados anteriores.
  *
  *   fonte SIGA (sessão background invisível, ver `SigaXlsxFonte`)
  *     -> XLSX analítico por modelo (55 NF-e / 65 NFC-e), visão Emissor
@@ -158,8 +164,10 @@ export async function executarColetaSiga(
   if (modelos.length === 0) {
     throw new Error('Informe ao menos um modelo (NF-e 55 e/ou NFC-e 65).')
   }
-  const anoReferencia =
-    (input.periodoIni ? Number(input.periodoIni.slice(0, 4)) : 0) || new Date().getFullYear()
+  // Quando não houver período informado, usa-se o ano inicial do SIGA (2019)
+  // para garantir coleta "todo período" de todas as chaves mês a mês.
+  // Se usuário informar período, usa-se o ano informado.
+  const anoReferencia = input.periodoIni ? Number(input.periodoIni.slice(0, 4)) : ANO_INICIO_SIGA
   const resumos: ColetaSigaModeloResumo[] = []
   let indicadores: SigaIndicadoresLinha[] | undefined
   let totalEnfileiradas = 0

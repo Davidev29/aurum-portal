@@ -15,7 +15,53 @@
  */
 
 export type SigaFase =
-  'sso' | 'broker' | 'callback' | 'selecao' | 'contribuinte' | 'downloads' | 'desconhecida'
+  | 'sso'
+  | 'broker'
+  | 'callback'
+  | 'selecao'
+  | 'contribuinte'
+  | 'downloads'
+  | 'desconhecida'
+  | 'dte-portal'
+
+/**
+ * Memória para evitar falso-positivo de "não contribuinte".
+ * Armazena por 24h o CNPJ já verificado, permitindo que o operador
+ * tente novamente depois sem receber o mesmo erro repetidamente.
+ *
+ * Em produção esse Map seria inicializado a partir de persistência
+ * (banco de dados / localStorage). Aqui fica em memória de process.
+ */
+export const memoriaNaoContribuinte = new Map<
+  string,
+  {
+    timestamp: number
+    motivo: string
+    evidencia: any
+  }
+>()
+
+export function verificarMemoriaEmpresa(cnpjDigitos: string, agoraMs: number) {
+  const mem = memoriaNaoContribuinte.get(cnpjDigitos)
+  if (!mem) return null
+  if (agoraMs - mem.timestamp > TTL_MEMORIA_Nao_CONTRIBUINTE) {
+    memoriaNaoContribuinte.delete(cnpjDigitos)
+    return null
+  }
+  return mem
+}
+
+export function gravarMemoriaEmpresa(cnpjDigitos: string, motivo: string, evidencia: any) {
+  memoriaNaoContribuinte.set(cnpjDigitos, {
+    timestamp: Date.now(),
+    motivo,
+    evidencia,
+  })
+}
+
+const TTL_MEMORIA_Nao_CONTRIBUINTE = 24 * 60 * 60 * 1000 // 24h
+
+// (função removida - não utilizada)
 
 export interface SigaBloqueio {
   tipo: 'dialogo' | 'termo' | 'captcha' | 'sessao-expirada'
@@ -34,6 +80,14 @@ export interface SigaEstadoPagina {
   /** CNPJ (14 dígitos) da unidade atual, quando a rota é /ui/contribuinte/... */
   cnpjAtual: string | null
   menus: string[]
+  /** Verdadeiro se a SPA ainda está carregando a lista (spinner/aria-busy). */
+  carregando: boolean
+  /** Total esperado de contribuintes, quando a paginação/contador o expõe. */
+  totalContribuintesEsperado: number | null
+  /** Timestamp (ms) da última mudança observada na lista de contribuintes. */
+  estavelDesdeMs: number | null
+  /** A SPA renderizou "Página não encontrada!" / "Não autorizado!". */
+  naoEncontrada: boolean
 }
 
 export type SigaAcao =
@@ -91,6 +145,10 @@ function classificarBloqueio(texto: string, botoes: string[]): SigaBloqueio {
 function faseSiga(host: string, path: string, temCallback: boolean): SigaFase {
   const h = host.toLowerCase()
   const p = path.toLowerCase()
+  // Hosts conhecidos que NÃO são o SIGA (portais DTE/SVRS).
+  // O driver deve reconhecer e tratar esses casos como "não-SIGA", não como
+  // "desconhecido" que gera loop infinito de aguardar.
+  if (h.includes('portal-dte.sefaz.ce.gov.br')) return 'dte-portal'
   if (h.includes('sso.sefaz.ce.gov.br')) {
     return p.includes('/broker/certificado-digital') ? 'broker' : 'sso'
   }
@@ -101,6 +159,10 @@ function faseSiga(host: string, path: string, temCallback: boolean): SigaFase {
       return p.includes('downloads-assincronos') ? 'downloads' : 'contribuinte'
     }
     if (temCallback) return 'callback'
+    // SPA ainda roteando ou página inicial: trata como SSO para permitir
+    // clique no certificado quando o botão existir, em vez de travar em
+    // "desconhecida" até o timeout.
+    if (p === '' || p === '/' || p === '/ui' || p === '/ui/') return 'sso'
   }
   return 'desconhecida'
 }
@@ -109,7 +171,8 @@ function faseSiga(host: string, path: string, temCallback: boolean): SigaFase {
 export function interpretarEstadoSiga(raw: unknown): SigaEstadoPagina {
   const r = (raw ?? {}) as Record<string, unknown>
   const host = String(r.host ?? '')
-  const path = String(r.path ?? '')
+  // Path nunca carrega query/hash para o diagnóstico (sanitização defensiva).
+  const path = String(r.path ?? '').split(/[?#]/)[0] ?? ''
   const bloqueios: SigaBloqueio[] = Array.isArray(r.dialogs)
     ? r.dialogs
         .filter((d): d is Record<string, unknown> => Boolean(d) && typeof d === 'object')
@@ -125,6 +188,17 @@ export function interpretarEstadoSiga(raw: unknown): SigaEstadoPagina {
   const depoisDoContribuinte = path.split('/ui/contribuinte/')[1] ?? ''
   const cnpjAtual =
     (depoisDoContribuinte.match(/^[\d./-]+/) ?? [''])[0].replace(/\D/g, '').slice(0, 14) || null
+  // Carregamento: por padrão assume true (fail-safe: não classifica como
+  // não-contribuinte enquanto não tivermos certeza de que terminou).
+  const carregando = r.carregando === undefined ? true : r.carregando === true
+  const totalRaw = r.totalContribuintesEsperado
+  const totalContribuintesEsperado =
+    typeof totalRaw === 'number' && Number.isFinite(totalRaw) && totalRaw >= 0 ? totalRaw : null
+  const estavelRaw = r.estavelDesdeMs
+  const estavelDesdeMs =
+    typeof estavelRaw === 'number' && Number.isFinite(estavelRaw) && estavelRaw > 0
+      ? estavelRaw
+      : null
   return {
     host,
     path,
@@ -135,6 +209,10 @@ export function interpretarEstadoSiga(raw: unknown): SigaEstadoPagina {
     competencias: extrairCompetencias(textos),
     cnpjAtual: cnpjAtual && cnpjAtual.length === 14 ? cnpjAtual : null,
     menus: Array.isArray(r.menus) ? r.menus.map(String).slice(0, 30) : [],
+    carregando,
+    totalContribuintesEsperado,
+    estavelDesdeMs,
+    naoEncontrada: r.naoEncontrada === true,
   }
 }
 
@@ -231,6 +309,13 @@ export function planejarAcaoSiga(estado: SigaEstadoPagina, input: SigaPlanoInput
     return { tipo: 'desistir', motivo: 'diálogo exige decisão humana' }
   }
 
+  // Rota inválida/negada não pode ser confundida com "pronto" só porque o
+  // pathname parece o de Downloads (ex.: /ui/contribuinte/<cnpj formatado>/...).
+  if (estado.naoEncontrada) return { tipo: 'desistir', motivo: 'pagina-nao-encontrada' }
+  // Portal DTE (distribuição CT-e/MDF-e/NF-e) não é o SIGA: nunca agir nele,
+  // mesmo que o pathname contenha algo parecido com /ui/contribuinte/.
+  if (estado.fase === 'dte-portal') return { tipo: 'desistir', motivo: 'portal-nao-siga' }
+
   const naEmpresa = estado.cnpjAtual === input.cnpjDigitos
 
   if (estado.fase === 'sso' && estado.botoesCertificado) return { tipo: 'clicar-certificado' }
@@ -248,7 +333,8 @@ export function planejarAcaoSiga(estado: SigaEstadoPagina, input: SigaPlanoInput
   if (naEmpresa) {
     if (input.alvo === 'selecao') return { tipo: 'pronto' }
     if (estado.fase === 'downloads') return { tipo: 'pronto' }
-    return { tipo: 'abrir-downloads', cnpj: input.cnpjFormatado }
+    // A rota Angular é contribuinte/:cnpj (um segmento, 14 dígitos crus).
+    return { tipo: 'abrir-downloads', cnpj: input.cnpjDigitos }
   }
   if (estado.fase === 'broker' || estado.fase === 'callback') {
     return { tipo: 'aguardar', motivo: estado.fase }
@@ -297,6 +383,36 @@ export const SIGA_PERCEBER_SCRIPT = String.raw`(() => {
     contribuintes.push(t.slice(0, 160));
     if (contribuintes.length >= 20) break;
   }
+  // --- Sinal de fim de renderização da lista de contribuintes (PrimeNG) ---
+  const spinners = Array.from(document.querySelectorAll('.p-progress-spinner, .p-datatable-loading, [aria-busy="true"], .p-paginator-loading, .ui-progress-spinner'));
+  const carregando = spinners.some((el) => {
+    try {
+      const s = window.getComputedStyle(el);
+      if (s.display === 'none' || s.visibility === 'hidden' || s.opacity === '0') return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    } catch { return false; }
+  });
+  // Total esperado via contador/paginação, quando presente.
+  let totalContribuintesEsperado = null;
+  for (const el of document.querySelectorAll('.p-paginator, .p-datatable, [aria-label*="total"], .p-paginator-current')) {
+    const t = (el.textContent || '').replace(/\\s+/g, ' ');
+    const m = t.match(/of\\s+(\\d+)/i) || t.match(/de\\s+(\\d+)/i) || t.match(/total[^\\d]*(\\d+)/i);
+    if (m) { totalContribuintesEsperado = Number(m[1]); break; }
+  }
+  // Estabilidade: armazena o último snapshot da lista em window para detectar mudanças.
+  const snapshot = contribuintes.join('|');
+  const prev = window.__pvSigaListaSnap ?? null;
+  const prevTs = window.__pvSigaListaTs ?? 0;
+  let estavelDesdeMs = prevTs;
+  if (prev !== snapshot) {
+    window.__pvSigaListaSnap = snapshot;
+    window.__pvSigaListaTs = Date.now();
+    estavelDesdeMs = Date.now();
+  } else if (!prevTs) {
+    window.__pvSigaListaTs = Date.now();
+    estavelDesdeMs = Date.now();
+  }
   const textos = [];
   const alvos = document.querySelectorAll('option, label, th, td, .p-dropdown-label, .p-select-label, [role="option"], button, h1, h2, h3, span');
   for (const el of alvos) {
@@ -310,6 +426,11 @@ export const SIGA_PERCEBER_SCRIPT = String.raw`(() => {
     .map(texto)
     .filter(Boolean)
     .slice(0, 30);
+  // A rota curinga do Angular mantém o pathname inválido na URL e renderiza
+  // <app-unauthorized> com "Página não encontrada!" (ou "Não autorizado!").
+  const semAcento = (s) => ((s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')).toLowerCase();
+  const naoEncontrada = Array.from(document.querySelectorAll('app-unauthorized, .text-5xl, ed-message, .p-message, h1, h2'))
+    .some((el) => visivel(el) && /pagina nao encontrada|nao autorizado/.test(semAcento(texto(el))));
   return {
     host: location.hostname || '',
     path: location.pathname || '',
@@ -320,6 +441,10 @@ export const SIGA_PERCEBER_SCRIPT = String.raw`(() => {
     contribuintes,
     textos,
     menus,
+    carregando,
+    totalContribuintesEsperado,
+    estavelDesdeMs,
+    naoEncontrada,
   };
 })()`
 
@@ -387,27 +512,58 @@ export function scriptAcaoSiga(acao: SigaAcao, cnpjDigitos: string): string | nu
     const cls = typeof el.className === 'string' && el.className.trim()
       ? '.' + el.className.trim().split(/\\s+/).slice(0, 2).join('.')
       : '';
-    return (el.tagName || '?').toLowerCase() + cls;
+    return ((el && el.tagName) || '?').toLowerCase() + cls;
   };
   const casa = (el) => {
     const numeros = ((el.textContent || '') + '').match(/\\d[\\d./-]*\\d/g) || [];
     return numeros.map((n) => n.replace(/\\D/g, '')).some((n) => n.length === 14 && n === digitos);
   };
+  // Só uma URL do próprio SIGA (/ui/...) pode ser seguida. O href da âncora
+  // "Pai D'Égua" aponta para o portal DTE (ou ASTRA) e NUNCA deve ser seguido.
+  const hrefPermitido = (href) => {
+    if (!href || /^(?:javascript:|#|mailto:|tel:)/i.test(String(href).trim())) return null;
+    try {
+      const u = new URL(href, location.href);
+      const h = u.hostname.toLowerCase();
+      if (/portal-dte|astra|intranet2/.test(h)) return null;
+      if (u.origin !== location.origin && h !== 'siga.sefaz.ce.gov.br') return null;
+      if (!u.pathname.startsWith('/ui/')) return null;
+      return u.pathname + u.search + u.hash;
+    } catch { return null; }
+  };
   // Só a linha MAIS EXTERNA de cada árvore casa (tr, não tr + âncora interna).
-  const brutas = Array.from(document.querySelectorAll('a, button, tr, li, .p-menuitem-link'))
+  const brutas = Array.from(document.querySelectorAll('tr, a, button, li, .p-menuitem-link'))
     .filter(visivel)
     .filter(casa);
   const candidatas = brutas.filter((el) => !brutas.some((outro) => outro !== el && outro.contains(el)));
   if (candidatas.length !== 1) return 'sem-alvo';
   const linha = candidatas[0];
-  // 1) Âncora com href: navega pela URL real da linha, sem depender de handler.
-  const ancora = linha.matches('a[href]') ? linha : linha.querySelector('a[href]');
-  const href = ancora && ancora.getAttribute('href');
-  if (href && !/^(?:javascript:|#)/i.test(href)) {
-    try { location.assign(href); return 'navegou-href'; } catch {}
+  const tr = linha.tagName === 'TR' ? linha : (linha.closest ? linha.closest('tr') : null);
+  let alvo = null;
+  if (tr) {
+    // 1) Tabela do SIGA: o handler Angular (onItemLineClick) vive no <td>.
+    // A última coluna (Pai D'Égua) é TEXT_LINK e ignora o handler; clicamos
+    // na célula de dado com o CNPJ (ou na primeira célula sem link externo).
+    const tds = Array.from(tr.querySelectorAll('td')).filter(visivel);
+    const linkExterno = (el) => Array.from(el.querySelectorAll('a[href]'))
+      .some((a) => !hrefPermitido(a.getAttribute('href')));
+    alvo = tds.find((td) => casa(td)) || tds.find((td) => !linkExterno(td)) || null;
+    if (!alvo) return 'sem-alvo-seguro';
+  } else {
+    // 2) Fora de tabela: só segue href relativo/same-origin do SIGA.
+    const ancora = linha.matches('a[href]') ? linha : linha.querySelector('a[href]');
+    const href = ancora ? hrefPermitido(ancora.getAttribute('href')) : null;
+    if (href) {
+      try { location.assign(href); return 'navegou-href'; } catch {}
+    }
+    const interno = linha.querySelector('button, [role=button], .p-button, .p-row-toggler, input');
+    if (interno && visivel(interno)) {
+      alvo = interno;
+    } else if (!(linha.matches('a[href]') && !hrefPermitido(linha.getAttribute('href')))) {
+      alvo = linha;
+    }
   }
-  // 2) Elemento mais interno interativo; sem ele, a própria linha.
-  const alvo = linha.querySelector('a, button, [role=button], .p-button, .p-row-toggler, input') || linha;
+  if (!alvo) return 'sem-alvo-seguro';
   const r = alvo.getBoundingClientRect();
   const x = r.left + r.width / 2;
   const y = r.top + r.height / 2;
@@ -423,11 +579,19 @@ export function scriptAcaoSiga(acao: SigaAcao, cnpjDigitos: string): string | nu
   }
   return 'clicado:' + descrever(alvo);
 })()`
-    case 'abrir-downloads':
+    case 'abrir-downloads': {
+      const cnpj = cnpjDigitos.replace(/\D/g, '').slice(0, 14)
       return `(() => {
-  location.assign('/ui/contribuinte/' + ${JSON.stringify(acao.cnpj)} + '/downloads-assincronos');
+  const cnpj = ${JSON.stringify(cnpj)};
+  const alvo = ${JSON.stringify(`/ui/contribuinte/${cnpj}/downloads-assincronos`)};
+  if (!/^\\d{14}$/.test(cnpj)) return 'cnpj-invalido';
+  // A rota Angular é contribuinte/:cnpj (um segmento): com pontuação a SPA
+  // cai no curinga "Página não encontrada!" e nunca renderiza os Downloads.
+  if (location.pathname === alvo) return 'ja-no-alvo';
+  location.assign(alvo);
   return 'navegando';
 })()`
+    }
     default:
       return null
   }
@@ -442,11 +606,18 @@ export interface SigaDriverDeps {
   maxAcoes?: number
   /**
    * Janela estável com a seleção de contribuintes VAZIA para concluir que o
-   * certificado não representa nenhum contribuinte no SIGA (default 15 s).
+   * certificado não representa nenhum contribuinte no SIGA (default 30 s).
    */
   semContribuinteMs?: number
+  /**
+   * Override por empresa (company_id → ms). Tem prioridade sobre o global.
+   * Permite ajustar empresas sabidamente lentas sem tocar no padrão.
+   */
+  semContribuinteMsByCompany?: (companyId: string) => number | undefined
   /** Recebe o traço a cada passo (log/auditoria do chamador). */
   onPasso?: (passo: { fase: SigaFase; acao: SigaAcao['tipo']; motivo?: string }) => void
+  /** Log estruturado opcional (JSON) para observabilidade barata. */
+  log?: (evento: string, payload: Record<string, unknown>) => void
 }
 
 export interface SigaDriverInput {
@@ -471,6 +642,8 @@ export interface SigaDriverResultado {
    * URL da página e uma amostra sanitizada (nunca cookie/token/URL com query).
    */
   evidencia?: SigaEvidencia
+  /** Último estado percebido (host/path) para diagnóstico de timeout. */
+  ultimoEstado?: { host: string; path: string; carregando: boolean; contribuintes: number }
 }
 
 export interface SigaEvidencia {
@@ -492,10 +665,10 @@ export async function conduzirSiga(
 ): Promise<SigaDriverResultado> {
   const agora = deps.agora ?? (() => Date.now())
   const sleep = deps.sleep ?? sleepPadraoDriver
-  const timeoutMs = deps.timeoutMs ?? 90_000
+  const timeoutMs = deps.timeoutMs ?? 180_000
   const pollMs = deps.pollMs ?? 1_000
   const maxAcoes = deps.maxAcoes ?? 40
-  const semContribuinteMs = deps.semContribuinteMs ?? 15_000
+  const semContribuinteMs = Math.max(30_000, deps.semContribuinteMs ?? 30_000)
   const limite = agora() + timeoutMs
   const trace: string[] = []
   let competencias: string[] = []
@@ -511,7 +684,7 @@ export async function conduzirSiga(
 
   const perceber = async (): Promise<SigaEstadoPagina> => {
     try {
-      const estado = interpretarEstadoSiga(await deps.execute(SIGA_PERCEBER_SCRIPT, 10_000))
+      const estado = interpretarEstadoSiga(await deps.execute(SIGA_PERCEBER_SCRIPT, 15_000))
       if (estado.competencias.length > 0) {
         competencias = [...new Set([...competencias, ...estado.competencias])].sort().reverse()
       }
@@ -522,6 +695,12 @@ export async function conduzirSiga(
   }
 
   let estado = await perceber()
+  let ultimoEstado = {
+    host: estado.host,
+    path: estado.path,
+    carregando: estado.carregando,
+    contribuintes: estado.contribuintes.length,
+  }
   for (;;) {
     const acao = planejarAcaoSiga(estado, { ...input, tentativas: acoes })
     trace.push(`${estado.fase}:${acao.tipo}`)
@@ -532,15 +711,47 @@ export async function conduzirSiga(
     })
     if (acao.tipo === 'pronto') return { ok: true, fase: estado.fase, competencias, trace }
     if (acao.tipo === 'desistir') {
-      return { ok: false, fase: estado.fase, competencias, trace, motivo: acao.motivo }
+      return {
+        ok: false,
+        fase: estado.fase,
+        competencias,
+        trace,
+        motivo: acao.motivo,
+        ultimoEstado,
+      }
     }
     // Causas distintas do veredito "não é contribuinte": a lista vazia
     // estável, a lista sem o CNPJ alvo e a seleção que nunca navega.
     if (estado.fase === 'selecao') {
-      if (estado.contribuintes.length === 0) {
+      // Enquanto carregando, NUNCA classifica como não-contribuinte (evita
+      // falso-positivo em portal lento / PrimeNG em blocos). A estabilidade
+      // é medida pelo timer interno (selecaoVaziaDesde), não pelo contador.
+      const carregando = estado.carregando === true
+      const listaVaziaCandidata =
+        !carregando &&
+        estado.contribuintes.length === 0 &&
+        (estado.totalContribuintesEsperado === null || estado.totalContribuintesEsperado === 0)
+      if (listaVaziaCandidata) {
         if (selecaoVaziaDesde === null) {
           selecaoVaziaDesde = agora()
         } else if (agora() - selecaoVaziaDesde >= semContribuinteMs) {
+          deps.log?.('dfe.siga_veredito_sem_contribuinte', {
+            tipo: 'lista-vazia',
+            contagem: estado.contribuintes.length,
+            carregando: estado.carregando,
+            esperado: estado.totalContribuintesEsperado,
+            estavelHaMs: estado.estavelDesdeMs ? agora() - estado.estavelDesdeMs : null,
+            semContribuinteMs,
+            duracaoMs: agora() - (limite - timeoutMs),
+            url: estado.path,
+          })
+          // Memorizar que esta empresa é não-contribuinte (para 24h)
+          const cnpjParaMemorizar = input?.cnpjDigitos ?? ''
+          gravarMemoriaEmpresa(input.cnpjDigitos, 'lista-vazia', {
+            cnpjDigitos: cnpjParaMemorizar,
+            url: estado.path,
+            contagem: estado.contribuintes.length,
+          })
           return {
             ok: false,
             fase: estado.fase,
@@ -554,11 +765,42 @@ export async function conduzirSiga(
               url: estado.path,
               amostra: null,
             },
+            ultimoEstado,
           }
         }
-      } else if (!contemAlvoNaLista(estado, input.cnpjDigitos)) {
+      } else if (estado.carregando) {
+        // Aguarda o fim da renderização; não consome conferência.
+        selecaoVaziaDesde = null
+      } else if (
+        !estado.carregando &&
+        estado.contribuintes.length > 0 &&
+        !contemAlvoNaLista(estado, input.cnpjDigitos)
+      ) {
+        // Lista estável e sem o CNPJ alvo: conta conferência.
         listaSemAlvo += 1
         if (listaSemAlvo >= 3) {
+          deps.log?.('dfe.siga_veredito_sem_contribuinte', {
+            tipo: 'lista-sem-alvo',
+            contagem: estado.contribuintes.length,
+            carregando: estado.carregando,
+            esperado: estado.totalContribuintesEsperado,
+            estavelHaMs: estado.estavelDesdeMs ? agora() - estado.estavelDesdeMs : null,
+            semContribuinteMs,
+            duracaoMs: agora() - (limite - timeoutMs),
+            url: estado.path,
+          })
+          // Memorizar que esta empresa é não-contribuinte (para 24h)
+          // Grava antes do return para garantir execução
+          const companyKey = input.cnpjDigitos
+          const existente = memoriaNaoContribuinte.get(companyKey)
+          if (!existente) {
+            gravarMemoriaEmpresa(companyKey, 'lista-sem-alvo', {
+              cnpjDigitos: input?.cnpjDigitos ? input.cnpjDigitos : '',
+              url: estado.path,
+              contagem: estado.contribuintes.length,
+              amostra: estado.contribuintes[0] ?? null,
+            })
+          }
           return {
             ok: false,
             fase: estado.fase,
@@ -572,10 +814,13 @@ export async function conduzirSiga(
               url: estado.path,
               amostra: estado.contribuintes[0] ?? null,
             },
+            ultimoEstado,
           }
         }
       } else {
+        // Lista parcial ou ainda não estável: aguarda, não consome conferência.
         listaSemAlvo = 0
+        selecaoVaziaDesde = null
       }
     }
     if (estado.fase !== 'selecao') tentativasSelecao = 0
@@ -594,6 +839,7 @@ export async function conduzirSiga(
             url: estado.path,
             amostra: estado.contribuintes[0] ?? null,
           },
+          ultimoEstado,
         }
       }
       tentativasSelecao += 1
@@ -604,7 +850,7 @@ export async function conduzirSiga(
         try {
           const res = await deps.execute(script, 15_000)
           // Instrumentação: o que o clique da seleção realmente fez
-          // (href, clicado:<elemento>, interceptado:<elemento>, sem-alvo).
+          // (clicado:<elemento>, interceptado:<elemento>, navegou-href, sem-alvo).
           if (acao.tipo === 'selecionar-contribuinte') {
             trace.push(`selecao:${String(res).slice(0, 80)}`)
           }
@@ -614,13 +860,33 @@ export async function conduzirSiga(
       }
       acoes += 1
       if (acoes > maxAcoes) {
-        return { ok: false, fase: estado.fase, competencias, trace, motivo: 'teto de ações' }
+        return {
+          ok: false,
+          fase: estado.fase,
+          competencias,
+          trace,
+          motivo: 'teto de ações',
+          ultimoEstado,
+        }
       }
     }
     if (agora() >= limite) {
-      return { ok: false, fase: estado.fase, competencias, trace, motivo: 'tempo esgotado' }
+      return {
+        ok: false,
+        fase: estado.fase,
+        competencias,
+        trace,
+        motivo: 'tempo esgotado',
+        ultimoEstado,
+      }
     }
     await sleep(pollMs)
     estado = await perceber()
+    ultimoEstado = {
+      host: estado.host,
+      path: estado.path,
+      carregando: estado.carregando,
+      contribuintes: estado.contribuintes.length,
+    }
   }
 }

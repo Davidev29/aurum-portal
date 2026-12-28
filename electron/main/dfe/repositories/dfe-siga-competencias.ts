@@ -282,7 +282,7 @@ const ABERTOS: DfeSigaCompetenciaStatus[] = ['pendente', 'executando', 'parcial'
  * como `sem-dados`. Um único veredito não basta: a página pode estar vazia por
  * sessão não autenticada, atraso da SPA ou clique que não navegou.
  */
-export const VEREDITOS_SEM_CONTRIBUINTE_PARA_TERMINAL = 3
+export const VEREDITOS_SEM_CONTRIBUINTE_PARA_TERMINAL = 5
 
 /**
  * Registra UM veredito de "não apareceu na seleção de contribuintes".
@@ -328,7 +328,7 @@ export function registrarVereditoSemContribuinte(
           ? {
               status: 'sem-dados',
               attempts: 0,
-              nextRetryAt: null,
+              nextRetryAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
               lastError: motivo,
               lockedAt: null,
               lockedUntil: null,
@@ -402,6 +402,32 @@ function ltOrEqCompetencia(competencia: string) {
  * Use `registrarVereditoSemContribuinte` no fluxo automático: este encerramento
  * direto só é honesto quando o veredito já foi confirmado.
  */
+/**
+ * Reabre automaticamente linhas `sem-dados` cujo `nextRetryAt` (30 d) venceu.
+ * Evita que um veredito baseado em timing seja permanente sem intervenção humana.
+ */
+export function reabrirSemDadosExpirados(db: AppDatabase, nowIso: string): number {
+  const result = db
+    .update(dfeSigaCompetencias)
+    .set({
+      status: 'pendente',
+      attempts: 0,
+      nextRetryAt: null,
+      lastError: null,
+      lockedAt: null,
+      lockedUntil: null,
+      updatedAt: nowIso,
+    })
+    .where(
+      and(
+        eq(dfeSigaCompetencias.status, 'sem-dados'),
+        sql`${dfeSigaCompetencias.nextRetryAt} IS NOT NULL AND ${dfeSigaCompetencias.nextRetryAt} <= ${nowIso}`,
+      ),
+    )
+    .run()
+  return Number(result.changes ?? 0)
+}
+
 export function finalizarSemDados(db: AppDatabase, companyId: string, motivo: string): number {
   const now = new Date().toISOString()
   const result = db

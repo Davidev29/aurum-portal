@@ -6,6 +6,7 @@ import { logger } from '../logger'
 import * as documentsRepo from './repositories/dfe-documents'
 import { executarColetaSiga, type SigaXlsxFonte } from './dfe-siga-coleta'
 import { SigaNaoContribuinteError } from './dfe-siga-sessao-fonte'
+import { verificarMemoriaEmpresa } from './siga-driver'
 import { listDfeLinkedCertificateCandidates, resolveDfeAnchorCnpj } from './dfe-transport'
 import type { SigaChaveExtraida } from './dfe-siga-xlsx'
 import { withCompanyLease } from './dfe-company-lease'
@@ -253,6 +254,16 @@ export async function runSigaAutomaticoTick(
       denegados: 0,
       erro: null,
       modelos: [],
+    }
+    // Verificar memória de não-contribuinte (24h TTL) antes de tentar coleta
+    const memoriaNaoContribuinteEmpresa = verificarMemoriaEmpresa(anchor, Date.now())
+    if (memoriaNaoContribuinteEmpresa) {
+      // Empresa já foi verificada como não-contribuinte - não tentar novamente
+      daEmpresa.naoContribuinte = true
+      daEmpresa.erro = 'Empresa já verificada como não contribuinte no SIGA (memorizado)'
+      daEmpresa.modelos = []
+      resultado.semContribuinte += 1
+      continue
     }
     try {
       const resumo = await withCompanyLease(deps.db, companyId, () =>

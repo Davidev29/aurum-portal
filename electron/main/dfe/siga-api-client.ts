@@ -446,7 +446,7 @@ export function maiorListaDeObjetos(valor: unknown): Array<Record<string, unknow
 }
 
 /** Meses (AAAA-MM) entre os limites, inclusive; [] quando não há período. */
-export function mesesDoPeriodo(periodoIni?: string, periodoFim?: string, maxMeses = 36): string[] {
+export function mesesDoPeriodo(periodoIni?: string, periodoFim?: string, maxMeses = 500): string[] {
   if (!periodoIni) return []
   const fim = periodoFim && periodoFim >= periodoIni ? periodoFim : periodoIni
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(periodoIni) || !/^\d{4}-(0[1-9]|1[0-2])$/.test(fim)) {

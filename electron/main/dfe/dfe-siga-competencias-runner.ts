@@ -172,6 +172,9 @@ export async function processarCompetenciasSiga(
   const limite = input.limite ?? deps.limite ?? 40
 
   competenciasRepo.recoverStale(deps.db, nowIso)
+  // Reabre vereditos de não-contribuinte que expiraram (30 d), tornando o
+  // terminal temporário: evita falso-positivo permanente por timeout curto.
+  competenciasRepo.reabrirSemDadosExpirados(deps.db, nowIso)
   // Lista explícita VAZIA significa "nenhuma empresa", nunca "todas": o repo
   // trata [] como ausência de filtro e a lane antiga não pode drenar empresas
   // que pertencem ao orquestrador (modo `on`) ou estão bloqueadas.

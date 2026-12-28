@@ -67,7 +67,7 @@ export type {
  * `/ui/selecao-contribuinte`. Dentro dela, o executor intra-página chama a API
  * da própria SPA (`/api/v1`) com os cookies da sessão:
  *
- *   1. navega até `/ui/contribuinte/<cnpj>/informacoes-fiscais/nfe`;
+ *   1. navega até `/ui/contribuinte/<cnpj>/downloads-assincronos` (14 dígitos);
  *   2. `POST /api/v1/unidades/<cnpj>/documentos-fiscais/<nf-e|nfc-e>/download`
  *      (formato-arquivo=XLSX, dat-referencia=AAAA-MM, tipo-operacao=SAIDA);
  *   3. acompanha `GET /api/v1/solicitacoes?sort=criacao,desc` pela solicitação
@@ -595,7 +595,7 @@ export function createSigaSessaoFonte(deps: SigaSessaoFonteDeps): SigaXlsxFonte 
         'siga-contribuinte-nao-abriu',
         `A sessão SIGA não chegou à página de Downloads (${resultado.motivo ?? 'sem progresso'}): ${resultado.trace
           .slice(-8)
-          .join(' > ')}`,
+          .join(' > ')} | ultimoEstado=${JSON.stringify(resultado.ultimoEstado ?? null)}`,
       )
     }
     return resultado.competencias
@@ -983,8 +983,9 @@ export function createSigaSessaoFonte(deps: SigaSessaoFonteDeps): SigaXlsxFonte 
           'Empresa sem e-CNPJ vinculado válido para abrir a sessão SIGA.',
         )
       }
-      // Rota da SPA usa o CNPJ formatado; a API (/api/v1/unidades/{cnpj}/...)
-      // exige 14 dígitos — com pontuação a barra quebra o path e o SIGA
+      // A rota da SPA (/ui/contribuinte/:cnpj) e a API
+      // (/api/v1/unidades/{cnpj}/...) exigem os 14 dígitos crus: com pontuação
+      // a barra quebra o path e a SPA cai em "Página não encontrada!" ou o SIGA
       // responde "No static resource .../unidades/54.509.552/0001-59/...".
       const cnpjFormatado = formatDocument(cnpj)
       const cnpjDigitos = cnpj.replace(/\D/g, '')
