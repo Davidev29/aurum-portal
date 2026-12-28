@@ -25,7 +25,6 @@ import {
   useDfeCollectionHealth,
   useDfeQuarantine,
   type DfeCollectionHealthItem,
-  type DfeQuarantineItemView,
 } from '@/lib/dfe-queries'
 import { timeAgo } from '@/lib/utils'
 

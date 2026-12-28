@@ -147,9 +147,6 @@ export default function CentralNotasFiscaisPage() {
   const [relatorioOpen, setRelatorioOpen] = React.useState(false)
   const [buscaOpen, setBuscaOpen] = React.useState(false)
   const queryClient = useQueryClient()
-  const refreshDfeQueries = React.useCallback(() => {
-    void queryClient.invalidateQueries({ queryKey: ['dfe'] })
-  }, [queryClient])
 
   // Busca de novas notas (todos os modelos): abre o diálogo de opções
   // (empresa, documentos, período). O orquestrador roda fora da tela, então

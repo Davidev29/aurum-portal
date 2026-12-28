@@ -27,7 +27,6 @@ import { type CasoEstado } from '../../electron/main/dfe/orquestrador/tipos'
 
 const AGORA = '2026-12-19T12:00:00.000Z'
 const MAIS_1H = '2026-12-19T13:00:00.000Z'
-const MAIS_6H = '2026-12-19T18:00:00.000Z'
 const MAIS_24H = '2026-12-20T12:00:00.000Z'
 const MAIS_48H = '2026-12-21T12:00:00.000Z'
 const PASSADO = '2026-12-19T11:00:00.000Z'

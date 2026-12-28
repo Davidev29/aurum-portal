@@ -1,5 +1,4 @@
 import { createHash, createSign } from 'node:crypto'
-import { deflateRawSync } from 'node:zlib'
 import forge from 'node-forge'
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom'
 import type { Document as XmlDocument, Element as XmlElement } from '@xmldom/xmldom'
@@ -147,69 +146,6 @@ function assinarNFe(
   if (!signatureValueEl) throw new Error('SignatureValue ausente no fixture')
   signatureValueEl.textContent = signatureValue
   return new XMLSerializer().serializeToString(signedDoc)
-}
-
-// ZIP mínimo com entrada deflate: o tamanho declarado no cabeçalho pode mentir.
-const CRC_TABLE = (() => {
-  const table: number[] = []
-  for (let n = 0; n < 256; n++) {
-    let c = n
-    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
-    table.push(c >>> 0)
-  }
-  return table
-})()
-
-function crc32(buf: Buffer): number {
-  let crc = 0xffffffff
-  for (const byte of buf) crc = CRC_TABLE[(crc ^ byte) & 0xff]! ^ (crc >>> 8)
-  return (crc ^ 0xffffffff) >>> 0
-}
-
-function zipDeflate(entries: Array<{ name: string; data: Buffer; declaredSize?: number }>): Buffer {
-  const chunks: Buffer[] = []
-  const central: Buffer[] = []
-  let offset = 0
-  for (const entry of entries) {
-    const nameBuf = Buffer.from(entry.name, 'utf8')
-    const compressed = deflateRawSync(entry.data)
-    const crc = crc32(entry.data)
-    const declared = entry.declaredSize ?? entry.data.length
-    const local = Buffer.alloc(30)
-    local.writeUInt32LE(0x04034b50, 0)
-    local.writeUInt16LE(20, 4)
-    local.writeUInt16LE(0x800, 6)
-    local.writeUInt16LE(8, 8)
-    local.writeUInt32LE(crc, 14)
-    local.writeUInt32LE(compressed.length, 18)
-    local.writeUInt32LE(declared, 22)
-    local.writeUInt16LE(nameBuf.length, 26)
-    chunks.push(local, nameBuf, compressed)
-
-    const cd = Buffer.alloc(46)
-    cd.writeUInt32LE(0x02014b50, 0)
-    cd.writeUInt16LE(20, 4)
-    cd.writeUInt16LE(20, 6)
-    cd.writeUInt16LE(0x800, 8)
-    cd.writeUInt16LE(8, 10)
-    cd.writeUInt32LE(crc, 16)
-    cd.writeUInt32LE(compressed.length, 20)
-    cd.writeUInt32LE(declared, 24)
-    cd.writeUInt16LE(nameBuf.length, 28)
-    cd.writeUInt32LE(offset, 42)
-    central.push(cd, nameBuf)
-
-    offset += local.length + nameBuf.length + compressed.length
-  }
-  const cdStart = offset
-  const cdSize = central.reduce((acc, b) => acc + b.length, 0)
-  const eocd = Buffer.alloc(22)
-  eocd.writeUInt32LE(0x06054b50, 0)
-  eocd.writeUInt16LE(entries.length, 8)
-  eocd.writeUInt16LE(entries.length, 10)
-  eocd.writeUInt32LE(cdSize, 12)
-  eocd.writeUInt32LE(cdStart, 16)
-  return Buffer.concat([...chunks, ...central, eocd])
 }
 
 describe('DF-e XMLDSig — assinatura da NF-e', () => {

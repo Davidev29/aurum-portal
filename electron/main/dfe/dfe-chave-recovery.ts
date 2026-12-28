@@ -5,7 +5,7 @@ import { IPC } from '../../../shared/contracts'
 import type { AppSettings } from '../../../shared/types'
 import type { AppDatabase } from '../db/database'
 import { resolveDfeTransportsAsync } from './dfe-transport'
-import { fetchCompleteXmlByChaveDetailed, ingerirXmlCompletoDfe } from './dfe-sync'
+import { fetchCompleteXmlByChaveDetailed } from './dfe-sync'
 import {
   claim,
   enqueue,

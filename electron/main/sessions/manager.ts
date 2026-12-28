@@ -54,7 +54,7 @@ import {
 } from '../../../shared/network'
 import { SESSION_CHROME_FOOTER_HEIGHT, SESSION_CHROME_HEIGHT } from '../../../shared/constants'
 import { buildPartition, sessionReuseKey } from './partition'
-import { aoObservarToken, podeInvalidar, tokenUtilizavel, type TokenCapturado } from './token-state'
+import { podeInvalidar, tokenUtilizavel, type TokenCapturado } from './token-state'
 import { urlIndicatesAuthenticated } from './auth-url'
 import type { SessionContext, SessionContextRegistry } from './context-registry'
 import { shouldFallbackToAgent } from '../recipes/fallback'
@@ -278,21 +278,6 @@ export interface SessionManagerDeps {
     screen: number
     gaps: number
   }) => void
-}
-
-/** `exp` (ms) do payload de um JWT Bearer; null quando opaco/ilegível. */
-function expDoJwt(authorization: string): number | null {
-  const jwt = authorization.replace(/^Bearer\s+/i, '')
-  const partes = jwt.split('.')
-  if (partes.length !== 3) return null
-  try {
-    const payload = JSON.parse(Buffer.from(partes[1]!, 'base64url').toString('utf8')) as {
-      exp?: unknown
-    }
-    return typeof payload.exp === 'number' ? payload.exp * 1000 : null
-  } catch {
-    return null
-  }
 }
 
 /** Contadores de diagnóstico da captura de Bearer (nunca valores de token). */

@@ -39,17 +39,6 @@ function chaveCredito(dimensao: DimensaoOrcamento, chave: string): string {
   return `${dimensao}\u0000${chave}`
 }
 
-function somarCredito(
-  db: AppDatabase,
-  dimensao: DimensaoOrcamento,
-  chave: string,
-  n: number,
-): void {
-  const mapa = creditos(db)
-  const k = chaveCredito(dimensao, chave)
-  mapa.set(k, (mapa.get(k) ?? 0) + n)
-}
-
 /**
  * Consome um crédito de reserva. `true` = a chamada já foi paga por uma reserva
  * anterior e NÃO deve ser debitada de novo.
@@ -67,21 +56,6 @@ export function consumirCredito(
   if (atual === n) mapa.delete(k)
   else mapa.set(k, atual - n)
   return true
-}
-
-/** Desconta créditos devolvidos (reserva elástica que não virou chamada). */
-function descontarCredito(
-  db: AppDatabase,
-  dimensao: DimensaoOrcamento,
-  chave: string,
-  n: number,
-): void {
-  const mapa = creditos(db)
-  const k = chaveCredito(dimensao, chave)
-  const atual = mapa.get(k) ?? 0
-  const novo = Math.max(0, atual - n)
-  if (novo === 0) mapa.delete(k)
-  else mapa.set(k, novo)
 }
 
 /** Créditos pendentes (diagnóstico/painel e testes). */

@@ -8,11 +8,9 @@ import {
   IPC,
   dfeQuarantineRetomarInputSchema,
   dfeQuarantineRetomarResultSchema,
-  dfeRequerHumanoRetomarInputSchema,
-  dfeRequerHumanoRetomarResultSchema,
   dfeRequerHumanoSnapshotSchema,
 } from '../../../shared/contracts'
-import { BUILTIN_SERVICE_IDS } from '../../../shared/constants'
+
 import type { AppSettings } from '../../../shared/types'
 import type { AppDatabase } from '../db/database'
 import { AppError } from '../errors'
@@ -28,14 +26,10 @@ import { retomarQuarentenaDfe, syncAllCompanies, syncCompany } from './dfe-sync'
 import { syncServiceCompany } from './dfe-sync-servico'
 import { enviarManifestacao } from './dfe-manifestacao-client'
 import { processarCiencia } from './dfe-manifestacao-job'
-import { readFile } from 'node:fs/promises'
+
 import { getClient } from '../db/repositories/clients'
 import type { SessionOpenRequest, SessionOpenResult } from '../../../shared/types'
-import {
-  escolherCertificadoSiga,
-  resolveDfeAnchorCnpj,
-  resolveDfeTransportsAsync,
-} from './dfe-transport'
+import { resolveDfeAnchorCnpj, resolveDfeTransportsAsync } from './dfe-transport'
 import * as chaveJobsRepo from './repositories/dfe-chave-jobs'
 import { enqueueChavesText, runChaveRecoveryTick } from './dfe-chave-recovery'
 import { isCompleteDfeXml, readStoredXml } from './dfe-storage'
@@ -1311,77 +1305,6 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
       })),
     }
     return dfeRequerHumanoSnapshotSchema.parse(snapshot)
-  })
-
-  handle(IPC.dfe.portal.retomarRequerHumano, dfeRequerHumanoRetomarInputSchema, async (input) => {
-    assertEnabled(deps)
-    if (input.companyId && !getClient(db, input.companyId)) {
-      throw new AppError('NOT_FOUND', 'Cliente nao encontrado')
-    }
-    // Sem companyId, o botão global recoloca na fila os jobs de todas as
-    // empresas que tenham algo parado em requer-humano. O filtro por portal
-    // escolhe a fila (SEFAZ-CE = portal; SVRS = chaves); ausente = ambas.
-    const querPortal = false
-    const querChaves = true
-    const alvos = input.companyId
-      ? [input.companyId]
-      : [...new Set([...(querChaves ? chaveJobsRepo.empresasComRequerHumano(db) : [])])]
-    const agoraIso = new Date().toISOString()
-    let retomados = 0
-    let ignorados = 0
-    let retomadosPortal = 0
-    let retomadosChave = 0
-    // Lotes sucessivos por empresa e por fila: retomar tira o job do estado
-    // estacionado, então o próximo lote traz os seguintes. Para quando não
-    // houver progresso (jobs travados ocupariam a janela para sempre).
-    const retomarLotes = (
-      listar: (companyId: string) => Array<{ id: string }>,
-      retomarUm: (id: string) => boolean,
-      somarDaFila: (n: number) => void,
-    ): void => {
-      for (const companyId of alvos) {
-        for (let rodada = 0; rodada < 20; rodada++) {
-          const jobs = listar(companyId)
-          if (jobs.length === 0) break
-          let nestaRodada = 0
-          for (const job of jobs) {
-            if (retomarUm(job.id)) nestaRodada += 1
-          }
-          somarDaFila(nestaRodada)
-          retomados += nestaRodada
-          ignorados += jobs.length - nestaRodada
-          if (nestaRodada === 0) break
-        }
-      }
-    }
-    if (querChaves) {
-      retomarLotes(
-        (companyId) => chaveJobsRepo.listarRequerHumano(db, { companyId, limite: 5000 }),
-        (id) => chaveJobsRepo.retomarRequerHumano(db, id, agoraIso),
-        (n) => {
-          retomadosChave += n
-        },
-      )
-    }
-    const resultado = dfeRequerHumanoRetomarResultSchema.parse({ retomados, ignorados })
-    deps.audit?.(
-      'dfe.portal_retomar_requer_humano',
-      input.companyId ? 'client' : 'dfe_portal_jobs',
-      input.companyId ?? 'todas',
-      {
-        ator: os.userInfo().username,
-        empresas: alvos.length,
-        portal: input.portal ?? 'ambas',
-        retomados: resultado.retomados,
-        retomadosPortal,
-        retomadosChave,
-        ignorados: resultado.ignorados,
-      },
-    )
-    if (resultado.retomados > 0) {
-      for (const companyId of alvos) deps.broadcast?.(IPC.events.dfeChanged, { companyId })
-    }
-    return resultado
   })
 
   // Relatórios customizados do acervo: as opções alimentam o modal (contagens
