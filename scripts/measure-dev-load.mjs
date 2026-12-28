@@ -45,7 +45,7 @@ const flag = (name, fallback) => {
 const has = (name) => argv.includes(`--${name}`)
 
 const durationS = Number(flag('duration', '120'))
-const port = Number(flag('port', '3002'))
+const port = Number(flag('port', '3085'))
 const cmd = flag('cmd', 'npm run dev')
 const budgetRssMb = Number(flag('budget-rss-mb', '2600'))
 const budgetCpuPct = Number(flag('budget-cpu-pct', '45'))

@@ -298,7 +298,7 @@ async function main() {
   let loaded = false
   for (let attempt = 1; attempt <= 15 && !loaded; attempt++) {
     try {
-      await page.goto('http://localhost:3002/central-notas-fiscais', {
+      await page.goto('http://localhost:3085/central-notas-fiscais', {
         waitUntil: 'domcontentloaded',
         timeout: 15000,
       })
@@ -308,7 +308,7 @@ async function main() {
     }
   }
   if (!loaded)
-    throw new Error('renderer em localhost:3002 não respondeu (suba com npm run dev:renderer)')
+    throw new Error('renderer em localhost:3085 não respondeu (suba com npm run dev:renderer)')
   try {
     await page.waitForSelector('tr[data-doc-id]', { timeout: 30000 })
   } catch (err) {

@@ -13,7 +13,7 @@ const MIN_NODE_MAJOR = 22
 const WARN_ARTIFACTS_BYTES = 500 * 1024 ** 2
 const WARN_FREE_DISK_BYTES = 20 * 1024 ** 3
 const WARN_FREE_RAM_BYTES = 2 * 1024 ** 3
-const DEV_PORT = 3002
+const DEV_PORT = 3085
 const ARTIFACT_DIRS = ['.next', 'dist', 'media', 'dist-electron']
 
 const counts = { PASS: 0, WARN: 0, FAIL: 0, INFO: 0 }
