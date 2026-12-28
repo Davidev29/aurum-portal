@@ -498,13 +498,14 @@ export function DfeDocumentsTable({
   }, [progressoColeta])
 
   // Empresas com sincronização de ENTRADA em andamento neste momento (reativo).
+  const syncItems = useDfeSyncStore((s) => s.items)
   const empresasConsultando = React.useMemo(() => {
     const set = new Set<string>()
-    for (const it of useDfeSyncStore.getState().items) {
+    for (const it of syncItems) {
       if (it.state === 'consulting' || it.state === 'saving') set.add(it.companyId)
     }
     return set
-  }, [useDfeSyncStore((s) => s.items)])
+  }, [syncItems])
 
   // O selo "Atualizando" não pisca: rajadas de refetch só o mostram se durarem,
   // e ele fica visível por um tempo mínimo. A tabela em si nunca desmonta

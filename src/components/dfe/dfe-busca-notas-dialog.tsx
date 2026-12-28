@@ -125,10 +125,6 @@ export function DfeBuscaNotasDialog({
     setErro(null)
   }, [open, initialCompanyId, nfseEnabled])
 
-  const empresaSelecionada = React.useMemo(
-    () => (clients ?? []).find((client) => client.id === companyId) ?? null,
-    [clients, companyId],
-  )
   const gruposVisiveis = React.useMemo(
     () =>
       GRUPOS_MODELOS.map((grupo) => ({

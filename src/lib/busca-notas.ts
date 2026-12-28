@@ -6,7 +6,6 @@ import { dfeSync, dfeSyncAll, type DfeProgressEvent } from './dfe-api'
 import { nfseApi } from './nfse-api'
 import { useDfeSyncStore, type DfeCnpjSyncTrackerItem } from './dfe-sync-store'
 import { useBuscaNotasStore, type BuscaModelo } from './busca-notas-store'
-import { toast } from 'sonner'
 
 /**
  * Orquestrador "Buscar novas notas" — entrada e saída separadas:
