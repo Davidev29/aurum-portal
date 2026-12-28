@@ -78,3 +78,5 @@ permalink: aurumbit-portal/modulo-dfe
 - relates_to [[Banco de Dados e Migrações]]
 - relates_to [[Módulo NFS-e]]
 - relates_to [[Segurança e Cofre]]
+
+- [busca-notas-siga-ui] (27/dez/2026) Módulo "Buscar novas notas" (saída/SIGA) ganhou acompanhamento global das chaves descobertas: `busca-notas-store` tem `sigaResultado` (DfeSigaRunNowResult) e `sigaModalAberto` + actions `registrarSigaResultado`/`abrirSigaModal`/`fecharSigaModal`; `busca-notas.ts` registra o resultado e exibe toast `sonner` com ação "Ver chaves" que abre o modal via store; `DfeSigaChavesModal` (re-exportado como `busca-notas-siga-modal`) é montado globalmente no `AppShell`; o dock exibe botão "Ver chaves" quando há resultado. Modal é controlado pelo store (sem props), reutilizável com props controladas.

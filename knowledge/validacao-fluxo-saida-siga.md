@@ -107,7 +107,7 @@ worker fiscal (drena chaves → SVRS/DF-e por chave → ingestão XML)
   - `siga-api-bundle-confirmado`: Contratos extraídos do bundle SPA (`main-QYO5RRLQ.js`): `go="formato-arquivo"`, `Kt="dat-referencia"`, `Ya="tipo-operacao"`, `hw="grupo-cfop"`
   - `dat-referencia` é obrigatório na prática (SPA sempre envia o período)
   - `tipo-operacao` da API usa `SAIDA`/`ENTRADA` (`oa="SAIDA"`, `Kp="ENTRADA"` no bundle); `EMITENTE` e `EMISSOR` geram HTTP 400
-  - A rota da SPA de downloads é `/ui/contribuinte/<cnpj>/downloads-assincronos`
+  - A rota da SPA de downloads é `/ui/contribuinte/<cnpj 14 dígitos crus>/downloads-assincronos` (Angular `contribuinte/:cnpj`, segmento único; CNPJ formatado cai no curinga "Página não encontrada!")
   - Corpo do POST: `{ descricao }` — `AurumBit - coleta automática de {entrada|saida} {NF-e|NFC-e} {periodo}`
   - 409 = pedido idêntico já existe (execução anterior), fonte reutiliza solicitação da fila por até 60 s
   - Se formato pedido for XML e recusa não for 401 nem 409, fonte repete em XLSX (coletor detecta tipo por bytes)
@@ -145,6 +145,8 @@ worker fiscal (drena chaves → SVRS/DF-e por chave → ingestão XML)
 - ✅ Na busca manual: empresa é pulada com veredito informativo (`semContribuinte`), sem contar erro
 - ✅ Vereditos com prova positiva: `[lista-vazia; 0 itens]`, `[lista-sem-alvo; 1 itens]`, `[lista-vazia; página /ui/selecao-contribuinte/contribuinte]`
 - ✅ Percepção tokeniza números da linha (`\d[\d./-]*\d`) antes de comparar CNPJ alvo
+- ✅ Seleção clica no `<td>` do CNPJ (handler Angular `onItemLineClick`), nunca segue o `href` externo do Pai D’Égua (portal DTE/Astra); só href same-origin do SIGA em `/ui/...` é seguido
+- ✅ Página curinga "Página não encontrada!" (`app-unauthorized`) detectada por `naoEncontrada` → `desistir` com `pagina-nao-encontrada`, sem falso `pronto`; `ultimoEstado` sanitizado (sem query/hash) em toda falha
 
 ---
 

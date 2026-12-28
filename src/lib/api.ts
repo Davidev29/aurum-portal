@@ -3,8 +3,7 @@ import type { AurumBitPortalApi } from '@shared/contracts'
 
 export function aurumBitPortal(): AurumBitPortalApi {
   const w = (typeof window === 'undefined' ? undefined : window) as
-    | (Window & { aurumBitPortal?: AurumBitPortalApi })
-    | undefined
+    (Window & { aurumBitPortal?: AurumBitPortalApi }) | undefined
   if (!w || !w.aurumBitPortal) {
     throw new Error(
       `O ${APP_DISPLAY_NAME} precisa estar sendo executado dentro do aplicativo desktop.`,

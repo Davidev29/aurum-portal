@@ -44,7 +44,7 @@ npm install
 npm run dev
 ```
 
-O `dev` sobe o renderer na porta **3002**, recompila apenas `electron/` e `shared/` em watch e abre o Electron quando tudo está pronto. **Por padrão ele já usa o perfil isolado e rápido**: banco novo em `%LOCALAPPDATA%\aurumbit-portal-dev`, sem certificados/documentos de produção, sem watcher sobre a raiz fiscal e com os workers fiscais limitados a 2 threads (`AURUMBIT_DFE_WORKERS=2` — nunca `0`, nenhuma ferramenta é desligada). `npm run dev:light` é apenas um alias do `dev`.
+O `dev` sobe o renderer na porta **3085**, recompila apenas `electron/` e `shared/` em watch e abre o Electron quando tudo está pronto. **Por padrão ele já usa o perfil isolado e rápido**: banco novo em `%LOCALAPPDATA%\aurumbit-portal-dev`, sem certificados/documentos de produção, sem watcher sobre a raiz fiscal e com os workers fiscais limitados a 2 threads (`AURUMBIT_DFE_WORKERS=2` — nunca `0`, nenhuma ferramenta é desligada). `npm run dev:light` é apenas um alias do `dev`.
 
 Quando precisar testar coleta/emissão com os **dados reais** do usuário, peça isso explicitamente:
 

@@ -1,5 +1,5 @@
 {
-  "executedAt": "2026-12-07T01:44:49.130Z",
+  "executedAt": "2026-12-27T11:11:39.765Z",
   "ambiente": "homologacao",
   "simulado": true,
   "cnpj": "20426311000124",
@@ -12,7 +12,7 @@
     },
     "segundaConsultaMesmoLote": {
       "cStat": "138",
-      "qtdDocumentos": 1,
+      "qtdDocumentos": 0,
       "qtdEventos": 0,
       "erro": null
     }
@@ -33,6 +33,129 @@
     "xmlGravado": true,
     "hashConfere": true
   },
+  "empresas": [
+    {
+      "cnpjMascarado": "20****24",
+      "cnpjConsultaMascarado": "20****24",
+      "ambiente": "homologacao",
+      "cursor": {
+        "ultNsu": "000000000000001",
+        "maxNsu": "000000000000001",
+        "pendente": 0,
+        "drenado": true,
+        "cursorAhead": false
+      },
+      "ultimoLogColeta": {
+        "disponivel": true,
+        "cStat": "138",
+        "origem": "verify-dfe-flow",
+        "quando": "2026-12-27T11:11:38.558Z",
+        "ambiente": "homologacao",
+        "cnpjConsultaMascarado": "20****24",
+        "service": "nfe",
+        "recebidos": 1,
+        "docsNovos": 1,
+        "docsUpgrade": 0,
+        "duplicados": 0,
+        "qtdQuarentena": 0,
+        "qtdDocumentos": 1,
+        "qtdEventos": 0,
+        "qtdEntradas": 1,
+        "qtdSaidas": 0,
+        "ultNsuInicio": "000000000000000",
+        "ultNsuFim": "000000000000001",
+        "erro": null,
+        "colunasV36Presentes": true
+      },
+      "documentosPorDirecao": {
+        "ENTRADA": 1,
+        "SAIDA": 0,
+        "AMBAS": 0,
+        "INDETERMINADA": 0,
+        "total": 1
+      },
+      "documentosPorDirecaoFonte": "docRepo.listByCompanyAndModelo (enriquecida: resolveDfeDirecao + consultaCnpj)",
+      "documentosPorModelo": {
+        "55": 1
+      },
+      "documentosPorStatus": {
+        "RESUMO": 1
+      },
+      "documentosPorModeloStatus": {
+        "55/RESUMO": 1
+      },
+      "porSchema": "nao-persistido",
+      "porSchemaNota": "schema XSD nao e persistido em dfe_documents; existe apenas em dfe_inbox_items.schema_name/dfe_quarantine.schema_name",
+      "quarentenaAbertaTotal": 0,
+      "quarentenaAbertaPorReasonCode": [],
+      "quarentenaLeitura": {
+        "disponivel": true,
+        "possivelTruncamento": false
+      },
+      "amostrasMascaradas": {
+        "entrada": {
+          "direcao": "ENTRADA",
+          "chave": "352001...000019",
+          "modelo": "55",
+          "tipo": "NF-e",
+          "status": "RESUMO",
+          "emitente": {
+            "nomeMascarado": "E. E.",
+            "documentoMascarado": "12****99"
+          },
+          "destinatario": {
+            "nomeMascarado": "E. T. D.",
+            "documentoMascarado": "20****24"
+          },
+          "valor": "123.45",
+          "dataEmissao": "2026-01-15T10:00:00-03:00"
+        },
+        "saida": null
+      },
+      "checagens": {
+        "cursorAtual": {
+          "ultNsu": "000000000000001",
+          "maxNsu": "000000000000001",
+          "pendente": 0,
+          "drenado": true,
+          "cursorAhead": false
+        },
+        "alertaPendente": null,
+        "somaPorDirecaoDistinta": 1,
+        "totalDocumentosLocais": 1,
+        "somaDirecoesConfereTotalLocal": true,
+        "recebidosUltimoLog": 1,
+        "diferencaRecebidosMenosSomaDirecoes": 0,
+        "identidadeRecebidos": {
+          "confere": true,
+          "somaDecomposicao": 1,
+          "decomposicao": {
+            "docsNovos": 1,
+            "docsUpgrade": 0,
+            "qtdEventos": 0,
+            "duplicados": 0,
+            "qtdQuarentena": 0
+          },
+          "formula": "recebidos == docsNovos + docsUpgrade + qtdEventos + duplicados + qtdQuarentena"
+        },
+        "reconciliacaoRecebidosVsLocais": {
+          "confere": true,
+          "diferencaEsperadaExplicavel": 0,
+          "nota": "Em base real pre-existente, comparar o DELTA entre antes/depois (docsNovos da rodada), nao o total local acumulado."
+        },
+        "direcaoUltimoLogVsLocais": {
+          "entradasLog": 1,
+          "entradasLocaisComAmbas": 1,
+          "confereEntradas": true,
+          "saidasLog": 0,
+          "saidasLocaisComAmbas": 0,
+          "confereSaidas": true
+        },
+        "saidaLocalZerada": true,
+        "nota": "instantaneo apos a 1a coleta; a 2a passada (idempotencia) consta nos campos legados fluxo/persistencia"
+      }
+    }
+  ],
   "amostra": {
     "chave": "352001...000019",
     "modelo": "55",
