@@ -56,30 +56,17 @@ function fatos(over: Partial<FatosDoCaso> = {}): FatosDoCaso {
 }
 
 describe('reservas de orçamento por especialista', () => {
-  it('coleta-competencias e oraculo-conciliacao reservam SEFAZ, SIGA, certificado e empresa', () => {
-    const esperado = [
-      { dimensao: 'sefaz', chave: CNPJ, n: 1 },
-      { dimensao: 'siga', chave: CNPJ, n: 1 },
-      { dimensao: 'certificado', chave: CERTIFICADO, n: 1 },
-      { dimensao: 'empresa', chave: EMPRESA, n: 1 },
-    ]
-    expect(reservasDoAgente('coleta-competencias', fatos())).toEqual(esperado)
-    expect(reservasDoAgente('oraculo-conciliacao', fatos())).toEqual(esperado)
-  })
-
   it('usa companyId quando o CNPJ é desconhecido e omite certificado nulo', () => {
     expect(
-      reservasDoAgente('coleta-competencias', fatos({ cnpjConsulta: null, certificadoId: null })),
+      reservasDoAgente('aquisicao-xml', fatos({ cnpjConsulta: null, certificadoId: null })),
     ).toEqual([
       { dimensao: 'sefaz', chave: EMPRESA, n: 1 },
-      { dimensao: 'siga', chave: EMPRESA, n: 1 },
       { dimensao: 'empresa', chave: EMPRESA, n: 1 },
     ])
   })
 
-  it('aquisicao-xml reserva SVRS pelo IP (ou ip-desconhecido), SEFAZ, certificado e empresa', () => {
+  it('aquisicao-xml reserva SEFAZ, certificado e empresa', () => {
     expect(reservasDoAgente('aquisicao-xml', fatos())).toEqual([
-      { dimensao: 'svrs', chave: '203.0.113.10', n: 1 },
       { dimensao: 'sefaz', chave: CNPJ, n: 1 },
       { dimensao: 'certificado', chave: CERTIFICADO, n: 1 },
       { dimensao: 'empresa', chave: EMPRESA, n: 1 },
@@ -87,21 +74,10 @@ describe('reservas de orçamento por especialista', () => {
     expect(
       reservasDoAgente('aquisicao-xml', fatos({ ipPortal: null, cnpjConsulta: null })),
     ).toEqual([
-      { dimensao: 'svrs', chave: 'ip-desconhecido', n: 1 },
       { dimensao: 'sefaz', chave: EMPRESA, n: 1 },
       { dimensao: 'certificado', chave: CERTIFICADO, n: 1 },
       { dimensao: 'empresa', chave: EMPRESA, n: 1 },
     ])
-  })
-
-  it('sessao-siga e reparador-sessao reservam SIGA, certificado e empresa', () => {
-    const esperado = [
-      { dimensao: 'siga', chave: CNPJ, n: 1 },
-      { dimensao: 'certificado', chave: CERTIFICADO, n: 1 },
-      { dimensao: 'empresa', chave: EMPRESA, n: 1 },
-    ]
-    expect(reservasDoAgente('sessao-siga', fatos())).toEqual(esperado)
-    expect(reservasDoAgente('reparador-sessao', fatos())).toEqual(esperado)
   })
 
   it('demais especialistas reservam só a empresa', () => {
@@ -193,7 +169,7 @@ describe('escolherDespacho', () => {
       expect(despacho).toMatchObject({ tipo: 'executar', agente: 'reparador-sessao' })
       if (despacho.tipo === 'executar') {
         expect(despacho.reservas).toEqual([
-          { dimensao: 'siga', chave: CNPJ, n: 1 },
+          { dimensao: 'sefaz', chave: CNPJ, n: 1 },
           { dimensao: 'certificado', chave: CERTIFICADO, n: 1 },
           { dimensao: 'empresa', chave: EMPRESA, n: 1 },
         ])
@@ -217,23 +193,7 @@ describe('escolherDespacho', () => {
     ).toMatchObject({ tipo: 'executar', agente: 'reparador-contrato' })
   })
 
-  it('competência despacha coleta-competencias; chave despacha aquisicao-xml', () => {
-    const competencia = escolherDespacho(
-      fatos({
-        caso: caso({ tipo: 'competencia', chaveAcesso: null, competencia: '2026-11' }),
-        filaChave: null,
-        competencia: { status: 'pendente', attempts: 0, nextRetryAt: null },
-      }),
-    )
-    expect(competencia).toMatchObject({ tipo: 'executar', agente: 'coleta-competencias' })
-    if (competencia.tipo === 'executar') {
-      expect(competencia.reservas.map((r) => r.dimensao)).toEqual([
-        'sefaz',
-        'siga',
-        'certificado',
-        'empresa',
-      ])
-    }
+  it('chave despacha aquisicao-xml', () => {
     expect(escolherDespacho(fatos())).toMatchObject({
       tipo: 'executar',
       agente: 'aquisicao-xml',
@@ -254,21 +214,6 @@ describe('escolherDespacho', () => {
       expect(
         escolherDespacho(fatos({ filaChave: { status, attempts: 3, nextRetryAt: null } })),
       ).toEqual({ tipo: 'estacionar', motivo: `fila-terminal:${status}`, recheckEm: em7Dias })
-    }
-    for (const status of ['sem-dados', 'cancelado'] as const) {
-      expect(
-        escolherDespacho(
-          fatos({
-            caso: caso({ tipo: 'competencia', chaveAcesso: null, competencia: '2026-11' }),
-            filaChave: null,
-            competencia: { status, attempts: 1, nextRetryAt: null },
-          }),
-        ),
-      ).toEqual({
-        tipo: 'estacionar',
-        motivo: `competencia-terminal:${status}`,
-        recheckEm: em7Dias,
-      })
     }
   })
 

@@ -32,15 +32,6 @@ vi.mock('../../src/lib/dfe-api', () => ({
     ],
   })),
   dfeSync: vi.fn(async () => ({ qtdDocumentos: 1, qtdEventos: 0, cStat: '138' })),
-  dfeSigaRunNow: vi.fn(async () => ({
-    ok: true,
-    empresas: 1,
-    enfileiradas: 1,
-    coletando: 1,
-    denegados: 0,
-    status: 'ok',
-    porEmpresa: [{ companyId: 'company-a', enfileiradas: 1, coletando: 1, denegados: 0 }],
-  })),
 }))
 
 const buscarNfse = vi.fn(async () => ({ encontradas: 1, novas: 1, atualizadas: 0, hasMore: false }))
@@ -63,7 +54,7 @@ vi.mock('../../src/lib/nfse-api', () => ({
 import { buscarNovasNotas } from '../../src/lib/busca-notas'
 import { useBuscaNotasStore } from '../../src/lib/busca-notas-store'
 import { useDfeSyncStore } from '../../src/lib/dfe-sync-store'
-import { dfeSigaRunNow, dfeSync, dfeSyncAll } from '../../src/lib/dfe-api'
+import { dfeSync, dfeSyncAll } from '../../src/lib/dfe-api'
 
 describe('busca de notas com opções', () => {
   beforeEach(() => {
@@ -98,7 +89,6 @@ describe('busca de notas com opções', () => {
 
     // Modelos não escolhidos não rodaram.
     expect(dfeSync).not.toHaveBeenCalled()
-    expect(dfeSigaRunNow).not.toHaveBeenCalled()
 
     const state = useBuscaNotasStore.getState()
     expect(state.escopo).toBe('ALPHA LTDA')
@@ -117,7 +107,6 @@ describe('busca de notas com opções', () => {
     const state = useBuscaNotasStore.getState()
     expect(state.escopo).toBe('todas as empresas')
     expect(state.passos.map((p) => p.id)).toEqual(['nfe', 'cte', 'nfse'])
-    expect(dfeSigaRunNow).not.toHaveBeenCalled()
     expect(state.totalNotas).toBeGreaterThan(0)
     expect(state.executando).toBe(false)
   })

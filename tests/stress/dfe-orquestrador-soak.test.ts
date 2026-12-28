@@ -93,9 +93,8 @@ describe('soak multi-tick do orquestrador da coleta de saída', () => {
     const h = criarHarness({ agoraIso: T0 })
     cleanup = h.fechar
 
-    // Cota de SVRS folgada isola liveness de disputa de janela; a janela tem
+    // Cota SEFAZ folgada isola liveness de disputa de janela; a janela tem
     // caso próprio, com a cota SEFAZ esgotada de propósito.
-    h.configurarLimite('svrs', h.ip, 1000)
 
     const empSaudavel = h.empresa({ nome: 'ALFA SAUDÁVEL LTDA' })
     const emp429 = h.empresa({ nome: 'BETA 429 LTDA' })
@@ -432,8 +431,6 @@ describe('soak multi-tick do orquestrador da coleta de saída', () => {
     // entre ticks e a asserção estrita de limbo acusaria fome de fila legítima.
     const h = criarHarness({ agoraIso: T0, semente: 20261219, maxCasosPorTick: 200 })
     cleanup = h.fechar
-    h.configurarLimite('svrs', h.ip, 1000)
-
     const TOTAL = 100
     let caoticas = 0
     for (let i = 0; i < TOTAL; i++) {

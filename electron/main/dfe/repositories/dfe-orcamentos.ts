@@ -196,9 +196,6 @@ export function reservar(
              THEN ${n} ELSE contagem + ${n} END) <= limite
   `)
   if (res.changes > 0) {
-    // A reserva vira crédito para a chamada externa que a usará: sem isso o
-    // adapter do portal debitaria a mesma chamada de novo.
-    if (input.dimensao === 'svrs') somarCredito(db, input.dimensao, input.chave, n)
     return { ok: true }
   }
   const atual = estado(db, input.dimensao, input.chave)
@@ -283,8 +280,6 @@ export function devolver(
        SET contagem = MAX(0, contagem - ${input.n}), atualizado_em = ${input.agoraIso}
      WHERE dimensao = ${input.dimensao} AND chave = ${input.chave}
   `)
-  // A reserva devolvida não pode continuar valendo como crédito de chamada.
-  if (input.dimensao === 'svrs') descontarCredito(db, input.dimensao, input.chave, input.n)
 }
 
 /** Cota restante na janela atual (para prioridade e painel). */

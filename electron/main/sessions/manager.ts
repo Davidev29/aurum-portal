@@ -778,57 +778,9 @@ export class SessionManager {
    * persistido ou enviado ao renderer. Usado pela lane SIGA para repetir o
    * token que a própria SPA já usa nas chamadas `/api/v1`.
    */
-  private ensureAuthorizationCapture(partition: string): void {
-    if (this.authorizationCapture.has(partition)) return
-    this.authorizationCapture.add(partition)
-    const diagnostico: AuthorizationDiagnostics = {
-      apiRequests: 0,
-      apiWithAuth: 0,
-      tokenEndpoint: 0,
-    }
-    this.authorizationDiagnostics.set(partition, diagnostico)
-    const ses = electronSession.fromPartition(partition)
-    // UM único listener por evento (registrar de novo substitui o anterior).
-    ses.webRequest.onBeforeSendHeaders(
-      { urls: ['https://siga.sefaz.ce.gov.br/*', 'https://sso.sefaz.ce.gov.br/*'] },
-      (details, callback) => {
-        try {
-          const doSso = details.url.startsWith('https://sso.sefaz.ce.gov.br/')
-          if (doSso) {
-            // Endpoint de token do Keycloak: só conta que a SPA tentou renovar.
-            // Nenhum header ou corpo é lido neste host.
-            if (details.url.includes('/protocol/openid-connect/token')) {
-              diagnostico.tokenEndpoint += 1
-            }
-          } else {
-            // Sem filtro de resourceType: a SPA pode emitir por fetch, XHR ou
-            // outro tipo; o header Bearer da própria origem é o discriminador.
-            const header = Object.entries(details.requestHeaders).find(
-              ([nome]) => nome.toLowerCase() === 'authorization',
-            )?.[1]
-            if (/\/api\/v1\//i.test(details.url)) {
-              diagnostico.apiRequests += 1
-              if (typeof header === 'string' && header.trim()) diagnostico.apiWithAuth += 1
-            }
-            if (typeof header === 'string' && /^Bearer\s+\S+/i.test(header.trim())) {
-              const valor = header.trim()
-              const expMs = expDoJwt(valor)
-              // Token já vencido não é guardado (o próximo request traz o novo).
-              if (expMs === null || expMs > Date.now()) {
-                this.authorizationByPartition.set(
-                  partition,
-                  aoObservarToken(this.authorizationByPartition.get(partition), { valor, expMs }),
-                )
-              }
-            }
-          }
-        } catch {
-          /* observação nunca bloqueia a requisição */
-        }
-        // Nunca modifica a requisição: só observa.
-        callback({})
-      },
-    )
+  private ensureAuthorizationCapture(_partition: string): void {
+    // SIGA removido: captura de Authorization não é mais usada.
+    return
   }
 
   /**

@@ -36,8 +36,6 @@ export interface GovernadorDeps {
  */
 export const LIMITES_PADRAO: Record<DimensaoOrcamento, number> = {
   sefaz: 18,
-  svrs: 10,
-  siga: 1,
   certificado: 1,
   empresa: 1,
 }

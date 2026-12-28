@@ -1,7 +1,7 @@
 import { and, eq } from 'drizzle-orm'
 import type { AppDatabase } from '../../db/database'
 import { getClient } from '../../db/repositories/clients'
-import { dfeChaveJobs, dfeDocuments, dfeSigaCompetencias, dfeStatusChecks } from '../../db/schema'
+import { dfeChaveJobs, dfeDocuments, dfeStatusChecks } from '../../db/schema'
 import { escolherCertificadoSiga, resolveDfeAnchorCnpj } from '../dfe-transport'
 import type { DfeErrorClasse } from '../dfe-error-classification'
 import * as casoRepo from '../repositories/dfe-coleta-casos'
@@ -106,7 +106,7 @@ const RECHECK_LEASE_PERDIDO_MS = 10 * MIN
 const RECHECK_SEM_EVIDENCIA_MS = HORA
 
 /** Dimensões de CONCORRÊNCIA: o crédito volta ao fim da ativação. */
-const DIMENSOES_CONCORRENCIA = new Set(['empresa', 'certificado', 'siga'])
+const DIMENSOES_CONCORRENCIA = new Set(['empresa', 'certificado'])
 
 function iso(ms: number): string {
   return new Date(ms).toISOString()
@@ -936,25 +936,7 @@ function carregarFatos(
         )
         .get() ?? null)
     : null
-  const competencia =
-    caso.modelo && caso.competencia && caso.direcao
-      ? (db
-          .select({
-            status: dfeSigaCompetencias.status,
-            attempts: dfeSigaCompetencias.attempts,
-            nextRetryAt: dfeSigaCompetencias.nextRetryAt,
-          })
-          .from(dfeSigaCompetencias)
-          .where(
-            and(
-              eq(dfeSigaCompetencias.companyId, caso.companyId),
-              eq(dfeSigaCompetencias.modelo, caso.modelo),
-              eq(dfeSigaCompetencias.competencia, caso.competencia),
-              eq(dfeSigaCompetencias.tipoOperacao, caso.direcao),
-            ),
-          )
-          .get() ?? null)
-      : null
+  const competencia = null
   const statusCheck = caso.chaveAcesso
     ? (db
         .select({
@@ -977,18 +959,15 @@ function carregarFatos(
   const certificadoId = escolherCertificadoSiga(db, caso.companyId, cnpjConsulta)?.id ?? null
   const cnpjChave = caso.chaveAcesso ? caso.chaveAcesso.slice(6, 20) : null
   const cnpjEfetivo = cnpjConsulta ?? cnpjChave
-  const svrs = orcamentoRepo.estado(db, 'svrs', deps.ipPortal?.() ?? 'ip-desconhecido')
   const sefaz = cnpjEfetivo ? orcamentoRepo.estado(db, 'sefaz', cnpjEfetivo) : null
-  const bloqueios = [svrs?.bloqueadoAte, sefaz?.bloqueadoAte].filter(
-    (v): v is string => !!v && v > agoraIso,
-  )
-  const cotas = [svrs, sefaz]
+  const bloqueios = [sefaz?.bloqueadoAte].filter((v): v is string => !!v && v > agoraIso)
+  const cotas = [sefaz]
     .filter((v): v is orcamentoRepo.OrcamentoEstado => v != null)
     .map((v) => Math.max(0, v.limite - v.contagem))
   const ultimoEvento = eventoRepo.ultimoDoCaso(db, caso.id)
   const classeErro = (ultimoEvento?.classeErro ?? null) as DfeErrorClasse | null
   const ultimaFalha: FatosDoCaso['ultimaFalha'] = classeErro
-    ? { classe: classeErro, motivo: filaChave?.status ?? competencia?.status ?? 'falha anterior' }
+    ? { classe: classeErro, motivo: filaChave?.status ?? 'falha anterior' }
     : null
   return {
     caso: casoRepo.resumo(caso),

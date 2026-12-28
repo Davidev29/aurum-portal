@@ -198,7 +198,7 @@ export function listDfeLinkedCertificateCandidates(
  * e o veredito "não é contribuinte" cai sobre a empresa errada.
  *
  * Regra: o CNPJ do certificado precisa ser EXATAMENTE o CNPJ-alvo. Sem
- * correspondência exata, falha fechado (null → `siga-certificado-ausente`,
+ * correspondência exata, falha fechado (null → `certificado-ausente`,
  * classe CERTIFICADO, retomável) em vez de usar "o primeiro que expira por
  * último". O mesmo certificado é usado na sessão e na rota.
  */

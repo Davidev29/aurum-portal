@@ -46,7 +46,7 @@ afterEach(() => {
 })
 
 describe('governador de orçamento por dimensão', () => {
-  const reservaSiga: ReservaOrcamento = { dimensao: 'siga', chave: 'contribuinte-1', n: 1 }
+  const reservaSiga: ReservaOrcamento = { dimensao: 'certificado', chave: 'contribuinte-1', n: 1 }
 
   it('limite estourado não reserva e retryAt aponta a virada da janela', () => {
     const agora = relogioFixo(T0).agoraIso()
@@ -59,7 +59,7 @@ describe('governador de orçamento por dimensão', () => {
       retryAt: mais(agora, UMA_HORA_MS),
       reserva: reservaSiga,
     })
-    expect(disponivel(ctx.db, 'siga', 'contribuinte-1')).toEqual({
+    expect(disponivel(ctx.db, 'certificado', 'contribuinte-1')).toEqual({
       restante: 0,
       bloqueadoAte: null,
     })
@@ -77,13 +77,13 @@ describe('governador de orçamento por dimensão', () => {
   it('bloqueio durável impede a reserva e expira no horário registrado', () => {
     const chave = 'ip-203-0-113-7'
     const bloqueadoAte = mais(T0, 30 * 60_000)
-    bloquear(ctx.db, 'svrs', chave, bloqueadoAte, T0)
-    expect(disponivel(ctx.db, 'svrs', chave)).toEqual({
-      restante: LIMITES_PADRAO.svrs,
+    bloquear(ctx.db, 'sefaz', chave, bloqueadoAte, T0)
+    expect(disponivel(ctx.db, 'sefaz', chave)).toEqual({
+      restante: LIMITES_PADRAO.sefaz,
       bloqueadoAte,
     })
 
-    const reserva: ReservaOrcamento = { dimensao: 'svrs', chave, n: 1 }
+    const reserva: ReservaOrcamento = { dimensao: 'sefaz', chave, n: 1 }
     expect(reservarReservas(ctx.db, [reserva], mais(T0, 10 * 60_000))).toEqual({
       ok: false,
       motivo: 'bloqueado',
@@ -111,10 +111,10 @@ describe('governador de orçamento por dimensão', () => {
 
   it('falha no meio do conjunto devolve as reservas anteriores', () => {
     garantir(ctx.db, { dimensao: 'sefaz', chave: 'cnpj-a', limite: 5, agoraIso: T0 })
-    garantir(ctx.db, { dimensao: 'svrs', chave: 'ip-b', limite: 0, agoraIso: T0 })
+    garantir(ctx.db, { dimensao: 'sefaz', chave: 'ip-b', limite: 0, agoraIso: T0 })
     const lote: ReservaOrcamento[] = [
       { dimensao: 'sefaz', chave: 'cnpj-a', n: 2 },
-      { dimensao: 'svrs', chave: 'ip-b', n: 1 },
+      { dimensao: 'sefaz', chave: 'ip-b', n: 1 },
     ]
 
     const resultado = reservarReservas(ctx.db, lote, T0)

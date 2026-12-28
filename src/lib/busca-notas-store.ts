@@ -1,7 +1,6 @@
 'use client'
 
 import { create } from 'zustand'
-import type { DfeSigaRunNowResult } from './dfe-api'
 
 /**
  * Estado do "toast fixo" da busca de novas notas.
@@ -13,7 +12,7 @@ import type { DfeSigaRunNowResult } from './dfe-api'
  */
 
 /** Passos exibidos no dock (a saída é um passo só: NF-e/NFC-e via SIGA). */
-export type BuscaPassoId = 'nfe' | 'cte' | 'nfse' | 'saida'
+export type BuscaPassoId = 'nfe' | 'cte' | 'nfse'
 export type BuscaPassoStatus = 'pendente' | 'rodando' | 'ok' | 'erro'
 
 export interface BuscaPasso {
@@ -25,10 +24,9 @@ export interface BuscaPasso {
 }
 
 /**
- * Escolhas do modal. `nfe`/`cte` são ENTRADA pela distribuição; `saidaNfe` e
- * `saidaNfce` são as EMITIDAS coletadas no SIGA (modelos 55 e 65).
+ * Escolhas do modal. `nfe`/`cte` são ENTRADA pela distribuição.
  */
-export type BuscaModelo = 'nfe' | 'cte' | 'nfse' | 'saidaNfe' | 'saidaNfce'
+export type BuscaModelo = 'nfe' | 'cte' | 'nfse'
 
 export interface BuscaEmpresa {
   companyId: string
@@ -61,13 +59,6 @@ export interface BuscaNotasState {
   empresas: Record<string, BuscaEmpresa>
   totalNotas: number
   erros: number
-  /** Último resultado da coleta de saída no SIGA (chaves descobertas). */
-  sigaResultado: DfeSigaRunNowResult | null
-  /** Modal de visualização completa das chaves descobertas no SIGA. */
-  sigaModalAberto: boolean
-  registrarSigaResultado: (resultado: DfeSigaRunNowResult | null) => void
-  abrirSigaModal: () => void
-  fecharSigaModal: () => void
   iniciar: (
     passos: Array<{ id: BuscaPassoId; label: string }>,
     opcoes?: { escopo?: string | null },
@@ -88,8 +79,6 @@ const ZERO_MODELOS: Record<BuscaModelo, number> = {
   nfe: 0,
   cte: 0,
   nfse: 0,
-  saidaNfe: 0,
-  saidaNfce: 0,
 }
 
 /**
@@ -173,14 +162,6 @@ export const useBuscaNotasStore = create<BuscaNotasState>((set) => ({
   empresas: {},
   totalNotas: 0,
   erros: 0,
-  sigaResultado: null,
-  sigaModalAberto: false,
-
-  registrarSigaResultado: (resultado) => set({ sigaResultado: resultado }),
-
-  abrirSigaModal: () => set({ sigaModalAberto: true }),
-
-  fecharSigaModal: () => set({ sigaModalAberto: false }),
 
   iniciar: (passos, opcoes) => {
     descartarPendentes()
@@ -195,8 +176,6 @@ export const useBuscaNotasStore = create<BuscaNotasState>((set) => ({
       empresas: {},
       totalNotas: 0,
       erros: 0,
-      sigaResultado: null,
-      sigaModalAberto: false,
     })
   },
 
@@ -272,8 +251,6 @@ export const useBuscaNotasStore = create<BuscaNotasState>((set) => ({
       passos: [],
       totalNotas: 0,
       erros: 0,
-      sigaResultado: null,
-      sigaModalAberto: false,
     })
   },
 }))

@@ -211,21 +211,6 @@ export const postLoginDetTrabalhista: PostLogin = {
   ],
 }
 
-/** Pós-login do SIGA SEFAZ-CE: avatar/menu de contribuinte. */
-export const postLoginSigaSefazCe: PostLogin = {
-  selectors: [
-    'img[src*="avatar.png"]',
-    '.p-menuitem-text:text-is("Logout")',
-    'text=Logout',
-    'text=Seleção de Contribuinte',
-    'text=Selecao de Contribuinte',
-  ],
-  timeoutMs: 120_000,
-  urlIncludes: ['siga.sefaz.ce.gov.br/ui/'],
-  // `session_code` é redundante: só aparece junto de `/broker/` no host SSO.
-  urlExcludes: ['sso.sefaz.ce.gov.br', '/auth/', 'login-actions', '/broker/', '?code='],
-}
-
 /**
  * Pós-login do Simples Nacional: a sessão é a do e-CAC. `loginunico_token` e
  * `retorno-autenticacao-openid` são redundantes porque `urlIncludes` já exige
@@ -1547,47 +1532,6 @@ export const SIGA_SEFAZ_CE_CERT_CLICK_SCRIPT = String.raw`
   throw new Error('sefaz: #social-certificado-digital nao apareceu no SSO. href=' + currentHref.slice(0, 120));`
 
 /** Receita dedicada do SIGA SEFAZ-CE (revisão 3). */
-export function sigaSefazCeRecipe(): RecipeDefinition {
-  const base = certRecipeWithInterstitial('siga-sefaz-ce', postLoginSigaSefazCe)
-  return {
-    ...base,
-    seedRevision: 3,
-    twoFactorSelectors: [...GENERIC_TWO_FACTOR_SELECTORS],
-    steps: [
-      {
-        action: 'evaluate',
-        script: SIGA_SEFAZ_CE_CERT_CLICK_SCRIPT,
-        timeoutMs: 6_000,
-        optional: true,
-      },
-      {
-        action: 'waitForURL',
-        urlIncludes: [
-          'sso.sefaz.ce.gov.br/auth/realms/sefaz-ad-realm/protocol/openid-connect/auth',
-          '/broker/certificado-digital/',
-          '/ui/?code=',
-          '/ui/selecao-contribuinte',
-        ],
-        timeoutMs: 20_000,
-        optional: true,
-      },
-      { action: 'sleep', timeoutMs: 300 },
-      {
-        action: 'evaluate',
-        script: SIGA_SEFAZ_CE_CERT_CLICK_SCRIPT,
-        timeoutMs: 32_000,
-      },
-      {
-        action: 'waitForURL',
-        urlIncludes: ['siga.sefaz.ce.gov.br/ui/selecao-contribuinte', 'siga.sefaz.ce.gov.br/ui/'],
-        urlExcludes: ['sso.sefaz.ce.gov.br', '/broker/', 'session_code', '?code='],
-        timeoutMs: 30_000,
-        optional: true,
-      },
-    ],
-  }
-}
-
 /**
  * Entrada do Simples Nacional. O CTA `#btEcac` abre `target="_blank"` — o
  * removeemos para que o watcher da view principal observe a navegação.
@@ -1865,22 +1809,6 @@ export function speedGovParacuruRecipe(): RecipeDefinition {
  * clique/submit/captcha automáticos). O pós-login reconhece o próprio
  * formulário, o que revela a view do portal assim que ele carrega.
  */
-export function svrsPortalDfeRecipe(): RecipeDefinition {
-  return {
-    version: 1,
-    seedRevision: 1,
-    service: 'svrs-portal-dfe',
-    auth: 'certificate',
-    steps: [],
-    postLogin: {
-      selectors: ['form#frmDownloadXmlDfe', 'input[name="ChaveAcessoDfe"]'],
-      timeoutMs: 10_000,
-    },
-    autoSubmit: false,
-    onFailure: 'manual',
-    captchaSelectors: ['.g-recaptcha', '[data-sitekey]'],
-  }
-}
 
 export const BUILTIN_SERVICES: BuiltinServiceSeed[] = [
   {
@@ -2042,25 +1970,6 @@ export const BUILTIN_SERVICES: BuiltinServiceSeed[] = [
     recipe: detTrabalhistaRecipe(),
   },
   {
-    id: 'builtin-siga-sefaz-ce',
-    slug: 'siga-sefaz-ce',
-    name: 'SIGA SEFAZ-CE',
-    category: 'Governo Estadual',
-    baseUrl: 'https://siga.sefaz.ce.gov.br/ui/',
-    allowedDomains: [
-      'siga.sefaz.ce.gov.br',
-      'sefaz.ce.gov.br',
-      '*.sefaz.ce.gov.br',
-      'sso.sefaz.ce.gov.br',
-    ],
-    authMethods: ['certificate', 'password'],
-    defaultAuth: 'certificate',
-    logoAsset: '/portals/sefaz-ce.png',
-    notes:
-      'SIGA SEFAZ-CE (Sistema de Interface Guiada à Autorregularização). A URL original do SSO (sso.sefaz.ce.gov.br) contém session_code efêmero; abre pela UI do SIGA e o SSO gera sessão nova.',
-    recipe: sigaSefazCeRecipe(),
-  },
-  {
     id: 'builtin-simples-nacional',
     slug: 'simples-nacional',
     name: 'Simples Nacional',
@@ -2143,26 +2052,5 @@ export const BUILTIN_SERVICES: BuiltinServiceSeed[] = [
     notes:
       'ISS/NFS-e do Governo Municipal de Paracuru (SpeedGov). Acesso exclusivo por login e senha: Inscrição ou CNPJ/CPF e Senha. A automação preenche #inscricao e #senha e envia o formulário; captcha/2FA pausam para o operador.',
     recipe: speedGovParacuruRecipe(),
-  },
-  {
-    id: 'builtin-svrs-portal-dfe',
-    slug: 'svrs-portal-dfe',
-    name: 'Portal DFe SVRS (download XML)',
-    category: 'Governo Estadual',
-    // Página de NF-e (55) como abertura; as demais variantes (NFC-e/CT-e/
-    // MDF-e) são navegadas pelo orquestrador de resolução de captcha.
-    baseUrl: 'https://dfe-portal.svrs.rs.gov.br/NFESSL/DownloadXMLDFe',
-    allowedDomains: [
-      'dfe-portal.svrs.rs.gov.br',
-      // Assets/iframe do widget reCAPTCHA renderizados na página.
-      'www.google.com',
-      'www.gstatic.com',
-      'www.recaptcha.net',
-    ],
-    authMethods: ['certificate'],
-    defaultAuth: 'certificate',
-    notes:
-      'Portal DFe da SVRS para download do XML por certificado (mTLS). Usado na resolução manual de captcha de notas estacionadas: a sessão abre visível, o operador resolve o captcha e envia a consulta; o app captura a resposta e ingere o XML.',
-    recipe: svrsPortalDfeRecipe(),
   },
 ]

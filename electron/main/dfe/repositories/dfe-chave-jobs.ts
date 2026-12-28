@@ -544,38 +544,6 @@ export function patchUnlessCancelled(
 }
 
 /**
- * Corrige histórico: jobs marcados `sem_acesso`/`nao_distribuivel` por bloqueio
- * de IP do SVRS são transitórios, não falta de acesso. Voltam como
- * `bloqueado` (com a janela) ou `pendente` quando o bloqueio expirou.
- * Idempotente: depois de reclassificados não casam mais com o filtro.
- */
-export function reabrirBloqueiosSvrs(
-  db: AppDatabase,
-  agoraIso: string,
-  bloqueadoAte: string | null,
-): number {
-  const result = db
-    .update(dfeChaveJobs)
-    .set({
-      status: bloqueadoAte ? 'bloqueado' : 'pendente',
-      nextRetryAt: bloqueadoAte,
-      updatedAt: agoraIso,
-    })
-    .where(
-      and(
-        inArray(dfeChaveJobs.status, ['sem_acesso', 'nao_distribuivel']),
-        or(
-          sql`${dfeChaveJobs.lastError} LIKE '%IP não autorizado%'`,
-          sql`${dfeChaveJobs.lastError} LIKE '%múltiplas consultas%'`,
-          sql`${dfeChaveJobs.lastError} LIKE '%bloqueado por excesso%'`,
-        ),
-      ),
-    )
-    .run()
-  return Number(result.changes ?? 0)
-}
-
-/**
  * Retomada EXPLÍCITA de um job `requer_humano` da fila de chaves (decisão
  * humana, espelho de `dfe-portal-jobs.retomarRequerHumano`): volta a
  * `pendente` preservando tentativas e o último erro como histórico. O

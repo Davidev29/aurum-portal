@@ -128,28 +128,12 @@ export function DfeBotCenter() {
     </Badge>
   )
 
-  const saida = status?.saidaCoverage
-  // "Solicitadas" também é trabalho em andamento: antes a linha sumia
-  // justamente quando tudo estava aguardando a SEFAZ.
-  const hasSaidaIssues = Boolean(
-    saida && (saida.pendentes > 0 || saida.solicitados > 0 || saida.erros > 0),
-  )
-
   // Resumo orgânico de uma linha: em dia, silêncio informativo; havendo
   // pendência real, só o que pede atenção entra (o detalhe por empresa
   // continua na Central de notas).
   const alertas: string[] = []
   if (pendingCiencia > 0) alertas.push(`${pendingCiencia} nota(s) aguardando XML completo`)
   if (cooldownCount > 0) alertas.push(`${cooldownCount} CNPJ(s) em cooldown anti-656`)
-  if (saida && hasSaidaIssues) {
-    alertas.push(
-      saida.pendentes > 0
-        ? `${saida.pendentes} saída(s) pendente(s)`
-        : saida.erros > 0
-          ? `${saida.erros} saída(s) com erro`
-          : 'saídas aguardando a SEFAZ',
-    )
-  }
   const resumo = isError
     ? 'Não foi possível ler o status agora.'
     : alertas.length > 0
@@ -157,10 +141,7 @@ export function DfeBotCenter() {
       : `Acervo em dia · ${docTotal.toLocaleString('pt-BR')} doc(s)${
           status?.lastSweepAt ? ` · verificado ${timeAgo(status.lastSweepAt)}` : ''
         }`
-  const resumoTitle =
-    saida && hasSaidaIssues
-      ? `Emitidas: ${saida.pendentes} pendente(s)${saida.solicitados > 0 ? ` · ${saida.solicitados} aguardando` : ''}${saida.erros > 0 ? ` · ${saida.erros} com erro` : ''}${saida.baixados > 0 ? ` · ${saida.baixados} baixada(s)` : ''}`
-      : undefined
+  const resumoTitle = undefined
 
   // Saúde do worker no próprio botão: uma cor/intensidade de batimento por
   // estado, com precedência error > running > throttled > pending > healthy.
@@ -170,7 +151,7 @@ export function DfeBotCenter() {
       ? 'running'
       : isThrottled
         ? 'throttled'
-        : pendingCiencia > 0 || hasSaidaIssues
+        : pendingCiencia > 0
           ? 'pending'
           : 'healthy'
   const beatLabel =
@@ -181,9 +162,7 @@ export function DfeBotCenter() {
         : beatStatus === 'throttled'
           ? 'em cooldown anti-656'
           : beatStatus === 'pending'
-            ? pendingCiencia > 0
-              ? `${pendingCiencia} nota(s) pendente(s)${hasSaidaIssues ? ' e saídas em andamento' : ''}`
-              : 'saídas em andamento'
+            ? `${pendingCiencia} nota(s) pendente(s)`
             : 'ativo em segundo plano'
   // O dot acompanha a mesma cor do batimento (nunca só uma delas).
   const dotClass =

@@ -1,6 +1,6 @@
 import { and, eq } from 'drizzle-orm'
 import type { AppDatabase } from '../../db/database'
-import { dfeChaveJobs, dfeSigaCompetencias, dfeStatusChecks } from '../../db/schema'
+import { dfeChaveJobs, dfeStatusChecks } from '../../db/schema'
 import {
   aplicarTransicao,
   listarAtivos,
@@ -85,31 +85,7 @@ function temFilaDaChave(db: AppDatabase, caso: DfeColetaCaso): boolean {
   return Boolean(check)
 }
 
-function temFilaDaCompetencia(db: AppDatabase, caso: DfeColetaCaso): boolean {
-  if (!caso.modelo || !caso.competencia) return false
-  const linha = db
-    .select({ id: dfeSigaCompetencias.id })
-    .from(dfeSigaCompetencias)
-    .where(
-      and(
-        eq(dfeSigaCompetencias.companyId, caso.companyId),
-        eq(dfeSigaCompetencias.modelo, caso.modelo),
-        eq(dfeSigaCompetencias.competencia, caso.competencia),
-        eq(dfeSigaCompetencias.tipoOperacao, caso.direcao ?? 'SAIDA'),
-      ),
-    )
-    .get()
-  return Boolean(linha)
-}
-
 function analisarCaso(db: AppDatabase, caso: DfeColetaCaso): Alvo {
-  if (caso.tipo === 'competencia') {
-    if (!temFilaDaCompetencia(db, caso)) {
-      return { tipo: 'estacionar', motivo: 'fila-sumiu', prazoMs: RECHECK_FILA_SUMIU_MS }
-    }
-    return null
-  }
-
   const documento = caso.chaveAcesso ? getByChaveRaw(db, caso.companyId, caso.chaveAcesso) : null
   const temFila = temFilaDaChave(db, caso)
 

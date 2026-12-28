@@ -334,19 +334,6 @@ const api: Omit<AurumBitPortalApi, 'dfe'> & { dfe: DfeWithObservability } = {
     workerRunSweep: () => call('dfe:worker:runSweep'),
     collectionHealth: (input) => call('dfe:collectionHealth:list', input),
     quarantine: (input) => call('dfe:quarantine:list', input),
-    saidas: {
-      importar: (input) => call('dfe:saidas:importar', input),
-      sigaRunNow: (input) => call('dfe:saidas:sigaRunNow', input),
-      status: () => call('dfe:saidas:status'),
-      reabrir: (input) => call('dfe:saidas:reabrir', input),
-    },
-    orquestrador: {
-      autonomia: () => call('dfe:orquestrador:autonomia'),
-      controles: () => call('dfe:orquestrador:controles'),
-      pausar: (input) => call('dfe:orquestrador:pausar', input),
-      retomar: (input) => call('dfe:orquestrador:retomar', input),
-      definirModoEmpresa: (input) => call('dfe:orquestrador:definirModoEmpresa', input),
-    },
     /** Retomada explícita de um item em quarentena (auditada). */
     quarantineRetomar: (input) => call('dfe:quarantine:retomar', input),
     chaves: {
@@ -356,15 +343,6 @@ const api: Omit<AurumBitPortalApi, 'dfe'> & { dfe: DfeWithObservability } = {
       runNow: (input) => call('dfe:chaves:runNow', input),
       retry: (id) => call('dfe:chaves:retry', { id }),
       cancel: (id) => call('dfe:chaves:cancel', { id }),
-      abrirPortalCaptcha: (input) => call('dfe:chaves:abrirPortalCaptcha', input),
-    },
-    portal: {
-      counts: () => call('dfe:portal:counts'),
-      enqueue: (input) => call('dfe:portal:enqueue', input),
-      cancel: (id) => call('dfe:portal:cancel', { id }),
-      runNow: (input) => call('dfe:portal:runNow', input),
-      requerHumano: () => call('dfe:portal:requerHumano'),
-      retomarRequerHumano: (input) => call('dfe:portal:retomarRequerHumano', input),
     },
     relatorios: {
       options: (input) => call('dfe:relatorios:options', input),

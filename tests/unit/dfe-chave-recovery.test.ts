@@ -233,51 +233,6 @@ describe('recuperação de NF-e por chave — fluxo real', () => {
     }
   })
 
-  it('641: tenta o Portal SVRS por certificado e arquiva o XML da nota própria', async () => {
-    const { db, close, client, tick } = setup()
-    try {
-      enqueueChavesText(db, { companyId: client.id, cnpj: ALPHA, text: CHAVE_PORTAL })
-      const xmlPortal = procNfeAssinado(CHAVE_PORTAL)
-      const out = await tick({
-        baixarXmlSvrs: async () => ({
-          status: 'xml',
-          xml: xmlPortal,
-          mensagem: null,
-          httpStatus: 200,
-        }),
-      })
-      expect(out.baixados).toBe(1)
-      const job = chaveJobsRepo.list(db).find((j) => j.chaveAcesso === CHAVE_PORTAL)
-      expect(job?.status).toBe('baixado')
-      expect(job?.cstat).toBe('svrs')
-      expect(docRepo.getByChave(db, client.id, CHAVE_PORTAL)?.status).toBe('COMPLETO')
-    } finally {
-      close()
-    }
-  })
-
-  it('641 + SVRS sem acesso: fica em sem_acesso com espera longa e motivo do portal', async () => {
-    const { db, close, client, tick } = setup()
-    try {
-      enqueueChavesText(db, { companyId: client.id, cnpj: ALPHA, text: CHAVE_PORTAL })
-      const out = await tick({
-        baixarXmlSvrs: async () => ({
-          status: 'sem-acesso',
-          xml: null,
-          mensagem: 'CNPJ base do certificado difere dos envolvidos',
-          httpStatus: 200,
-        }),
-      })
-      expect(out.semAcesso).toBe(1)
-      const job = chaveJobsRepo.list(db).find((j) => j.chaveAcesso === CHAVE_PORTAL)
-      expect(job?.status).toBe('sem_acesso')
-      expect(job?.nextRetryAt).toBeTruthy()
-      expect(job?.lastError).toMatch(/SVRS/i)
-    } finally {
-      close()
-    }
-  })
-
   it('parser aceita chaves com máscara e descarta as de tamanho errado', () => {
     const masked = CHAVE_OK.replace(/(\d{4})(?=\d)/g, '$1 ')
     const parsed = parseChavesNfe(`${masked}\n${CHAVE_OK}\n123`)

@@ -3581,7 +3581,7 @@ export interface AurumBitPortalApi {
       runNow(input?: { maxPerRun?: number }): Promise<unknown>
       retry(id: string): Promise<unknown>
       cancel(id: string): Promise<unknown>
-      abrirPortalCaptcha(
+      abrirPortalCaptcha?(
         input: DfeabrirPortalCaptchaSvrsInput,
       ): Promise<DfeabrirPortalCaptchaSvrsResult>
     }

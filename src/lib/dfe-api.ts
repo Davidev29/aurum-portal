@@ -1,18 +1,4 @@
 import { aurumBitPortal } from './api'
-import type {
-  DfeAutonomiaSnapshot,
-  DfeOrquestradorControlesView,
-  DfeOrquestradorModoEmpresaInput,
-  DfeOrquestradorPausaInput,
-  DfeOrquestradorRetomadaInput,
-  DfeQuarantineRetomarInput,
-  DfeQuarantineRetomarResult,
-  DfeRequerHumanoRetomarInput,
-  DfeRequerHumanoRetomarResult,
-  DfeRequerHumanoSnapshot,
-  DfeabrirPortalCaptchaSvrsInput,
-  DfeabrirPortalCaptchaSvrsResult,
-} from '@shared/contracts'
 import type { DfeDirecao } from '@shared/dfe-direcao'
 import {
   dedupeDfeDocumentsByChave,
@@ -130,13 +116,6 @@ export interface DfeWorkerStatus {
       hasMore: number
     } | null
   } | null
-  saidaCoverage?: {
-    pendentes: number
-    solicitados: number
-    baixados: number
-    semMovimento: number
-    erros: number
-  }
 }
 
 export interface DfeWorkerSweepResult {
@@ -330,37 +309,6 @@ type ExtendedDfeApi = BaseDfeApi & {
   syncAll?: (input?: { ambiente?: 'producao' | 'homologacao' }) => Promise<unknown>
   workerStatus?: () => Promise<unknown>
   workerRunSweep?: () => Promise<unknown>
-  saidas?: {
-    importar?: (input: { companyId: string }) => Promise<unknown>
-    sigaRunNow?: (input?: {
-      companyId?: string
-      modelos?: Array<'55' | '65'>
-      periodoIni?: string
-      periodoFim?: string
-    }) => Promise<unknown>
-    status?: () => Promise<unknown>
-    reabrir?: (input?: {
-      companyId?: string
-      periodoIni?: string
-      periodoFim?: string
-    }) => Promise<unknown>
-  }
-  orquestrador?: {
-    autonomia?: () => Promise<DfeAutonomiaSnapshot>
-    controles?: () => Promise<DfeOrquestradorControlesView>
-    pausar?: (input: DfeOrquestradorPausaInput) => Promise<DfeOrquestradorControlesView>
-    retomar?: (input: DfeOrquestradorRetomadaInput) => Promise<DfeOrquestradorControlesView>
-    definirModoEmpresa?: (
-      input: DfeOrquestradorModoEmpresaInput,
-    ) => Promise<DfeOrquestradorControlesView>
-  }
-  portal?: {
-    requerHumano?: () => Promise<DfeRequerHumanoSnapshot>
-    retomarRequerHumano?: (
-      input: DfeRequerHumanoRetomarInput,
-    ) => Promise<DfeRequerHumanoRetomarResult>
-  }
-  quarantineRetomar?: (input: DfeQuarantineRetomarInput) => Promise<DfeQuarantineRetomarResult>
   chaves?: NonNullable<BaseDfeApi['chaves']>
 }
 
@@ -1231,20 +1179,6 @@ function normalizeNfseCollection(rawSweep: unknown): DfeWorkerStatus['lastSweepR
   }
 }
 
-/** Cobertura das notas emitidas (saída) para a linha do Bot. */
-function normalizeSaidaCoverage(raw: unknown): DfeWorkerStatus['saidaCoverage'] {
-  if (!raw || typeof raw !== 'object') return undefined
-  const item = raw as Record<string, unknown>
-  const num = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : 0)
-  return {
-    pendentes: num(item.pendentes),
-    solicitados: num(item.solicitados),
-    baixados: num(item.baixados),
-    semMovimento: num(item.semMovimento),
-    erros: num(item.erros),
-  }
-}
-
 export async function dfeWorkerStatus(): Promise<DfeWorkerStatus> {
   const api = dfeApi()
   if (typeof api.workerStatus === 'function') {
@@ -1278,7 +1212,6 @@ export async function dfeWorkerStatus(): Promise<DfeWorkerStatus> {
           lastSweepPerCnpj: Array.isArray(raw.lastSweepPerCnpj)
             ? (raw.lastSweepPerCnpj as DfeCnpjSweepResult[])
             : undefined,
-          saidaCoverage: normalizeSaidaCoverage(raw.saidaCoverage),
         }
       }
     } catch {
@@ -1338,257 +1271,6 @@ export async function dfeWorkerRunSweep(): Promise<DfeWorkerSweepResult> {
     executedAt: new Date().toISOString(),
     message: 'Varredura de integridade SHA-256 concluída sem divergências no disco.',
   }
-}
-
-/** Resultado da importação de notas emitidas (SAÍDA) pelo portal ou por arquivo. */
-export interface DfeSaidasImportResult {
-  cancelado: boolean
-  companyId: string
-  arquivos: number
-  xmls: number
-  importados: number
-  atualizados: number
-  duplicados: number
-  eventos: number
-  cancelamentos: number
-  rejeitados: Array<{ origem: string; reason: string; chaveAcesso?: string | null }>
-  ignorados: number
-  saidas: number
-}
-
-export interface DfeSigaRunNowResult {
-  ok?: boolean
-  empresas: number
-  enfileiradas: number
-  coletando: number
-  denegados: number
-  /** Empresas que falharam nesta rodada (motivo em porEmpresa[].erro). */
-  erros?: number
-  /** Empresas que não são contribuintes no SIGA (não é falha). */
-  semContribuinte?: number
-  status: string
-  porEmpresa: Array<{
-    companyId: string
-    enfileiradas: number
-    coletando: number
-    denegados: number
-    /** A empresa não aparece como contribuinte no SIGA: nada a coletar. */
-    naoContribuinte?: boolean
-    erro?: string | null
-    modelos?: Array<{
-      modelo: '55' | '65'
-      layout: 'indicadores' | 'analitico' | null
-      chavesUnicas: number
-      enfileiradas: number
-      rejeitadas: number
-      diagnosticos: string[]
-    }>
-  }>
-}
-
-/** Executa agora a coleta de chaves de saída no SIGA (só empresas do Ceará). */
-export async function dfeSigaRunNow(input?: {
-  companyId?: string
-  modelos?: Array<'55' | '65'>
-  periodoIni?: string
-  periodoFim?: string
-}): Promise<DfeSigaRunNowResult> {
-  const fn = saidasApi().sigaRunNow
-  if (typeof fn !== 'function') throw new Error('Coleta do SIGA indisponível.')
-  return (await fn(input)) as DfeSigaRunNowResult
-}
-
-/** Fotografia legível da coleta de saída (SIGA, fila por chave, janela SVRS). */
-export interface DfeSaidaStatus {
-  geradoEm: string
-  siga: {
-    competencias: Record<string, number>
-    total: number
-    empresas: Array<{
-      companyId: string
-      nome: string | null
-      cnpj: string
-      porStatus: Record<string, number>
-      ultimoErro: string | null
-      proximaEm: string | null
-      ultimaAtividade: string | null
-      modo: string
-      pausada: boolean
-      motivoBloqueio: string | null
-    }>
-    recuperacao: Array<{
-      companyId: string
-      fase: string
-      classe: string | null
-      ciclos: number
-      proximaEm: string
-      motivo: string | null
-    }>
-    /** Empresas com competências abertas bloqueadas pelo mandato. */
-    pausadas: number
-  }
-  chaves: {
-    porStatus: Array<{ status: string; total: number }>
-    devidosAgora: number
-    /** Devidos que a lane antiga pode tocar (modo `shadow` e sem pausa). */
-    devidosLegado: number
-    /** Devidos de empresas em `on`: quem coleta é o orquestrador. */
-    devidosOrquestrador: number
-    /** Devidos de empresas pausadas/`off`: nenhuma lane coleta. */
-    devidosBloqueados: number
-    total: number
-  }
-  svrs: {
-    janelaInicio: string
-    usadas: number
-    limite: number
-    restantes: number
-    bloqueadoAte: string | null
-    ultimoErro: string | null
-  }
-  orquestrador: {
-    modo: string
-    modoAmbiente: string
-    pausado: boolean
-    pausaGlobal: { motivo: string; ator: string; em: string } | null
-    empresas: Array<{
-      companyId: string
-      nome: string | null
-      modoConfigurado: string | null
-      modoEfetivo: string
-      pausa: { motivo: string; ator: string; em: string } | null
-      pausada: boolean
-    }>
-    mandatoCorrompido: boolean
-    motivoMandato: string | null
-    casos: Array<{ estado: string; total: number }>
-  }
-  ultimaAtividade: string | null
-}
-
-export async function dfeSaidaStatus(): Promise<DfeSaidaStatus> {
-  const fn = saidasApi().status
-  if (typeof fn !== 'function') throw new Error('Status da coleta de saída indisponível.')
-  return (await fn()) as DfeSaidaStatus
-}
-
-/** Reabre competências encerradas como `sem-dados` (decisão do operador). */
-export async function dfeSaidaReabrir(input?: {
-  companyId?: string
-  periodoIni?: string
-  periodoFim?: string
-}): Promise<{ reabertas: number }> {
-  const fn = saidasApi().reabrir
-  if (typeof fn !== 'function') throw new Error('Reabertura de competências indisponível.')
-  return (await fn(input)) as { reabertas: number }
-}
-
-function saidasApi() {
-  const saidas = dfeApi().saidas
-  if (!saidas) {
-    throw new Error(
-      'Coleta de notas emitidas indisponível nesta versão. Atualize o aplicativo ou importe os XMLs manualmente.',
-    )
-  }
-  return saidas
-}
-
-/**
- * Snapshot agregado do painel de autonomia (K1–K10, censo, estacionamento,
- * fila e janela). Somente leitura; o Main valida o contrato estrito antes de
- * responder.
- */
-export async function dfeOrquestradorAutonomia(): Promise<DfeAutonomiaSnapshot> {
-  const fn = dfeApi().orquestrador?.autonomia
-  if (typeof fn !== 'function') throw new Error('Painel de autonomia indisponível nesta versão.')
-  return fn()
-}
-
-function orquestradorApi() {
-  const orquestrador = dfeApi().orquestrador
-  if (!orquestrador) throw new Error('Controles do orquestrador indisponíveis nesta versão.')
-  return orquestrador
-}
-
-/** Estado do mandato/kill switch (pausas e modo efetivo por empresa). */
-export async function dfeOrquestradorControles(): Promise<DfeOrquestradorControlesView> {
-  const fn = orquestradorApi().controles
-  if (typeof fn !== 'function') throw new Error('Controles do orquestrador indisponíveis.')
-  return fn()
-}
-
-/** Pausa global ou por empresa; o Main audita ator, motivo e instante. */
-export async function dfeOrquestradorPausar(
-  input: DfeOrquestradorPausaInput,
-): Promise<DfeOrquestradorControlesView> {
-  const fn = orquestradorApi().pausar
-  if (typeof fn !== 'function') throw new Error('Pausa do orquestrador indisponível.')
-  return fn(input)
-}
-
-/** Retomada global ou por empresa (auditada). */
-export async function dfeOrquestradorRetomar(
-  input: DfeOrquestradorRetomadaInput,
-): Promise<DfeOrquestradorControlesView> {
-  const fn = orquestradorApi().retomar
-  if (typeof fn !== 'function') throw new Error('Retomada do orquestrador indisponível.')
-  return fn(input)
-}
-
-/** Fixa/limpa o modo de uma empresa para o piloto (auditado). */
-export async function dfeOrquestradorDefinirModoEmpresa(
-  input: DfeOrquestradorModoEmpresaInput,
-): Promise<DfeOrquestradorControlesView> {
-  const fn = orquestradorApi().definirModoEmpresa
-  if (typeof fn !== 'function') throw new Error('Modo por empresa indisponível.')
-  return fn(input)
-}
-
-/** Captcha/requer-humano agrupado por empresa+fonte (portal SEFAZ-CE e fila de chaves/SVRS). */
-export async function dfeRequerHumano(): Promise<DfeRequerHumanoSnapshot> {
-  const fn = dfeApi().portal?.requerHumano
-  if (typeof fn !== 'function') throw new Error('Fila requer-humano indisponível nesta versão.')
-  return fn()
-}
-
-/** Retomada explícita de um grupo requer-humano (nunca automática). */
-export async function dfeRetomarRequerHumano(
-  input: DfeRequerHumanoRetomarInput,
-): Promise<DfeRequerHumanoRetomarResult> {
-  const fn = dfeApi().portal?.retomarRequerHumano
-  if (typeof fn !== 'function') throw new Error('Retomada requer-humano indisponível.')
-  return fn(input)
-}
-
-/** Abre a sessão visível do Portal SVRS para resolver o captcha no app. */
-export async function dfeabrirPortalCaptchaSvrs(
-  input: DfeabrirPortalCaptchaSvrsInput,
-): Promise<DfeabrirPortalCaptchaSvrsResult> {
-  const fn = dfeApi().chaves?.abrirPortalCaptcha
-  if (typeof fn !== 'function') throw new Error('Resolução de captcha indisponível nesta versão.')
-  return fn(input)
-}
-
-/** Retomada explícita de um item em quarentena (auditada no Main). */
-export async function dfeQuarantineRetomar(
-  input: DfeQuarantineRetomarInput,
-): Promise<DfeQuarantineRetomarResult> {
-  const fn = dfeApi().quarantineRetomar
-  if (typeof fn !== 'function') throw new Error('Retomada de quarentena indisponível.')
-  return fn(input)
-}
-
-export type {
-  DfeAutonomiaSnapshot,
-  DfeOrquestradorControlesView,
-  DfeQuarantineRetomarResult,
-  DfeRequerHumanoSnapshot,
-}
-
-export async function dfeSaidasImportar(companyId: string): Promise<DfeSaidasImportResult> {
-  const fn = saidasApi().importar
-  if (typeof fn !== 'function') throw new Error('Importação de notas emitidas indisponível.')
-  return (await fn({ companyId })) as DfeSaidasImportResult
 }
 
 export interface DfeChaveJobView {

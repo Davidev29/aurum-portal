@@ -16,7 +16,7 @@ function seed() {
         companyId: 'company-1',
         nome: 'ALPHA LTDA',
         cnpj: '11222333000181',
-        notas: { nfe: 4, cte: 0, nfse: 0, saidaNfe: 0, saidaNfce: 0 },
+        notas: { nfe: 4, cte: 0, nfse: 0 },
         atualizadoEm: 1,
       },
     },

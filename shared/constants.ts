@@ -44,12 +44,11 @@ export const BUILTIN_SERVICE_IDS = {
   fgtsDigital: 'builtin-fgts-digital',
   esocial: 'builtin-esocial',
   detTrabalhista: 'builtin-det-trabalhista',
-  sigaSefazCe: 'builtin-siga-sefaz-ce',
+
   simplesNacional: 'builtin-simples-nacional',
   registrato: 'builtin-registrato',
   dteSefazCe: 'builtin-dte-sefaz-ce',
   speedgovParacuru: 'builtin-speedgov-paracuru',
-  svrsPortalDfe: 'builtin-svrs-portal-dfe',
 } as const
 
 export const AUDIT_TYPES = [

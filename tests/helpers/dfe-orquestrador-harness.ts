@@ -49,9 +49,6 @@ const TERMINAIS = new Set<string>(ESTADOS_TERMINAIS_DO_LEDGER)
 
 /** Todos os ids que o registro fechado conhece; o fake existe para todos. */
 const ESPECIALISTAS: EspecialistaId[] = [
-  'sessao-siga',
-  'coleta-competencias',
-  'oraculo-conciliacao',
   'aquisicao-xml',
   'reparador-sessao',
   'reparador-contrato',

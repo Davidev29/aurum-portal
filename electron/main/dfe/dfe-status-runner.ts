@@ -6,7 +6,15 @@ import type { AppDatabase } from '../db/database'
 import { dfeStatusChecks } from '../db/schema'
 import { logger } from '../logger'
 import { withCompanyLease } from './dfe-company-lease'
-import type { MandatoRuntime } from './dfe-saida-status'
+interface MandatoRuntime {
+  estado(companyId: string): {
+    pausada?: boolean
+    modo?: string
+    bloqueada?: boolean
+    motivo?: string
+  }
+  recheckEm(nowMs: number): string
+}
 import { ingerirEventoDfe, registrarQuarentenaDfe, validarXmlDfe } from './dfe-ingestao'
 import { classificarCStat } from './dfe-error-classification'
 import { sanitizeDfePortalError } from './dfe-error-sanitize'

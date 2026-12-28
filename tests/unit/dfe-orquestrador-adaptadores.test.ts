@@ -93,8 +93,6 @@ describe('adaptadores de produção', () => {
     })
     const verificador = especialistas.find((e) => e.id === 'verificador')
     expect(verificador).toBeDefined()
-    // Oráculo sem fonte independente não é registrado: nada de despachar stub.
-    expect(especialistas.some((e) => e.id === 'oraculo-conciliacao')).toBe(false)
 
     const desfecho = await verificador!.agir(fatos(client.id), contexto())
     expect(desfecho).toEqual({ tipo: 'resolvido', evidencia: 'terminal-com-evidencia' })

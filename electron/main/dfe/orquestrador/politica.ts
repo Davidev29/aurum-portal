@@ -27,7 +27,6 @@ const PRAZO_RECURSO_TERMINAL_MS = 7 * 24 * HORA_MS
  * nova a fazer e o caso não pode re-despachar a cada recheck curto.
  */
 const FILA_CHAVE_TERMINAL = new Set(['nao_encontrado', 'cancelado'])
-const COMPETENCIA_TERMINAL = new Set(['sem-dados', 'cancelado'])
 
 /** ISO de `agoraMs + deltaMs` sem consultar o relógio do processo. */
 function isoEm(agoraMs: number, deltaMs: number): string {
@@ -55,24 +54,10 @@ export function reservasDoAgente(agente: EspecialistaId, fatos: FatosDoCaso): Re
   const chaveCnpj = fatos.cnpjConsulta ?? fatos.caso.companyId
 
   switch (agente) {
-    case 'coleta-competencias':
-    case 'oraculo-conciliacao':
-      return [
-        { dimensao: 'sefaz', chave: chaveCnpj, n: 1 },
-        { dimensao: 'siga', chave: chaveCnpj, n: 1 },
-        ...certificado,
-        empresa,
-      ]
     case 'aquisicao-xml':
-      return [
-        { dimensao: 'svrs', chave: fatos.ipPortal ?? 'ip-desconhecido', n: 1 },
-        { dimensao: 'sefaz', chave: chaveCnpj, n: 1 },
-        ...certificado,
-        empresa,
-      ]
-    case 'sessao-siga':
+      return [{ dimensao: 'sefaz', chave: chaveCnpj, n: 1 }, ...certificado, empresa]
     case 'reparador-sessao':
-      return [{ dimensao: 'siga', chave: chaveCnpj, n: 1 }, ...certificado, empresa]
+      return [{ dimensao: 'sefaz', chave: chaveCnpj, n: 1 }, ...certificado, empresa]
     case 'verificacao-status':
       return [{ dimensao: 'sefaz', chave: chaveCnpj, n: 1 }, ...certificado, empresa]
     default:
@@ -194,18 +179,8 @@ export function escolherDespacho(fatos: FatosDoCaso): Despacho {
   if (fatos.filaChave && FILA_CHAVE_TERMINAL.has(fatos.filaChave.status)) {
     return estacionar(`fila-terminal:${fatos.filaChave.status}`, fatos, PRAZO_RECURSO_TERMINAL_MS)
   }
-  if (fatos.competencia && COMPETENCIA_TERMINAL.has(fatos.competencia.status)) {
-    return estacionar(
-      `competencia-terminal:${fatos.competencia.status}`,
-      fatos,
-      PRAZO_RECURSO_TERMINAL_MS,
-    )
-  }
 
-  // 10. Há fonte: competência lista chaves; chave adquire o XML.
-  if (fatos.caso.tipo === 'competencia') {
-    return executar('coleta-competencias', 'competencia-ativa', fatos)
-  }
+  // 10. Há fonte: chave adquire o XML.
   return executar('aquisicao-xml', 'chave-ativa', fatos)
 }
 

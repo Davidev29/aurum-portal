@@ -6,18 +6,11 @@ import { createHash } from 'node:crypto'
 import type { IpcMainInvokeEvent } from 'electron'
 import {
   IPC,
-  dfeAutonomiaSnapshotSchema,
-  dfeOrquestradorControlesViewSchema,
-  dfeOrquestradorModoEmpresaInputSchema,
-  dfeOrquestradorPausaInputSchema,
-  dfeOrquestradorRetomadaInputSchema,
   dfeQuarantineRetomarInputSchema,
   dfeQuarantineRetomarResultSchema,
   dfeRequerHumanoRetomarInputSchema,
   dfeRequerHumanoRetomarResultSchema,
   dfeRequerHumanoSnapshotSchema,
-  dfeabrirPortalCaptchaSvrsInputSchema,
-  dfeabrirPortalCaptchaSvrsResultSchema,
 } from '../../../shared/contracts'
 import { BUILTIN_SERVICE_IDS } from '../../../shared/constants'
 import type { AppSettings } from '../../../shared/types'
@@ -43,27 +36,8 @@ import {
   resolveDfeAnchorCnpj,
   resolveDfeTransportsAsync,
 } from './dfe-transport'
-import { ingestEmittedBatch } from './dfe-saida-ingest'
-import * as saidaRunsRepo from './repositories/dfe-saida-runs'
 import * as chaveJobsRepo from './repositories/dfe-chave-jobs'
-import * as portalJobsRepo from './repositories/dfe-portal-jobs'
-import { runDfePortalTick } from './dfe-portal-worker'
 import { enqueueChavesText, runChaveRecoveryTick } from './dfe-chave-recovery'
-import { criarResolucaoCaptchaSvrs } from './dfe-svrs-resolucao-captcha'
-import { runSigaAutomaticoTick } from './dfe-siga-automatica'
-import {
-  criarMandatoRuntime,
-  definirModoOrquestradorEmpresa,
-  montarControlesView,
-  montarStatusSaida,
-  modoOrquestradorDoAmbiente,
-  modoOrquestradorEfetivo,
-  pausarOrquestrador,
-  retomarOrquestrador,
-} from './dfe-saida-status'
-import { montarAutonomia } from './repositories/dfe-autonomia'
-import * as competenciasRepo from './repositories/dfe-siga-competencias'
-import { createSigaSessaoFonte } from './dfe-siga-sessao-fonte'
 import { isCompleteDfeXml, readStoredXml } from './dfe-storage'
 import { generateDfePdf, reconstructDfeXml } from './dfe-pdf'
 import { getDfeWorkerStatus, runDfeIntegritySweepNow } from './dfe-integrity-worker'
@@ -285,9 +259,6 @@ async function ensureDocumentXml(
 
 export function registerDfeHandlers(deps: DfeHandlerDeps): void {
   const { handle, db } = deps
-  // Mandato em runtime compartilhado pelos disparos manuais: pausa e modo são
-  // kill switch, não podem ser contornados por um botão "rodar agora".
-  const mandato = criarMandatoRuntime({ db, modoAmbiente: modoOrquestradorDoAmbiente() })
 
   // Coalescência de eventos em massa: um sync de milhares de documentos não
   // pode emitir um `dfeChanged` por documento (o renderer invalidaria a lista
@@ -1166,81 +1137,6 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
     })
   })
 
-  handle(
-    IPC.dfe.saidas.importar,
-    z.object({ companyId: z.string().min(1) }),
-    async (input, event) => {
-      assertEnabled(deps)
-      const client = getClient(db, input.companyId)
-      if (!client) throw new AppError('NOT_FOUND', 'Cliente nao encontrado')
-      if (!deps.showOpenDialog) {
-        throw new AppError(
-          'UNAVAILABLE',
-          'Seletor de arquivos indisponivel. Baixe os XMLs no portal e use a coleta pelo portal.',
-        )
-      }
-      const picked = await deps.showOpenDialog(event, {
-        title: 'Notas emitidas (XML ou ZIP do portal SEFAZ/DT-e)',
-        properties: ['openFile', 'multiSelections'],
-        filters: [{ name: 'XML/ZIP de NF-e', extensions: ['xml', 'zip'] }],
-      })
-      const cancelled = {
-        cancelado: true,
-        companyId: input.companyId,
-        arquivos: 0,
-        xmls: 0,
-        importados: 0,
-        atualizados: 0,
-        duplicados: 0,
-        eventos: 0,
-        cancelamentos: 0,
-        rejeitados: [] as never[],
-        ignorados: 0,
-        saidas: 0,
-      }
-      if (picked.canceled || picked.filePaths.length === 0) return cancelled
-      const files = []
-      for (const filePath of picked.filePaths) {
-        files.push({ name: path.basename(filePath), data: await readFile(filePath) })
-      }
-      const anchor = resolveDfeAnchorCnpj(db, input.companyId, client.document) || null
-      const result = await ingestEmittedBatch(db, getRootPath(deps), input.companyId, files, {
-        consultaCnpj: anchor,
-      })
-      deps.audit?.('dfe.saidas_importadas', 'client', input.companyId, {
-        importados: result.importados,
-        atualizados: result.atualizados,
-        rejeitados: result.rejeitados.length,
-        eventos: result.eventos,
-      })
-      try {
-        saidaRunsRepo.recordDfeSaidaRun(db, {
-          companyId: input.companyId,
-          cnpj: anchor,
-          competencia: null,
-          action: 'importar',
-          origin: 'import',
-          status:
-            result.importados > 0 || result.atualizados > 0 || result.rejeitados.length === 0
-              ? 'ok'
-              : 'erro',
-          reasonCode: 'importacao_manual',
-          detail: `xmls=${result.xmls} importados=${result.importados} atualizados=${result.atualizados} rejeitados=${result.rejeitados.length}`,
-          docsImported: result.importados,
-          docsUpdated: result.atualizados,
-          docsRejected: result.rejeitados.length,
-        })
-      } catch {
-        /* ignore */
-      }
-      if (result.importados > 0 || result.atualizados > 0) {
-        queueChanged(input.companyId)
-        flushChanged()
-      }
-      return { cancelado: false, ...result }
-    },
-  )
-
   // ---------------------------------------------------------------------------
   // Recuperação por CHAVE DE ACESSO (fila durável)
   // ---------------------------------------------------------------------------
@@ -1358,7 +1254,6 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
         broadcast: deps.broadcast,
         audit: deps.audit,
         maxPerRun: input?.maxPerRun,
-        mandato,
       })
     },
   )
@@ -1387,236 +1282,6 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
     return depois
   })
 
-  // Coleta de chaves de saída no SIGA sob demanda (modal "Buscar novas notas"):
-  // abre a sessão invisível do contribuinte e exporta o detalhamento XLSX.
-  handle(
-    IPC.dfe.saidas.sigaRunNow,
-    z
-      .object({
-        companyId: z.string().min(1).optional(),
-        modelos: z
-          .array(z.enum(['55', '65']))
-          .min(1)
-          .max(2)
-          .optional(),
-        periodoIni: z
-          .string()
-          .regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'periodoIni invalido (AAAA-MM)')
-          .optional(),
-        periodoFim: z
-          .string()
-          .regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'periodoFim invalido (AAAA-MM)')
-          .optional(),
-      })
-      .optional(),
-    async (input) => {
-      assertEnabled(deps)
-      if (!deps.sessions) {
-        throw new AppError(
-          'UNAVAILABLE',
-          'Sessão do SIGA indisponível neste momento. Tente novamente em instantes.',
-        )
-      }
-      const sessions = deps.sessions
-      const fonte = createSigaSessaoFonte({
-        sessions: {
-          open: (req) => sessions.open(req),
-          executeInSession: (id, script, timeoutMs) =>
-            sessions.executeInSession(id, script, timeoutMs),
-          close: (id) => sessions.close?.(id),
-          list: () => sessions.list(),
-        },
-        // Mesmo CNPJ na sessão e na rota: certificado de outro
-        // estabelecimento nunca autentica a coleta desta empresa.
-        resolveCertificateId: (companyId) => {
-          const cliente = getClient(db, companyId)
-          const alvo = cliente ? resolveDfeAnchorCnpj(db, companyId, cliente.document) : null
-          return escolherCertificadoSiga(db, companyId, alvo)?.id ?? null
-        },
-      })
-      const resultado = await runSigaAutomaticoTick({
-        db,
-        fonte,
-        companyIds: input?.companyId ? [input.companyId] : undefined,
-        modelos: input?.modelos,
-        periodoIni: input?.periodoIni,
-        periodoFim: input?.periodoFim,
-        mandato,
-      })
-      deps.audit?.('dfe.siga_coleta_manual', 'client', input?.companyId ?? null, {
-        empresas: resultado.empresas,
-        bloqueadas: resultado.bloqueadas ?? 0,
-        enfileiradas: resultado.enfileiradas,
-        coletando: resultado.coletando,
-        denegados: resultado.denegados,
-        erros: resultado.erros,
-        status: resultado.status,
-        modelos: input?.modelos?.join(',') ?? '55,65',
-        periodoIni: input?.periodoIni ?? null,
-        periodoFim: input?.periodoFim ?? null,
-        porEmpresa: resultado.porEmpresa.map((empresa) => ({
-          companyId: empresa.companyId,
-          enfileiradas: empresa.enfileiradas,
-          coletando: empresa.coletando,
-          denegados: empresa.denegados,
-          erro: empresa.erro,
-          modelos: empresa.modelos.map((modelo) => ({
-            modelo: modelo.modelo,
-            layout: modelo.layout,
-            chavesUnicas: modelo.chavesUnicas,
-            enfileiradas: modelo.enfileiradas,
-            rejeitadas: modelo.rejeitadas,
-            diagnosticos: modelo.diagnosticos,
-          })),
-        })),
-      })
-      return { ok: true, ...resultado }
-    },
-  )
-
-  // Fotografia da coleta de saída (SIGA → fila por chave → SVRS). Somente
-  // leitura: é o que o operador abre para provar que a fila anda (ou por quê
-  // não anda), sem precisar de log.
-  handle(IPC.dfe.saidas.status, null, async () => {
-    assertEnabled(deps)
-    return montarStatusSaida(db, { modoAmbiente: modoOrquestradorDoAmbiente() })
-  })
-
-  // Reabre meses encerrados como `sem-dados`. Ação EXPLÍCITA do operador: o
-  // veredito de não-contribuinte pode ter sido falso (sessão não autenticada,
-  // página vazia por atraso), e sem isto o mês ficava perdido para sempre.
-  handle(
-    IPC.dfe.saidas.reabrir,
-    z
-      .object({
-        companyId: z.string().min(1).optional(),
-        periodoIni: z
-          .string()
-          .regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'periodoIni invalido (AAAA-MM)')
-          .optional(),
-        periodoFim: z
-          .string()
-          .regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'periodoFim invalido (AAAA-MM)')
-          .optional(),
-      })
-      .optional(),
-    async (input) => {
-      assertEnabled(deps)
-      const reabertas = competenciasRepo.reabrirSemDados(db, input ?? {})
-      deps.audit?.('dfe.siga_reabrir_sem_dados', 'app', input?.companyId ?? null, {
-        reabertas,
-        periodoIni: input?.periodoIni ?? null,
-        periodoFim: input?.periodoFim ?? null,
-      })
-      return { reabertas }
-    },
-  )
-  // ---------------------------------------------------------------------------
-  // Painel de autonomia do orquestrador: snapshot AGREGADO e somente leitura
-  // (K1–K10, censo, estacionamento, fila e janela). Nunca progresso por job:
-  // um evento por caso no IPC seria um barramento disfarçado de painel.
-  // ---------------------------------------------------------------------------
-  handle(IPC.dfe.orquestrador.autonomia, null, async () => {
-    assertEnabled(deps)
-    // Modo EFETIVO (override por empresa e pausa), não só a variável do boot.
-    const snapshot = montarAutonomia(db, { modo: modoOrquestradorEfetivo(db) })
-    // Contrato estrito na fronteira: o renderer nunca recebe um zero sem
-    // evidência nem um KPI "medido" sem valor.
-    return dfeAutonomiaSnapshotSchema.parse(snapshot)
-  })
-
-  // ---------------------------------------------------------------------------
-  // Mandato e kill switch do orquestrador: leitura do estado + escrita SEMPRE
-  // auditada (ator, motivo, instante) e persistida. Pausa responde no próximo
-  // tick do worker; nada aqui dispara coleta.
-  // ---------------------------------------------------------------------------
-  const controlesView = () =>
-    dfeOrquestradorControlesViewSchema.parse(
-      montarControlesView(db, { modoAmbiente: modoOrquestradorDoAmbiente() }),
-    )
-
-  handle(IPC.dfe.orquestrador.controles, null, async () => {
-    assertEnabled(deps)
-    return controlesView()
-  })
-
-  handle(IPC.dfe.orquestrador.pausar, dfeOrquestradorPausaInputSchema, async (input) => {
-    assertEnabled(deps)
-    if (input.escopo === 'empresa' && input.companyId && !getClient(db, input.companyId)) {
-      throw new AppError('NOT_FOUND', 'Cliente nao encontrado')
-    }
-    const { antes, depois, mudou } = pausarOrquestrador(db, input)
-    deps.audit?.(
-      'dfe.orquestrador.pausa',
-      input.escopo === 'global' ? 'app' : 'client',
-      input.companyId ?? null,
-      {
-        ator: input.ator,
-        motivo: input.motivo,
-        escopo: input.escopo,
-        mudou,
-        pausaGlobalAntes: antes.pausaGlobal,
-        pausaGlobalDepois: depois.pausaGlobal,
-        pausaEmpresaAntes: input.companyId
-          ? (antes.empresas[input.companyId]?.pausa ?? null)
-          : null,
-        pausaEmpresaDepois: input.companyId
-          ? (depois.empresas[input.companyId]?.pausa ?? null)
-          : null,
-      },
-    )
-    deps.broadcast?.(IPC.events.dfeChanged, { companyId: input.companyId ?? null })
-    return controlesView()
-  })
-
-  handle(IPC.dfe.orquestrador.retomar, dfeOrquestradorRetomadaInputSchema, async (input) => {
-    assertEnabled(deps)
-    if (input.escopo === 'empresa' && input.companyId && !getClient(db, input.companyId)) {
-      throw new AppError('NOT_FOUND', 'Cliente nao encontrado')
-    }
-    const { antes, depois, mudou } = retomarOrquestrador(db, input)
-    deps.audit?.(
-      'dfe.orquestrador.retomada',
-      input.escopo === 'global' ? 'app' : 'client',
-      input.companyId ?? null,
-      {
-        ator: input.ator,
-        escopo: input.escopo,
-        mudou,
-        pausaGlobalAntes: antes.pausaGlobal,
-        pausaGlobalDepois: depois.pausaGlobal,
-        pausaEmpresaAntes: input.companyId
-          ? (antes.empresas[input.companyId]?.pausa ?? null)
-          : null,
-        pausaEmpresaDepois: input.companyId
-          ? (depois.empresas[input.companyId]?.pausa ?? null)
-          : null,
-      },
-    )
-    deps.broadcast?.(IPC.events.dfeChanged, { companyId: input.companyId ?? null })
-    return controlesView()
-  })
-
-  handle(
-    IPC.dfe.orquestrador.definirModoEmpresa,
-    dfeOrquestradorModoEmpresaInputSchema,
-    async (input) => {
-      assertEnabled(deps)
-      if (!getClient(db, input.companyId)) throw new AppError('NOT_FOUND', 'Cliente nao encontrado')
-      const { depois, modoAnterior } = definirModoOrquestradorEmpresa(db, input)
-      deps.audit?.('dfe.orquestrador.modo_empresa', 'client', input.companyId, {
-        ator: input.ator,
-        motivo: input.motivo,
-        modoAnterior,
-        modoNovo: depois.empresas[input.companyId]?.modo ?? null,
-        modoAmbiente: modoOrquestradorDoAmbiente(),
-        modoDespacho: modoOrquestradorEfetivo(db),
-      })
-      deps.broadcast?.(IPC.events.dfeChanged, { companyId: input.companyId })
-      return controlesView()
-    },
-  )
-
   // ---------------------------------------------------------------------------
   // Captcha / requer-humano: UMA linha por empresa por FONTE (portal SEFAZ-CE
   // e fila de chaves estacionada pelo captcha do SVRS) e retomada explícita.
@@ -1626,7 +1291,6 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
   handle(IPC.dfe.portal.requerHumano, null, async () => {
     assertEnabled(deps)
     const grupos = [
-      ...portalJobsRepo.agruparRequerHumano(db).map((grupo) => ({ ...grupo, portal: 'SEFAZ-CE' })),
       ...chaveJobsRepo.agruparRequerHumano(db).map((grupo) => ({ ...grupo, portal: 'SVRS' })),
     ].sort(
       (a, b) =>
@@ -1657,16 +1321,11 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
     // Sem companyId, o botão global recoloca na fila os jobs de todas as
     // empresas que tenham algo parado em requer-humano. O filtro por portal
     // escolhe a fila (SEFAZ-CE = portal; SVRS = chaves); ausente = ambas.
-    const querPortal = !input.portal || input.portal === 'SEFAZ-CE'
-    const querChaves = !input.portal || input.portal === 'SVRS'
+    const querPortal = false
+    const querChaves = true
     const alvos = input.companyId
       ? [input.companyId]
-      : [
-          ...new Set([
-            ...(querPortal ? portalJobsRepo.empresasComRequerHumano(db) : []),
-            ...(querChaves ? chaveJobsRepo.empresasComRequerHumano(db) : []),
-          ]),
-        ]
+      : [...new Set([...(querChaves ? chaveJobsRepo.empresasComRequerHumano(db) : [])])]
     const agoraIso = new Date().toISOString()
     let retomados = 0
     let ignorados = 0
@@ -1694,15 +1353,6 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
           if (nestaRodada === 0) break
         }
       }
-    }
-    if (querPortal) {
-      retomarLotes(
-        (companyId) => portalJobsRepo.listarRequerHumano(db, { companyId, limite: 5000 }),
-        (id) => portalJobsRepo.retomarRequerHumano(db, id, agoraIso),
-        (n) => {
-          retomadosPortal += n
-        },
-      )
     }
     if (querChaves) {
       retomarLotes(
@@ -1733,107 +1383,6 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
     }
     return resultado
   })
-
-  // Resolução MANUAL do captcha do Portal SVRS (sessão visível no app): o
-  // operador resolve o captcha na janela do portal e o main captura a
-  // resposta. Instância única: uma sessão manual por vez no processo.
-  const resolucaoCaptchaSvrs = deps.sessions
-    ? criarResolucaoCaptchaSvrs({
-        db,
-        sessions: deps.sessions,
-        serviceId: BUILTIN_SERVICE_IDS.svrsPortalDfe,
-        resolveCertificate: (companyId, chaveAcesso) => {
-          // O portal atende o EMITENTE: o certificado precisa ser exatamente
-          // o do emitente embutido na chave (fail-closed, como no SIGA).
-          const cert = escolherCertificadoSiga(db, companyId, chaveAcesso.slice(6, 20))
-          if (!cert) return null
-          return {
-            certificateId: cert.id,
-            cnpj: (cert.document ?? '').replace(/\D/g, ''),
-          }
-        },
-        getRootPath: () => getRootPath(deps),
-        audit: deps.audit,
-        broadcast: deps.broadcast,
-      })
-    : null
-
-  handle(IPC.dfe.chaves.abrirPortalCaptcha, dfeabrirPortalCaptchaSvrsInputSchema, async (input) => {
-    assertEnabled(deps)
-    if (!resolucaoCaptchaSvrs) {
-      throw new AppError(
-        'UNAVAILABLE',
-        'Sessões de portal indisponíveis nesta sessão',
-        'Reinicie o aplicativo para resolver o captcha pelo portal do aplicativo.',
-      )
-    }
-    if (!getClient(db, input.companyId)) throw new AppError('NOT_FOUND', 'Cliente nao encontrado')
-    const resultado = await resolucaoCaptchaSvrs.resolver({
-      companyId: input.companyId,
-      jobId: input.jobId,
-      ator: os.userInfo().username,
-    })
-    return dfeabrirPortalCaptchaSvrsResultSchema.parse(resultado)
-  })
-
-  // ---------------------------------------------------------------------------
-  // Fila dedicada do portal (SIGA / 641): download por chave com o A1.
-  // ---------------------------------------------------------------------------
-  handle(IPC.dfe.portal.counts, null, async () => {
-    assertEnabled(deps)
-    return portalJobsRepo.counts(db)
-  })
-
-  handle(
-    IPC.dfe.portal.enqueue,
-    z.object({
-      companyId: z.string().min(1),
-      chaveAcesso: z.string().regex(/^\d{44}$/, 'chave invalida'),
-    }),
-    async (input) => {
-      assertEnabled(deps)
-      const client = getClient(db, input.companyId)
-      if (!client) throw new AppError('NOT_FOUND', 'Cliente nao encontrado')
-      const cnpj = resolveDfeAnchorCnpj(db, input.companyId, client.document)
-      if (!cnpj) throw new AppError('VALIDATION', 'Empresa sem CNPJ para consulta no portal')
-      const out = portalJobsRepo.enqueue(db, {
-        companyId: input.companyId,
-        cnpj,
-        chaveAcesso: input.chaveAcesso,
-        origem: 'manual',
-      })
-      deps.audit?.('dfe.portal_enqueue', 'dfe_portal_jobs', out.id, {
-        companyId: input.companyId,
-        inserted: out.inserted,
-      })
-      return out
-    },
-  )
-
-  handle(IPC.dfe.portal.cancel, z.object({ id: z.string().min(1) }), async (input) => {
-    assertEnabled(deps)
-    const canceled = portalJobsRepo.cancel(db, input.id)
-    deps.audit?.('dfe.portal_cancel', 'dfe_portal_jobs', input.id, { canceled })
-    return canceled
-  })
-
-  handle(
-    IPC.dfe.portal.runNow,
-    z.object({ maxPerTick: z.number().int().min(1).max(50).optional() }).optional(),
-    async (input) => {
-      assertEnabled(deps)
-      return runDfePortalTick({
-        db,
-        getSettings: deps.getSettings,
-        isVaultUnlocked: deps.isVaultUnlocked,
-        vault: deps.vault,
-        broadcast: deps.broadcast,
-        audit: deps.audit,
-        maxPerTick: input?.maxPerTick,
-        mandato,
-      })
-    },
-  )
 
   // Relatórios customizados do acervo: as opções alimentam o modal (contagens
   // por modelo/direção no período) e a geração devolve o PDF composto em

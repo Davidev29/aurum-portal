@@ -139,9 +139,9 @@ describe('despachante do orquestrador', () => {
   it('não invoca o especialista quando o orçamento da dimensão esgotou', async () => {
     const { db, close } = setup()
     cleanup = close
-    orcamentoRepo.garantir(db, { dimensao: 'svrs', chave: IP, limite: 1, agoraIso: NOW })
+    orcamentoRepo.garantir(db, { dimensao: 'sefaz', chave: CNPJ, limite: 1, agoraIso: NOW })
     expect(
-      orcamentoRepo.reservar(db, { dimensao: 'svrs', chave: IP, n: 1, agoraIso: NOW }).ok,
+      orcamentoRepo.reservar(db, { dimensao: 'sefaz', chave: CNPJ, n: 1, agoraIso: NOW }).ok,
     ).toBe(true)
     const chamadas: FatosDoCaso[] = []
     await executarTick(

@@ -8,7 +8,7 @@
 
 ## 1. Objetivo
 
-Garantir que, quando a contabilidade aparecer como **CNPJ autorizado** (autorizados na distribuição DF-e / `autXML`), o sistema colete **todos** os documentos correspondentes, mesmo quando um **e-CNPJ estiver autorizado por outros** (contabilidade consultando CNPJs de clientes). Além disso, melhorar a **saúde da coleta** para que ela seja **contínua e sem bloqueios** (656, SVRS por IP, captcha, certificado, sessão).
+Garantir que, quando a contabilidade aparecer como **CNPJ autorizado** (autorizados na distribuição DF-e / `autXML`), o sistema colete **todos** os documentos correspondentes, mesmo quando um **e-CNPJ estiver autorizado por outros** (contabilidade consultando CNPJs de clientes). Além disso, melhorar a **saúde da coleta** para que ela seja **contínua e sem bloqueios** (656, certificado, sessão).
 
 ---
 
@@ -87,7 +87,7 @@ Quando o escritório (e-CNPJ da contabilidade) é autorizado no `autXML` dos cli
 ### 5.2 Riscos de segurança/auditoria (segurança)
 
 - **Vazamento entre empresas:** se o certificado da contabilidade for vinculado a cliente sem consentimento, a cliente pode “possuir” documentos de outros. Mitigação: vínculo explícito + raiz-8 + ownership por polo. Gap: evento sem nota usa fallback `companyId` (`dfe-sync.ts:1239-1244`).
-- **Redação de segredos:** Bearer/cookies SIGA não devem vazar em logs/auditoria. Gaps: `actor_auth_method`, `protocolo_do_portal`, `origin_ip` não existem; migração do DF-e do `appendAuditEvent` legado (sem cadeia) para `appendFileAuditEvent` (hash chain + `audit_event_meta`) pendente.
+- **Redação de segredos:** segredos de autenticação não devem vazar em logs/auditoria. Gaps: `actor_auth_method`, `origin_ip` não existem; migração do DF-e do `appendAuditEvent` legado (sem cadeia) para `appendFileAuditEvent` (hash chain + `audit_event_meta`) pendente.
 - **Trilha append-only:** `audit_chain` com hash chain já existe; garantir que toda operação de coleta gere evento. Remoção física da trilha só é detectada (não impedida).
 - **Certificado compartilhado:** chave privada não deve ser compartilhada entre operadores; acesso mediado (sistema usa a chave em nome do usuário autenticado) é o modelo correto. Confirmar com jurídico/AC.
 
@@ -95,7 +95,7 @@ Quando o escritório (e-CNPJ da contabilidade) é autorizado no `autXML` dos cli
 
 - **Cobertura:** 67 cenários executáveis documentados em `docs/qa/QA-COMPLIANCE-DFE-COLETA.md` (10 para CNPJ autorizado, 16 para e-CNPJ autorizado por outros, 41 para saúde contínua).
 - **Matriz de risco:** 15 riscos (R1–R15) com cobertura atual vs gaps (parser XLSX sem fixture real, concorrência multiempresa não testada, reconciliação por competência inexistente, lease por `companyId` não por certificado, `ja_arquivado` sem teste, redação de segredos não coberta, isolamento de sessão só em unit).
-- **Critérios de saída:** 8 bloqueantes (certificado sem autorização, vazamento entre sessões/clipboard, perda/adulteração de auditoria, XML sem XMLDSig/DV inválido, captcha resolvido/DAE pago, nota de terceiro sob quem consultou, 16ª sessão derrubando as demais, redação de segredos falhando).
+- **Critérios de saída:** 8 bloqueantes (certificado sem autorização, vazamento entre sessões/clipboard, perda/adulteração de auditoria, XML sem XMLDSig/DV inválido, nota de terceiro sob quem consultou, 16ª sessão derrubando as demais, redação de segredos falhando).
 - **Recomendação:** NO-GO hoje para produção; GO COM RESSALVAS para piloto após 4 cenários prioritários + calibração ao vivo + soak 72h + isolamento E2E + redação automatizada.
 
 ---
@@ -120,7 +120,7 @@ Quando o escritório (e-CNPJ da contabilidade) é autorizado no `autXML` dos cli
 ### 6.3 Lease de certificado (cross-lane)
 
 - Chave de lease = `certificateId` (e CNPJ do titular), não `companyId`. `acquireCompanyLease` → `acquireCertificateLease` com fencing token + TTL + heartbeat + reaper.
-- Todos os fluxos (worker, manual, SIGA, portal) adquirem o mesmo lease antes de usar o cert. Sem lease → skip (nunca “modo livre”).
+- Todos os fluxos (worker, manual) adquirem o mesmo lease antes de usar o cert. Sem lease → skip (nunca “modo livre”).
 - `renewCompanyLease` ganha chamador (heartbeat a cada 60s) — hoje ausente.
 
 ### 6.4 Rate limit e continuidade
@@ -154,29 +154,33 @@ terminal → autenticação (operador) → checagem permissão (RBAC por cliente
 
 ---
 
-## 7. Saúde contínua sem bloqueios
+## 7. Saúde contínua sem bloqueios (foco no DF-e de entrada)
 
-### 7.1 Bloqueios atuais e mitigações
+### 7.1 Bloqueios/mitigações próprios do DF-e (entrada)
 
-- **656 (consumo indevido):** orçamento 18/h por CNPJ; backoff 60 min; nunca encurta backoff existente.
-- **SVRS por IP (10/h):** semáforo global por IP persistido (`proximaConsultaSvrsPermitida`, jitter 61–70 min); escalonamento 1h→2h→4h→6h; lane pausa enquanto portal bloqueado.
-- **Captcha portal CE:** vira `requer_humano` com motivo e próxima verificação; nunca resolução automática; nunca paga DAE.
+- **656 (consumo indevido):** orçamento 18/h por CNPJ consultado; backoff 60 min; nunca encurta backoff existente (`registrarBackoff`).
+- **cStat 137/138:** drena lotes de até 50 docs até `ultNsu ≥ maxNsu`; 90 dias de disponibilidade.
+- **cStat 730:** reposiciona NSU para NSUMin-1 (recuperação de cursor).
 - **Certificado inválido/expirado:** `isUsableCertificate()` filtra por validTo/validFrom; `DFE_CERT_ERROR` marca company e pula; certificado inválido não trava os demais.
-- **Sessão simultânea:** lease por empresa (hoje) — migrar para lease por certificado (P0).
+- **Sessão simultânea:** lease por empresa (hoje) — migrar para lease por certificado (P0) para matriz/filial/compartilhamento.
+- **Inbox/quarentena:** raw gravado antes de aplicar; falha determinística vai para quarentena (não trava a fila).
 
-### 7.2 Gaps de saúde
+### 7.2 Gaps de saúde (DF-e)
 
 - Lease por empresa não cobre matriz/filial com mesmo certificado; `renewCompanyLease` sem chamador em produção.
-- Contador SVRS único por IP mas bucket “desconhecido” pode ser adotado por múltiplos IPs.
+- Orçamento 18/h é por (companyId, cnpj) — fragmentado quando o mesmo CNPJ é consultado por várias empresas (contabilidade autorizada).
 - Sem health/continuidade mensurável por certificado (progresso é por empresa).
-- Sem alertas estruturados para certificado próximo da expiração, backoff ativo há mais de X horas, fila `requer_humano` não resolvida, empresa sem e-CNPJ vinculado, NSU estagnado.
+- Sem alertas estruturados para: certificado próximo da expiração, backoff ativo há mais de X horas, empresa sem e-CNPJ vinculado, NSU estagnado (ultNsu == maxNsu há mais de N dias com docs pendentes), inbox/quarentena acumulando.
+- Sem recovery manual de NSU na UI para entrada.
 
-### 7.3 Propostas de melhoria
+### 7.3 Propostas de melhoria (DF-e)
 
-- **Alertas:** certificado próximo da expiração (30/15/7 dias); backoff ativo há mais de X horas; fila `requer_humano` não resolvida; empresa sem e-CNPJ vinculado; NSU estagnado (ultNsu == maxNsu há mais de N dias com docs pendentes).
-- **Rate limit:** monitorar `janelaCount` vs `LIMITE_CONSULTAS_POR_HORA` e bloqueios SVRS.
+- **Alertas:** certificado próximo da expiração (30/15/7 dias); backoff ativo há mais de X horas; empresa sem e-CNPJ vinculado; NSU estagnado; inbox/quarentena acumulando; taxa de erro > limiar.
+- **Rate limit:** monitorar `janelaCount` vs `LIMITE_CONSULTAS_POR_HORA` (18/h) por CNPJ consultado (agregado entre empresas).
 - **Rotação:** `upgradePfxCertificate` herda vínculos (`inheritedClientIds`) — manter. Adicionar fallback: ao renovar A1, tentar certificado alternativo da mesma raiz (matriz) se vinculado; senão marcar empresa como `sem_certificado` e notificar.
-- **Recovery manual:** reabrir NSU via UI quando cursor corrompido (já existe `dfe:saidas:reabrir` para competências SIGA; estender para NSU).
+- **Recovery manual:** reabrir/reprocessar NSU via UI quando cursor corrompido ou janela perdida.
+- **Observabilidade:** health metrics por certificado (lag = maxNsu - ultNsu, docs/h, erro rate, backoff count, última consulta) expostas via SSE a partir do serviço de sync (não inferência).
+
 
 ---
 
@@ -229,7 +233,7 @@ terminal → autenticação (operador) → checagem permissão (RBAC por cliente
 - [ ] Certificado válido (não vencido, não revogado) e titular CNPJ confere com empresa ou matriz/filial.
 - [ ] NSU por CNPJ consultado controlado (18/h, backoff 60 min).
 - [ ] Auditoria com hash chain registrando consulta e atribuição.
-- [ ] Backoff/circuit breaker ativo para 656 e SVRS.
+- [ ] Backoff/circuit breaker ativo para 656.
 - [ ] Testes de concorrência (multi-empresa, multi-certificado) passando.
 
 ### No-go (bloqueante)

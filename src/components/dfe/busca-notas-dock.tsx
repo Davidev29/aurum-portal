@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   ChevronDown,
   FileText,
-  KeyRound,
   Loader2,
   Receipt,
   RefreshCw,
@@ -41,8 +40,6 @@ function PassoIcon({ passo }: { passo: BuscaPasso }) {
 
 function modeloIcone(modelo: string): React.ReactNode {
   if (modelo === 'nfse') return <Receipt className="h-3 w-3" aria-hidden />
-  if (modelo === 'saidaNfe' || modelo === 'saidaNfce' || modelo === 'saida')
-    return <KeyRound className="h-3 w-3" aria-hidden />
   return <FileText className="h-3 w-3" aria-hidden />
 }
 
@@ -50,9 +47,6 @@ const MODELO_LABEL: Record<string, string> = {
   nfe: 'NF-e',
   cte: 'CT-e',
   nfse: 'NFS-e',
-  saidaNfe: 'Saída',
-  saidaNfce: 'Saída',
-  saida: 'Saída',
 }
 
 export function BuscaNotasDock() {
@@ -68,8 +62,6 @@ export function BuscaNotasDock() {
   const empresas = useBuscaNotasStore((s) => s.empresas)
   const ordem = useBuscaNotasStore((s) => s.ordem)
   const limpar = useBuscaNotasStore((s) => s.limpar)
-  const sigaResultado = useBuscaNotasStore((s) => s.sigaResultado)
-  const abrirSigaModal = useBuscaNotasStore((s) => s.abrirSigaModal)
 
   const derivados = React.useMemo(() => {
     const passoRodando = passos.find((p) => p.status === 'rodando')
@@ -120,19 +112,6 @@ export function BuscaNotasDock() {
         >
           {totalNotas}
         </span>
-        {sigaResultado ? (
-          <Button
-            size="sm"
-            variant="outline"
-            aria-label="Ver chaves descobertas no SIGA"
-            title="Ver chaves descobertas no SIGA"
-            onClick={() => abrirSigaModal()}
-            className="h-6 gap-1 px-2 text-[9.5px]"
-          >
-            <KeyRound className="h-3 w-3" aria-hidden />
-            Ver chaves
-          </Button>
-        ) : null}
         <Button
           size="icon-xs"
           variant="ghost"

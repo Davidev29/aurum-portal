@@ -4,17 +4,7 @@ import * as React from 'react'
 import Link from 'next/link'
 import dynamic from 'next/dynamic'
 import { useQueryClient } from '@tanstack/react-query'
-import {
-  Building2,
-  FileText,
-  Inbox,
-  KeyRound,
-  Loader2,
-  RefreshCw,
-  ShieldCheck,
-  Upload,
-  X,
-} from 'lucide-react'
+import { Building2, FileText, Inbox, Loader2, RefreshCw, ShieldCheck, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { AppShell } from '@/components/app-shell'
 import { PageHeader } from '@/components/page-header'
@@ -36,7 +26,6 @@ import {
 import { DfeCombobox } from '@/components/dfe/dfe-combobox'
 import { formatCnpjFull } from '@/lib/dfe-format'
 import { aurumBitPortal } from '@/lib/api'
-import { dfeSaidasImportar } from '@/lib/dfe-api'
 import { useDfeCounts, useDfeSync } from '@/lib/dfe-queries'
 import { useNfseColetasCounts } from '@/lib/nfse-queries'
 import { useDfeSyncStore } from '@/lib/dfe-sync-store'
@@ -77,10 +66,6 @@ function parseTipo(value: string | null): Tipo {
   return TIPOS.some((item) => item.value === value) ? (value as Tipo) : 'todos'
 }
 
-const DfeRecoveryDialog = dynamic(
-  () => import('@/components/dfe/dfe-recovery-dialog').then((m) => m.DfeRecoveryDialog),
-  { ssr: false },
-)
 const DfeRelatoriosDialog = dynamic(
   () => import('@/components/dfe/dfe-relatorios-dialog').then((m) => m.DfeRelatoriosDialog),
   { ssr: false },
@@ -159,48 +144,12 @@ export default function CentralNotasFiscaisPage() {
   )
   const pjClientsCount = pjClients.length
 
-  // Notas EMITIDAS (SAÍDA): a distribuição nacional não entrega a NF-e ao
-  // emitente (NT 2014.002) — importação manual dos XMLs.
-  const [saidasBusy, setSaidasBusy] = React.useState<'importar' | null>(null)
-  const [recoveryOpen, setRecoveryOpen] = React.useState(false)
   const [relatorioOpen, setRelatorioOpen] = React.useState(false)
   const [buscaOpen, setBuscaOpen] = React.useState(false)
   const queryClient = useQueryClient()
   const refreshDfeQueries = React.useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: ['dfe'] })
   }, [queryClient])
-
-  const requireSelectedCompany = React.useCallback((): string | null => {
-    if (!selectedClient) {
-      toast.warning('Selecione uma empresa no filtro', {
-        description:
-          'A coleta de notas emitidas é por empresa (certificado da própria emitente). Use "Filtrar empresa" e escolha o cliente.',
-      })
-      return null
-    }
-    return selectedClient.id
-  }, [selectedClient])
-
-  const handleImportSaidas = React.useCallback(async () => {
-    const companyId = requireSelectedCompany()
-    if (!companyId) return
-    setSaidasBusy('importar')
-    try {
-      const res = await dfeSaidasImportar(companyId)
-      if (res.cancelado) return
-      const total = res.importados + res.atualizados
-      toast.success('Notas emitidas importadas', {
-        description: `${total} nota(s) de saída incorporada(s) · ${res.duplicados} duplicada(s) · ${res.rejeitados.length} rejeitada(s) (emitente divergente/inválida).`,
-      })
-    } catch (err) {
-      toast.error('Falha ao importar notas emitidas', {
-        description: (err as Error)?.message ?? 'Tente novamente.',
-      })
-    } finally {
-      setSaidasBusy(null)
-      refreshDfeQueries()
-    }
-  }, [requireSelectedCompany, refreshDfeQueries])
 
   // Busca de novas notas (todos os modelos): abre o diálogo de opções
   // (empresa, documentos, período). O orquestrador roda fora da tela, então
@@ -406,34 +355,6 @@ export default function CentralNotasFiscaisPage() {
               </Button>
 
               <span aria-hidden className="h-5 w-px shrink-0 bg-[var(--pv-border)]" />
-
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={saidasBusy !== null || dfeAvailable !== true}
-                onClick={handleImportSaidas}
-                title="Importa XML/ZIP de NF-e emitidas (baixados do portal ou exportados do emissor) para a empresa selecionada"
-                aria-label="Importar notas emitidas"
-              >
-                {saidasBusy === 'importar' ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Upload className="h-4 w-4" />
-                )}
-                <span>Importar</span>
-              </Button>
-
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={dfeAvailable !== true}
-                onClick={() => setRecoveryOpen(true)}
-                title="Baixar notas por chave de acesso ou recuperar períodos antigos (fila controlada por item)"
-                className="shrink-0"
-              >
-                <KeyRound className="h-4 w-4" />
-                <span>Recuperar</span>
-              </Button>
 
               {dfeAvailable === true ? <DfeCollectionHealthPanel companyId={clientId} /> : null}
 
@@ -666,11 +587,6 @@ export default function CentralNotasFiscaisPage() {
     <AppShell>
       {header}
       {content}
-      <DfeRecoveryDialog
-        open={recoveryOpen}
-        onOpenChange={setRecoveryOpen}
-        initialCompanyId={clientId}
-      />
       {relatorioOpen ? (
         <DfeRelatoriosDialog
           key={`relatorio-${clientId || 'todas'}`}

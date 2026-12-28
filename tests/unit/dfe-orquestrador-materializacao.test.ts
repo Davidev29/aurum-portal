@@ -213,7 +213,7 @@ describe('materialização e reaper do ledger', () => {
 
       const resumo = materializarCasos(db, AGORA)
       expect(resumo).toEqual({
-        casosCriados: 4,
+        casosCriados: 3,
         reaperEstacionados: 0,
         reaperConciliados: 0,
       })
@@ -316,33 +316,6 @@ describe('materialização e reaper do ledger', () => {
     }
   })
 
-  it('reaper estaciona competência em erro crônico com recheck de 6 h', () => {
-    const { db, companyId, fechar } = cenario()
-    try {
-      inserirCompetencia(db, companyId, {
-        status: 'erro',
-        attempts: 8,
-        nextRetryAt: null,
-      })
-
-      expect(materializarCasos(db, AGORA)).toEqual({
-        casosCriados: 1,
-        reaperEstacionados: 1,
-        reaperConciliados: 0,
-      })
-      const caso = getPorIdentidade(db, `competencia:${companyId}:producao:55:2026-11:SAIDA`)
-      expect(caso).toMatchObject({
-        estado: 'estacionado',
-        motivo: 'competencia-erro-cronico',
-        proximoEm: MAIS_6H,
-      })
-
-      expect(materializarCasos(db, AGORA).reaperEstacionados).toBe(0)
-    } finally {
-      fechar()
-    }
-  })
-
   it('reaper estaciona job legado do portal sem retry com recheck de 48 h', () => {
     const { db, companyId, fechar } = cenario()
     try {
@@ -379,35 +352,6 @@ describe('materialização e reaper do ledger', () => {
       expect(resumo.casosCriados).toBe(501)
       // Segunda ronda: tudo já tem caso, nada é relido.
       expect(materializarCasos(db, AGORA, { limite: 100 }).casosCriados).toBe(0)
-    } finally {
-      fechar()
-    }
-  })
-
-  it('reaper estaciona caso ativo de competência já terminal por 7 dias', () => {
-    const { db, companyId, fechar } = cenario()
-    try {
-      inserirCompetencia(db, companyId, { status: 'sem-dados' })
-      const { caso } = ensure(
-        db,
-        {
-          tipo: 'competencia',
-          companyId,
-          modelo: '55',
-          competencia: '2026-11',
-          direcao: 'SAIDA',
-        },
-        AGORA,
-      )
-      const mais7Dias = '2026-12-26T12:00:00.000Z'
-      expect(materializarCasos(db, AGORA).reaperEstacionados).toBe(1)
-      expect(getById(db, caso.id)).toMatchObject({
-        estado: 'estacionado',
-        motivo: 'competencia-terminal:sem-dados',
-        proximoEm: mais7Dias,
-      })
-      // Já estacionado e fora do prazo: não reestaciona nem volta ao laço.
-      expect(materializarCasos(db, AGORA).reaperEstacionados).toBe(0)
     } finally {
       fechar()
     }

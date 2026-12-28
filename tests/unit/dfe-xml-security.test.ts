@@ -5,7 +5,6 @@ import { DOMParser, XMLSerializer } from '@xmldom/xmldom'
 import type { Document as XmlDocument, Element as XmlElement } from '@xmldom/xmldom'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { parseProcNFe } from '../../electron/main/dfe/dfe-parser'
-import { extractZipEntries } from '../../electron/main/dfe/dfe-saida-ingest'
 import {
   assertSafeXml,
   canonicalizeXmlElement,
@@ -384,17 +383,5 @@ describe('DF-e XML inseguro — DOCTYPE/ENTITY', () => {
     const xml = '<a><!ENTITY x "y"></a>'
     expect(assertSafeXml(xml)).toEqual({ ok: false, reason: 'entity' })
     expect(verifyDfeXmlSignature(xml).reason).toBe('xml_com_entity')
-  })
-})
-
-describe('DF-e ZIP — zip bomb', () => {
-  it('ignora entrada cujo deflate real passa do teto e mantém as demais', () => {
-    const zip = zipDeflate([
-      { name: 'bomb.xml', data: Buffer.alloc(4096, 0x41), declaredSize: 32 },
-      { name: 'ok.xml', data: Buffer.from('<x/>') },
-    ])
-    // Teto pequeno: o cabeçalho mente (32 bytes), o inflate real tem 4 KB.
-    const entries = extractZipEntries(zip, 1024)
-    expect(entries.map((entry) => entry.name)).toEqual(['ok.xml'])
   })
 })

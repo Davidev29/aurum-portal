@@ -6,8 +6,6 @@ import type { AppSettings } from '../../../shared/types'
 import type { AppDatabase } from '../db/database'
 import { resolveDfeTransportsAsync } from './dfe-transport'
 import { fetchCompleteXmlByChaveDetailed, ingerirXmlCompletoDfe } from './dfe-sync'
-import { baixarXmlSvrsComLimite } from './dfe-svrs-consumo'
-import type { SvrsDownloadXmlResult } from './svrs-download-xml-client'
 import {
   claim,
   enqueue,
@@ -15,15 +13,21 @@ import {
   listDue,
   parseChavesNfe,
   patchUnlessCancelled,
-  reabrirBloqueiosSvrs,
   resetStaleConsultando,
   type DfeChaveJob,
 } from './repositories/dfe-chave-jobs'
 import * as nsuRepo from './repositories/dfe-nsu-control'
-import { portalBloqueadoAte } from './repositories/dfe-portal-consumo'
 import { classificarCStat } from './dfe-error-classification'
 import { withCompanyLease } from './dfe-company-lease'
-import type { MandatoRuntime } from './dfe-saida-status'
+interface MandatoRuntime {
+  estado(companyId: string): {
+    pausada?: boolean
+    modo?: string
+    bloqueada?: boolean
+    motivo?: string
+  }
+  recheckEm(nowMs: number): string
+}
 import { sanitizeDfePortalError } from './dfe-error-sanitize'
 import { registrar as registrarCenso } from './repositories/dfe-erro-censo'
 import {
@@ -68,11 +72,6 @@ export interface DfeChaveRecoveryDeps {
   maxPerRun?: number
   /** Injetável em teste; default `resolveDfeTransportsAsync` do cofre. */
   resolveTransports?: (companyId: string) => Promise<DfeChaveTransporte[]>
-  /** Seam de teste: download no Portal SVRS (default: cliente real mTLS). */
-  baixarXmlSvrs?: (input: {
-    fetchImpl: typeof fetch
-    chave: string
-  }) => Promise<SvrsDownloadXmlResult>
   /** Intervalo entre chaves (default 0; o worker passa ~1500 ms). */
   pacingMs?: number
   rootPath?: string
@@ -180,17 +179,6 @@ async function runChaveRecoveryInternal(
   const nowMs = deps.now?.() ?? Date.now()
   const nowIso = new Date(nowMs).toISOString()
   const db = deps.db
-  // Reparo do histórico: bloqueio de IP do SVRS não é "sem acesso" definitivo.
-  try {
-    reabrirBloqueiosSvrs(db, nowIso, portalBloqueadoAte(db, nowMs))
-  } catch {
-    /* reparo best-effort */
-  }
-  // Enquanto o portal estiver bloqueado (lock real no orçamento), a lane de
-  // chaves não roda: nenhuma consulta sai e o bloqueio só melhora.
-  if (portalBloqueadoAte(db, nowMs)) {
-    return vazio('portal-bloqueado')
-  }
   const maxPerRun = Math.max(1, Math.min(deps.maxPerRun ?? 5, 50))
 
   resetStaleConsultando(db, new Date(nowMs - STALE_CONSULTANDO_MS).toISOString())
@@ -383,8 +371,8 @@ async function processarJob(
   patchUnlessCancelled(db, job.id, { status: 'consultando', cnpj: transport.cnpj })
 
   // DF-e inútil por contrato: nota própria (H172) ou modelo ≠ 55 (H122).
-  // Nesses casos o Portal SVRS é a via primária e o backoff 656 do DF-e não
-  // pode bloquear o download.
+  // Nesses casos a distribuição não entrega o XML; o job é classificado como
+  // sem_acesso/nao_distribuivel sem backoff 656 do DF-e.
   const modeloDaChave = job.chaveAcesso.slice(20, 22)
   const dfeInutil = transport.cnpj === emitenteDaChave || modeloDaChave !== '55'
   let res: Awaited<ReturnType<typeof fetchCompleteXmlByChaveDetailed>> | null = null
@@ -423,148 +411,15 @@ async function processarJob(
     }
   }
 
-  // Portal SVRS por certificado: cobre o emitente (641) e a NFC-e (618), que a
-  // distribuição nunca entrega. É a via autônoma das notas próprias.
-  let svrsDetalhe: string | null = null
-  // Resultado REAL do SVRS: quando a DF-e é inútil por contrato, é ele quem
-  // decide o status do job — nunca um genérico derivado do modelo da chave.
-  let svrsResult: SvrsDownloadXmlResult | null = null
-  const tentarSvrs =
-    !res ||
-    res.outcome === 'sem-acesso' ||
-    res.outcome === 'nao-distribuivel' ||
-    res.outcome === 'nao-encontrado'
-  if (tentarSvrs) {
-    const baixar = deps.baixarXmlSvrs ?? ((svrsInput) => baixarXmlSvrsComLimite(db, svrsInput))
-    try {
-      const svrs = await baixar({ fetchImpl: transport.fetchImpl, chave: job.chaveAcesso })
-      if (svrs.status === 'xml' && svrs.xml) {
-        const ing = await ingerirXmlCompletoDfe({
-          db,
-          companyId: job.companyId,
-          cnpjConsulta: transport.cnpj,
-          chaveSolicitada: job.chaveAcesso,
-          xml: svrs.xml,
-          rootPath,
-          ambiente: 'producao',
-        })
-        if (ing.saved) {
-          patchUnlessCancelled(db, job.id, {
-            status: 'baixado',
-            attempts: job.attempts + 1,
-            cstat: 'svrs',
-            documentId: ing.documentId ?? null,
-            lastError: null,
-            nextRetryAt: null,
-          })
-          return { status: 'baixado', saved: true, detail: 'portal-svrs' }
-        }
-        if (ing.quarentena) {
-          // XML rejeitado pelo ponto único (assinatura/DV/posse): NÃO é retry
-          // cego. Estaciona com motivo explícito e sem retry automático; a
-          // retomada é reenfileirar a chave (reabrir) depois de corrigir a
-          // origem. Nunca terminal silencioso: o motivo fica em lastError.
-          patchUnlessCancelled(db, job.id, {
-            status: 'erro',
-            attempts: MAX_ATTEMPTS_ERRO,
-            cstat: 'quarentena',
-            nextRetryAt: null,
-            lastError: `quarentena: ${ing.reason ?? 'XML rejeitado na ingestão'}`,
-          })
-          return { status: 'erro', detail: 'quarentena-svrs' }
-        }
-        svrsDetalhe = `xml-nao-arquivado: ${ing.reason ?? 'XML do portal não arquivado'}`
-      } else if (svrs.status === 'bloqueado') {
-        // Excesso de consultas no portal: circuit breaker durável no job e
-        // no processo; interrompe o lote para não piorar o bloqueio.
-        // O próximo retry usa o bloqueio REAL (svrs.bloqueadoAte), não +1h.
-        const bloqueadoAte = svrs.bloqueadoAte ?? new Date(nowMs + HORA_MS).toISOString()
-        patchUnlessCancelled(db, job.id, {
-          status: 'bloqueado',
-          attempts: job.attempts,
-          nextRetryAt: bloqueadoAte,
-          lastError: `Portal SVRS: ${svrs.mensagem ?? 'bloqueado por excesso de consultas'}`,
-        })
-        return { status: 'bloqueado', detail: 'svrs-bloqueado', stopBatch: true }
-      } else {
-        svrsResult = svrs
-        svrsDetalhe = `${svrs.status}: ${svrs.mensagem ?? svrs.status}`
-      }
-    } catch (err) {
-      // Falha de rede/5xx do portal não pode virar espera de 48/72 h: é transitória.
-      const detalheErro = sanitizeDfePortalError(
-        err instanceof Error ? err.message : String(err),
-        300,
-      )
-      svrsResult = { status: 'erro', xml: null, mensagem: detalheErro, httpStatus: 0 }
-      svrsDetalhe = detalheErro
-    }
-  }
-
-  // DF-e inútil por contrato (nota própria ou modelo ≠ 55): o desfecho do
-  // SVRS é o status real do job. Captcha estaciona como `requer_humano`
-  // (nunca retry automático); não-encontrado conta tentativas até o teto;
-  // sem-acesso aguarda a janela longa com o motivo do portal no registro.
-  if (!res && svrsResult && svrsResult.status !== 'erro') {
-    const attemptsSvrs = job.attempts + 1
-    if (svrsResult.status === 'captcha') {
-      patchUnlessCancelled(db, job.id, {
-        status: 'requer_humano',
-        attempts: attemptsSvrs,
-        cstat: 'captcha-svrs',
-        nextRetryAt: null,
-        lastError: `Portal SVRS exigiu captcha: intervenção humana necessária.${svrsResult.mensagem ? ` ${svrsResult.mensagem}` : ''}`,
-      })
-      return { status: 'requer_humano', detail: 'svrs-captcha', stopBatch: true }
-    }
-    if (svrsResult.status === 'nao-encontrado') {
-      const terminal = attemptsSvrs >= MAX_ATTEMPTS_NAO_ENCONTRADO
-      patchUnlessCancelled(db, job.id, {
-        status: terminal ? 'nao_encontrado' : 'erro',
-        attempts: attemptsSvrs,
-        cstat: 'svrs',
-        nextRetryAt: terminal ? null : new Date(nowMs + backoffMs(attemptsSvrs)).toISOString(),
-        lastError: `Portal SVRS: ${svrsResult.mensagem ?? 'documento não localizado no portal'}`,
-      })
-      return { status: terminal ? 'nao_encontrado' : 'erro', detail: 'svrs-nao-encontrado' }
-    }
-    if (svrsResult.status === 'sem-acesso') {
-      patchUnlessCancelled(db, job.id, {
-        status: 'sem_acesso',
-        attempts: attemptsSvrs,
-        cstat: 'svrs',
-        nextRetryAt: new Date(nowMs + 48 * HORA_MS).toISOString(),
-        lastError: `Portal SVRS: ${svrsResult.mensagem ?? 'certificado sem relação com a nota'}`,
-      })
-      return { status: 'sem_acesso', detail: 'svrs-sem-acesso' }
-    }
-  }
-
   if (!res) {
-    // Sem resposta do DF-e e o SVRS falhou de forma transitória: retry curto
-    // com backoff, nunca a espera longa de "sem acesso".
-    if (svrsResult?.status === 'erro') {
-      const attempts = job.attempts + 1
-      const terminal = attempts >= MAX_ATTEMPTS_ERRO
-      patchUnlessCancelled(db, job.id, {
-        status: 'erro',
-        attempts,
-        nextRetryAt: terminal ? null : new Date(nowMs + backoffMs(attempts)).toISOString(),
-        lastError: sanitizeDfePortalError(
-          `Portal SVRS indisponível: ${svrsDetalhe ?? 'falha transitória'}`,
-          500,
-        ),
-      })
-      return { status: 'erro', detail: 'svrs-transitorio' }
-    }
     res = {
       saved: false,
       cStat: '',
       outcome: modeloDaChave !== '55' ? 'nao-distribuivel' : 'sem-acesso',
       reason:
         modeloDaChave !== '55'
-          ? 'Modelo não distribuível por consChNFe; XML buscado no Portal SVRS.'
-          : 'NF-e indisponível para o emitente (641); XML buscado no Portal SVRS.',
+          ? 'Modelo não distribuível por consChNFe.'
+          : 'NF-e indisponível para o emitente (641).',
     }
   }
 
@@ -613,7 +468,7 @@ async function processarJob(
         attempts,
         cstat: res.cStat,
         nextRetryAt: new Date(nowMs + 48 * HORA_MS).toISOString(),
-        lastError: `${res.reason ?? 'NF-e indisponível para o emitente (641).'}${svrsDetalhe ? ` Portal SVRS: ${svrsDetalhe}` : ''}`,
+        lastError: `${res.reason ?? 'NF-e indisponível para o emitente (641).'}`,
       })
       return { status: 'sem_acesso', detail: res.reason }
 
@@ -623,7 +478,7 @@ async function processarJob(
         attempts,
         cstat: res.cStat,
         nextRetryAt: new Date(nowMs + 72 * HORA_MS).toISOString(),
-        lastError: `${res.reason ?? 'Chave não distribuível por consChNFe.'}${svrsDetalhe ? ` Portal SVRS: ${svrsDetalhe}` : ''}`,
+        lastError: `${res.reason ?? 'Chave não distribuível por consChNFe.'}`,
       })
       return { status: 'nao_distribuivel', detail: res.reason }
 
@@ -662,7 +517,7 @@ async function processarJob(
           attempts,
           cstat: res.cStat,
           nextRetryAt: null,
-          lastError: `${res.reason ?? 'Documento não localizado na distribuição.'}${svrsDetalhe ? ` Portal SVRS: ${svrsDetalhe}` : ''}`,
+          lastError: `${res.reason ?? 'Documento não localizado na distribuição.'}`,
         })
         return { status: 'nao_encontrado', detail: res.reason }
       }
@@ -671,7 +526,7 @@ async function processarJob(
         attempts,
         cstat: res.cStat,
         nextRetryAt: new Date(nowMs + backoffMs(attempts)).toISOString(),
-        lastError: `${res.reason ?? 'Documento não localizado na distribuição.'}${svrsDetalhe ? ` Portal SVRS: ${svrsDetalhe}` : ''}`,
+        lastError: `${res.reason ?? 'Documento não localizado na distribuição.'}`,
       })
       return { status: 'erro', detail: res.reason }
     }

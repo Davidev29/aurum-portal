@@ -16,12 +16,10 @@ import {
   dfeChaveJobs,
   dfeDocuments,
   dfePortalJobs,
-  dfeSigaCompetencias,
   dfeStatusChecks,
   type DfeChaveJobRow,
   type DfeDocumentRow,
   type DfePortalJobRow,
-  type DfeSigaCompetenciaRow,
   type DfeStatusCheckRow,
 } from '../../db/schema'
 import {
@@ -47,11 +45,9 @@ import { estadoEhTerminal, identidadeCaso, type CasoEstado } from './tipos'
 
 const HORA_MS = 60 * 60_000
 const RECHECK_FILA_ERRO_MS = 24 * HORA_MS
-const RECHECK_COMPETENCIA_MS = 6 * HORA_MS
 const RECHECK_PORTAL_MS = 48 * HORA_MS
 const RECHECK_TERMINAL_MS = 7 * 24 * HORA_MS
 const LIMITE_ERRO_CRONICO = 5
-const LIMITE_COMPETENCIA_CRONICA = 8
 const LIMITE_PADRAO = 500
 const LIMITE_MAXIMO = 5000
 /**
@@ -62,7 +58,6 @@ const LIMITE_MAXIMO = 5000
 const MAX_PAGINAS_POR_FONTE = 100
 
 /** Status terminais das filas: não geram caso nem entram no reaper. */
-const COMPETENCIA_TERMINAIS = ['concluido', 'sem-dados', 'cancelado'] as const
 const CHAVE_TERMINAIS = ['baixado', 'evento', 'nao_encontrado', 'cancelado'] as const
 const PORTAL_ESTACIONAVEIS = ['captcha', 'erro'] as const
 
@@ -226,14 +221,12 @@ function conciliarCaso(
 
 interface TrabalhoEmpresa {
   companyId: string
-  competencias: DfeSigaCompetenciaRow[]
   chaveJobs: DfeChaveJobRow[]
   documentos: DfeDocumentRow[]
   statusChecks: DfeStatusCheckRow[]
   portalJobs: DfePortalJobRow[]
   /** Linhas de status terminal que ainda têm caso ativo devido. */
   chaveJobsTerminais: DfeChaveJobRow[]
-  competenciasTerminais: DfeSigaCompetenciaRow[]
 }
 
 function trabalhoDe(trabalhos: Map<string, TrabalhoEmpresa>, companyId: string): TrabalhoEmpresa {
@@ -241,13 +234,11 @@ function trabalhoDe(trabalhos: Map<string, TrabalhoEmpresa>, companyId: string):
   if (atual) return atual
   const novo: TrabalhoEmpresa = {
     companyId,
-    competencias: [],
     chaveJobs: [],
     documentos: [],
     statusChecks: [],
     portalJobs: [],
     chaveJobsTerminais: [],
-    competenciasTerminais: [],
   }
   trabalhos.set(companyId, novo)
   return novo
@@ -292,20 +283,6 @@ function casoDaChave(
   return getPorIdentidade(db, identidadeCaso({ tipo: 'chave', companyId, ambiente, chaveAcesso }))
 }
 
-function casoDaCompetencia(db: AppDatabase, linha: DfeSigaCompetenciaRow): DfeColetaCaso | null {
-  return getPorIdentidade(
-    db,
-    identidadeCaso({
-      tipo: 'competencia',
-      companyId: linha.companyId,
-      ambiente: 'producao',
-      modelo: linha.modelo,
-      competencia: linha.competencia,
-      direcao: linha.tipoOperacao,
-    }),
-  )
-}
-
 /**
  * Projeta as fontes e roda o reaper de uma empresa. Chamada dentro de uma
  * transação por empresa; os contadores voltam para o resumo global.
@@ -318,22 +295,6 @@ function processarEmpresa(
   const resumo = resumoVazio()
 
   // --- Projeção: toda linha não-terminal tem caso ativo ---------------------
-  for (const linha of trabalho.competencias) {
-    const { created } = ensure(
-      db,
-      {
-        tipo: 'competencia',
-        companyId: linha.companyId,
-        modelo: linha.modelo,
-        competencia: linha.competencia,
-        direcao: linha.tipoOperacao,
-        proximoEm: linha.nextRetryAt ?? agoraIso,
-      },
-      agoraIso,
-    )
-    if (created) resumo.casosCriados += 1
-  }
-
   for (const linha of trabalho.chaveJobs) {
     const { created } = ensure(
       db,
@@ -397,25 +358,6 @@ function processarEmpresa(
         RECHECK_FILA_ERRO_MS,
         `reaper:chave:${linha.id}:estacionado`,
         marcador,
-        agoraIso,
-      )
-    ) {
-      resumo.reaperEstacionados += 1
-    }
-  }
-
-  for (const linha of trabalho.competencias) {
-    if (linha.status !== 'erro' || linha.attempts < LIMITE_COMPETENCIA_CRONICA) continue
-    const caso = casoDaCompetencia(db, linha)
-    if (!caso) continue
-    if (
-      estacionarCaso(
-        db,
-        caso,
-        'competencia-erro-cronico',
-        RECHECK_COMPETENCIA_MS,
-        `reaper:competencia:${linha.id}:estacionado`,
-        { fonte: 'dfe_siga_competencias', status: linha.status, tentativas: linha.attempts },
         agoraIso,
       )
     ) {
@@ -491,24 +433,6 @@ function processarEmpresa(
     }
   }
 
-  for (const linha of trabalho.competenciasTerminais) {
-    const caso = casoDaCompetencia(db, linha)
-    if (!caso || estadoEhTerminal(caso.estado)) continue
-    if (
-      estacionarCaso(
-        db,
-        caso,
-        `competencia-terminal:${linha.status}`,
-        RECHECK_TERMINAL_MS,
-        `reaper:competencia-terminal:${linha.id}:estacionado`,
-        { fonte: 'dfe_siga_competencias', status: linha.status, tentativas: linha.attempts },
-        agoraIso,
-      )
-    ) {
-      resumo.reaperEstacionados += 1
-    }
-  }
-
   return resumo
 }
 
@@ -531,42 +455,6 @@ export function materializarCasos(
   const trabalhos = new Map<string, TrabalhoEmpresa>()
 
   // --- Fontes não-terminais: paginadas até esvaziar (sem teto fixo de 500) ---
-  const competencias = paginarPorId(
-    (ultimoId, limitePagina) =>
-      db
-        .select()
-        .from(dfeSigaCompetencias)
-        .where(
-          and(
-            notInArray(dfeSigaCompetencias.status, [...COMPETENCIA_TERMINAIS]),
-            sql`(
-              NOT EXISTS (
-                SELECT 1 FROM dfe_coleta_casos c
-                WHERE c.identidade = 'competencia:' || ${dfeSigaCompetencias.companyId} || ':producao:' || ${dfeSigaCompetencias.modelo} || ':' || ${dfeSigaCompetencias.competencia} || ':' || ${dfeSigaCompetencias.tipoOperacao}
-              )
-              OR (
-                ${dfeSigaCompetencias.status} = 'erro'
-                AND ${dfeSigaCompetencias.attempts} >= ${LIMITE_COMPETENCIA_CRONICA}
-                AND NOT EXISTS (
-                  SELECT 1 FROM dfe_coleta_casos c
-                  WHERE c.identidade = 'competencia:' || ${dfeSigaCompetencias.companyId} || ':producao:' || ${dfeSigaCompetencias.modelo} || ':' || ${dfeSigaCompetencias.competencia} || ':' || ${dfeSigaCompetencias.tipoOperacao}
-                    AND c.estado IN ('estacionado', 'resolvido', 'fundido', 'cancelado')
-                )
-              )
-            )`,
-            ...(empresas ? [inArray(dfeSigaCompetencias.companyId, empresas)] : []),
-            ...(ultimoId ? [gt(dfeSigaCompetencias.id, ultimoId)] : []),
-          ),
-        )
-        .orderBy(asc(dfeSigaCompetencias.id))
-        .limit(limitePagina)
-        .all(),
-    limite,
-  )
-  for (const linha of competencias) {
-    trabalhoDe(trabalhos, linha.companyId).competencias.push(linha)
-  }
-
   const chaveJobs = paginarPorId(
     (ultimoId, limitePagina) =>
       db
@@ -715,30 +603,6 @@ export function materializarCasos(
   )
   for (const linha of chaveJobsTerminais) {
     trabalhoDe(trabalhos, linha.companyId).chaveJobsTerminais.push(linha)
-  }
-
-  const competenciasTerminais = paginarPorId(
-    (ultimoId, limitePagina) =>
-      db
-        .select()
-        .from(dfeSigaCompetencias)
-        .where(
-          and(
-            inArray(dfeSigaCompetencias.status, [...COMPETENCIA_TERMINAIS]),
-            casosAtivosDevidos(
-              sql`'competencia:' || ${dfeSigaCompetencias.companyId} || ':producao:' || ${dfeSigaCompetencias.modelo} || ':' || ${dfeSigaCompetencias.competencia} || ':' || ${dfeSigaCompetencias.tipoOperacao}`,
-            ),
-            ...(empresas ? [inArray(dfeSigaCompetencias.companyId, empresas)] : []),
-            ...(ultimoId ? [gt(dfeSigaCompetencias.id, ultimoId)] : []),
-          ),
-        )
-        .orderBy(asc(dfeSigaCompetencias.id))
-        .limit(limitePagina)
-        .all(),
-    limite,
-  )
-  for (const linha of competenciasTerminais) {
-    trabalhoDe(trabalhos, linha.companyId).competenciasTerminais.push(linha)
   }
 
   const ordenados = [...trabalhos.values()].sort((a, b) => a.companyId.localeCompare(b.companyId))

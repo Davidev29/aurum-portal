@@ -153,9 +153,6 @@ export function identidadeCaso(input: {
 // ---------------------------------------------------------------------------
 
 export type EspecialistaId =
-  | 'sessao-siga'
-  | 'coleta-competencias'
-  | 'oraculo-conciliacao'
   | 'aquisicao-xml'
   | 'reparador-sessao'
   | 'reparador-contrato'
@@ -165,7 +162,7 @@ export type EspecialistaId =
   | 'verificacao-status'
   | 'verificador'
 
-export type DimensaoOrcamento = 'sefaz' | 'svrs' | 'siga' | 'certificado' | 'empresa'
+export type DimensaoOrcamento = 'sefaz' | 'certificado' | 'empresa'
 
 export interface ReservaOrcamento {
   dimensao: DimensaoOrcamento

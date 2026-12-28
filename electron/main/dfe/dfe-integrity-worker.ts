@@ -323,14 +323,6 @@ export interface DfeWorkerStatus {
   lastSweepResult: DfeIntegritySweepResult | null
   /** Última ronda: desfecho de cada CNPJ consultado/adiado. */
   lastSweepPerCnpj?: DfeCnpjSweepResult[]
-  /** Cobertura de notas emitidas (SAÍDA) por status (worker autônomo). */
-  saidaCoverage?: {
-    pendentes: number
-    solicitados: number
-    baixados: number
-    semMovimento: number
-    erros: number
-  }
 }
 
 interface WorkerRuntimeState {

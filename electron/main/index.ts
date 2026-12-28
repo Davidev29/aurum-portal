@@ -40,19 +40,9 @@ import { startPurgeScheduler } from './files/purge'
 import { startObligationReminderScheduler } from './notifications/obligations-scheduler'
 import { startDfeIntegrityWorker } from './dfe/dfe-integrity-worker'
 import { isAppVaultUnlocked } from './app-lock-state'
-import { startDfePortalWorker } from './dfe/dfe-portal-worker'
-import { resolverIpPortal } from './dfe/repositories/dfe-portal-consumo'
-import { startDfeSigaAutomatico } from './dfe/dfe-siga-automatica-worker'
-import {
-  criarMandatoRuntime,
-  criarRuntimeOrquestrador,
-  envolverSettingsComPausaGlobal,
-  modoOrquestradorDoAmbiente,
-} from './dfe/dfe-saida-status'
+// fluxo de saida antigo removido; entrada DF-e segue via dfe-sync/integrity worker
 import { createDfeVerifyPool } from './dfe/dfe-worker-client'
-import { criarEspecialistas } from './dfe/orquestrador/adaptadores'
-import { criarRegistro } from './dfe/orquestrador/registro-especialistas'
-import { startOrquestradorWorker } from './dfe/orquestrador/worker'
+
 import { logger, initLogger } from './logger'
 import { redactUrl } from './security/redaction'
 
@@ -149,9 +139,6 @@ if (!singleInstance) {
   let askingToClose = false
   let stopObligationReminders: (() => void) | null = null
   let stopDfeIntegrityWorkerFn: (() => Promise<void>) | null = null
-  let stopDfePortalWorkerFn: (() => Promise<void>) | null = null
-  let stopDfeSigaAutomaticoFn: (() => Promise<void>) | null = null
-  let stopOrquestradorFn: (() => Promise<void>) | null = null
   let shutdownCompleted = false
   let documentWatcherSupervisor: DocumentWatcherSupervisor | null = null
   let stopPurgeSchedulerFn: (() => void) | null = null
@@ -256,39 +243,6 @@ if (!singleInstance) {
     void (async () => {
       stopObligationReminders?.()
       stopObligationReminders = null
-      const stopPortal = stopDfePortalWorkerFn
-      stopDfePortalWorkerFn = null
-      if (stopPortal) {
-        await Promise.race([
-          stopPortal().catch(() => undefined),
-          new Promise<void>((resolve) => {
-            const timer = setTimeout(resolve, 10_000)
-            timer.unref?.()
-          }),
-        ])
-      }
-      const stopSigaAutomatico = stopDfeSigaAutomaticoFn
-      stopDfeSigaAutomaticoFn = null
-      if (stopSigaAutomatico) {
-        await Promise.race([
-          stopSigaAutomatico().catch(() => undefined),
-          new Promise<void>((resolve) => {
-            const timer = setTimeout(resolve, 10_000)
-            timer.unref?.()
-          }),
-        ])
-      }
-      const stopOrquestrador = stopOrquestradorFn
-      stopOrquestradorFn = null
-      if (stopOrquestrador) {
-        await Promise.race([
-          stopOrquestrador().catch(() => undefined),
-          new Promise<void>((resolve) => {
-            const timer = setTimeout(resolve, 10_000)
-            timer.unref?.()
-          }),
-        ])
-      }
       const stopDfe = stopDfeIntegrityWorkerFn
       stopDfeIntegrityWorkerFn = null
       if (stopDfe) {
@@ -560,153 +514,19 @@ if (!singleInstance) {
       // Worker de e-mail: outbox + sync IMAP enquanto o app está aberto.
       emailContainer?.start()
       if (getSettings(db).dfeModuleEnabled !== false) {
-        // Orquestrador autônomo da coleta de saída: `shadow` só observa e
-        // materializa; `on` despacha especialistas e assume as lanes antigas
-        // (dono único do agendamento). `off` desliga tudo.
-        const modoOrquestrador = modoOrquestradorDoAmbiente()
-        // Kill switch em runtime: todo worker DF-e lê os settings A CADA tick,
-        // então a pausa global vale no tick seguinte (sem reiniciar o app).
-        const getSettingsWorkers = envolverSettingsComPausaGlobal(db, () => getSettings(db))
-        // Fonte ÚNICA do estado efetivo por empresa (pausa + modo), compartilhada
-        // por TODAS as lanes: portal, chave, SIGA, status e orquestrador.
-        const mandato = criarMandatoRuntime({ db, modoAmbiente: modoOrquestrador })
         stopDfeIntegrityWorkerFn = startDfeIntegrityWorker({
           db,
-          getSettings: getSettingsWorkers,
+          getSettings: () => getSettings(db),
           isVaultUnlocked: isAppVaultUnlocked,
           broadcast,
           vault,
           ambiente: 'producao',
           runAtHour: 18,
           runAtMinute: 0,
-          // Catch-up de boot adiado (a ronda é longa e roda neste processo).
           bootDelayMs: 20_000,
-          // Fase CPU-local do sweep (hash/parse/PDF) em pool de worker_threads:
-          // a presença do executor liga o modo 'on' (env AURUMBIT_DFE_WORKER_MODE
-          // =off|shadow continua podendo desligar/degradar; falha do pool cai
-          // para o caminho inline). O stop() do worker encerra o pool antes do
-          // fechamento do banco no before-quit.
           verifyExecutor: createDfeVerifyPool(),
         })
-        // Fila do portal da SEFAZ-CE (chaves do SIGA / 641): uma chave após a
-        // outra por empresa, com lease único do certificado e sem captcha.
-        stopDfePortalWorkerFn = startDfePortalWorker({
-          db,
-          getSettings: getSettingsWorkers,
-          isVaultUnlocked: isAppVaultUnlocked,
-          vault,
-          broadcast,
-          audit: (type, entity, entityId, metadata) => {
-            try {
-              appendAuditEvent(db, { type, entity, entityId, metadata: metadata ?? {} })
-            } catch {
-              /* auditoria nunca bloqueia o worker */
-            }
-          },
-          bootDelayMs: 60_000,
-          // Saída só por SIGA + SVRS (decisão 18/dez/2026): o portal CE com
-          // captcha não é processado; a fila antiga é migrada para chaves.
-          enablePortalCe: false,
-          // Mesmo worker serial, mesmo A1: drena a fila de NF-e por chave
-          // (DF-e) e a verificação diária de status antes de dormir. As lanes
-          // ficam SEMPRE ligadas: o mandato por empresa decide quem roda
-          // (`shadow` = lane antiga; `on` = orquestrador; `off`/pausa = ninguém).
-          enableChaveRecovery: true,
-          // Usa a janela SVRS inteira no tick em vez de 1 chave a cada 2 min:
-          // a quota horária é o limite real e o lote para sozinho ao esgotá-la.
-          maxChavesPerTick: 10,
-          enableStatusCheck: true,
-          maxStatusPerTick: 20,
-          mandato,
-        })
-        // Coleta automática de chaves de saída (SAÍDA/EMISSOR) do SIGA:
-        // por empresa elegível, baixa o XLSX analítico, enfileira as chaves
-        // no portal CE e marca os documentos como COLETANDO. Sem fonte
-        // calibrada este tick registra "não-calibrada" e não faz nada.
-        stopDfeSigaAutomaticoFn = startDfeSigaAutomatico({
-          db,
-          getSettings: getSettingsWorkers,
-          isVaultUnlocked: isAppVaultUnlocked,
-          // Sessão SIGA invisível: autentica por certificado e executa a
-          // exportação XLSX/baixa o arquivo por dentro do app, sem UI.
-          sessions: manager ?? undefined,
-          broadcast,
-          audit: (tipo, entidade, entityId, metadata) => {
-            try {
-              appendAuditEvent(db, {
-                type: tipo,
-                entity: entidade,
-                entityId,
-                metadata: metadata ?? {},
-              })
-            } catch {
-              /* auditoria nunca bloqueia o worker */
-            }
-          },
-          bootDelayMs: 60_000,
-          tickMs: 6 * 60 * 60_000,
-          // Teto por tick com rotação: não saturar o SIGA com ~60 empresas.
-          maxEmpresas: 6,
-          rootPath: getSettings(db).filesRoot?.path,
-          // O mandato por empresa decide: `on` só planeja (o orquestrador
-          // executa), `shadow` planeja e executa, `off`/pausa não faz nada.
-          mandato,
-        })
-        if (modoOrquestrador !== 'off') {
-          const especialistas = criarEspecialistas({
-            db,
-            getSettings: () => getSettings(db),
-            isVaultUnlocked: isAppVaultUnlocked,
-            vault,
-            sessions: manager ?? undefined,
-            listarSessoes: () =>
-              manager?.list().map((s) => ({
-                id: s.id,
-                clientId: s.clientId,
-                status: s.status,
-              })) ?? [],
-            rootPath: getSettings(db).filesRoot?.path,
-            broadcast,
-            audit: (tipo, entidade, entityId, metadata) => {
-              try {
-                appendAuditEvent(db, {
-                  type: tipo,
-                  entity: entidade,
-                  entityId,
-                  metadata: metadata ?? {},
-                })
-              } catch {
-                /* auditoria nunca bloqueia o worker */
-              }
-            },
-            agora: () => new Date(),
-          })
-          // Mandato em runtime: pausa global por getSettings, pausa/modo por
-          // empresa no gate dos especialistas e modo reavaliado a cada tick
-          // pelo getter (o worker espalha `deps` a cada volta).
-          const runtimeOrquestrador = criarRuntimeOrquestrador({
-            db,
-            modoAmbiente: modoOrquestrador,
-            getSettings: () => getSettings(db),
-            especialistas: criarRegistro(especialistas),
-            mandato,
-          })
-          stopOrquestradorFn = startOrquestradorWorker({
-            db,
-            getSettings: runtimeOrquestrador.getSettings,
-            isVaultUnlocked: isAppVaultUnlocked,
-            agora: () => new Date(),
-            especialistas: runtimeOrquestrador.especialistas,
-            ipPortal: () => resolverIpPortal(),
-            get modo(): 'shadow' | 'on' {
-              return runtimeOrquestrador.modoAtual() === 'on' ? 'on' : 'shadow'
-            },
-            tickMs: 60_000,
-            bootDelayMs: 90_000,
-          })
-        }
       }
-
       // Watcher: o supervisor decide conforme a flag e a raiz atuais (sem
       // raiz ou com o módulo desligado ele simplesmente não inicia).
       if (filesContainer) documentWatcherSupervisor?.reconcile()
