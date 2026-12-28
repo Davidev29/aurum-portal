@@ -25,6 +25,9 @@ function competenciaDe(valor: string): string | null {
   return null
 }
 
+/** Ano inicial do SIGA (primeira competência suportada). */
+export const ANO_INICIO_SIGA = 2019
+
 /** Período da UI (ISO ou DD.MM.AAAA) → competências AAAA-MM, já ordenado. */
 export function normalizarPeriodo(
   periodo: PeriodoCompetencia | null | undefined,

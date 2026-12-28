@@ -1,7 +1,7 @@
 'use client'
 
 import * as React from 'react'
-import { AlertTriangle, Gauge, Loader2 } from 'lucide-react'
+import { AlertTriangle, Gauge } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -22,15 +22,6 @@ import {
 } from '@/components/ui/table'
 import type { DfeAutonomiaSnapshot } from '@/lib/dfe-api'
 import { useDfeOrquestradorAutonomia } from '@/lib/dfe-queries'
-
-/**
- * Painel de autonomia da coleta de saída: KPIs K1–K10 (medidos × não
- * medidos), censo aberto, motivos de estacionamento, fila e janela.
- *
- * Só consulta enquanto o diálogo está aberto (polling de 15 s no hook). Um KPI
- * `nao-medido` mostra o motivo e NUNCA um zero: a ausência de fonte não vira
- * número.
- */
 
 type Kpi = DfeAutonomiaSnapshot['kpis'][number]
 type Tom = 'ok' | 'alerta' | 'erro' | 'neutro'
@@ -83,6 +74,33 @@ const TONE_TEXT: Record<Tom, string> = {
   alerta: 'text-[var(--pv-warning)]',
   erro: 'text-[var(--pv-danger)]',
   neutro: 'text-[var(--pv-text)]',
+}
+
+function Contador({
+  rotulo,
+  valor,
+  tom = 'neutro',
+}: {
+  rotulo: string
+  valor: React.ReactNode
+  tom?: 'neutro' | 'ok' | 'alerta' | 'erro'
+}) {
+  const cor =
+    tom === 'erro'
+      ? 'text-[var(--pv-danger)]'
+      : tom === 'alerta'
+        ? 'text-[var(--pv-warning)]'
+        : tom === 'ok'
+          ? 'text-[var(--pv-success)]'
+          : 'text-[var(--pv-text)]'
+  return (
+    <div className="rounded-lg border border-[var(--pv-border)] bg-[var(--pv-panel)] px-3 py-2">
+      <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--pv-muted)]">
+        {rotulo}
+      </p>
+      <p className={`mt-0.5 text-base font-bold tabular-nums ${cor}`}>{valor}</p>
+    </div>
+  )
 }
 
 function KpiCard({ kpi }: { kpi: Kpi }) {
@@ -144,27 +162,7 @@ function KpiCard({ kpi }: { kpi: Kpi }) {
   )
 }
 
-function Contador({
-  rotulo,
-  valor,
-  tom = 'neutro',
-}: {
-  rotulo: string
-  valor: React.ReactNode
-  tom?: Tom
-}) {
-  return (
-    <div className="rounded-lg border border-[var(--pv-border)] bg-[var(--pv-panel)] px-3 py-2">
-      <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--pv-muted)]">
-        {rotulo}
-      </p>
-      <p className={`pv-num mt-0.5 text-base font-bold ${TONE_TEXT[tom]}`}>{valor}</p>
-    </div>
-  )
-}
-
 export interface DfeAutonomiaPanelProps {
-  /** Controlado (testes); ausente = o próprio painel abre pelo botão. */
   open?: boolean
   onOpenChange?: (open: boolean) => void
 }
@@ -205,12 +203,6 @@ export function DfeAutonomiaPanel({ open: openProp, onOpenChange }: DfeAutonomia
                 <Badge variant="secondary">
                   Orquestrador: {MODO_LABEL[dados.modo] ?? dados.modo}
                 </Badge>
-              ) : null}
-              {status.isFetching ? (
-                <Loader2
-                  className="h-3.5 w-3.5 animate-spin text-[var(--pv-faint)]"
-                  aria-label="Atualizando"
-                />
               ) : null}
             </DialogTitle>
             <DialogDescription>

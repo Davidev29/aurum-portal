@@ -25,6 +25,7 @@ import { useSessions, useSettings } from '@/lib/queries'
 import { Badge } from './ui/badge'
 import { DfeBotCenter } from './dfe/dfe-bot-center'
 import { BuscaNotasDock } from './dfe/busca-notas-dock'
+import { DfeSigaChavesModal } from './dfe/dfe-siga-chaves-modal'
 import { LiveClock } from './live-clock'
 import { NotificationCenter } from './notification-center'
 import { ThemeToggle } from './theme-toggle'
@@ -337,6 +338,7 @@ export function AppShellChrome({
         </div>
       </main>
       <BuscaNotasDock />
+      <DfeSigaChavesModal />
     </div>
   )
 }

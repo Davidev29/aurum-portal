@@ -6,6 +6,7 @@ import { dfeSigaRunNow, dfeSync, dfeSyncAll, type DfeProgressEvent } from './dfe
 import { nfseApi } from './nfse-api'
 import { useDfeSyncStore, type DfeCnpjSyncTrackerItem } from './dfe-sync-store'
 import { useBuscaNotasStore, type BuscaModelo } from './busca-notas-store'
+import { toast } from 'sonner'
 
 /**
  * Orquestrador "Buscar novas notas" — entrada e saída separadas:
@@ -83,6 +84,10 @@ async function executar(opcoes?: BuscaNotasOpcoes): Promise<void> {
   )
   const periodo = normalizarPeriodo(opcoes?.periodo ?? null)
   const querSaida = modelos.has('saidaNfe') || modelos.has('saidaNfce')
+
+  function competenciaCorrente(): string {
+    return new Date().toISOString().slice(0, 7)
+  }
   const passos = PASSOS.filter((passo) =>
     passo.id === 'saida' ? querSaida : modelos.has(passo.id as BuscaModelo),
   )
@@ -259,23 +264,47 @@ async function executar(opcoes?: BuscaNotasOpcoes): Promise<void> {
       const buscarFn = typeof api.coletas.buscar === 'function' ? api.coletas.buscar : null
       const buscarTodas = api.coletas.buscarTodas
 
+      // Se usuário não especificar período, auto-definir de ANO_INICIO_SIGA até hoje
+      // para garantir coleta "todo período" mês a mês de todos os anos
+      const periodoCompleto = !periodo && !alvo
+      const periodoDefinido = periodo || porEmpresa
+
       if (porEmpresa && !buscarFn) {
         busca.concluirPasso('nfse', { ok: false, mensagem: 'Recurso indisponível nesta versão' })
       } else if (porEmpresa && buscarFn) {
         const alvos = alvo ? [alvo] : pjClients
         let novas = 0
         let erros = 0
+
+        // Determina o período: se "todo período", usa de 2019-01 até competência atual
+        let periodoFinal: { periodoInicio: string; periodoFim: string } | null = null
+        if (periodoCompleto) {
+          periodoFinal = {
+            periodoInicio: '2019-01',
+            periodoFim: competenciaCorrente(),
+          }
+        } else if (periodoDefinido && periodo) {
+          periodoFinal = periodo
+        }
+
         for (const client of alvos) {
           // "Tudo" busca em rodadas enquanto o ADN disser que há mais; com
-          // período o teto é o próprio filtro (uma rodada basta).
-          const MAX_RODADAS = periodo ? 1 : 3
+          // período o teto é o próprio filtro (uma rodada basta quando período definido).
+          // Quando "todo período", usamos o período completo definido acima.
+          const MAX_RODADAS = periodoFinal ? 1 : 3
           for (let rodada = 0; rodada < MAX_RODADAS; rodada += 1) {
             try {
-              const res = (await buscarFn({
+              const buscaInput = {
                 clientId: client.id,
-                ...(periodo ?? {}),
                 limite: 1000,
-              })) as
+                ...(periodoFinal
+                  ? {
+                      periodoInicio: periodoFinal.periodoInicio,
+                      periodoFim: periodoFinal.periodoFim,
+                    }
+                  : {}),
+              }
+              const res = (await buscarFn(buscaInput as Parameters<typeof buscarFn>[0])) as
                 | {
                     encontradas?: number
                     novas?: number
@@ -305,12 +334,13 @@ async function executar(opcoes?: BuscaNotasOpcoes): Promise<void> {
           }
           useBuscaNotasStore.getState().atualizarPasso('nfse', { notas: novas })
         }
+        const periodoTexto = periodoFinal
+          ? ` · ${periodoFinal.periodoInicio} a ${periodoFinal.periodoFim}`
+          : ''
         busca.concluirPasso('nfse', {
           notas: novas,
           ok: erros === 0 || novas > 0,
-          mensagem: `${alvos.length} empresa(s) · ${novas} nova(s)${erros ? ` · ${erros} falha(s)` : ''}${
-            periodo ? ` · ${periodo.periodoInicio} a ${periodo.periodoFim}` : ''
-          }`,
+          mensagem: `${alvos.length} empresa(s) · ${novas} nova(s)${erros ? ` · ${erros} falha(s)` : ''}${periodoTexto}`,
         })
       } else if (typeof buscarTodas === 'function') {
         const round = (await buscarTodas()) as {
@@ -380,6 +410,7 @@ async function executar(opcoes?: BuscaNotasOpcoes): Promise<void> {
           notas,
         })
       }
+      useBuscaNotasStore.getState().registrarSigaResultado(res)
       busca.concluirPasso('saida', {
         notas: documentos,
         ok:
@@ -398,6 +429,23 @@ async function executar(opcoes?: BuscaNotasOpcoes): Promise<void> {
                     }`
                   : `${res.enfileiradas} chave(s) na fila do portal · ${documentos} documento(s)`,
       })
+      // Toast com ação para visualizar as chaves descobertas pelo SIGA.
+      if (res.status !== 'não-calibrada' && res.status !== 'sem-empresas' && !res.erros) {
+        const totalChaves = (res.porEmpresa ?? []).reduce(
+          (acc, item) => acc + (item.modelos ?? []).reduce((a, m) => a + (m.chavesUnicas ?? 0), 0),
+          0,
+        )
+        const chavesDescobertas = totalChaves > 0 ? totalChaves : res.enfileiradas
+        if (chavesDescobertas > 0) {
+          toast.success('Chaves descobertas no SIGA', {
+            description: `${chavesDescobertas} chave(s) descoberta(s) · ${res.enfileiradas} na fila para download`,
+            action: {
+              label: 'Ver chaves',
+              onClick: () => useBuscaNotasStore.getState().abrirSigaModal(),
+            },
+          })
+        }
+      }
     } catch (err) {
       busca.concluirPasso('saida', { ok: false, mensagem: errorMessage(err) })
     }

@@ -1,6 +1,7 @@
 'use client'
 
 import { create } from 'zustand'
+import type { DfeSigaRunNowResult } from './dfe-api'
 
 /**
  * Estado do "toast fixo" da busca de novas notas.
@@ -60,6 +61,13 @@ export interface BuscaNotasState {
   empresas: Record<string, BuscaEmpresa>
   totalNotas: number
   erros: number
+  /** Último resultado da coleta de saída no SIGA (chaves descobertas). */
+  sigaResultado: DfeSigaRunNowResult | null
+  /** Modal de visualização completa das chaves descobertas no SIGA. */
+  sigaModalAberto: boolean
+  registrarSigaResultado: (resultado: DfeSigaRunNowResult | null) => void
+  abrirSigaModal: () => void
+  fecharSigaModal: () => void
   iniciar: (
     passos: Array<{ id: BuscaPassoId; label: string }>,
     opcoes?: { escopo?: string | null },
@@ -165,6 +173,14 @@ export const useBuscaNotasStore = create<BuscaNotasState>((set) => ({
   empresas: {},
   totalNotas: 0,
   erros: 0,
+  sigaResultado: null,
+  sigaModalAberto: false,
+
+  registrarSigaResultado: (resultado) => set({ sigaResultado: resultado }),
+
+  abrirSigaModal: () => set({ sigaModalAberto: true }),
+
+  fecharSigaModal: () => set({ sigaModalAberto: false }),
 
   iniciar: (passos, opcoes) => {
     descartarPendentes()
@@ -179,6 +195,8 @@ export const useBuscaNotasStore = create<BuscaNotasState>((set) => ({
       empresas: {},
       totalNotas: 0,
       erros: 0,
+      sigaResultado: null,
+      sigaModalAberto: false,
     })
   },
 
@@ -254,6 +272,8 @@ export const useBuscaNotasStore = create<BuscaNotasState>((set) => ({
       passos: [],
       totalNotas: 0,
       erros: 0,
+      sigaResultado: null,
+      sigaModalAberto: false,
     })
   },
 }))
