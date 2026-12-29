@@ -432,7 +432,7 @@ O recebimento usa IMAP e o envio usa SMTP; Google e Microsoft conectam por OAuth
 
 ## 13. Central de notas fiscais
 
-A **Central de notas fiscais** consulta o acervo fiscal do escritório, com abas por tipo de documento e filtro por empresa (quando o módulo correspondente está ligado).
+A **Central de notas fiscais** consulta o acervo fiscal do escritório, com abas por tipo de documento e filtro por empresa (quando o módulo correspondente está ligado). A tabela também oferece período padrão no mês atual, botões rápidos (Este mês, Hoje, Últimos 90 dias, Todo o período, Personalizado) e filtros avançados por número da nota, produto, CFOP, CST ICMS, CST PIS/COFINS, CST IBS e cClassTrib.
 
 - **DF-e**: NF-e (55), NFC-e (65), CT-e (57), CT-e OS (67), MDF-e (58) e eventos coletados do webservice nacional, além de notas emitidas importadas do portal SEFAZ/DT-e. A tela permite sincronizar, recuperar notas por período ou chave e abrir os XMLs/PDFs.
 - **NFS-e**: documentos coletados do ADN Contribuintes (XML e PDF), em modo somente leitura, de todas as empresas. A gestão (buscar no ADN, importar, remover do índice e regenerar PDF) fica em `/nfse/coletas`.
