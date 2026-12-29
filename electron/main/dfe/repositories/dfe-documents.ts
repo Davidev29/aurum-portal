@@ -1,5 +1,6 @@
 import { eq, and, inArray, sql } from 'drizzle-orm'
 import { randomUUID } from 'node:crypto'
+import fs from 'node:fs'
 import type { AppDatabase } from '../../db/database'
 import { clients, dfeDocuments } from '../../db/schema'
 import type { DfeDocumentRow, NewDfeDocumentRow } from '../../db/schema'
@@ -115,6 +116,12 @@ export interface DfeDocumentsFilter {
   status?: string | null
   cfop?: string | null
   search?: string | null
+  numeroNota?: string | null
+  produto?: string | null
+  cstIcms?: string | null
+  cstPisCofins?: string | null
+  cstIbs?: string | null
+  cClassTrib?: string | null
   fromDate?: string | null
   toDate?: string | null
   /** ENTRADA (cliente destinatário) | SAIDA (cliente emitente) | ALL. */
@@ -139,7 +146,11 @@ export function parseValorCentavos(value: string | null | undefined): number | n
 const digitsOnly = (v: string | null | undefined) => (v ?? '').replace(/\D/g, '')
 
 /** Blob de busca normalizado (sem acentos) montado a partir do documento enriquecido. */
-export function buildDfeSearchBlob(doc: DfeDocument, companyName?: string | null): string {
+export function buildDfeSearchBlob(
+  doc: DfeDocument,
+  companyName?: string | null,
+  productText?: string | null,
+): string {
   const parts = [
     doc.chaveAcesso,
     doc.numero,
@@ -163,6 +174,7 @@ export function buildDfeSearchBlob(doc: DfeDocument, companyName?: string | null
     digitsOnly(doc.consultaCnpj),
     digitsOnly(doc.companyCnpj),
     companyName ?? doc.companyName,
+    productText ?? '',
   ]
   return normalizeDfeSearchText(parts.filter(Boolean).join(' '))
 }
@@ -174,10 +186,28 @@ interface ListMetadataFields {
   emissionYmd: string | null
 }
 
+function extractProductTextFromXml(xmlPath: string | null | undefined): string {
+  if (!xmlPath) return ''
+  try {
+    const raw = fs.readFileSync(String(xmlPath), 'utf8')
+    const produtos = [...raw.matchAll(/<xProd>([\s\S]*?)<\/xProd>/gi)].map((m) =>
+      String(m[1] ?? '').trim(),
+    )
+    const csts = [...raw.matchAll(/<CST>([\s\S]*?)<\/CST>/gi)].map((m) => String(m[1] ?? '').trim())
+    const cclass = [...raw.matchAll(/<cClassTrib>([\s\S]*?)<\/cClassTrib>/gi)].map((m) =>
+      String(m[1] ?? '').trim(),
+    )
+    return [...produtos, ...csts, ...cclass].filter(Boolean).join(' ')
+  } catch {
+    return ''
+  }
+}
+
 function computeListMetadata(doc: DfeDocument, companyName?: string | null): ListMetadataFields {
+  const productText = extractProductTextFromXml(doc.xmlPath)
   return {
     valorCentavos: parseValorCentavos(doc.valorTotal),
-    searchBlob: buildDfeSearchBlob(doc, companyName),
+    searchBlob: buildDfeSearchBlob(doc, companyName, productText),
     sortTs: emissionTimestamp(doc),
     emissionYmd:
       extractEmissionYmd(doc.dataEmissao) ??
@@ -694,6 +724,33 @@ function queryPageCandidates(
     conditions.push(sql`${dfeDocuments.status} NOT IN ('RESUMO', 'AGUARDANDO_CIENCIA')`)
   }
   if (cfop) conditions.push(eq(dfeDocuments.cfop, cfop))
+  const numeroNota = filter.numeroNota?.trim()
+  if (numeroNota) conditions.push(sql`${dfeDocuments.numero} LIKE ${`%${numeroNota}%`}`)
+  const produto = filter.produto?.trim()
+  if (produto) {
+    const qProduto = normalizeDfeSearchText(produto)
+    if (qProduto) conditions.push(sql`${dfeDocuments.searchBlob} LIKE ${`%${qProduto}%`}`)
+  }
+  const cstIcms = filter.cstIcms?.trim()
+  if (cstIcms) {
+    const q = normalizeDfeSearchText(cstIcms)
+    if (q) conditions.push(sql`${dfeDocuments.searchBlob} LIKE ${`%${q}%`}`)
+  }
+  const cstPisCofins = filter.cstPisCofins?.trim()
+  if (cstPisCofins) {
+    const q = normalizeDfeSearchText(cstPisCofins)
+    if (q) conditions.push(sql`${dfeDocuments.searchBlob} LIKE ${`%${q}%`}`)
+  }
+  const cstIbs = filter.cstIbs?.trim()
+  if (cstIbs) {
+    const q = normalizeDfeSearchText(cstIbs)
+    if (q) conditions.push(sql`${dfeDocuments.searchBlob} LIKE ${`%${q}%`}`)
+  }
+  const cClassTrib = filter.cClassTrib?.trim()
+  if (cClassTrib) {
+    const q = normalizeDfeSearchText(cClassTrib)
+    if (q) conditions.push(sql`${dfeDocuments.searchBlob} LIKE ${`%${q}%`}`)
+  }
   if (opts.applySearchAndDates) {
     if (fromDate) conditions.push(sql`${dfeDocuments.emissionYmd} >= ${fromDate}`)
     if (toDate) conditions.push(sql`${dfeDocuments.emissionYmd} <= ${toDate}`)

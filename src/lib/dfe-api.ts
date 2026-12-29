@@ -174,6 +174,12 @@ export interface DfeDocumentsPageInput {
   status?: string | null
   cfop?: string | null
   search?: string | null
+  numeroNota?: string | null
+  produto?: string | null
+  cstIcms?: string | null
+  cstPisCofins?: string | null
+  cstIbs?: string | null
+  cClassTrib?: string | null
   fromDate?: string | null
   toDate?: string | null
   direcao?: 'ENTRADA' | 'SAIDA' | 'ALL' | null

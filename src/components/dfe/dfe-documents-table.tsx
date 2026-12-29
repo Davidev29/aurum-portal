@@ -221,22 +221,39 @@ export function DfeDocumentsTable({
 
   const defaultDateFrom = React.useMemo(() => getIsoDateOffset(-90), [])
   const defaultDateTo = React.useMemo(() => getIsoDateOffset(0), [])
+  const defaultMonthRange = React.useMemo(() => {
+    const today = getIsoDateOffset(0)
+    const [y, m] = today.split('-')
+    const lastDay = new Date(Number(y), Number(m), 0).getDate()
+    return {
+      from: `${y}-${m}-01`,
+      to: `${y}-${m}-${String(lastDay).padStart(2, '0')}`,
+    }
+  }, [])
 
   // Estados dos filtros digitáveis
   const [destinatarioFilter, setDestinatarioFilter] = React.useState('')
   const [emissorFilter, setEmissorFilter] = React.useState('')
   const [directionFilter, setDirectionFilter] = React.useState<'all' | 'ENTRADA' | 'SAIDA'>('all')
   const [extraSearchFilter, setExtraSearchFilter] = React.useState('')
+  const [numeroNotaFilter, setNumeroNotaFilter] = React.useState('')
+  const [produtoFilter, setProdutoFilter] = React.useState('')
+  const [cfopFilter, setCfopFilter] = React.useState('')
+  const [cstIcmsFilter, setCstIcmsFilter] = React.useState('')
+  const [cstPisCofinsFilter, setCstPisCofinsFilter] = React.useState('')
+  const [cstIbsFilter, setCstIbsFilter] = React.useState('')
+  const [cClassTribFilter, setCClassTribFilter] = React.useState('')
+  const [advancedFiltersOpen, setAdvancedFiltersOpen] = React.useState(false)
   const [destPartySearch, setDestPartySearch] = React.useState('')
   const [emissPartySearch, setEmissPartySearch] = React.useState('')
   const [selectedSnapshots, setSelectedSnapshots] = React.useState<Map<string, DfeResolvedRow>>(
     () => new Map(),
   )
-  const [dateFrom, setDateFrom] = React.useState<string>(defaultDateFrom)
-  const [dateTo, setDateTo] = React.useState<string>(defaultDateTo)
-  const [datePreset, setDatePreset] = React.useState<'today' | '30d' | '90d' | 'all' | 'custom'>(
-    '90d',
-  )
+  const [dateFrom, setDateFrom] = React.useState<string>(defaultMonthRange.from)
+  const [dateTo, setDateTo] = React.useState<string>(defaultMonthRange.to)
+  const [datePreset, setDatePreset] = React.useState<
+    'month' | 'today' | '30d' | '90d' | 'all' | 'custom'
+  >('month')
 
   // Estado de seleção em lote e paginação
   const [selectedIds, setSelectedIds] = React.useState<Set<string>>(() => new Set())
@@ -271,6 +288,13 @@ export function DfeDocumentsTable({
       emitenteParty: emissorFilter || null,
       destinatarioParty: destinatarioFilter || null,
       search: extraSearchFilter.trim() || null,
+      numeroNota: numeroNotaFilter.trim() || null,
+      produto: produtoFilter.trim() || null,
+      cfop: cfopFilter.trim() || null,
+      cstIcms: cstIcmsFilter.trim() || null,
+      cstPisCofins: cstPisCofinsFilter.trim() || null,
+      cstIbs: cstIbsFilter.trim() || null,
+      cClassTrib: cClassTribFilter.trim() || null,
       fromDate: datePreset !== 'all' ? dateFrom || null : null,
       toDate: datePreset !== 'all' ? dateTo || null : null,
     }),
@@ -281,6 +305,13 @@ export function DfeDocumentsTable({
       emissorFilter,
       destinatarioFilter,
       extraSearchFilter,
+      numeroNotaFilter,
+      produtoFilter,
+      cfopFilter,
+      cstIcmsFilter,
+      cstPisCofinsFilter,
+      cstIbsFilter,
+      cClassTribFilter,
       datePreset,
       dateFrom,
       dateTo,
@@ -451,6 +482,13 @@ export function DfeDocumentsTable({
     emissorFilter,
     directionFilter,
     extraSearchFilter,
+    numeroNotaFilter,
+    produtoFilter,
+    cfopFilter,
+    cstIcmsFilter,
+    cstPisCofinsFilter,
+    cstIbsFilter,
+    cClassTribFilter,
     dateFrom,
     dateTo,
     datePreset,
@@ -609,9 +647,16 @@ export function DfeDocumentsTable({
     setEmissorFilter('')
     setDirectionFilter('all')
     setExtraSearchFilter('')
-    setDateFrom(defaultDateFrom)
-    setDateTo(defaultDateTo)
-    setDatePreset('90d')
+    setNumeroNotaFilter('')
+    setProdutoFilter('')
+    setCfopFilter('')
+    setCstIcmsFilter('')
+    setCstPisCofinsFilter('')
+    setCstIbsFilter('')
+    setCClassTribFilter('')
+    setDateFrom(defaultMonthRange.from)
+    setDateTo(defaultMonthRange.to)
+    setDatePreset('month')
     setPage(1)
   }
 
@@ -634,6 +679,18 @@ export function DfeDocumentsTable({
     setDateFrom(today)
     setDateTo(today)
     setDatePreset('today')
+    setPage(1)
+  }
+
+  const handleSetThisMonth = () => {
+    setDateFrom(defaultMonthRange.from)
+    setDateTo(defaultMonthRange.to)
+    setDatePreset('month')
+    setPage(1)
+  }
+
+  const handleSetCustomPeriod = () => {
+    setDatePreset('custom')
     setPage(1)
   }
 
@@ -816,8 +873,15 @@ export function DfeDocumentsTable({
     Boolean(destinatarioFilter) ||
     Boolean(emissorFilter) ||
     Boolean(extraSearchFilter.trim()) ||
+    Boolean(numeroNotaFilter.trim()) ||
+    Boolean(produtoFilter.trim()) ||
+    Boolean(cfopFilter.trim()) ||
+    Boolean(cstIcmsFilter.trim()) ||
+    Boolean(cstPisCofinsFilter.trim()) ||
+    Boolean(cstIbsFilter.trim()) ||
+    Boolean(cClassTribFilter.trim()) ||
     directionFilter !== 'all' ||
-    datePreset !== '90d'
+    datePreset !== 'month'
 
   if (isLoading) {
     return <ScreenSkeleton variant="table" />
@@ -850,9 +914,9 @@ export function DfeDocumentsTable({
               <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--pv-text)]">
                 Filtros
               </h2>
-              <Badge variant={datePreset === '90d' ? 'default' : 'secondary'}>
-                {datePreset === '90d'
-                  ? 'Visão padrão: Últimos 90 dias'
+              <Badge variant={datePreset === 'month' ? 'default' : 'secondary'}>
+                {datePreset === 'month'
+                  ? 'Visão padrão: Mês atual'
                   : datePreset === 'today'
                     ? 'Período: Hoje'
                     : datePreset === 'all'
@@ -862,6 +926,15 @@ export function DfeDocumentsTable({
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
+              <Button
+                size="sm"
+                variant={datePreset === 'month' ? 'soft' : 'ghost'}
+                onClick={handleSetThisMonth}
+                className="h-8 px-2.5 text-xs"
+              >
+                <Calendar className="h-3.5 w-3.5" />
+                Este mês
+              </Button>
               <Button
                 size="sm"
                 variant={datePreset === 'today' ? 'soft' : 'ghost'}
@@ -886,6 +959,26 @@ export function DfeDocumentsTable({
                 className="h-8 px-2.5 text-xs"
               >
                 Todo o período
+              </Button>
+              <Button
+                size="sm"
+                variant={datePreset === 'custom' ? 'soft' : 'ghost'}
+                onClick={handleSetCustomPeriod}
+                className="h-8 px-2.5 text-xs"
+              >
+                <Calendar className="h-3.5 w-3.5" />
+                Personalizado
+              </Button>
+              <Button
+                size="sm"
+                variant={advancedFiltersOpen ? 'soft' : 'ghost'}
+                onClick={() => setAdvancedFiltersOpen((v) => !v)}
+                className="h-8 px-2.5 text-xs"
+                aria-label="Mais filtros avançados"
+              >
+                <Filter className="h-3.5 w-3.5" />
+                Filtros avançados
+                <span className="sr-only">Mais filtros</span>
               </Button>
               {hasActiveCustomFilter && (
                 <Button
@@ -982,6 +1075,131 @@ export function DfeDocumentsTable({
               />
             </div>
           </div>
+
+          {advancedFiltersOpen && (
+            <div className="pv-anim-fade-up mt-3 space-y-4 border-t border-[var(--pv-border)] pt-3">
+              <section className="space-y-2">
+                <h3 className="text-[10px] font-bold uppercase tracking-wider text-[var(--pv-muted)]">
+                  Busca
+                </h3>
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  <div>
+                    <label
+                      htmlFor="filter-numero-nota"
+                      className="mb-1.5 block text-xs font-semibold text-[var(--pv-text)]"
+                    >
+                      Número da nota
+                    </label>
+                    <Input
+                      id="filter-numero-nota"
+                      value={numeroNotaFilter}
+                      onChange={(e) => setNumeroNotaFilter(e.target.value)}
+                      placeholder="Buscar pelo número da nota..."
+                      className="h-8 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="filter-produto"
+                      className="mb-1.5 block text-xs font-semibold text-[var(--pv-text)]"
+                    >
+                      Produto
+                    </label>
+                    <Input
+                      id="filter-produto"
+                      value={produtoFilter}
+                      onChange={(e) => setProdutoFilter(e.target.value)}
+                      placeholder="Buscar por produto cadastrado nas notas..."
+                      className="h-8 text-xs"
+                    />
+                  </div>
+                </div>
+              </section>
+
+              <section className="space-y-2">
+                <h3 className="text-[10px] font-bold uppercase tracking-wider text-[var(--pv-muted)]">
+                  Fiscal
+                </h3>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  <div>
+                    <label
+                      htmlFor="filter-cfop"
+                      className="mb-1.5 block text-xs font-semibold text-[var(--pv-text)]"
+                    >
+                      CFOP
+                    </label>
+                    <Input
+                      id="filter-cfop"
+                      value={cfopFilter}
+                      onChange={(e) => setCfopFilter(e.target.value)}
+                      placeholder="Ex: 5102"
+                      className="h-8 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="filter-cst-icms"
+                      className="mb-1.5 block text-xs font-semibold text-[var(--pv-text)]"
+                    >
+                      CST ICMS
+                    </label>
+                    <Input
+                      id="filter-cst-icms"
+                      value={cstIcmsFilter}
+                      onChange={(e) => setCstIcmsFilter(e.target.value)}
+                      placeholder="Ex: 00, 10, 60..."
+                      className="h-8 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="filter-cst-pis-cofins"
+                      className="mb-1.5 block text-xs font-semibold text-[var(--pv-text)]"
+                    >
+                      CST PIS/COFINS
+                    </label>
+                    <Input
+                      id="filter-cst-pis-cofins"
+                      value={cstPisCofinsFilter}
+                      onChange={(e) => setCstPisCofinsFilter(e.target.value)}
+                      placeholder="Ex: 01, 06..."
+                      className="h-8 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="filter-cst-ibs"
+                      className="mb-1.5 block text-xs font-semibold text-[var(--pv-text)]"
+                    >
+                      CST IBS
+                    </label>
+                    <Input
+                      id="filter-cst-ibs"
+                      value={cstIbsFilter}
+                      onChange={(e) => setCstIbsFilter(e.target.value)}
+                      placeholder="Ex: 000, 200..."
+                      className="h-8 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="filter-cclass-trib"
+                      className="mb-1.5 block text-xs font-semibold text-[var(--pv-text)]"
+                    >
+                      cClassTrib
+                    </label>
+                    <Input
+                      id="filter-cclass-trib"
+                      value={cClassTribFilter}
+                      onChange={(e) => setCClassTribFilter(e.target.value)}
+                      placeholder="Ex: 000001"
+                      className="h-8 text-xs"
+                    />
+                  </div>
+                </div>
+              </section>
+            </div>
+          )}
 
           {/* Linha complementar: busca rápida por CFOP, Chave 44 dígitos ou Tomador */}
           <div className="mt-3 flex min-w-0 flex-col justify-between gap-2.5 border-t border-[var(--pv-border)] pt-3 xl:flex-row xl:items-center">
