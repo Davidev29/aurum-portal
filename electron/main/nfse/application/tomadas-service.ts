@@ -281,7 +281,14 @@ export async function buscarTomadas(
   let certificateId = input.certificateId ?? null
   let certificateLabel: string | null = null
   if (!certificateId) {
-    const certs = certificatesRepo.listCertificatesForClient(db, input.clientId)
+    // Histórico incluído: renovação pode esconder um certificado A1 com PFX
+    // válido atrás do certificado "atual" (ex.: Windows). A coleta precisa
+    // enxergar o material mTLS disponível em toda a cadeia.
+    const certs = certificatesRepo.listCertificates(db, {
+      clientId: input.clientId,
+      status: 'all',
+      includeHistory: true,
+    })
     const valid = certs.filter((c) => c.status !== 'expired')
     const escolhido =
       valid.find((c) => c.hasPfx) ?? valid[0] ?? certs.find((c) => c.hasPfx) ?? certs[0]

@@ -1,7 +1,7 @@
 import type { AppDatabase } from '../../db/database'
 import type { AppSettings } from '@shared/types'
 import { listClients } from '../../db/repositories/clients'
-import { listCertificatesForClient } from '../../db/repositories/certificates'
+import { listCertificates } from '../../db/repositories/certificates'
 import { logger } from '../../logger'
 import * as nsuControlRepo from '../infrastructure/nfse-nsu-control'
 import { buscarTomadas, resolverAmbienteNfse, type TomadasDeps } from './tomadas-service'
@@ -182,7 +182,14 @@ export async function runNfseColetaRound(
     // Sem certificado A1 com PFX não há mTLS possível: pula SEM penalizar com
     // backoff (assim que o certificado for vinculado, a empresa entra na
     // próxima ronda). O erro de transporte real fica reservado a falhas reais.
-    const certificados = listCertificatesForClient(deps.db, empresa.id)
+    // Histórico incluído: a cadeia de renovação pode esconder um certificado
+    // A1 com PFX válido atrás do certificado "atual" (ex.: Windows). A coleta
+    // precisa enxergar o material mTLS disponível em toda a cadeia.
+    const certificados = listCertificates(deps.db, {
+      clientId: empresa.id,
+      status: 'all',
+      includeHistory: true,
+    })
     const temCertificado = certificados.some((c) => c.hasPfx && c.status !== 'expired')
     if (!temCertificado) {
       resultado.empresasPuladas += 1
