@@ -154,13 +154,11 @@ export function DfeRowContextMenu({
       >
         <Eye className="h-4 w-4 shrink-0 text-[var(--pv-accent)]" aria-hidden />
         Visualizar{' '}
-        {row.modelo === '65'
-          ? 'NFC-e'
-          : row.modelo === '57' || row.modelo === '67'
-            ? 'CT-e'
-            : row.modelo === '58'
-              ? 'MDF-e'
-              : 'NF-e'}
+        {row.modelo === '57' || row.modelo === '67'
+          ? 'CT-e'
+          : row.modelo === '58'
+            ? 'MDF-e'
+            : 'NF-e'}
       </button>
       <button
         type="button"

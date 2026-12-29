@@ -88,7 +88,7 @@ describe('DfeColetaCandidatoLegenda', () => {
     return {
       chaveAcesso: '35261112345678000199550030000012341000012340',
       empresa: 'TABULEIRO LTDA',
-      modelo: '65',
+      modelo: '57',
       numero: '1234',
       serie: '3',
       fase: 'baixando',
@@ -106,7 +106,7 @@ describe('DfeColetaCandidatoLegenda', () => {
   it('mostra a nota candidata do momento com posição real na fila', () => {
     const { container } = render(<DfeColetaCandidatoLegenda candidato={candidato({})} />)
     expect(screen.getByText('Agora:')).toBeTruthy()
-    expect(screen.getByText('NFC-e 1234')).toBeTruthy()
+    expect(screen.getByText('CT-e 1234')).toBeTruthy()
     expect(screen.getByText('TABULEIRO LTDA')).toBeTruthy()
     expect(screen.getByText('· Baixando XML')).toBeTruthy()
     expect(screen.getByText('· 1/298 na fila')).toBeTruthy()

@@ -69,11 +69,6 @@ const TABELA: Array<[string, string | undefined, Desfecho]> = [
     { tipo: 'aguardar', motivo: 'janela fechada', proximoEm: '2026-12-19T13:00:00.000Z' },
   ],
   [
-    'captcha',
-    undefined,
-    { tipo: 'estacionar', motivo: 'captcha', recheckEm: '2026-12-20T12:00:00.000Z' },
-  ],
-  [
     'sem_acesso',
     undefined,
     { tipo: 'aguardar', motivo: 'sem_acesso', proximoEm: '2026-12-21T12:00:00.000Z' },
@@ -93,7 +88,11 @@ const TABELA: Array<[string, string | undefined, Desfecho]> = [
     undefined,
     { tipo: 'estacionar', motivo: 'nao-encontrado', recheckEm: '2026-12-26T12:00:00.000Z' },
   ],
-  ['erro', 'captcha no portal', { tipo: 'falha', classe: 'CAPTCHA', erro: 'captcha no portal' }],
+  [
+    'erro',
+    'captcha no provedor',
+    { tipo: 'falha', classe: 'CAPTCHA', erro: 'captcha no provedor' },
+  ],
   [
     'erro',
     'certificado ausente',
@@ -173,12 +172,11 @@ describe('especialista aquisicao-xml', () => {
     })
   })
 
-  it('vocabulário: captcha nunca é resolvido e todo desfecho é persistível', async () => {
+  it('vocabulário: todo desfecho é persistível e nenhum é resolvido automaticamente', async () => {
     const statuses = [
       'baixado',
       'evento',
       'bloqueado',
-      'captcha',
       'sem_acesso',
       'nao_distribuivel',
       'aguardando_ciencia',
@@ -192,13 +190,6 @@ describe('especialista aquisicao-xml', () => {
       const desfecho = await criarAquisicaoXml({ processarChave }).agir(fatos(), contexto())
       expect(DESFECHOS_PERSISTIDOS).toContain(desfecho.tipo)
       expect(desfecho.tipo).not.toBe('resolvido')
-      if (status === 'captcha') {
-        expect(desfecho).toEqual({
-          tipo: 'estacionar',
-          motivo: 'captcha',
-          recheckEm: '2026-12-20T12:00:00.000Z',
-        })
-      }
     }
   })
 })

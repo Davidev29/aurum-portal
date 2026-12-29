@@ -32,44 +32,37 @@ export interface DfeRelatorioModeloMeta {
   ordem: number
 }
 
-/** Ordem fixa do relatório: NF-e, NFC-e, CT-e, CT-e OS, MDF-e, GTV-e, NFS-e. */
+/** Ordem fixa do relatório: NF-e, CT-e, CT-e OS, MDF-e, GTV-e, NFS-e. */
 export const DFE_RELATORIO_MODELOS: DfeRelatorioModeloMeta[] = [
   { id: '55', label: 'NF-e', sigla: 'DANFE', nome: 'Nota Fiscal Eletrônica', ordem: 0 },
-  {
-    id: '65',
-    label: 'NFC-e',
-    sigla: 'DANFE NFC-e',
-    nome: 'Nota Fiscal de Consumidor Eletrônica',
-    ordem: 1,
-  },
   {
     id: '57',
     label: 'CT-e',
     sigla: 'DACTE',
     nome: 'Conhecimento de Transporte Eletrônico',
-    ordem: 2,
+    ordem: 1,
   },
-  { id: '67', label: 'CT-e OS', sigla: 'DACTE OS', nome: 'CT-e Outros Serviços', ordem: 3 },
+  { id: '67', label: 'CT-e OS', sigla: 'DACTE OS', nome: 'CT-e Outros Serviços', ordem: 2 },
   {
     id: '58',
     label: 'MDF-e',
     sigla: 'DAMDFE',
     nome: 'Manifesto Eletrônico de Documentos Fiscais',
-    ordem: 4,
+    ordem: 3,
   },
   {
     id: '64',
     label: 'GTV-e',
     sigla: 'GTV-e',
     nome: 'Guia de Transporte de Valores Eletrônica',
-    ordem: 5,
+    ordem: 4,
   },
   {
     id: 'nfse',
     label: 'NFS-e',
     sigla: 'DANFSE',
     nome: 'Nota Fiscal de Serviço Eletrônica',
-    ordem: 6,
+    ordem: 5,
   },
 ]
 
@@ -121,7 +114,7 @@ export interface DfeRelatorioFiltro {
   toDate?: string | null
   /** Dias específicos (AAAA-MM-DD); quando presente, substitui from/to. */
   dates?: string[] | null
-  /** Ids de modelo (`55`, `65`, `57`, `67`, `58`, `64`, `nfse`); vazio = todos. */
+  /** Ids de modelo (`55`, `57`, `67`, `58`, `64`, `nfse`); vazio = todos. */
   modelos?: string[] | null
   direcao?: DfeDirecaoFiltro | null
   /** Default true. */

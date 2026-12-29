@@ -2792,7 +2792,7 @@ export async function runDfeIntegritySweep(
       // 1E. Manifestação Automática de Ciência da Operação (210210) +
       //     COMPLETUDE OBRIGATÓRIA: recoleta pós-ciência e, para os resumos
       //     que permanecerem (ex.: ciência fora do prazo de 10 dias), baixa
-      //     do XML completo pela chave (consChNFe, NF-e/NFC-e). Resumo é
+      //     do XML completo pela chave (consChNFe, NF-e). Resumo é
       //     transitório — nunca o estado final arquivado/exibido.
       // -----------------------------------------------------------------------
       if (deps.enableAutoCiencia !== false && !isStopped()) {
@@ -2923,7 +2923,7 @@ export async function runDfeIntegritySweep(
             }
           }
 
-          // Fallback por chave para os resumos remanescentes (NF-e/NFC-e):
+          // Fallback por chave para os resumos remanescentes (NF-e):
           // consChNFe baixa o XML completo autorizado diretamente pela chave.
           if (isStopped()) break
           const remaining = db
@@ -2934,7 +2934,7 @@ export async function runDfeIntegritySweep(
             .filter(
               (r) =>
                 (r.status === 'RESUMO' || r.status === 'AGUARDANDO_CIENCIA') &&
-                ['55', '65'].includes(modeloFromChave(r.chaveAcesso) || r.modelo || ''),
+                (modeloFromChave(r.chaveAcesso) || r.modelo) === '55',
             )
             // Anti-starvation: menos tentados recentemente primeiro (updatedAt asc).
             .sort((a, b) => String(a.updatedAt).localeCompare(String(b.updatedAt)))

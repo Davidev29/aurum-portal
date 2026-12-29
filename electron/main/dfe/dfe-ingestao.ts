@@ -760,7 +760,7 @@ async function salvarFallbackQuarentena(
  * Registra a falha de ingestão em quarentena durável com o XML cru preservado.
  *
  * Com item de inbox (distribuição), marca o próprio item. Sem inbox (chave,
- * SVRS, status, vínculo), grava o cru num item de inbox e abre a quarentena.
+ * status, vínculo), grava o cru num item de inbox e abre a quarentena.
  * Idempotente por (empresa, hash, motivo): repetir a mesma falha não infla a
  * fila.
  *

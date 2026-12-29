@@ -11,7 +11,7 @@ import { create } from 'zustand'
  * permanece visível em qualquer rota.
  */
 
-/** Passos exibidos no dock (a saída é um passo só: NF-e/NFC-e via SIGA). */
+/** Passos exibidos no dock. */
 export type BuscaPassoId = 'nfe' | 'cte' | 'nfse'
 export type BuscaPassoStatus = 'pendente' | 'rodando' | 'ok' | 'erro'
 

@@ -33,8 +33,8 @@ interface ModeloOpcao {
 }
 
 /**
- * Escolhas separadas por direção: ENTRADA (distribuição DF-e), NFS-e no meio
- * e SAÍDA (emitidas, coletadas no SIGA). Cada grupo é independente.
+ * Escolhas separadas por tipo de documento: distribuição DF-e e NFS-e
+ * (ADN Contribuintes). Cada grupo é independente.
  */
 const GRUPOS_MODELOS: Array<{ titulo: string; descricao?: string; modelos: ModeloOpcao[] }> = [
   {
@@ -44,7 +44,7 @@ const GRUPOS_MODELOS: Array<{ titulo: string; descricao?: string; modelos: Model
       {
         id: 'nfe',
         label: 'NF-e',
-        hint: 'Distribuição DF-e · NF-e (55) e NFC-e (65) de entrada',
+        hint: 'Distribuição DF-e · NF-e (55) de entrada',
       },
       {
         id: 'cte',

@@ -4,13 +4,9 @@ import { createClient } from '../../electron/main/db/repositories/clients'
 import {
   dfeChaveJobs,
   dfeDocuments,
-  dfePortalJobs,
-  dfeSigaCompetencias,
   dfeStatusChecks,
   type NewDfeChaveJobRow,
   type NewDfeDocumentRow,
-  type NewDfePortalJobRow,
-  type NewDfeSigaCompetenciaRow,
   type NewDfeStatusCheckRow,
 } from '../../electron/main/db/schema'
 import {
@@ -28,7 +24,6 @@ import { type CasoEstado } from '../../electron/main/dfe/orquestrador/tipos'
 const AGORA = '2026-12-19T12:00:00.000Z'
 const MAIS_1H = '2026-12-19T13:00:00.000Z'
 const MAIS_24H = '2026-12-20T12:00:00.000Z'
-const MAIS_48H = '2026-12-21T12:00:00.000Z'
 const PASSADO = '2026-12-19T11:00:00.000Z'
 const CNPJ = '11222333000181'
 const CHAVE_A = '35261112345678000199550030000012341000012340'
@@ -55,29 +50,6 @@ function cenario(): Cenario {
   const { db, close } = createDatabase(':memory:')
   const empresa = createClient(db, { type: 'PJ', name: 'EMPRESA ALFA LTDA', document: CNPJ })
   return { db, companyId: empresa.id, fechar: close }
-}
-
-function inserirCompetencia(
-  db: AppDatabase,
-  companyId: string,
-  over: Partial<NewDfeSigaCompetenciaRow> = {},
-): string {
-  const id = over.id ?? proximoId('comp')
-  db.insert(dfeSigaCompetencias)
-    .values({
-      id,
-      companyId,
-      cnpj: CNPJ,
-      modelo: '55',
-      competencia: '2026-11',
-      tipoOperacao: 'SAIDA',
-      status: 'pendente',
-      createdAt: AGORA,
-      updatedAt: AGORA,
-      ...over,
-    })
-    .run()
-  return id
 }
 
 function inserirChaveJob(
@@ -140,26 +112,6 @@ function inserirStatusCheck(
     .run()
 }
 
-function inserirPortalJob(
-  db: AppDatabase,
-  companyId: string,
-  over: Partial<NewDfePortalJobRow> = {},
-): string {
-  const id = over.id ?? proximoId('portal')
-  db.insert(dfePortalJobs)
-    .values({
-      id,
-      companyId,
-      cnpj: CNPJ,
-      chaveAcesso: CHAVE_A,
-      createdAt: AGORA,
-      updatedAt: AGORA,
-      ...over,
-    })
-    .run()
-  return id
-}
-
 /** Leva o caso pelas transições válidas até `alvo` (falha se a máquina recusar). */
 function levarCasoAte(db: AppDatabase, casoId: string, alvo: CasoEstado): void {
   const inicial = getById(db, casoId)
@@ -184,8 +136,6 @@ describe('materialização e reaper do ledger', () => {
   it('materializa toda linha não-terminal e ignora terminais; repetir é idempotente', () => {
     const { db, companyId, fechar } = cenario()
     try {
-      inserirCompetencia(db, companyId, { status: 'pendente' })
-      inserirCompetencia(db, companyId, { status: 'concluido', competencia: '2026-10' })
       inserirChaveJob(db, companyId, { chaveAcesso: CHAVE_A, status: 'pendente' })
       inserirChaveJob(db, companyId, { chaveAcesso: CHAVE_B, status: 'baixado' })
       inserirDocumento(db, companyId, { chaveAcesso: CHAVE_C, status: 'COLETANDO' })
@@ -310,29 +260,6 @@ describe('materialização e reaper do ledger', () => {
         reaperConciliados: 0,
       })
       expect(listarPorCaso(db, caso.id)).toHaveLength(1)
-    } finally {
-      fechar()
-    }
-  })
-
-  it('reaper estaciona job legado do portal sem retry com recheck de 48 h', () => {
-    const { db, companyId, fechar } = cenario()
-    try {
-      inserirPortalJob(db, companyId, { chaveAcesso: CHAVE_A, status: 'captcha' })
-
-      expect(materializarCasos(db, AGORA)).toEqual({
-        casosCriados: 1,
-        reaperEstacionados: 1,
-        reaperConciliados: 0,
-      })
-      const caso = getPorIdentidade(db, `chave:${companyId}:producao:${CHAVE_A}`)
-      expect(caso).toMatchObject({
-        estado: 'estacionado',
-        motivo: 'portal-legado',
-        proximoEm: MAIS_48H,
-      })
-
-      expect(materializarCasos(db, AGORA).reaperEstacionados).toBe(0)
     } finally {
       fechar()
     }

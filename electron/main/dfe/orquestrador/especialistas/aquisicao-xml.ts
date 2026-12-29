@@ -5,8 +5,8 @@ import type { ContextoAcao, Desfecho, Especialista, FatosDoCaso } from '../tipos
  * Aquisição do XML de uma chave já conhecida.
  *
  * Chama o ponto injetado que escolhe a fonte e baixa (`processarChave`) e mapeia
- * o status em próximo passo. Nunca resolve captcha, aceita termo nem paga DAE:
- * captcha estaciona o caso. Nunca lança: exceção da dependência vira `Desfecho`.
+ * o status em próximo passo. Nunca paga DAE. Nunca lança: exceção da
+ * dependência vira `Desfecho`.
  */
 export interface AquisicaoXmlDeps {
   // Fronteira deliberadamente tolerante: status fora do vocabulário conhecido
@@ -103,20 +103,6 @@ export function criarAquisicaoXml(deps: AquisicaoXmlDeps): Especialista {
             tipo: 'aguardar',
             motivo: detail ?? 'bloqueado',
             proximoEm: em(contexto.agora, HORA),
-          }
-        case 'captcha':
-          return {
-            tipo: 'estacionar',
-            motivo: 'captcha',
-            recheckEm: em(contexto.agora, 24 * HORA),
-          }
-        case 'requer_humano':
-          // Captcha real do SVRS: o job estacionou como requer_humano; o caso
-          // estaciona junto, sem retry automático.
-          return {
-            tipo: 'estacionar',
-            motivo: detail ?? 'requer-humano',
-            recheckEm: em(contexto.agora, 24 * HORA),
           }
         case 'sem_acesso':
           return {

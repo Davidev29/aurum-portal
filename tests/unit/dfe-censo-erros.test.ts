@@ -22,8 +22,8 @@ const CPF_A = '12345678901'
 describe('fingerprint do censo de erros', () => {
   it('normaliza id, tempo, chave e CNPJ antes do hash', () => {
     const base = {
-      lane: 'portal-svrs',
-      endpoint: 'https://svrs.example/consulta?nsu=1',
+      lane: 'consulta-dfe',
+      endpoint: 'https://consulta.example/dfe?nsu=1',
       httpStatus: 500,
       cstat: null,
     }
@@ -33,37 +33,37 @@ describe('fingerprint do censo de erros', () => {
     })
     const b = normalizarFingerprint({
       ...base,
-      endpoint: 'https://svrs.example/consulta?nsu=999',
+      endpoint: 'https://consulta.example/dfe?nsu=999',
       corpo: `Falha ${UUID_B} em 2026-02-03T11:22:33Z chave ${CHAVE_B} CNPJ 98.765.432/0001-10`,
     })
 
     expect(a.fingerprint).toBe(b.fingerprint)
     expect(a.fingerprint).toMatch(/^[0-9a-f]{16}$/)
     expect(a.campos.hashCorpo).toBe(b.campos.hashCorpo)
-    expect(a.campos.endpoint).toBe('https://svrs.example/consulta')
+    expect(a.campos.endpoint).toBe('https://consulta.example/dfe')
   })
 
   it('lane diferente separa fingerprints', () => {
     const corpo = 'erro sem detalhe util'
-    const siga = normalizarFingerprint({ lane: 'siga', corpo })
-    const portal = normalizarFingerprint({ lane: 'portal-svrs', corpo })
-    expect(siga.fingerprint).not.toBe(portal.fingerprint)
+    const coleta = normalizarFingerprint({ lane: 'coleta', corpo })
+    const consulta = normalizarFingerprint({ lane: 'consulta-dfe', corpo })
+    expect(coleta.fingerprint).not.toBe(consulta.fingerprint)
   })
 
   it('registro agrupa ocorrências e move ultimaEm', () => {
     const { db, close } = createDatabase(':memory:')
     try {
       const primeiro = registrarDesconhecido(db, {
-        lane: 'siga',
-        endpoint: 'https://siga.example/coleta',
+        lane: 'coleta',
+        endpoint: 'https://consulta.example/coleta',
         corpo: `falha ${UUID_A}`,
         classe: 'DESCONHECIDO',
         exemplo: 'falha',
         agoraIso: '2026-01-01T00:00:00.000Z',
       })
       const segundo = registrarDesconhecido(db, {
-        lane: 'siga',
-        endpoint: 'https://siga.example/coleta?ts=1',
+        lane: 'coleta',
+        endpoint: 'https://consulta.example/coleta?ts=1',
         corpo: `falha ${UUID_B}`,
         classe: 'DESCONHECIDO',
         exemplo: 'falha',
@@ -84,7 +84,7 @@ describe('fingerprint do censo de erros', () => {
     const { db, close } = createDatabase(':memory:')
     try {
       const fingerprint = registrarDesconhecido(db, {
-        lane: 'portal',
+        lane: 'consulta',
         classe: 'DESCONHECIDO',
         agoraIso: '2026-01-01T00:00:00.000Z',
       })
@@ -120,7 +120,7 @@ describe('sanitização de erro do orquestrador', () => {
       'Cookie: sessionid=abc123; outro=xyz',
       'senha=SuperSecreta123',
       `-----BEGIN PKCS12-----${blob}-----END PKCS12-----`,
-      `sessao em persist:siga-empresa-1/cookies`,
+      `sessao em persist:empresa-1/cookies`,
       `chave ${CHAVE_A}`,
       `CNPJ ${CNPJ_A}`,
       `CPF ${CPF_A}`,
@@ -131,7 +131,7 @@ describe('sanitização de erro do orquestrador', () => {
     expect(limpo).not.toContain('abc123')
     expect(limpo).not.toContain('SuperSecreta123')
     expect(limpo).not.toContain(blob)
-    expect(limpo).not.toContain('siga-empresa-1')
+    expect(limpo).not.toContain('persist:empresa-1')
     expect(limpo).not.toContain(CHAVE_A)
     expect(limpo).not.toContain(CNPJ_A)
     expect(limpo).not.toContain(CPF_A)
@@ -201,7 +201,7 @@ describe('sanitização de erro do orquestrador', () => {
     const { db, close } = createDatabase(':memory:')
     try {
       const fingerprint = registrarDesconhecido(db, {
-        lane: 'portal-svrs',
+        lane: 'consulta-dfe',
         classe: 'DESCONHECIDO',
         exemplo: `chave ${CHAVE_A} CNPJ ${CNPJ_A} CPF ${CPF_A} Authorization: Bearer token-secreto`,
         agoraIso: '2026-01-01T00:00:00.000Z',

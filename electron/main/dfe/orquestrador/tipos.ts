@@ -1,11 +1,11 @@
 import type { DfeErrorClasse } from '../dfe-error-classification'
 
 /**
- * Contratos do orquestrador autônomo da coleta de saída.
+ * Contratos do orquestrador autônomo da coleta DF-e.
  *
  * Nada aqui toca banco, rede ou relógio: são tipos e regras puras que a
  * política e os especialistas usam. A máquina de estados é a fonte única das
- * transições permitidas (ver docs/estudos/ORQUESTRADOR_AUTONOMO_COLETA_SAIDA.md).
+ * transições permitidas.
  */
 
 export type CasoTipo = 'chave' | 'competencia'

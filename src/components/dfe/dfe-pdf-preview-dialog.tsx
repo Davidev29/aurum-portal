@@ -115,8 +115,6 @@ export function modeloLabel(modelo: string | null | undefined): string {
   switch (modelo) {
     case '55':
       return 'NF-e (55)'
-    case '65':
-      return 'NFC-e (65)'
     case '57':
       return 'CT-e (57)'
     case '67':

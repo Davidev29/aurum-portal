@@ -395,7 +395,7 @@ export function buildDfeSubDir(
 ): string {
   const year = (dataEmissao ?? new Date().toISOString()).slice(0, 4)
   const competencia = (dataEmissao ?? new Date().toISOString()).slice(0, 7)
-  // NF-e/NFC-e mantêm o rótulo legado `NF <modelo>`; CT-e/MDF-e ganham o seu.
+  // NF-e mantém o rótulo `NF <modelo>`; CT-e/MDF-e/GTV-e usam o nome do modelo.
   const modeloLabel =
     modelo === '57'
       ? 'CT-e 57'
@@ -504,7 +504,7 @@ export function enqueueFollowupJobs(
 ): void {
   enqueuePdfJob(db, doc, { service: 'nfe', ambiente, priority: 100 })
   const isResumoLike = doc.status === 'RESUMO' || doc.status === 'AGUARDANDO_CIENCIA'
-  if (isResumoLike && (doc.modelo === '55' || doc.modelo === '65')) {
+  if (isResumoLike && doc.modelo === '55') {
     jobsRepo.enqueue(db, {
       jobType: 'completude_chave',
       companyId: doc.companyId,
@@ -1509,7 +1509,7 @@ export interface FetchCompleteXmlByChaveResult {
  * Baixa o XML COMPLETO de um documento pela chave (consChNFe) e o arquiva na
  * pasta estruturada do cliente (XML + PDF). Versão detalhada: devolve o cStat
  * da SEFAZ e o motivo, usada pela recuperação por chave (641 = nota emitida,
- * encaminhar ao portal DT-e; 656 = consumo indevido, backoff).
+ * indisponível pela distribuição; 656 = consumo indevido, backoff).
  */
 export interface IngerirXmlCompletoDfeInput {
   db: AppDatabase
@@ -1535,7 +1535,7 @@ export interface IngerirXmlCompletoDfeResult {
 
 /**
  * Ponto ÚNICO de arquivamento de um XML completo vindo por chave (Distribuição
- * DF-e ou Portal SVRS): valida chave/DV, limites, parse, XMLDSig e posse pelos
+ * DF-e): valida chave/DV, limites, parse, XMLDSig e posse pelos
  * polos reais pelo módulo `dfe-ingestao`; grava XML+hash na pasta estruturada
  * por repositório, projeta o documento (status pela política) e enfileira o
  * PDF. Idempotente: upsert por (empresa, chave) e hash do arquivo.
@@ -1808,7 +1808,7 @@ export async function fetchCompleteXmlByChaveDetailed(
   const consulted = cnpj.replace(/\D/g, '')
   const modeloDaChave = chaveAcesso.slice(20, 22)
   // consChNFe valida modelo 55 (H122): NFC-e por chave é rejeitada com 618.
-  // O XML de NFC-e vem do fluxo NSU (destinatário) ou do acervo/importação.
+  // O XML de NFC-e só entra no acervo por importação.
   if (modeloDaChave !== '55') {
     return {
       saved: false,
@@ -2428,16 +2428,14 @@ export async function syncAllCompanies(
       }
     }
 
-    // Completude obrigatória (fallback por chave consChNFe): todo documento de
-    // NF-e/NFC-e ainda em RESUMO ou AGUARDANDO_CIENCIA é completado pela chave.
+    // Completude obrigatória (fallback por chave consChNFe): toda NF-e ainda em
+    // RESUMO ou AGUARDANDO_CIENCIA é completada pela chave.
     // A consulta por chave é direcionada e independente da fila de NSU.
     if (transports.length > 0) {
       const remaining = docRepo
         .listAllOrFiltered(db, { companyId: client.id })
         .filter(
-          (d) =>
-            (d.status === 'RESUMO' || d.status === 'AGUARDANDO_CIENCIA') &&
-            (d.modelo === '55' || d.modelo === '65'),
+          (d) => (d.status === 'RESUMO' || d.status === 'AGUARDANDO_CIENCIA') && d.modelo === '55',
         )
         // Anti-starvation: menos tentados recentemente primeiro.
         .sort((a, b) => String(a.updatedAt).localeCompare(String(b.updatedAt)))

@@ -1464,75 +1464,6 @@ export function detTrabalhistaRecipe(): RecipeDefinition {
 }
 
 /**
- * Clique do SIGA SEFAZ-CE. NÃO reusa o script gov.br: o broker é da SEFAZ
- * (`sso.sefaz.ce.gov.br/.../broker/certificado-digital/`), e o único alvo é
- * `#social-certificado-digital`. Nunca `#kc-login`, nunca `#social-gov.br`,
- * nunca URL montada com `session_code`.
- */
-export const SIGA_SEFAZ_CE_CERT_CLICK_SCRIPT = String.raw`
-  if (window.__pvSigaCertClicked) return 'sefaz: clique unico ja realizado';
-  const currentHref = (location.href || '');
-  const lowerHref = currentHref.toLowerCase();
-  if (lowerHref.includes('/ui/selecao-contribuinte') &&
-      (document.querySelector('img[src*="avatar.png"]') ||
-       Array.from(document.querySelectorAll('.p-menuitem-text')).some((el) => /logout/i.test(el.textContent || '')))) return 'ja-autenticado';
-  if (lowerHref.includes('/ui/?code=')) return 'sefaz: callback em andamento';
-  if (lowerHref.includes('/broker/certificado-digital/')) return 'sefaz: broker ja iniciado';
-  const visible = (el) => {
-    const style = window.getComputedStyle(el);
-    if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
-    const rect = el.getBoundingClientRect();
-    return rect.width > 0 && rect.height > 0;
-  };
-  // A SPA do SIGA às vezes abre um aviso modal (OK/Entendi/Continuar) ANTES
-  // da seleção de contribuinte. Ele bloqueia a navegação, então dispensamos
-  // o aviso em segundo plano. O clique é agendado (setTimeout) para que a
-  // possível navegação disparada por ele não destrua este script no meio.
-  const dispensarAviso = () => {
-    const SEGUROS = /^(ok|entendi|ci[êe]ncia|fechar|continuar)$/i;
-    const PERIGOSO = /(excluir|remover|apagar|cancelar|desistir|encerrar|sair|pagar|dae|guia|transmitir|assinar|enviar|salvar|substituir|baixar|download|confirmar|sobrescrever)/i;
-    const NEUTROS = /^(fechar|cancelar|voltar)$/i;
-    const dialogo = Array.from(document.querySelectorAll('[role="dialog"], .p-dialog, .p-confirm-dialog, .modal, .swal2-container, .ui-dialog'))
-      .filter(visible)
-      .find((el) => Array.from(el.querySelectorAll('button, a[role="button"], .p-button, input[type="button"], input[type="submit"]')).some(visible));
-    if (!dialogo) return null;
-    const perigoso = PERIGOSO.test(dialogo.textContent || '');
-    const botao = Array.from(dialogo.querySelectorAll('button, a[role="button"], .p-button, input[type="button"], input[type="submit"]'))
-      .filter(visible)
-      .find((el) => {
-        const t = ((el.textContent || el.value || '') + '').trim();
-        return perigoso ? NEUTROS.test(t) : SEGUROS.test(t);
-      });
-    if (!botao) return null;
-    setTimeout(() => { try { botao.click(); } catch {} }, 50);
-    return ((botao.textContent || botao.value || '') + '').trim();
-  };
-  if (!lowerHref.includes('sso.sefaz.ce.gov.br')) {
-    // Página da própria SPA do SIGA (inclusive /ui/#state=... logo após o
-    // callback): pode ser um aviso modal ou a seleção já aberta. Nunca
-    // lança erro aqui — o watcher de pós-login assume a partir daqui.
-    if (lowerHref.includes('siga.sefaz.ce.gov.br')) {
-      const dispensado = dispensarAviso();
-      if (dispensado) return 'sefaz: aviso dispensado (' + dispensado + ')';
-      if (lowerHref.includes('/ui/selecao-contribuinte')) return 'ja-autenticado';
-      return 'sefaz: aguardando a SPA do SIGA';
-    }
-    return 'sefaz: aguardando SSO da SEFAZ';
-  }
-  const deadline = Date.now() + 20_000;
-  while (Date.now() < deadline) {
-    const button = document.getElementById('social-certificado-digital');
-    if (button && visible(button)) {
-      window.__pvSigaCertClicked = true;
-      try { button.click(); return 'sefaz: clique unico em #social-certificado-digital'; } catch {}
-      return 'sefaz: falha ao clicar em #social-certificado-digital';
-    }
-    await new Promise((resolve) => setTimeout(resolve, 150));
-  }
-  throw new Error('sefaz: #social-certificado-digital nao apareceu no SSO. href=' + currentHref.slice(0, 120));`
-
-/** Receita dedicada do SIGA SEFAZ-CE (revisão 3). */
-/**
  * Entrada do Simples Nacional. O CTA `#btEcac` abre `target="_blank"` — o
  * removeemos para que o watcher da view principal observe a navegação.
  */
@@ -1799,16 +1730,6 @@ export function speedGovParacuruRecipe(): RecipeDefinition {
     ],
   }
 }
-
-/**
- * Portal DFe da SVRS para resolução MANUAL de captcha (sessão visível).
- *
- * Não há login/SSO: a autenticação é o mTLS direto do certificado na página
- * de download XML. A receita é vazia de propósito — quem interage é o
- * operador (pré-preenchimento da chave é feito pelo orquestrador DF-e, nunca
- * clique/submit/captcha automáticos). O pós-login reconhece o próprio
- * formulário, o que revela a view do portal assim que ele carrega.
- */
 
 export const BUILTIN_SERVICES: BuiltinServiceSeed[] = [
   {

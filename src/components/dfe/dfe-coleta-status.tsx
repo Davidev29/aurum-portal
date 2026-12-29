@@ -7,7 +7,7 @@ import { ROTULO_FASE } from '@/lib/dfe-transicoes'
 import { percentualDaColeta, type TomPercentual } from '@/lib/dfe-percentual'
 
 /**
- * Status de coleta de UMA nota, reativo à fila real (DF-e/SVRS, portal CE e
+ * Status de coleta de UMA nota, reativo à fila real (fila de chaves DF-e e
  * consulta de situação). O spinner só gira quando há trabalho acontecendo;
  * bloqueio/erro/conclusão têm ícone e rótulo próprios, com o motivo no title.
  */
@@ -148,7 +148,6 @@ export function DfeColetaStatus({
 
 const MODELO: Record<string, string> = {
   '55': 'NF-e',
-  '65': 'NFC-e',
   '57': 'CT-e',
   '58': 'MDF-e',
   '67': 'CT-e OS',

@@ -36,10 +36,9 @@ function isoEm(agoraMs: number, deltaMs: number): string {
 /**
  * Reservas de orçamento que cada especialista precisa antes de agir.
  *
- * A dimensão é sempre a real (CNPJ consultado, IP do portal, certificado,
- * empresa), nunca um contador agregado: assim duas lanes não disputam a mesma
- * cota com chaves diferentes. Chave desconhecida cai no valor conservador
- * (empresa ou `ip-desconhecido`) em vez de virar cota livre.
+ * A dimensão é sempre a real (CNPJ consultado, certificado, empresa), nunca um
+ * contador agregado: assim duas lanes não disputam a mesma cota com chaves
+ * diferentes. Sem CNPJ conhecido, a chave cai no valor conservador (empresa).
  */
 export function reservasDoAgente(agente: EspecialistaId, fatos: FatosDoCaso): ReservaOrcamento[] {
   const empresa: ReservaOrcamento = {
@@ -50,7 +49,7 @@ export function reservasDoAgente(agente: EspecialistaId, fatos: FatosDoCaso): Re
   const certificado: ReservaOrcamento[] = fatos.certificadoId
     ? [{ dimensao: 'certificado', chave: fatos.certificadoId, n: 1 }]
     : []
-  // Sem CNPJ conhecido, a empresa é a chave conservadora da cota SEFAZ/SIGA.
+  // Sem CNPJ conhecido, a empresa é a chave conservadora da cota SEFAZ.
   const chaveCnpj = fatos.cnpjConsulta ?? fatos.caso.companyId
 
   switch (agente) {

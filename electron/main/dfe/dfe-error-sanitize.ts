@@ -1,9 +1,9 @@
 /**
- * Sanitiza mensagens de erro do portal antes de persistir/logar: nunca vaza
+ * Sanitiza mensagens de erro do DF-e antes de persistir/logar: nunca vaza
  * CNPJ (14 dígitos, cru ou formatado) nem chave de acesso (44 dígitos, crua ou
  * mascarada em grupos de 4).
  */
-export function sanitizeDfePortalError(message: string, maxLength = 240): string {
+export function sanitizeDfeError(message: string, maxLength = 240): string {
   return (
     message
       // Chave mascarada: "1234 5678 9012 ..." (10 grupos de 4 + 4).

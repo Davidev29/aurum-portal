@@ -36,10 +36,10 @@ vi.mock('@/lib/dfe-queries', () => ({
           valorCentavos: 30000,
         },
         {
-          modelo: '65',
-          label: 'NFC-e',
-          sigla: 'DANFE NFC-e',
-          nome: 'Nota Fiscal de Consumidor Eletrônica',
+          modelo: '57',
+          label: 'CT-e',
+          sigla: 'DACTE',
+          nome: 'Conhecimento de Transporte Eletrônico',
           documentos: 0,
           entrada: 0,
           saida: 0,
@@ -85,9 +85,9 @@ describe('DfeRelatoriosDialog', () => {
     renderDialog()
     expect(screen.getByText('Relatório de operações fiscais')).toBeTruthy()
     const nfe = screen.getByRole('button', { name: /NF-e/ })
-    const nfce = screen.getByRole('button', { name: /NFC-e/ })
+    const cte = screen.getByRole('button', { name: /CT-e/ })
     expect(nfe.getAttribute('aria-pressed')).toBe('true')
-    expect(nfce).toHaveProperty('disabled', true)
+    expect(cte).toHaveProperty('disabled', true)
   })
 
   it('mostra o resumo vivo e envia o filtro escolhido ao gerar', () => {

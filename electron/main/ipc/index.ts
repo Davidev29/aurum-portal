@@ -2102,7 +2102,6 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         audit: (type, entity, entityId, metadata) => audit(type, entity, entityId, metadata),
         vault,
         broadcast,
-        sessions,
         showOpenDialog: (event, options) => openDialogFor(event, options),
       })
     }

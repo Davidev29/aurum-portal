@@ -25,7 +25,6 @@ const BUILTIN_SERVICE_IDS = [
   'builtin-fgts-digital',
   'builtin-esocial',
   'builtin-det-trabalhista',
-  'builtin-siga-sefaz-ce',
   'builtin-simples-nacional',
   'builtin-registrato',
   'builtin-dte-sefaz-ce',

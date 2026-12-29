@@ -202,7 +202,7 @@ export function listDfeLinkedCertificateCandidates(
  * classe CERTIFICADO, retomável) em vez de usar "o primeiro que expira por
  * último". O mesmo certificado é usado na sessão e na rota.
  */
-export function escolherCertificadoSiga(
+export function escolherCertificadoDfe(
   db: AppDatabase,
   companyId: string,
   cnpjAlvo: string | null | undefined,

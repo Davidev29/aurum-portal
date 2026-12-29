@@ -1,6 +1,5 @@
 import os from 'node:os'
 import path from 'node:path'
-import { sql } from 'drizzle-orm'
 import { IPC } from '../../../shared/contracts'
 import type { AppSettings } from '../../../shared/types'
 import type { AppDatabase } from '../db/database'
@@ -28,12 +27,8 @@ interface MandatoRuntime {
   }
   recheckEm(nowMs: number): string
 }
-import { sanitizeDfePortalError } from './dfe-error-sanitize'
-import { registrar as registrarCenso } from './repositories/dfe-erro-censo'
-import {
-  getByChave as obterDocumentoPorChave,
-  updateStatus as atualizarStatusDocumento,
-} from './repositories/dfe-documents'
+import { sanitizeDfeError } from './dfe-error-sanitize'
+import { getByChave as obterDocumentoPorChave } from './repositories/dfe-documents'
 import { garantir, registrarBloqueio } from './repositories/dfe-orcamentos'
 
 /**
@@ -43,8 +38,8 @@ import { garantir, registrarBloqueio } from './repositories/dfe-orcamentos'
  *  1. resolve o transporte mTLS da empresa (certificado e-CNPJ);
  *  2. consulta a distribuição por chave (consChNFe) e arquiva o XML completo;
  *  3. cStat 641 (nota EMITIDA pela empresa): a distribuição não entrega ao
- *     emitente (NT 2014.002) → a competência da própria chave entra na
- *     cobertura do portal DT-e e o worker de emitidas pede/baixa o mês;
+ *     emitente (NT 2014.002) → o job fica como `sem_acesso`, sem coleta
+ *     automática;
  *  4. cStat 656 (consumo indevido): backoff e interrupção do lote;
  *  5. sem documento: tenta algumas vezes e encerra como "não encontrado";
  *  falha de uma chave nunca derruba as demais.
@@ -84,9 +79,8 @@ export interface DfeChaveRecoveryDeps {
 }
 
 /**
- * Desfecho real de UMA tentativa da fila de chaves: é o status gravado no job
- * (ou `portal`, contador histórico sem produtor atual). Tipado para nenhum
- * consumidor precisar adivinhar string solta.
+ * Desfecho real de UMA tentativa da fila de chaves: é o status gravado no job.
+ * Tipado para nenhum consumidor precisar adivinhar string solta.
  */
 export type ChaveRecoveryDesfecho =
   | 'baixado'
@@ -96,8 +90,6 @@ export type ChaveRecoveryDesfecho =
   | 'nao_distribuivel'
   | 'bloqueado'
   | 'nao_encontrado'
-  | 'requer_humano'
-  | 'portal'
   | 'erro'
 
 export interface DfeChaveRecoveryResult {
@@ -105,12 +97,9 @@ export interface DfeChaveRecoveryResult {
   skipped?: string
   processed: number
   baixados: number
-  portal: number
   naoEncontrados: number
   erros: number
   semCertificado: number
-  /** Jobs estacionados por captcha do SVRS (retomada só explícita). */
-  requerHumano: number
   /** Jobs adiados (15 min) por pausa global/empresa ou mandato ilegível. */
   pausadas: number
   /** Jobs pulados por modo `on`/`off` (linhas intocadas: dono é outro). */
@@ -146,11 +135,9 @@ function vazio(skipped: string): DfeChaveRecoveryResult {
     skipped,
     processed: 0,
     baixados: 0,
-    portal: 0,
     naoEncontrados: 0,
     erros: 0,
     semCertificado: 0,
-    requerHumano: 0,
     pausadas: 0,
     bloqueadasPorModo: 0,
     outcomes: [],
@@ -188,11 +175,9 @@ async function runChaveRecoveryInternal(
     ran: true,
     processed: 0,
     baixados: 0,
-    portal: 0,
     naoEncontrados: 0,
     erros: 0,
     semCertificado: 0,
-    requerHumano: 0,
     pausadas: 0,
     bloqueadasPorModo: 0,
     outcomes: [],
@@ -249,7 +234,7 @@ async function runChaveRecoveryInternal(
         status: 'erro',
         attempts,
         nextRetryAt: new Date(nowMs + backoffMs(attempts)).toISOString(),
-        lastError: sanitizeDfePortalError(err instanceof Error ? err.message : String(err), 500),
+        lastError: sanitizeDfeError(err instanceof Error ? err.message : String(err), 500),
       })
       done = { status: 'erro', detail: 'falha inesperada no processamento' }
     }
@@ -264,7 +249,6 @@ async function runChaveRecoveryInternal(
     }
     result.processed += 1
     if (done.status === 'baixado') result.baixados += 1
-    else if (done.status === 'portal') result.portal += 1
     else if (done.status === 'nao_encontrado') result.naoEncontrados += 1
     else if (done.status === 'evento') result.eventos = (result.eventos ?? 0) + 1
     else if (done.status === 'aguardando_ciencia')
@@ -272,7 +256,6 @@ async function runChaveRecoveryInternal(
     else if (done.status === 'sem_acesso') result.semAcesso = (result.semAcesso ?? 0) + 1
     else if (done.status === 'nao_distribuivel')
       result.naoDistribuivel = (result.naoDistribuivel ?? 0) + 1
-    else if (done.status === 'requer_humano') result.requerHumano += 1
     else if (done.status === 'bloqueado') result.erros += 1
     else if (done.status === 'erro') result.erros += 1
     if (done.semCertificado) result.semCertificado += 1
@@ -293,9 +276,7 @@ async function runChaveRecoveryInternal(
     deps.audit?.('dfe.chaves_recovery_tick', 'dfe_chave_jobs', null, {
       processed: result.processed,
       baixados: result.baixados,
-      portal: result.portal,
       naoEncontrados: result.naoEncontrados,
-      requerHumanos: result.requerHumano,
       erros: result.erros,
       pausadas: result.pausadas,
       bloqueadasPorModo: result.bloqueadasPorModo,
@@ -305,7 +286,7 @@ async function runChaveRecoveryInternal(
   }
   deps.broadcast?.(IPC.events.dfeProgress, {
     stage: result.erros > 0 ? 'error' : 'completed',
-    message: `Recuperação por chave: ${result.baixados} baixada(s) · ${result.portal} encaminhada(s) ao portal · ${result.naoEncontrados} não encontrada(s) · ${result.erros} erro(s).`,
+    message: `Recuperação por chave: ${result.baixados} baixada(s) · ${result.naoEncontrados} não encontrada(s) · ${result.erros} erro(s).`,
   })
   return result
 }
@@ -327,9 +308,9 @@ async function processarJob(
 ): Promise<ProcessarJobOutcome> {
   const db = deps.db
   const nowIso = new Date(nowMs).toISOString()
-  // Já arquivado completo (ex.: o humano importou o XML enquanto o job estava
-  // estacionado em `requer_humano`): fecha sem gastar consulta nem cota do
-  // SVRS. Tentativas são preservadas — nenhuma consulta aconteceu.
+  // Já arquivado completo (ex.: o XML foi importado manualmente): fecha o job
+  // sem gastar consulta nem cota da SEFAZ. Tentativas são preservadas —
+  // nenhuma consulta aconteceu.
   const arquivadoCompleto = obterDocumentoPorChave(db, job.companyId, job.chaveAcesso)
   if (arquivadoCompleto?.status === 'COMPLETO') {
     patchUnlessCancelled(db, job.id, {
@@ -405,7 +386,7 @@ async function processarJob(
         status: 'erro',
         attempts,
         nextRetryAt: terminal ? null : new Date(nowMs + backoffMs(attempts)).toISOString(),
-        lastError: sanitizeDfePortalError(err instanceof Error ? err.message : String(err), 500),
+        lastError: sanitizeDfeError(err instanceof Error ? err.message : String(err), 500),
       })
       return { status: 'erro', detail: 'falha na consulta por chave' }
     }
@@ -461,8 +442,7 @@ async function processarJob(
 
     case 'sem-acesso':
       // 641 é contratual para o emitente: a distribuição não entrega a nota
-      // própria. O XML vem da exportação do SIGA ou do Portal SVRS; o portal
-      // CE com captcha não é acionado automaticamente.
+      // própria. O job fica sem acesso, sem coleta automática.
       patchUnlessCancelled(db, job.id, {
         status: 'sem_acesso',
         attempts,
@@ -560,189 +540,6 @@ export interface EnqueueChavesTextResult {
 /** Teto por chamada: um paste de 2 MB não pode congelar o processo principal. */
 export const MAX_CHAVES_PER_ENQUEUE = 5000
 
-/**
- * Puxa para a fila de chaves os jobs do portal que ainda não são terminais,
- * sem duplicar. `pendente`/`erro` entram direto; `requer-humano` (captcha com
- * dono) só depois da próxima verificação agendada — antes dela não há retry,
- * por regra. É a migração viva do caminho portal-com-captcha para o DF-e por
- * chave: os que o DF-e resolver saem do limbo; os de nota própria são
- * classificados como sem_acesso sem gastar cota.
- * Devolve quantas chaves novas entraram.
- */
-export function backfillPortalJobsToChaves(
-  db: AppDatabase,
-  limit = 5,
-  agoraIso = new Date().toISOString(),
-): number {
-  const rows = db.all<{ company_id: string; cnpj: string; chave_acesso: string }>(sql`
-    SELECT p.company_id, p.cnpj, p.chave_acesso
-      FROM dfe_portal_jobs p
-     WHERE (
-             p.status IN ('pendente', 'erro')
-             OR (
-               p.status = 'requer-humano'
-               AND p.next_retry_at IS NOT NULL
-               AND p.next_retry_at <= ${agoraIso}
-             )
-           )
-       AND NOT EXISTS (
-         SELECT 1 FROM dfe_chave_jobs c
-          WHERE c.company_id = p.company_id AND c.chave_acesso = p.chave_acesso
-       )
-     ORDER BY p.created_at
-     LIMIT ${Math.max(1, Math.min(limit, 100))}
-  `)
-  let criadas = 0
-  for (const row of rows) {
-    const r = enqueue(db, {
-      companyId: row.company_id,
-      cnpj: row.cnpj,
-      chaves: [row.chave_acesso],
-      origem: 'portal-backfill',
-    })
-    if (r.enfileiradas > 0) criadas += 1
-  }
-  return criadas
-}
-
-/**
- * Puxa para a fila de chaves documentos PRÓPRIOS em coleta cujo XML arquivado é
- * apenas resumo (`resNFe`) e que não têm job nenhum: sem job eles ficariam em
- * "Coletando" para sempre. O Portal SVRS atende o emitente e devolve o
- * `nfeProc` completo, então a mesma chave vira uma tentativa durável.
- *
- * Só empresas com certificado e-CNPJ vinculado (o portal exige o A1 do
- * contribuinte) e só quando o emitente da nota é a própria empresa: resumo de
- * nota de terceiro espera manifestação, não download.
- */
-export function backfillDocumentosResumoToChaves(db: AppDatabase, limit = 5): number {
-  const rows = db.all<{ company_id: string; cnpj: string; chave_acesso: string }>(sql`
-    SELECT d.company_id, cl.document AS cnpj, d.chave_acesso
-      FROM dfe_documents d
-      JOIN clients cl ON cl.id = d.company_id
-     WHERE d.status = 'COLETANDO'
-       AND d.xml_path IS NOT NULL
-       AND d.emitente_cnpj = cl.document
-       AND NOT EXISTS (
-         SELECT 1 FROM dfe_chave_jobs c
-          WHERE c.company_id = d.company_id AND c.chave_acesso = d.chave_acesso
-       )
-       AND EXISTS (
-         SELECT 1 FROM certificate_clients cc
-           JOIN certificates ce ON ce.id = cc.certificate_id
-          WHERE cc.client_id = d.company_id AND ce.document_type = 'CNPJ'
-       )
-     ORDER BY d.created_at
-     LIMIT ${Math.max(1, Math.min(limit, 100))}
-  `)
-  let criadas = 0
-  for (const row of rows) {
-    const r = enqueue(db, {
-      companyId: row.company_id,
-      cnpj: row.cnpj,
-      chaves: [row.chave_acesso],
-      origem: 'documento-resumo',
-    })
-    if (r.enfileiradas > 0) criadas += 1
-  }
-  return criadas
-}
-
-export interface ReaperDocumentosResultado {
-  retomados: number
-  estacionados: number
-}
-
-/**
- * Reaper de `dfe_documents` em COLETANDO sem nenhum job ativo.
- *
- * Um documento preso em "Em coleta" sem job nunca mais andaria sozinho. Para
- * cada um: se a empresa tem certificado e-CNPJ, reenfileira a chave (retomada
- * pelo mesmo caminho das outras coletas); senão, registra o motivo no censo de
- * erros e, quando há resumo/XML arquivado, promove o status para RESUMO
- * (monotônico) em vez de mentir "coletando". Nada é apagado.
- *
- * Só considera documentos parados há mais de 15 min para não atropelar uma
- * coleta recém-iniciada que ainda vai criar o job.
- */
-export function reaperDocumentosColetandoSemJob(
-  db: AppDatabase,
-  agoraIso: string,
-  limite = 20,
-): ReaperDocumentosResultado {
-  const limiteSeguro = Math.max(1, Math.min(limite, 200))
-  const corte = new Date(Date.parse(agoraIso) - 15 * 60_000).toISOString()
-  const rows = db.all<{
-    id: string
-    company_id: string
-    cnpj: string | null
-    chave_acesso: string
-    ambiente: string
-    tem_certificado: number
-    xml_path: string | null
-    raw_resumo_json: string | null
-  }>(sql`
-    SELECT d.id, d.company_id, cl.document AS cnpj, d.chave_acesso, d.ambiente,
-           EXISTS (
-             SELECT 1 FROM certificate_clients cc
-               JOIN certificates ce ON ce.id = cc.certificate_id
-              WHERE cc.client_id = d.company_id AND ce.document_type = 'CNPJ'
-           ) AS tem_certificado,
-           d.xml_path, d.raw_resumo_json
-      FROM dfe_documents d
-      JOIN clients cl ON cl.id = d.company_id
-     WHERE d.status = 'COLETANDO'
-       AND d.updated_at <= ${corte}
-       AND NOT EXISTS (
-         SELECT 1 FROM dfe_chave_jobs c
-          WHERE c.company_id = d.company_id AND c.chave_acesso = d.chave_acesso
-            AND c.ambiente = d.ambiente
-            AND c.status NOT IN ('baixado', 'evento', 'nao_encontrado', 'cancelado')
-            AND NOT (c.status = 'erro' AND c.next_retry_at IS NULL)
-       )
-       AND NOT EXISTS (
-         SELECT 1 FROM dfe_portal_jobs p
-          WHERE p.company_id = d.company_id AND p.chave_acesso = d.chave_acesso
-            AND p.status NOT IN ('importado', 'ja_arquivado', 'cancelado')
-       )
-     ORDER BY d.updated_at
-     LIMIT ${limiteSeguro}
-  `)
-  const res: ReaperDocumentosResultado = { retomados: 0, estacionados: 0 }
-  for (const row of rows) {
-    if (row.tem_certificado && row.cnpj) {
-      const r = enqueue(db, {
-        companyId: row.company_id,
-        cnpj: row.cnpj,
-        chaves: [row.chave_acesso],
-        origem: 'reaper-coletando',
-        ambiente: row.ambiente,
-      })
-      if (r.enfileiradas + r.reabertas > 0) {
-        res.retomados += 1
-        continue
-      }
-    }
-    const motivo = row.tem_certificado
-      ? 'chave já tem job terminal e documento segue COLETANDO'
-      : 'sem certificado e-CNPJ vinculado: coleta não pode ser retomada'
-    registrarCenso(db, {
-      fingerprint: 'reaper:documento-coletando-sem-job:sem-saida-automatica',
-      lane: 'chave',
-      endpoint: 'reaper-documentos',
-      classe: 'estacionado',
-      exemplo: `documento ${row.id} chave ${row.chave_acesso} empresa ${row.company_id}: ${motivo}`,
-      agoraIso,
-    })
-    if (row.xml_path || row.raw_resumo_json) {
-      // Há resumo/XML arquivado: RESUMO é a verdade, não "coletando".
-      atualizarStatusDocumento(db, row.id, 'RESUMO')
-    }
-    res.estacionados += 1
-  }
-  return res
-}
-
 /** Enfileira chaves coladas/importadas para uma empresa (idempotente). */
 export function enqueueChavesText(
   db: AppDatabase,
@@ -801,7 +598,7 @@ export async function processarChaveDoCaso(
       status: 'erro',
       attempts,
       nextRetryAt: new Date(nowMs + backoffMs(attempts)).toISOString(),
-      lastError: sanitizeDfePortalError(err instanceof Error ? err.message : String(err), 500),
+      lastError: sanitizeDfeError(err instanceof Error ? err.message : String(err), 500),
     })
     return { status: 'erro', detail: 'falha inesperada no processamento' }
   }

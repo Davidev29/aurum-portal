@@ -28,7 +28,7 @@ const KNOWN_MODELOS = new Set(['55', '65', '57', '67', '58', '64'])
 
 /**
  * Normaliza um filtro de modelo para o código de 2 dígitos da SEFAZ.
- * Aceita '55', 'nfe', 'NF-e', 'nfce', 'cte', 'cte-os', 'mdfe', etc.
+ * Aceita '55', 'nfe', 'NF-e', 'cte', 'cte-os', 'mdfe', etc.
  * Retorna null para "todos" (undefined/null/'all'/'todos'/vazio).
  */
 export function normalizeModeloCode(input: string | null | undefined): string | null {
@@ -43,8 +43,6 @@ export function normalizeModeloCode(input: string | null | undefined): string | 
     nfe: '55',
     nfe55: '55',
     '65': '65',
-    nfce: '65',
-    nfce65: '65',
     '57': '57',
     cte: '57',
     cte57: '57',

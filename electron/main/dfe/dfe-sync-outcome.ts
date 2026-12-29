@@ -220,7 +220,7 @@ export function classifySefazOutcome(input: ClassifySefazOutcomeInput): DfeSefaz
       'sem-saidas-no-periodo',
       'info',
       `Nenhuma nota de saída localizada via distribuição (${input.qtdEntradas} entrada(s)).`,
-      'Esperado: a distribuição nacional não entrega a NF-e ao emitente (NT 2014.002). Para compor as SAÍDAS, colete os XMLs emitidos no portal SEFAZ/DT-e ou importe os arquivos na Central DF-e (Notas emitidas).',
+      'Esperado: a distribuição nacional não entrega a NF-e ao emitente (NT 2014.002). Para compor as SAÍDAS, importe os XMLs emitidos na Central DF-e.',
       'nao',
     )
   }

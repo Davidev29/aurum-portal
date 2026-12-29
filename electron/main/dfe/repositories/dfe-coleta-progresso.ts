@@ -1,15 +1,36 @@
-import { and, desc, eq, inArray, lte, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, lte, notInArray, sql } from 'drizzle-orm'
 import type { AppDatabase } from '../../db/database'
 import { getClient } from '../../db/repositories/clients'
-import { dfeChaveJobs, dfePortalJobs, dfeStatusChecks } from '../../db/schema'
+import { dfeChaveJobs, dfeStatusChecks } from '../../db/schema'
 import { dueWhere } from './dfe-chave-jobs'
 
 /**
  * Progresso de coleta por chave, para a UI mostrar o que está acontecendo de
- * verdade (em vez de um "Coletando" eterno). Lê as três filas duráveis:
- * `dfe_chave_jobs` (DF-e/SVRS), `dfe_portal_jobs` (portal CE) e
- * `dfe_status_checks` (consulta de situação).
+ * verdade (em vez de um "Coletando" eterno). Lê as duas filas duráveis do
+ * fluxo DF-e: `dfe_chave_jobs` (recuperação por chave) e `dfe_status_checks`
+ * (consulta de situação).
  */
+
+/** Modelos DF-e acompanhados pela Central (NF-e, CT-e/CT-e OS e MDF-e). */
+const MODELOS_DFE = ['55', '57', '58', '67'] as const
+
+/** Origens da coleta legada (SIGA/SVRS/portal CE): fora da fila DF-e. */
+const ORIGENS_LEGADAS = ['siga-xlsx', 'portal-backfill', 'documento-resumo', 'validacao-svrs']
+
+/** Modelo embutido na chave (posições 21–22, base 1) pertence ao fluxo DF-e. */
+function modeloDfeValido() {
+  return inArray(sql<string>`substr(${dfeChaveJobs.chaveAcesso}, 21, 2)`, [...MODELOS_DFE])
+}
+
+function origemDfeValida() {
+  return notInArray(dfeChaveJobs.origem, ORIGENS_LEGADAS)
+}
+
+/** Restringe as consultas da fila ao escopo DF-e (modelo e origem válidos). */
+function filtroDfe() {
+  return [modeloDfeValido(), origemDfeValida()]
+}
+
 export type DfeColetaFase =
   | 'na-fila'
   | 'consultando'
@@ -23,8 +44,8 @@ export type DfeColetaFase =
 export interface DfeColetaProgresso {
   chaveAcesso: string
   fase: DfeColetaFase
-  /** Fila que forneceu a informação: chave | portal | status. */
-  fonte: 'chave' | 'portal' | 'status'
+  /** Fila que forneceu a informação: chave | status. */
+  fonte: 'chave' | 'status'
   /** Texto curto e humano (nunca contém chave/CNPJ completos). */
   detalhe: string | null
   /** Próxima tentativa agendada (ISO) ou null. */
@@ -49,35 +70,8 @@ function faseDaChave(status: string, nextRetryAt: string | null): DfeColetaFase 
       return 'sem-acesso'
     case 'bloqueado':
       return 'bloqueado'
-    case 'requer_humano':
-      // Captcha do SVRS: parado aguardando o humano; o detalhe traz o motivo.
-      return 'aguardando'
     case 'nao_encontrado':
       return 'erro'
-    case 'erro':
-      return nextRetryAt ? 'aguardando' : 'erro'
-    case 'portal':
-      return 'baixando'
-    case 'cancelado':
-      return 'erro'
-    default:
-      return 'na-fila'
-  }
-}
-
-function faseDoPortal(status: string, nextRetryAt: string | null): DfeColetaFase {
-  switch (status) {
-    case 'pendente':
-      return 'na-fila'
-    case 'baixando':
-      return 'baixando'
-    case 'importado':
-    case 'ja_arquivado':
-      return 'concluido'
-    case 'captcha':
-      // O portal CE com captcha está fora do fluxo automático; a chave é
-      // migrada para o SVRS, então isso não é um bloqueio da SEFAZ.
-      return 'aguardando'
     case 'erro':
       return nextRetryAt ? 'aguardando' : 'erro'
     case 'cancelado':
@@ -113,11 +107,11 @@ export function progressoPorChaves(
   const escopo = companyId && companyId !== 'all' ? companyId : null
   const saida = new Map<string, DfeColetaProgresso>()
 
-  // A fila que baixa o XML (chave/portal) manda mais que a consulta de
-  // situação: esta última só confirma o estado fiscal, nunca a chegada do
-  // arquivo. Sem a precedência, uma linha de status mais recente esconderia
-  // um download em andamento.
-  const PRIORIDADE: Record<DfeColetaProgresso['fonte'], number> = { chave: 3, portal: 2, status: 1 }
+  // A fila que baixa o XML (chave) manda mais que a consulta de situação:
+  // esta última só confirma o estado fiscal, nunca a chegada do arquivo. Sem
+  // a precedência, uma linha de status mais recente esconderia um download em
+  // andamento.
+  const PRIORIDADE: Record<DfeColetaProgresso['fonte'], number> = { chave: 2, status: 1 }
   const registrar = (p: DfeColetaProgresso): void => {
     const atual = saida.get(p.chaveAcesso)
     if (
@@ -134,9 +128,11 @@ export function progressoPorChaves(
     .select()
     .from(dfeChaveJobs)
     .where(
-      escopo
-        ? and(eq(dfeChaveJobs.companyId, escopo), inArray(dfeChaveJobs.chaveAcesso, limpas))
-        : inArray(dfeChaveJobs.chaveAcesso, limpas),
+      and(
+        ...(escopo ? [eq(dfeChaveJobs.companyId, escopo)] : []),
+        inArray(dfeChaveJobs.chaveAcesso, limpas),
+        ...filtroDfe(),
+      ),
     )
     .all()
   for (const j of jobsChave) {
@@ -145,27 +141,6 @@ export function progressoPorChaves(
       fase: faseDaChave(j.status, j.nextRetryAt ?? null),
       fonte: 'chave',
       detalhe: j.lastError ?? (j.cstat ? `cStat ${j.cstat}` : null),
-      proximaEm: j.nextRetryAt ?? null,
-      tentativas: j.attempts ?? 0,
-      atualizadoEm: j.updatedAt ?? null,
-    })
-  }
-
-  const jobsPortal = db
-    .select()
-    .from(dfePortalJobs)
-    .where(
-      escopo
-        ? and(eq(dfePortalJobs.companyId, escopo), inArray(dfePortalJobs.chaveAcesso, limpas))
-        : inArray(dfePortalJobs.chaveAcesso, limpas),
-    )
-    .all()
-  for (const j of jobsPortal) {
-    registrar({
-      chaveAcesso: j.chaveAcesso,
-      fase: faseDoPortal(j.status, j.nextRetryAt ?? null),
-      fonte: 'portal',
-      detalhe: j.lastError ?? (j.httpStatus ? `HTTP ${j.httpStatus}` : null),
       proximaEm: j.nextRetryAt ?? null,
       tentativas: j.attempts ?? 0,
       atualizadoEm: j.updatedAt ?? null,
@@ -208,7 +183,7 @@ export function progressoPorChaves(
 export interface DfeColetaCandidato {
   chaveAcesso: string
   empresa: string
-  /** Modelo pela chave (55/65/57/58/67). */
+  /** Modelo pela chave (55/57/58/67). */
   modelo: string
   numero: string | null
   serie: string | null
@@ -225,12 +200,12 @@ export interface DfeColetaCandidato {
   executando: boolean
 }
 
-/** Campos número/série só existem no layout NF-e/NFC-e. */
+/** Campos número/série no layout da chave de NF-e (modelo 55). */
 function numeroSerieDaChave(
   chave: string,
   modelo: string,
 ): { numero: string | null; serie: string | null } {
-  if (modelo !== '55' && modelo !== '65') return { numero: null, serie: null }
+  if (modelo !== '55') return { numero: null, serie: null }
   const serie = String(Number(chave.slice(22, 25)))
   const numero = String(Number(chave.slice(25, 34)))
   return { numero, serie }
@@ -246,9 +221,11 @@ export function candidatoDaFila(
     .select()
     .from(dfeChaveJobs)
     .where(
-      escopo
-        ? and(eq(dfeChaveJobs.companyId, escopo), eq(dfeChaveJobs.status, 'consultando'))
-        : eq(dfeChaveJobs.status, 'consultando'),
+      and(
+        ...(escopo ? [eq(dfeChaveJobs.companyId, escopo)] : []),
+        eq(dfeChaveJobs.status, 'consultando'),
+        ...filtroDfe(),
+      ),
     )
     .orderBy(desc(dfeChaveJobs.updatedAt))
     .get()
@@ -258,7 +235,11 @@ export function candidatoDaFila(
         .select()
         .from(dfeChaveJobs)
         .where(
-          escopo ? and(eq(dfeChaveJobs.companyId, escopo), dueWhere(agoraIso)) : dueWhere(agoraIso),
+          and(
+            ...(escopo ? [eq(dfeChaveJobs.companyId, escopo)] : []),
+            dueWhere(agoraIso),
+            ...filtroDfe(),
+          ),
         )
         .orderBy(dfeChaveJobs.createdAt)
         .limit(1)
@@ -270,7 +251,11 @@ export function candidatoDaFila(
       .select({ n: sql<number>`count(*)` })
       .from(dfeChaveJobs)
       .where(
-        escopo ? and(eq(dfeChaveJobs.companyId, escopo), dueWhere(agoraIso)) : dueWhere(agoraIso),
+        and(
+          ...(escopo ? [eq(dfeChaveJobs.companyId, escopo)] : []),
+          dueWhere(agoraIso),
+          ...filtroDfe(),
+        ),
       )
       .get()?.n ?? 0
   const antes = ativo
@@ -279,13 +264,12 @@ export function candidatoDaFila(
         .select({ n: sql<number>`count(*)` })
         .from(dfeChaveJobs)
         .where(
-          escopo
-            ? and(
-                eq(dfeChaveJobs.companyId, escopo),
-                dueWhere(agoraIso),
-                lte(dfeChaveJobs.createdAt, job.createdAt),
-              )
-            : and(dueWhere(agoraIso), lte(dfeChaveJobs.createdAt, job.createdAt)),
+          and(
+            ...(escopo ? [eq(dfeChaveJobs.companyId, escopo)] : []),
+            dueWhere(agoraIso),
+            lte(dfeChaveJobs.createdAt, job.createdAt),
+            ...filtroDfe(),
+          ),
         )
         .get()?.n ?? 0)
   const modelo = job.chaveAcesso.slice(20, 22)

@@ -103,8 +103,8 @@ function seed(db: ReturnType<typeof createDatabase>['db'], empresaId: string) {
       xmlPath: 'dfe/x/4.xml',
     },
     {
-      chaveAcesso: chave('65', CNPJ_A, 105),
-      modelo: '65',
+      chaveAcesso: chave('57', CNPJ_A, 105),
+      modelo: '57',
       status: 'COMPLETO',
       emitenteCnpj: CNPJ_A,
       destinatarioCnpj: DEST_Y,
@@ -116,7 +116,7 @@ function seed(db: ReturnType<typeof createDatabase>['db'], empresaId: string) {
   for (const doc of docs) {
     docRepo.upsert(db, {
       companyId: empresaId,
-      tipo: doc.modelo === '65' ? 'NFC-e' : 'NF-e',
+      tipo: doc.modelo === '57' ? 'CT-e' : 'NF-e',
       numero: doc.chaveAcesso.slice(25, 34),
       serie: '1',
       ...doc,
@@ -174,9 +174,9 @@ describe('relatório fiscal · dados', () => {
       expect(somenteComXml.every((d) => !d.semXml)).toBe(true)
       expect(somenteComXml.some((d) => d.status === 'RESUMO')).toBe(false)
 
-      const nfce = coletarDocumentos(db, { ...base, modelos: ['65'] }, opcoes)
-      expect(nfce).toHaveLength(1)
-      expect(nfce[0]?.modelo).toBe('65')
+      const cte = coletarDocumentos(db, { ...base, modelos: ['57'] }, opcoes)
+      expect(cte).toHaveLength(1)
+      expect(cte[0]?.modelo).toBe('57')
     } finally {
       close()
     }
@@ -195,10 +195,10 @@ describe('relatório fiscal · dados', () => {
       expect(resumo.total).toBe(4)
       expect(resumo.direcao.todas).toBe(4)
       const nfe = resumo.modelos.find((m) => m.modelo === '55')
-      const nfce = resumo.modelos.find((m) => m.modelo === '65')
+      const cte = resumo.modelos.find((m) => m.modelo === '57')
       expect(nfe?.documentos).toBe(3)
       expect(nfe?.semXml).toBe(1)
-      expect(nfce?.documentos).toBe(1)
+      expect(cte?.documentos).toBe(1)
       expect(resumo.modelos.some((m) => m.modelo === 'nfse')).toBe(false)
       // 3 (capa + resumo/tabelas) + 2 modelos com documentos no mínimo
       expect(resumo.estimativaPaginas).toBe(5)
@@ -211,11 +211,11 @@ describe('relatório fiscal · dados', () => {
   it('agrupa na ordem fixa do catálogo e respeita a ordem escolhida', () => {
     const docs = [
       fakeDoc({ modelo: '55', chave: chave('55', EMIT_X, 2), dataYmd: '2026-11-18' }),
-      fakeDoc({ modelo: '65', chave: chave('65', EMIT_X, 3), dataYmd: '2026-11-20' }),
+      fakeDoc({ modelo: '57', chave: chave('57', EMIT_X, 3), dataYmd: '2026-11-20' }),
       fakeDoc({ modelo: '55', chave: chave('55', EMIT_X, 1), dataYmd: '2026-11-05' }),
     ]
     const asc = agruparPorModelo(docs)
-    expect(asc.map((g) => g.meta.id)).toEqual(['55', '65'])
+    expect(asc.map((g) => g.meta.id)).toEqual(['55', '57'])
     expect(asc[0]?.docs.map((d) => d.dataYmd)).toEqual(['2026-11-05', '2026-11-18'])
     const desc = agruparPorModelo(docs, 'desc')
     expect(desc[0]?.docs.map((d) => d.dataYmd)).toEqual(['2026-11-18', '2026-11-05'])
@@ -292,7 +292,7 @@ describe('relatório fiscal · agregações das operações', () => {
     const docs = [
       fakeDoc({ modelo: '55', direcao: 'ENTRADA' }),
       fakeDoc({ modelo: '55', direcao: 'SAIDA', valorCentavos: 2_000 }),
-      fakeDoc({ modelo: '65', direcao: 'AMBAS', valorCentavos: 3_000 }),
+      fakeDoc({ modelo: '57', direcao: 'AMBAS', valorCentavos: 3_000 }),
       fakeDoc({ modelo: '55', direcao: 'INDETERMINADA', semXml: true, status: 'RESUMO' }),
       fakeDoc({ modelo: '55', direcao: 'SAIDA', status: 'CANCELADO', valorCentavos: 4_000 }),
     ]
@@ -392,15 +392,15 @@ describe('relatório fiscal · composição do PDF', () => {
         direcao: 'SAIDA',
       }),
     ]
-    const docs65 = [
+    const docs57 = [
       fakeDoc({
-        modelo: '65',
-        chave: chave('65', CNPJ_A, 3),
+        modelo: '57',
+        chave: chave('57', CNPJ_A, 3),
         valorCentavos: 5_000,
         direcao: 'SAIDA',
       }),
     ]
-    const grupos = [docs55, docs65].map((lista) => ({
+    const grupos = [docs55, docs57].map((lista) => ({
       meta: DFE_RELATORIO_MODELOS.find((m) => m.id === lista[0]!.modelo)!,
       docs: lista,
     }))
@@ -438,8 +438,8 @@ describe('relatório fiscal · composição do PDF', () => {
         valorCentavos: 20_000,
       },
       {
-        modelo: '65',
-        label: 'NFC-e',
+        modelo: '57',
+        label: 'CT-e',
         documentos: 1,
         entrada: 0,
         saida: 1,

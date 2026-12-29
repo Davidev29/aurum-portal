@@ -18,7 +18,7 @@ import { DfeColetaBarra, DfeColetaCandidatoLegenda, statusEmColeta } from './dfe
 
 /**
  * Central de conferência da coleta: mostra, por nota, a fase REAL vinda das
- * filas (DF-e/SVRS, portal e consulta de situação) e um resumo honesto.
+ * filas (fila de chaves DF-e e consulta de situação) e um resumo honesto.
  *
  * A barra de cada nota usa estado persistido: 100% só com o XML arquivado no
  * acervo do cliente. Uma nota recém-concluída permanece na janela por um
@@ -59,7 +59,6 @@ function mascararChave(chave: string): string {
 }
 
 function modeloLabel(modelo: string | null): string {
-  if (modelo === '65') return 'NFC-e'
   if (modelo === '57') return 'CT-e'
   if (modelo === '67') return 'CT-e OS'
   if (modelo === '58') return 'MDF-e'
@@ -185,7 +184,7 @@ export function DfeConferenciaColetaDialog({
         <DialogHeader className="border-b border-[var(--pv-border)] px-5 py-4">
           <DialogTitle>Central de conferência da coleta</DialogTitle>
           <DialogDescription>
-            NF-e/NFC-e de entrada e saída · acompanhamento ao vivo das filas de coleta
+            Documentos DF-e · acompanhamento ao vivo das filas de coleta
           </DialogDescription>
           <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
             <Badge variant={pausado ? 'secondary' : 'teal'}>
@@ -244,8 +243,8 @@ export function DfeConferenciaColetaDialog({
             {counts && (
               <p className="text-[11px] text-[var(--pv-muted)]">
                 Histórico da fila de recuperação: na fila {counts.pendentes} · processando{' '}
-                {counts.processando} · baixadas {counts.baixados} · portal {counts.portal} · não
-                encontradas {counts.naoEncontrados} · erros {counts.erros}
+                {counts.processando} · baixadas {counts.baixados} · não encontradas{' '}
+                {counts.naoEncontrados} · erros {counts.erros}
               </p>
             )}
           </section>

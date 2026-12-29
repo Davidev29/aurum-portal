@@ -1,12 +1,12 @@
 import type { ContextoAcao, Desfecho, Especialista, FatosDoCaso } from '../tipos'
 
 /**
- * Reparador de sessão SIGA.
+ * Reparador de sessão autenticada.
  *
  * Determinístico e sem efeito colateral próprio: só consulta o certificado da
  * empresa e, quando o caso permite, pede a limpeza da partição pelo ponto único
- * injetado (com lease, fora daqui). Nunca abre sessão, nunca resolve captcha e
- * nunca lança: exceção de dependência vira `Desfecho`.
+ * injetado (com lease, fora daqui). Nunca abre sessão e nunca lança: exceção de
+ * dependência vira `Desfecho`.
  */
 export interface ReparadorSessaoDeps {
   certificados: (companyId: string) => { total: number; validos: number }

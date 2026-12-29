@@ -865,12 +865,6 @@ export interface AppSettings {
    * (`nfseRealTransportEnabled`) e, em produção, `nfseProductionEnabled`.
    */
   dfeNfseEnabled: boolean
-  /**
-   * Coleta autônoma de notas EMITIDAS (SAÍDA) de DF-e em segundo plano
-   * (worker de portal SEFAZ/DT-e com inteligência fiscal + autocorreção).
-   * Default true; `false` é kill-switch (a coleta manual continua).
-   */
-  dfeSaidaAutoEnabled: boolean
   /** Transporte mTLS real da NFS-e com o PFX do cofre (spike F0+2, default false). */
   nfseRealTransportEnabled: boolean
   /**

@@ -1,5 +1,5 @@
 /**
- * Classificação única de erros da coleta DF-e (NF-e/NFC-e).
+ * Classificação única de erros da coleta DF-e.
  *
  * Antes cada lane decidia retry × terminal por texto (`includes('656')`) e
  * conjuntos de cStat duplicados. Aqui a decisão é tipada e testável: a mesma
@@ -99,7 +99,7 @@ const REGRAS_CSTAT: Record<string, Regra> = {
   '618': {
     classe: 'SEM_ACESSO',
     retryMs: 72 * HORA,
-    acao: 'NFC-e não é distribuível por chave; usar o portal.',
+    acao: 'NFC-e não é distribuível por chave.',
   },
   '632': {
     classe: 'SEM_ACESSO',

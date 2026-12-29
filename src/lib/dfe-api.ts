@@ -209,7 +209,7 @@ export interface DfeRelatorioFiltroInput {
   toDate?: string | null
   /** Dias específicos (AAAA-MM-DD); quando presente, substitui from/to. */
   dates?: string[] | null
-  /** Ids de modelo (`55`,`65`,`57`,`67`,`58`,`64`,`nfse`); vazio = todos. */
+  /** Ids de modelo (`55`,`57`,`67`,`58`,`64`,`nfse`); vazio = todos. */
   modelos?: string[] | null
   direcao?: 'ENTRADA' | 'SAIDA' | 'ALL' | null
   incluirCanceladas?: boolean
@@ -322,7 +322,7 @@ export function dfeApi(): ExtendedDfeApi {
  * Extrai metadados determinísticos da chave de acesso de 44 dígitos (padrão SEFAZ)
  * e do rawResumoJson quando presentes.
  */
-const KNOWN_MODELO_CODES = new Set(['55', '65', '57', '67', '58'])
+const KNOWN_MODELO_CODES = new Set(['55', '57', '67', '58'])
 
 /** Normaliza alias de modelo ('nfe', 'NF-e', '55'…) para código SEFAZ de 2 dígitos. */
 export function normalizeDfeModelo(input: string | null | undefined): string | undefined {
@@ -336,9 +336,6 @@ export function normalizeDfeModelo(input: string | null | undefined): string | u
     '55': '55',
     nfe: '55',
     nfe55: '55',
-    '65': '65',
-    nfce: '65',
-    nfce65: '65',
     '57': '57',
     cte: '57',
     cte57: '57',
@@ -600,7 +597,7 @@ export async function dfeDocumentsListIds(input: DfeDocumentsPageInput): Promise
   return (await fallbackFilteredDocuments(input)).map((d) => d.id)
 }
 
-/** Fase real da coleta por chave (DF-e/SVRS, portal ou status). */
+/** Fase real da coleta por chave (fila DF-e ou consulta de situação). */
 export interface DfeColetaProgresso {
   chaveAcesso: string
   fase:
@@ -612,7 +609,7 @@ export interface DfeColetaProgresso {
     | 'concluido'
     | 'sem-acesso'
     | 'erro'
-  fonte: 'chave' | 'portal' | 'status'
+  fonte: 'chave' | 'status'
   detalhe: string | null
   proximaEm: string | null
   tentativas: number
@@ -1303,7 +1300,6 @@ export interface DfeChaveCountsView {
   pendentes: number
   processando: number
   baixados: number
-  portal: number
   naoEncontrados: number
   erros: number
   cancelados: number

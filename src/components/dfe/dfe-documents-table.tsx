@@ -142,9 +142,9 @@ const sortColumns: SortableColumnWithLabel[] = [
 export interface DfeDocumentsTableProps {
   /** 'all' ou '' lista documentos de todas as empresas cadastradas. */
   companyId?: string | null
-  /** 'all' | '55' | '65' | '57' | '58' | undefined */
+  /** 'all' | '55' | '57' | '58' | undefined */
   modelo?: string
-  /** Mantido para retrocompatibilidade com AbaNFe/NFCe/CTe/MDFe */
+  /** Mantido para retrocompatibilidade com AbaNFe/CTe/MDFe */
   columns?: Array<'data' | 'emitente' | 'chave' | 'valor' | 'status' | 'manifestacao' | 'acoes'>
   enabled?: boolean
   /** Oculta a barra de filtros quando embutido em modo compacto */

@@ -12,9 +12,8 @@ import * as docRepo from './repositories/dfe-documents'
 
 /**
  * Reconciliação de VÍNCULO: documento ainda em coleta, mas a fila já concluiu
- * o XML (job por chave `baixado`/`evento` ou job do portal `importado`/
- * `ja_arquivado`). Lê o arquivo apontado por `xml_path`, confere se é XML
- * completo da MESMA chave e promove o status.
+ * o XML (job por chave `baixado`/`evento`). Lê o arquivo apontado por
+ * `xml_path`, confere se é XML completo da MESMA chave e promove o status.
  *
  * É o reparo do caso em que o arquivo chegou e o status ficou para trás (ex.:
  * re-coleta de chaves regravou COLETANDO depois do download). Nunca promove
@@ -56,17 +55,9 @@ export async function reconciliarVinculoXml(
     SELECT d.id, d.company_id, d.chave_acesso, d.status, d.xml_path
       FROM dfe_documents d
      WHERE d.status IN ('COLETANDO', 'RESUMO', 'AGUARDANDO_CIENCIA')
-       AND (
-         EXISTS (
-           SELECT 1 FROM dfe_chave_jobs j
-            WHERE j.document_id = d.id AND j.status IN ('baixado', 'evento')
-         )
-         OR EXISTS (
-           SELECT 1 FROM dfe_portal_jobs p
-            WHERE p.company_id = d.company_id
-              AND p.chave_acesso = d.chave_acesso
-              AND p.status IN ('importado', 'ja_arquivado')
-         )
+       AND EXISTS (
+         SELECT 1 FROM dfe_chave_jobs j
+          WHERE j.document_id = d.id AND j.status IN ('baixado', 'evento')
        )
      LIMIT ${Math.max(1, Math.min(limite, 200))}
   `)

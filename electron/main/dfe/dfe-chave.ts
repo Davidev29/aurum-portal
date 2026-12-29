@@ -3,8 +3,7 @@
  *
  * O DV é o dígito verificador da chave: base de 43 dígitos ponderada da
  * direita para a esquerda com pesos 2..9; resto < 2 → DV 0, senão 11 - resto.
- * Antes desta fonte única só o parser do SIGA conferia o DV; os demais
- * caminhos aceitavam qualquer sequência de 44 dígitos.
+ * Fonte única para os parsers e fluxos de coleta/ingestão.
  */
 
 /** DV módulo-11 esperado para a base de 43 dígitos. */
@@ -25,6 +24,3 @@ export function chaveDfeValida(chave: string | null | undefined): boolean {
   if (!/^\d{44}$/.test(digits)) return false
   return dvEsperadoChave(digits.slice(0, 43)) === Number(digits[43])
 }
-
-/** Nome histórico do parser SIGA (mantido como alias no módulo de origem). */
-export const chaveNFeDVValido = chaveDfeValida

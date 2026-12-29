@@ -6,10 +6,10 @@ import type { DimensaoOrcamento } from '../orquestrador/tipos'
 /**
  * Um contador por dimensão REAL de orçamento.
  *
- * Dimensões diferentes têm donos e limites diferentes (SEFAZ por CNPJ, SVRS
- * por IP, sessão SIGA, certificado, empresa); fundi-las num "governador" que
- * soma tudo erraria para mais ou para menos em pelo menos uma. O débito é
- * atômico e condicional: nunca leitura-modificação-escrita fora do banco.
+ * Dimensões diferentes têm donos e limites diferentes (SEFAZ por CNPJ,
+ * certificado, empresa); fundi-las num "governador" que soma tudo erraria para
+ * mais ou para menos em pelo menos uma. O débito é atômico e condicional:
+ * nunca leitura-modificação-escrita fora do banco.
  */
 
 export const JANELA_PADRAO_MS = 60 * 60_000
@@ -17,10 +17,10 @@ export const JANELA_PADRAO_MS = 60 * 60_000
 /**
  * Créditos de reserva já debitados e ainda não usados por uma chamada externa.
  *
- * O despachante do orquestrador reserva a cota SVRS ANTES de ativar o
- * especialista; quando o especialista finalmente chama o portal, o adapter de
- * `dfe-portal-consumo` consome este crédito em vez de debitar a mesma chamada
- * uma segunda vez. O débito durável continua sendo um só (na linha do banco);
+ * O despachante do orquestrador reserva a cota ANTES de ativar o
+ * especialista; quando o especialista finalmente chama a SEFAZ, o adapter
+ * consome este crédito em vez de debitar a mesma chamada uma segunda vez. O
+ * débito durável continua sendo um só (na linha do banco);
  * o crédito é só o encontro entre quem reservou e quem usou, dentro da mesma
  * execução. Escopo por banco (WeakMap) para nunca vazar entre execuções/testes.
  */

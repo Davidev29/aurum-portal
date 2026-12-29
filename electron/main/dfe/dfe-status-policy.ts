@@ -1,5 +1,5 @@
 /**
- * Política de status dos documentos DF-e (NF-e/NFC-e, CT-e/CT-e OS, MDF-e).
+ * Política de status dos documentos DF-e (NF-e, CT-e/CT-e OS, MDF-e).
  *
  * Eventos são documentos próprios: só alteram o status do documento quando há
  * efeito comprovado por código de evento (allowlist), nunca por texto livre.
@@ -44,8 +44,8 @@ export function statusAposEvento(
  * Status efetivo na persistência de um documento:
  * - terminal (CANCELADO/DENEGADO) nunca regride (re-coleta não “descancela” a nota);
  * - a completude é MONOTÔNICA: `COLETANDO < RESUMO < AGUARDANDO_CIENCIA < COMPLETO`.
- *   Uma re-coleta de chaves do SIGA não pode rebaixar para COLETANDO um documento
- *   que já tem XML completo (era o que fazia a nota baixada "desaparecer").
+ *   Uma re-coleta não pode rebaixar para COLETANDO um documento que já tem
+ *   XML completo (era o que fazia a nota baixada "desaparecer").
  */
 const RANK_COMPLETUDE: Record<string, number> = {
   COLETANDO: 0,

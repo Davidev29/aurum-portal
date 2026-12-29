@@ -11,8 +11,8 @@ import type { DimensaoOrcamento, ReservaOrcamento } from './tipos'
 /**
  * Governador de orçamento do orquestrador autônomo.
  *
- * É o ponto único de reserva por dimensão REAL (SEFAZ por CNPJ, SVRS por IP,
- * sessão SIGA, certificado, empresa). Cada dimensão tem contador e limite
+ * É o ponto único de reserva por dimensão REAL (SEFAZ por CNPJ, certificado,
+ * empresa). Cada dimensão tem contador e limite
  * próprios: fundi-las num contador só erraria para mais ou para menos em pelo
  * menos uma. O débito atômico mora no repositório (`reservar` é um único
  * UPDATE condicional); aqui ficam a composição de conjuntos, a devolução em
@@ -29,7 +29,7 @@ export interface GovernadorDeps {
 }
 
 /**
- * Limites iniciais por dimensão (docs/estudos/ORQUESTRADOR_AUTONOMO_COLETA_SAIDA.md §5.5).
+ * Limites iniciais por dimensão.
  *
  * São apenas o valor de criação da linha: um limite já existente no banco
  * nunca é sobrescrito por estes números.
@@ -130,9 +130,9 @@ export function devolverReservas(
  *
  * Contrato de posse (importante): no sucesso a reserva NÃO é devolvida. A
  * chamada externa aconteceu e a cota foi consumida; devolver aqui permitiria
- * estourar o limite do portal. Se `fn` lançar, a reserva TAMBÉM permanece
+ * estourar o limite da SEFAZ. Se `fn` lançar, a reserva TAMBÉM permanece
  * consumida e a exceção propaga: quem chamou decide explicitamente entre
- * registrar bloqueio (recusa do portal) ou devolver (falha antes de qualquer
+ * registrar bloqueio (recusa da SEFAZ) ou devolver (falha antes de qualquer
  * chamada externa). Nada neste módulo engole erro nem libera cota sozinho.
  */
 export async function comReservas<T>(

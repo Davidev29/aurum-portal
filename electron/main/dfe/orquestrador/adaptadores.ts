@@ -35,7 +35,7 @@ export interface AdaptadoresDeps {
   getSettings: () => AppSettings
   isVaultUnlocked: () => boolean
   vault?: unknown
-  sessions?: any
+  sessions?: { limparArmazenamento(id: string): Promise<void> }
   /** Lista de sessões com clientId (SessionManager real); ausente = não localizável. */
   listarSessoes?: () => Array<{ id: string; clientId: string; status: string }>
   rootPath?: string

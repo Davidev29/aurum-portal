@@ -8,12 +8,10 @@ import { useDfeSyncStore, type DfeCnpjSyncTrackerItem } from './dfe-sync-store'
 import { useBuscaNotasStore, type BuscaModelo } from './busca-notas-store'
 
 /**
- * Orquestrador "Buscar novas notas" — entrada e saída separadas:
- *   1. ENTRADA: NF-e (55) pela distribuição DF-e;
- *   2. ENTRADA: CT-e (57/67) pela distribuição própria do serviço;
- *   3. NFS-e pelo ADN Contribuintes (tomadas e prestadas);
- *   4. SAÍDA: NF-e (55) e NFC-e (65) emitidas, coletadas no SIGA/SEFAZ-CE
- *      (só empresas com UF=CE).
+ * Orquestrador "Buscar novas notas":
+ *   1. NF-e (55) pela distribuição DF-e;
+ *   2. CT-e (57/67) pela distribuição própria do serviço;
+ *   3. NFS-e pelo ADN Contribuintes (tomadas e prestadas).
  *
  * Roda no módulo, fora do ciclo de vida da tela: navegar para outra rota não
  * cancela nem esconde o acompanhamento (o dock no AppShell lê o store). Falha
@@ -24,7 +22,7 @@ import { useBuscaNotasStore, type BuscaModelo } from './busca-notas-store'
  * empresas, todos os passos).
  */
 
-/** Passos do dock. A saída agrupa NF-e/NFC-e do SIGA num passo só. */
+/** Passos do dock. */
 const PASSOS = [
   { id: 'nfe' as const, label: 'NF-e (55) de entrada' },
   { id: 'cte' as const, label: 'CT-e (57) de entrada' },
@@ -104,7 +102,7 @@ async function executar(opcoes?: BuscaNotasOpcoes): Promise<void> {
   busca.iniciar(passos, { escopo })
 
   // -------------------------------------------------------------------------
-  // 1. NF-e (55/65) — distribuição DF-e.
+  // 1. NF-e (55) — distribuição DF-e.
   // -------------------------------------------------------------------------
   if (modelos.has('nfe')) {
     busca.iniciarPasso('nfe')
@@ -259,7 +257,7 @@ async function executar(opcoes?: BuscaNotasOpcoes): Promise<void> {
       const buscarFn = typeof api.coletas.buscar === 'function' ? api.coletas.buscar : null
       const buscarTodas = api.coletas.buscarTodas
 
-      // Se usuário não especificar período, auto-definir de ANO_INICIO_SIGA até hoje
+      // Se usuário não especificar período, auto-definir de 2019-01 até hoje
       // para garantir coleta "todo período" mês a mês de todos os anos
       const periodoCompleto = !periodo && !alvo
       const periodoDefinido = periodo || porEmpresa

@@ -5,14 +5,11 @@ import { gzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 import { createDatabase } from '../../electron/main/db/database'
 import { createClient } from '../../electron/main/db/repositories/clients'
-import { certificateClients, certificates, dfeDocuments } from '../../electron/main/db/schema'
 import * as docRepo from '../../electron/main/dfe/repositories/dfe-documents'
 import * as chaveJobsRepo from '../../electron/main/dfe/repositories/dfe-chave-jobs'
 import { parseChavesNfe } from '../../electron/main/dfe/repositories/dfe-chave-jobs'
 import {
-  backfillDocumentosResumoToChaves,
   enqueueChavesText,
-  reaperDocumentosColetandoSemJob,
   runChaveRecoveryTick,
   type DfeChaveRecoveryDeps,
 } from '../../electron/main/dfe/dfe-chave-recovery'
@@ -27,7 +24,7 @@ function chaveCom(aamm: string, seq: number): string {
 }
 
 const CHAVE_OK = chaveComDv('3526111234567800019955003000001234100001234')
-const CHAVE_PORTAL = chaveCom('2003', 2) // competência 2020-03
+const CHAVE_EMITIDA = chaveCom('2003', 2) // competência 2020-03
 const CHAVE_656 = chaveCom('2004', 3)
 
 function procNfeBase(chave: string): string {
@@ -74,7 +71,7 @@ function fakeSefazFetch(): typeof fetch {
         '<retDistDFeInt><cStat>656</cStat><xMotivo>Consumo indevido</xMotivo></retDistDFeInt>',
       )
     }
-    if (chave === CHAVE_PORTAL) {
+    if (chave === CHAVE_EMITIDA) {
       return new Response(
         '<retDistDFeInt><cStat>641</cStat><xMotivo>Rejeicao: NF-e nao disponivel para o destinatario informado</xMotivo></retDistDFeInt>',
       )
@@ -123,7 +120,7 @@ describe('recuperação de NF-e por chave — fluxo real', () => {
       const primeiro = enqueueChavesText(db, {
         companyId: client.id,
         cnpj: ALPHA,
-        text: `${CHAVE_OK}\n${CHAVE_PORTAL}\n12345`,
+        text: `${CHAVE_OK}\n${CHAVE_EMITIDA}\n12345`,
       })
       expect(primeiro.enfileiradas).toBe(2)
       expect(primeiro.invalidas).toHaveLength(1)
@@ -163,18 +160,18 @@ describe('recuperação de NF-e por chave — fluxo real', () => {
     }
   })
 
-  it('nota emitida (641) vira sem_acesso sem insistir no portal com captcha', async () => {
+  it('nota emitida (641) vira sem_acesso com espera longa', async () => {
     const { db, close, client, tick } = setup()
     try {
-      enqueueChavesText(db, { companyId: client.id, cnpj: ALPHA, text: CHAVE_PORTAL })
+      enqueueChavesText(db, { companyId: client.id, cnpj: ALPHA, text: CHAVE_EMITIDA })
       const out = await tick()
       expect(out.semAcesso).toBe(1)
 
-      const job = chaveJobsRepo.list(db).find((j) => j.chaveAcesso === CHAVE_PORTAL)
+      const job = chaveJobsRepo.list(db).find((j) => j.chaveAcesso === CHAVE_EMITIDA)
       expect(job?.status).toBe('sem_acesso')
       expect(job?.cstat).toBe('641')
       expect(job?.lastError).toMatch(/emitente|641/i)
-      // Espera longa: não martela a SEFAZ nem o portal.
+      // Espera longa: não martela a SEFAZ.
       expect(job?.nextRetryAt).toBeTruthy()
     } finally {
       close()
@@ -238,137 +235,5 @@ describe('recuperação de NF-e por chave — fluxo real', () => {
     const parsed = parseChavesNfe(`${masked}\n${CHAVE_OK}\n123`)
     expect(parsed.validas).toEqual([CHAVE_OK])
     expect(parsed.invalidas).toEqual(['123'])
-  })
-})
-
-describe('reparo de documentos próprios presos com apenas resumo', () => {
-  const CHAVE_RESUMO = '35261112345678000199550030000099991000099990'
-  const CHAVE_TERCEIRO = '35261199887766000111550030000011111000011110'
-
-  function setupResumo() {
-    const { db, close } = createDatabase(':memory:')
-    const dono = createClient(db, { type: 'PJ', name: 'EMPRESA DONA LTDA', document: ALPHA })
-    const now = new Date().toISOString()
-    db.insert(certificates)
-      .values({
-        id: 'cert-1',
-        label: 'CERT DONO',
-        holderName: 'EMPRESA DONA LTDA',
-        document: ALPHA,
-        documentType: 'CNPJ',
-        subjectDn: `CN=EMPRESA DONA LTDA`,
-        issuerDn: 'CN=AC TESTE',
-        serialHex: 'cert-1',
-        thumbprintSha1: 'cert-1-sha1',
-        thumbprintSha256: 'cert-1-sha256',
-        validFrom: '2025-01-01T00:00:00.000Z',
-        validTo: '2030-01-01T00:00:00.000Z',
-        source: 'windows',
-        installed: true,
-        createdAt: now,
-        updatedAt: now,
-      })
-      .run()
-    db.insert(certificateClients)
-      .values({ certificateId: 'cert-1', clientId: dono.id, createdAt: now })
-      .run()
-    const documento = (id: string, chave: string, emitente: string, companyId = dono.id) =>
-      db
-        .insert(dfeDocuments)
-        .values({
-          id,
-          companyId,
-          chaveAcesso: chave,
-          modelo: '55',
-          tipo: 'NF-e',
-          status: 'COLETANDO',
-          emitenteCnpj: emitente,
-          xmlPath: `EMPRESA\\DEPARTAMENTOS\\FISCAL\\NF 55\\2026\\2026-12\\SAIDA\\XML\\${id}.xml`,
-          createdAt: now,
-          updatedAt: now,
-        })
-        .run()
-    return { db, close, dono, documento }
-  }
-
-  it('enfileira o documento próprio sem job e não duplica na segunda passada', () => {
-    const { db, close, dono, documento } = setupResumo()
-    try {
-      documento('d1', CHAVE_RESUMO, ALPHA)
-      expect(backfillDocumentosResumoToChaves(db, 5)).toBe(1)
-      const job = chaveJobsRepo.getByCompanyChave(db, dono.id, CHAVE_RESUMO)
-      expect(job?.status).toBe('pendente')
-      expect(job?.origem).toBe('documento-resumo')
-      expect(backfillDocumentosResumoToChaves(db, 5)).toBe(0)
-    } finally {
-      close()
-    }
-  })
-
-  it('não enfileira nota de terceiro nem empresa sem e-CNPJ vinculado', () => {
-    const { db, close, documento } = setupResumo()
-    try {
-      const semCert = createClient(db, { type: 'PJ', name: 'SEM CERT', document: '11444777000161' })
-      documento('d2', CHAVE_TERCEIRO, '99887766000111')
-      documento('d3', CHAVE_RESUMO, '11444777000161', semCert.id)
-      expect(backfillDocumentosResumoToChaves(db, 5)).toBe(0)
-      expect(chaveJobsRepo.list(db)).toHaveLength(0)
-    } finally {
-      close()
-    }
-  })
-
-  it('reaper retoma COLETANDO sem job quando há certificado', () => {
-    const { db, close, dono, documento } = setupResumo()
-    try {
-      documento('d4', CHAVE_RESUMO, ALPHA)
-      const agora = new Date().toISOString()
-      // Envelhece o documento além da carência de 15 min do reaper.
-      db.run(`UPDATE dfe_documents SET updated_at = '2020-01-01T00:00:00.000Z' WHERE id = 'd4'`)
-      const r = reaperDocumentosColetandoSemJob(db, agora, 5)
-      expect(r).toEqual({ retomados: 1, estacionados: 0 })
-      const job = chaveJobsRepo.getByCompanyChave(db, dono.id, CHAVE_RESUMO)
-      expect(job?.status).toBe('pendente')
-      expect(job?.origem).toBe('reaper-coletando')
-    } finally {
-      close()
-    }
-  })
-
-  it('reaper estaciona com motivo (e promove RESUMO) quando não há certificado', () => {
-    const { db, close, documento } = setupResumo()
-    try {
-      const semCert = createClient(db, {
-        type: 'PJ',
-        name: 'SEM CERT',
-        document: '11444777000161',
-      })
-      documento('d5', CHAVE_TERCEIRO, '99887766000111', semCert.id)
-      db.run(`UPDATE dfe_documents SET updated_at = '2020-01-01T00:00:00.000Z' WHERE id = 'd5'`)
-      const r = reaperDocumentosColetandoSemJob(db, new Date().toISOString(), 5)
-      expect(r).toEqual({ retomados: 0, estacionados: 1 })
-      expect(docRepo.getById(db, 'd5')?.status).toBe('RESUMO')
-      const censo = db.all<{ fingerprint: string; classe: string }>(
-        `SELECT fingerprint, classe FROM dfe_erro_censo`,
-      )
-      expect(censo).toHaveLength(1)
-      expect(censo[0]?.fingerprint).toContain('reaper:documento-coletando-sem-job')
-      expect(censo[0]?.classe).toBe('estacionado')
-    } finally {
-      close()
-    }
-  })
-
-  it('reaper ignora documento recente (coleta em andamento)', () => {
-    const { db, close, documento } = setupResumo()
-    try {
-      documento('d6', CHAVE_RESUMO, ALPHA)
-      expect(reaperDocumentosColetandoSemJob(db, new Date().toISOString(), 5)).toEqual({
-        retomados: 0,
-        estacionados: 0,
-      })
-    } finally {
-      close()
-    }
   })
 })

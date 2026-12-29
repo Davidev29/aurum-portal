@@ -2,7 +2,7 @@ import { and, eq } from 'drizzle-orm'
 import type { AppDatabase } from '../../db/database'
 import { getClient } from '../../db/repositories/clients'
 import { dfeChaveJobs, dfeDocuments, dfeStatusChecks } from '../../db/schema'
-import { escolherCertificadoSiga, resolveDfeAnchorCnpj } from '../dfe-transport'
+import { escolherCertificadoDfe, resolveDfeAnchorCnpj } from '../dfe-transport'
 import type { DfeErrorClasse } from '../dfe-error-classification'
 import * as casoRepo from '../repositories/dfe-coleta-casos'
 import * as censoRepo from '../repositories/dfe-erro-censo'
@@ -956,7 +956,7 @@ function carregarFatos(
     cliente != null ? resolveDfeAnchorCnpj(db, caso.companyId, cliente.document) : null
   // Sessão e rota no MESMO CNPJ: certificado de outro estabelecimento nunca
   // autentica a coleta desta empresa.
-  const certificadoId = escolherCertificadoSiga(db, caso.companyId, cnpjConsulta)?.id ?? null
+  const certificadoId = escolherCertificadoDfe(db, caso.companyId, cnpjConsulta)?.id ?? null
   const cnpjChave = caso.chaveAcesso ? caso.chaveAcesso.slice(6, 20) : null
   const cnpjEfetivo = cnpjConsulta ?? cnpjChave
   const sefaz = cnpjEfetivo ? orcamentoRepo.estado(db, 'sefaz', cnpjEfetivo) : null
@@ -1024,7 +1024,7 @@ function adquirirLeases(
   const cliente = getClient(deps.db, caso.companyId)
   const cnpjAlvo = cliente ? resolveDfeAnchorCnpj(deps.db, caso.companyId, cliente.document) : null
   const certificadoId =
-    escolherCertificadoSiga(deps.db, caso.companyId, cnpjAlvo)?.id ?? `empresa:${caso.companyId}`
+    escolherCertificadoDfe(deps.db, caso.companyId, cnpjAlvo)?.id ?? `empresa:${caso.companyId}`
   const pedidos: Array<{ dimensao: leaseRepo.DimensaoLease; chave: string }> = [
     { dimensao: 'certificado', chave: certificadoId },
     { dimensao: 'particao', chave: `client:${caso.companyId}:cert:${certificadoId}` },

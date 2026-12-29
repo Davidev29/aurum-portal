@@ -5,7 +5,6 @@ import {
   getTableColumns,
   gt,
   inArray,
-  isNull,
   lte,
   notInArray,
   sql,
@@ -15,11 +14,9 @@ import type { AppDatabase } from '../../db/database'
 import {
   dfeChaveJobs,
   dfeDocuments,
-  dfePortalJobs,
   dfeStatusChecks,
   type DfeChaveJobRow,
   type DfeDocumentRow,
-  type DfePortalJobRow,
   type DfeStatusCheckRow,
 } from '../../db/schema'
 import {
@@ -34,7 +31,7 @@ import { caminhoDeTransicoes } from './politica'
 import { estadoEhTerminal, identidadeCaso, type CasoEstado } from './tipos'
 
 /**
- * Materialização total e reaper do ledger da coleta de saída.
+ * Materialização total e reaper do ledger da coleta DF-e.
  *
  * Cada linha não-terminal das filas existentes vira (ou reencontra) um caso
  * ativo, e toda linha parada após o teto ganha motivo nomeado e recheck em vez
@@ -45,7 +42,6 @@ import { estadoEhTerminal, identidadeCaso, type CasoEstado } from './tipos'
 
 const HORA_MS = 60 * 60_000
 const RECHECK_FILA_ERRO_MS = 24 * HORA_MS
-const RECHECK_PORTAL_MS = 48 * HORA_MS
 const RECHECK_TERMINAL_MS = 7 * 24 * HORA_MS
 const LIMITE_ERRO_CRONICO = 5
 const LIMITE_PADRAO = 500
@@ -59,7 +55,6 @@ const MAX_PAGINAS_POR_FONTE = 100
 
 /** Status terminais das filas: não geram caso nem entram no reaper. */
 const CHAVE_TERMINAIS = ['baixado', 'evento', 'nao_encontrado', 'cancelado'] as const
-const PORTAL_ESTACIONAVEIS = ['captcha', 'erro'] as const
 
 export interface MaterializacaoResumo {
   casosCriados: number
@@ -224,7 +219,6 @@ interface TrabalhoEmpresa {
   chaveJobs: DfeChaveJobRow[]
   documentos: DfeDocumentRow[]
   statusChecks: DfeStatusCheckRow[]
-  portalJobs: DfePortalJobRow[]
   /** Linhas de status terminal que ainda têm caso ativo devido. */
   chaveJobsTerminais: DfeChaveJobRow[]
 }
@@ -237,7 +231,6 @@ function trabalhoDe(trabalhos: Map<string, TrabalhoEmpresa>, companyId: string):
     chaveJobs: [],
     documentos: [],
     statusChecks: [],
-    portalJobs: [],
     chaveJobsTerminais: [],
   }
   trabalhos.set(companyId, novo)
@@ -358,35 +351,6 @@ function processarEmpresa(
         RECHECK_FILA_ERRO_MS,
         `reaper:chave:${linha.id}:estacionado`,
         marcador,
-        agoraIso,
-      )
-    ) {
-      resumo.reaperEstacionados += 1
-    }
-  }
-
-  for (const linha of trabalho.portalJobs) {
-    // Fila legada do portal: captcha/erro sem retry nunca mais andaria sozinha.
-    if (linha.nextRetryAt !== null) continue
-    const { caso, created } = ensure(
-      db,
-      {
-        tipo: 'chave',
-        companyId: linha.companyId,
-        chaveAcesso: linha.chaveAcesso,
-        proximoEm: agoraIso,
-      },
-      agoraIso,
-    )
-    if (created) resumo.casosCriados += 1
-    if (
-      estacionarCaso(
-        db,
-        caso,
-        'portal-legado',
-        RECHECK_PORTAL_MS,
-        `reaper:portal:${linha.id}:estacionado`,
-        { fonte: 'dfe_portal_jobs', status: linha.status, tentativas: linha.attempts },
         agoraIso,
       )
     ) {
@@ -542,33 +506,6 @@ export function materializarCasos(
   )
   for (const linha of statusChecks) {
     trabalhoDe(trabalhos, linha.companyId).statusChecks.push(linha)
-  }
-
-  const portalJobs = paginarPorId(
-    (ultimoId, limitePagina) =>
-      db
-        .select()
-        .from(dfePortalJobs)
-        .where(
-          and(
-            inArray(dfePortalJobs.status, [...PORTAL_ESTACIONAVEIS]),
-            isNull(dfePortalJobs.nextRetryAt),
-            sql`NOT EXISTS (
-              SELECT 1 FROM dfe_coleta_casos c
-              WHERE c.identidade = 'chave:' || ${dfePortalJobs.companyId} || ':producao:' || ${dfePortalJobs.chaveAcesso}
-                AND c.estado IN ('estacionado', 'resolvido', 'fundido', 'cancelado')
-            )`,
-            ...(empresas ? [inArray(dfePortalJobs.companyId, empresas)] : []),
-            ...(ultimoId ? [gt(dfePortalJobs.id, ultimoId)] : []),
-          ),
-        )
-        .orderBy(asc(dfePortalJobs.id))
-        .limit(limitePagina)
-        .all(),
-    limite,
-  )
-  for (const linha of portalJobs) {
-    trabalhoDe(trabalhos, linha.companyId).portalJobs.push(linha)
   }
 
   // --- Reaper de recurso terminal: caso ativo devido para fila que já acabou ---

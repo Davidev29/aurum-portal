@@ -332,7 +332,7 @@ export default function CentralNotasFiscaisPage() {
                 variant="default"
                 disabled={isAnySyncRunning || dfeAvailable !== true}
                 onClick={handleBuscarNovasNotas}
-                title="Busca novas notas de todos os modelos (NF-e, CT-e, NFS-e) e dispara as emitidas disponíveis"
+                title="Busca novas notas (NF-e, CT-e, NFS-e) pela distribuição DF-e e ADN"
                 className="shrink-0"
               >
                 {buscaRunning ? (

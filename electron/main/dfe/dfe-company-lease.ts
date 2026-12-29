@@ -6,7 +6,7 @@ import { adquirir, estado, liberar, renovar } from './repositories/dfe-leases'
  * (`dfe_leases`, dimensão `empresa`).
  *
  * O mesmo certificado A1 não pode ser usado por duas lanes ao mesmo tempo
- * (scan de chaves no SIGA × download no portal): a SEFAZ limita sessões por
+ * (coleta × consulta/download por chave): a SEFAZ limita sessões por
  * contribuinte e dois logins simultâneos derrubam a sessão um do outro.
  *
  * Não existe mais o Map em processo como segunda verdade: a exclusão é a mesma

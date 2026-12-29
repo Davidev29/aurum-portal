@@ -17,7 +17,7 @@ interface MandatoRuntime {
 }
 import { ingerirEventoDfe, registrarQuarentenaDfe, validarXmlDfe } from './dfe-ingestao'
 import { classificarCStat } from './dfe-error-classification'
-import { sanitizeDfePortalError } from './dfe-error-sanitize'
+import { sanitizeDfeError } from './dfe-error-sanitize'
 import { statusDeXmlCompleto, resolverStatusPersistido } from './dfe-status-policy'
 import { saveRawXml } from './dfe-storage'
 import { resolveDfeEventoSubDir } from './dfe-sync'
@@ -33,7 +33,7 @@ import * as statusRepo from './repositories/dfe-status-checks'
 import type { DfeStatusCheck } from './repositories/dfe-status-checks'
 
 /**
- * Verificação autônoma de status das NF-e/NFC-e já arquivadas
+ * Verificação autônoma de status das NF-e já arquivadas
  * (`NFeConsultaProtocolo4`, mTLS com o A1).
  *
  * - agenda durável por chave (v53), sem reconsultar terminal em vão;
@@ -246,7 +246,7 @@ export async function runDfeStatusTick(deps: DfeStatusRunnerDeps): Promise<DfeSt
           situacao: 'erro',
           attempts: check.attempts + 1,
           proximaConsultaAt: new Date(nowMs + retryMs(check.attempts + 1)).toISOString(),
-          lastError: sanitizeDfePortalError(err instanceof Error ? err.message : String(err), 500),
+          lastError: sanitizeDfeError(err instanceof Error ? err.message : String(err), 500),
         })
         result.erros += 1
       }
@@ -335,7 +335,7 @@ export async function processarStatusDoCaso(
       situacao: 'erro',
       attempts: check.attempts + 1,
       proximaConsultaAt: new Date(nowMs + retryMs(check.attempts + 1)).toISOString(),
-      lastError: sanitizeDfePortalError(err instanceof Error ? err.message : String(err), 500),
+      lastError: sanitizeDfeError(err instanceof Error ? err.message : String(err), 500),
     })
   }
   const depois = statusRepo.getPorChave(deps.db, input.companyId, input.chaveAcesso, ambiente)
@@ -418,7 +418,7 @@ async function processarCheck(input: {
       cnpjConsulta,
       attempts,
       proximaConsultaAt: new Date(nowMs + retryMs(attempts)).toISOString(),
-      lastError: sanitizeDfePortalError(err instanceof Error ? err.message : String(err), 500),
+      lastError: sanitizeDfeError(err instanceof Error ? err.message : String(err), 500),
     })
     result.erros += 1
     return
@@ -548,7 +548,7 @@ async function processarCheck(input: {
         // o status da nota segue pela consulta (a trilha é acessória).
         logger.warn('dfe.status.evento_falhou', {
           documentId: doc.id,
-          erro: sanitizeDfePortalError(err instanceof Error ? err.message : String(err), 240),
+          erro: sanitizeDfeError(err instanceof Error ? err.message : String(err), 240),
         })
       }
     }

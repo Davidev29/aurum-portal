@@ -73,9 +73,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   dfeMdfeEnabled: true,
   /** Passo NFS-e (coleta ADN) no Worker DF-e. Kill-switch; default ligado. */
   dfeNfseEnabled: true,
-  // Coleta autônoma de notas emitidas (SAÍDA) em segundo plano: ligada por
-  // padrão junto ao módulo DF-e; `false` é kill-switch do worker de portal.
-  dfeSaidaAutoEnabled: true,
   // Transporte mTLS real da NFS-e: ligado por padrão (decisão do dono,
   // 09/dez/2026) para a coleta consultar todas as empresas sem habilitação
   // manual. A flag continua existindo como kill-switch (desligar = gateway
@@ -228,7 +225,6 @@ export const appSettingsSchema = z.object({
   dfeCteEnabled: z.boolean(),
   dfeMdfeEnabled: z.boolean(),
   dfeNfseEnabled: z.boolean(),
-  dfeSaidaAutoEnabled: z.boolean(),
   nfseRealTransportEnabled: z.boolean(),
   nfseProductionEnabled: z.boolean(),
   filesMaxBytes: z.number().int().min(1024).max(FILES_MAX_BYTES),

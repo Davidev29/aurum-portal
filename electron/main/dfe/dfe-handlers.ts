@@ -8,7 +8,6 @@ import {
   IPC,
   dfeQuarantineRetomarInputSchema,
   dfeQuarantineRetomarResultSchema,
-  dfeRequerHumanoSnapshotSchema,
 } from '../../../shared/contracts'
 
 import type { AppSettings } from '../../../shared/types'
@@ -28,7 +27,6 @@ import { enviarManifestacao } from './dfe-manifestacao-client'
 import { processarCiencia } from './dfe-manifestacao-job'
 
 import { getClient } from '../db/repositories/clients'
-import type { SessionOpenRequest, SessionOpenResult } from '../../../shared/types'
 import { resolveDfeAnchorCnpj, resolveDfeTransportsAsync } from './dfe-transport'
 import * as chaveJobsRepo from './repositories/dfe-chave-jobs'
 import { enqueueChavesText, runChaveRecoveryTick } from './dfe-chave-recovery'
@@ -58,19 +56,6 @@ export interface DfeHandlerDeps {
   ) => void
   vault?: unknown
   broadcast?: (channel: string, payload: unknown) => void
-  /**
-   * Sessões de portal (SessionManager) para a coleta de emitidas no DT-e.
-   * Opcional: sem ele, os canais de portal retornam UNAVAILABLE orientando
-   * o uso da importação manual de XML/ZIP.
-   */
-  sessions?: {
-    open(input: SessionOpenRequest): Promise<SessionOpenResult>
-    executeInSession(id: string, script: string, timeoutMs?: number): Promise<unknown>
-    list(): Array<{ id: string; status: string; background?: boolean }>
-    reveal?(id: string): void
-    focus?(id: string): void
-    close?(id: string): void
-  }
   /** Diálogo de arquivos injetado pelo registro IPC (janela pai correta). */
   showOpenDialog?: (
     event: IpcMainInvokeEvent,
@@ -141,7 +126,7 @@ async function ensureDocumentXml(
   if (
     vault &&
     (doc.status === 'RESUMO' || doc.status === 'AGUARDANDO_CIENCIA' || !existing) &&
-    (doc.modelo === '55' || doc.modelo === '65')
+    doc.modelo === '55'
   ) {
     try {
       const transports = await resolveDfeTransportsAsync(db, vault, doc.companyId)
@@ -342,8 +327,8 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
     return docRepo.listIdsFiltered(db, { ...(input ?? {}) })
   })
 
-  // Progresso real por chave (fila DF-e/SVRS, portal e status) para a
-  // animação da listagem ser reativa de fato, não um spinner decorativo.
+  // Progresso real por chave (fila DF-e e status) para a animação da
+  // listagem ser reativa de fato, não um spinner decorativo.
   handle(
     IPC.dfe.documents.coletaProgresso,
     z.object({
@@ -802,7 +787,7 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
             }
           }
         }
-        // Completude (fallback por chave): NF-e/NFC-e ainda em resumo após
+        // Completude (fallback por chave): NF-e ainda em resumo após
         // ciência+recoleta (ex.: fora do prazo de 10 dias) — baixa o XML
         // completo pela chave. Limitado e espaçado (anti-656); o worker
         // continua drenando o restante nas rondas seguintes.
@@ -812,8 +797,7 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
             .listAllOrFiltered(db, { companyId: input.companyId })
             .filter(
               (d) =>
-                (d.status === 'RESUMO' || d.status === 'AGUARDANDO_CIENCIA') &&
-                (d.modelo === '55' || d.modelo === '65'),
+                (d.status === 'RESUMO' || d.status === 'AGUARDANDO_CIENCIA') && d.modelo === '55',
             )
             .sort((a, b) => String(a.updatedAt).localeCompare(String(b.updatedAt)))
             .slice(0, 20)
@@ -1184,7 +1168,6 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
             'pendente',
             'consultando',
             'baixado',
-            'portal',
             'nao_encontrado',
             'erro',
             'cancelado',
@@ -1274,37 +1257,6 @@ export function registerDfeHandlers(deps: DfeHandlerDeps): void {
       statusNovo: depois?.status ?? null,
     })
     return depois
-  })
-
-  // ---------------------------------------------------------------------------
-  // Captcha / requer-humano: UMA linha por empresa por FONTE (portal SEFAZ-CE
-  // e fila de chaves estacionada pelo captcha do SVRS) e retomada explícita.
-  // O captcha nunca é resolvido pelo app: retomar apenas reenfileira os jobs;
-  // nova exigência do portal volta a estacionar.
-  // ---------------------------------------------------------------------------
-  handle(IPC.dfe.portal.requerHumano, null, async () => {
-    assertEnabled(deps)
-    const grupos = [
-      ...chaveJobsRepo.agruparRequerHumano(db).map((grupo) => ({ ...grupo, portal: 'SVRS' })),
-    ].sort(
-      (a, b) =>
-        b.total - a.total ||
-        a.companyId.localeCompare(b.companyId) ||
-        a.portal.localeCompare(b.portal),
-    )
-    const snapshot = {
-      geradoEm: new Date().toISOString(),
-      total: grupos.reduce((acc, grupo) => acc + grupo.total, 0),
-      grupos: grupos.slice(0, 5000).map((grupo) => ({
-        companyId: grupo.companyId,
-        companyName: getClient(db, grupo.companyId)?.name ?? null,
-        portal: grupo.portal,
-        motivos: grupo.motivos,
-        total: grupo.total,
-        proximaVerificacao: grupo.proximaVerificacao,
-      })),
-    }
-    return dfeRequerHumanoSnapshotSchema.parse(snapshot)
   })
 
   // Relatórios customizados do acervo: as opções alimentam o modal (contagens

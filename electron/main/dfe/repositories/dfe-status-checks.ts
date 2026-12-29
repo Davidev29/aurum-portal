@@ -7,7 +7,7 @@ import type { DfeStatusCheckRow } from '../../db/schema'
  * Agenda durável da verificação de status (consSitNFe) por empresa × chave ×
  * ambiente (v53).
  *
- * - `ensureFromDocuments` projeta todo documento NF-e/NFC-e já arquivado para
+ * - `ensureFromDocuments` projeta todo documento NF-e já arquivado para
  *   uma linha de agenda (idempotente por PK composta).
  * - `claim` é CAS por situação + lease: duas lanes nunca consultam a mesma
  *   chave ao mesmo tempo e um crash libera pelo vencimento do lease.
@@ -69,7 +69,7 @@ function map(row: DfeStatusCheckRow): DfeStatusCheck {
 }
 
 /**
- * Projeta os documentos já arquivados (NF-e/NFC-e) na agenda. Idempotente:
+ * Projeta os documentos já arquivados (NF-e) na agenda. Idempotente:
  * `ON CONFLICT DO NOTHING` nunca rebaixa uma linha existente.
  */
 export function ensureFromDocuments(db: AppDatabase, nowIso: string): void {
@@ -82,7 +82,7 @@ export function ensureFromDocuments(db: AppDatabase, nowIso: string): void {
            ${nowIso}, ${nowIso}, ${nowIso}
       FROM dfe_documents
      WHERE length(chave_acesso) = 44
-       AND substr(chave_acesso, 21, 2) IN ('55', '65')
+       AND substr(chave_acesso, 21, 2) = '55'
     ON CONFLICT DO NOTHING
   `)
 }

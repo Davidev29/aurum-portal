@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createDatabase } from '../../electron/main/db/database'
 import { createClient } from '../../electron/main/db/repositories/clients'
-import { dfeChaveJobs, dfePortalJobs, dfeStatusChecks } from '../../electron/main/db/schema'
+import { dfeChaveJobs, dfeStatusChecks } from '../../electron/main/db/schema'
 import {
   candidatoDaFila,
   progressoPorChaves,
@@ -9,11 +9,13 @@ import {
 
 const ALPHA = '11222333000181'
 const K_CHAVE = '35261112345678000199550030000012341000012340'
-const K_PORTAL = '35261112345678000199550030000012341000012341'
+const K_CHAVE_B = '35261112345678000199550030000012341000012341'
 const K_STATUS = '35261112345678000199550030000012341000012342'
+/** Mesma chave com modelo 65 (NFC-e) — fora do escopo DF-e. */
+const K_NFCE = `${K_CHAVE.slice(0, 20)}65${K_CHAVE.slice(22)}`
 
 describe('progresso de coleta por chave', () => {
-  it('mapeia as três filas para fases legíveis e respeita a empresa', () => {
+  it('mapeia as filas DF-e (chave e status) para fases legíveis e respeita a empresa', () => {
     const { db, close } = createDatabase(':memory:')
     try {
       const client = createClient(db, { type: 'PJ', name: 'ALFA', document: ALPHA })
@@ -27,20 +29,6 @@ describe('progresso de coleta por chave', () => {
           status: 'consultando',
           origem: 'teste',
           attempts: 2,
-          createdAt: now,
-          updatedAt: now,
-        })
-        .run()
-      db.insert(dfePortalJobs)
-        .values({
-          id: 'p1',
-          companyId: client.id,
-          cnpj: ALPHA,
-          chaveAcesso: K_PORTAL,
-          status: 'captcha',
-          origem: 'teste',
-          attempts: 1,
-          lastError: 'portal pediu captcha',
           createdAt: now,
           updatedAt: now,
         })
@@ -60,18 +48,69 @@ describe('progresso de coleta por chave', () => {
         .run()
 
       const porChave = new Map(
-        progressoPorChaves(db, client.id, [K_CHAVE, K_PORTAL, K_STATUS]).map((p) => [
+        progressoPorChaves(db, client.id, [K_CHAVE, K_CHAVE_B, K_STATUS]).map((p) => [
           p.chaveAcesso,
           p,
         ]),
       )
       expect(porChave.get(K_CHAVE)).toMatchObject({ fase: 'consultando', fonte: 'chave' })
-      expect(porChave.get(K_PORTAL)).toMatchObject({ fase: 'aguardando', fonte: 'portal' })
+      expect(porChave.get(K_CHAVE_B)).toBeUndefined()
       expect(porChave.get(K_STATUS)).toMatchObject({ fase: 'bloqueado', fonte: 'status' })
 
       // Outra empresa não vê nada.
       const outra = createClient(db, { type: 'PJ', name: 'BETA', document: '11444777000161' })
       expect(progressoPorChaves(db, outra.id, [K_CHAVE])).toEqual([])
+    } finally {
+      close()
+    }
+  })
+
+  it('ignora modelo 65 e origens legadas (SIGA/SVRS/portal CE) no progresso e no candidato', () => {
+    const { db, close } = createDatabase(':memory:')
+    try {
+      const client = createClient(db, { type: 'PJ', name: 'ALFA', document: ALPHA })
+      const now = new Date().toISOString()
+      const legados = [
+        ['l1', `${K_CHAVE.slice(0, 43)}5`, 'siga-xlsx'],
+        ['l2', `${K_CHAVE.slice(0, 43)}6`, 'portal-backfill'],
+        ['l3', `${K_CHAVE.slice(0, 43)}7`, 'documento-resumo'],
+        ['l4', `${K_CHAVE.slice(0, 43)}8`, 'validacao-svrs'],
+        ['l5', K_NFCE, 'manual'],
+      ] as const
+      for (const [id, chave, origem] of legados) {
+        db.insert(dfeChaveJobs)
+          .values({
+            id,
+            companyId: client.id,
+            cnpj: ALPHA,
+            chaveAcesso: chave,
+            status: 'pendente',
+            origem,
+            attempts: 0,
+            createdAt: now,
+            updatedAt: now,
+          })
+          .run()
+      }
+      expect(progressoPorChaves(db, client.id, [K_CHAVE, K_NFCE])).toEqual([])
+      expect(candidatoDaFila(db, client.id, now)).toBeNull()
+
+      db.insert(dfeChaveJobs)
+        .values({
+          id: 'ok1',
+          companyId: client.id,
+          cnpj: ALPHA,
+          chaveAcesso: K_CHAVE_B,
+          status: 'pendente',
+          origem: 'manual',
+          attempts: 0,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run()
+      const c = candidatoDaFila(db, client.id, now)
+      expect(c).toMatchObject({ chaveAcesso: K_CHAVE_B, modelo: '55', naFila: 1 })
+      expect(progressoPorChaves(db, client.id, [K_CHAVE_B])).toHaveLength(1)
     } finally {
       close()
     }
@@ -158,7 +197,7 @@ describe('progresso de coleta por chave', () => {
       const futuro = new Date(Date.now() + 60_000).toISOString()
       for (const [id, chave, nextRetryAt] of [
         ['j2', K_CHAVE, futuro],
-        ['j3', K_PORTAL, null],
+        ['j3', K_CHAVE_B, null],
       ] as const) {
         db.insert(dfeChaveJobs)
           .values({
@@ -176,10 +215,10 @@ describe('progresso de coleta por chave', () => {
           .run()
       }
       const porChave = new Map(
-        progressoPorChaves(db, client.id, [K_CHAVE, K_PORTAL]).map((p) => [p.chaveAcesso, p]),
+        progressoPorChaves(db, client.id, [K_CHAVE, K_CHAVE_B]).map((p) => [p.chaveAcesso, p]),
       )
       expect(porChave.get(K_CHAVE)?.fase).toBe('aguardando')
-      expect(porChave.get(K_PORTAL)?.fase).toBe('erro')
+      expect(porChave.get(K_CHAVE_B)?.fase).toBe('erro')
     } finally {
       close()
     }
@@ -239,7 +278,7 @@ describe('nota candidata do momento', () => {
       job(db, {
         id: 'j2',
         companyId: client.id,
-        chave: K_PORTAL,
+        chave: K_CHAVE_B,
         status: 'pendente',
         createdAt: '2026-12-19T11:00:00.000Z',
       })
@@ -274,13 +313,13 @@ describe('nota candidata do momento', () => {
       job(db, {
         id: 'j2',
         companyId: client.id,
-        chave: K_PORTAL,
+        chave: K_CHAVE_B,
         status: 'consultando',
         createdAt: '2026-12-19T11:00:00.000Z',
       })
       const c = candidatoDaFila(db, client.id, AGORA)
       expect(c).toMatchObject({
-        chaveAcesso: K_PORTAL,
+        chaveAcesso: K_CHAVE_B,
         fase: 'consultando',
         posicao: 1,
         naFila: 2,

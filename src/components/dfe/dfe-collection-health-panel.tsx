@@ -333,7 +333,7 @@ export function DfeCollectionHealthPanel({ companyId }: DfeCollectionHealthPanel
               ) : null}
             </DialogTitle>
             <DialogDescription>
-              Cursores NSU (NF-e), última coleta e documentos em quarentena
+              Cursores NSU (DF-e), última coleta e documentos em quarentena
               {companyId ? ' da empresa selecionada' : ' de todas as empresas'}.
             </DialogDescription>
           </DialogHeader>
@@ -443,11 +443,11 @@ export function DfeCollectionHealthPanel({ companyId }: DfeCollectionHealthPanel
                         {healthPageItems.length === 0 ? (
                           <TableRow>
                             <TableCell
-                              colSpan={5}
+                              colSpan={6}
                               className="py-8 text-center text-[var(--pv-muted)]"
                             >
                               {healthItems.length === 0
-                                ? 'Sem coleta registrada — nenhum cursor NSU (NF-e) criado ainda.'
+                                ? 'Sem coleta registrada — nenhum cursor NSU (DF-e) criado ainda.'
                                 : 'Nenhum item para os filtros selecionados.'}
                             </TableCell>
                           </TableRow>
