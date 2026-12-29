@@ -72,6 +72,7 @@ export function Field({
   required,
   children,
   className,
+  htmlFor,
 }: {
   label: string
   hint?: string
@@ -79,10 +80,13 @@ export function Field({
   required?: boolean
   children: React.ReactNode
   className?: string
+  /** Associa o rótulo a um controle fora dos filhos diretos (ex.: envolto em wrapper). */
+  htmlFor?: string
 }) {
   const generatedId = React.useId()
   const { control, index: controlIndex } = findControlChild(children)
   const controlId = control ? ((control.props as { id?: string }).id ?? generatedId) : undefined
+  const labelFor = htmlFor ?? controlId
   let resolvedChildren: React.ReactNode = React.Children.toArray(children)
 
   if (control && !(control.props as { id?: string }).id) {
@@ -96,8 +100,8 @@ export function Field({
   return (
     <div className={cn('grid content-start gap-1.5', className)}>
       <label
-        htmlFor={controlId}
-        className={cn('text-sm font-semibold text-[var(--pv-text)]', !controlId && 'select-none')}
+        htmlFor={labelFor}
+        className={cn('text-sm font-semibold text-[var(--pv-text)]', !labelFor && 'select-none')}
       >
         {label}
         {required ? (
