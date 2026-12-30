@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button'
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -113,6 +114,9 @@ export function ComposeDialog({
       <DialogContent className="max-w-2xl">
         <DialogHeader>
           <DialogTitle>Novo e-mail</DialogTitle>
+          <DialogDescription>
+            Redija e enfileire um e-mail para envio pela conta selecionada.
+          </DialogDescription>
         </DialogHeader>
         <form className="grid gap-4" onSubmit={submit} noValidate>
           <Field label="Conta de envio" hint="A conta padrão é usada quando nenhuma é escolhida.">

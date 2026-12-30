@@ -325,304 +325,306 @@ export function LaunchDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl">
-        <DialogHeader>
+      <DialogContent className="flex max-h-[min(92vh,760px)] max-w-2xl flex-col overflow-hidden p-0">
+        <DialogHeader className="shrink-0 border-b border-[var(--pv-border)] px-6 py-4">
           <DialogTitle>Abrir {service?.name ?? 'portal'}</DialogTitle>
           <DialogDescription>Escolha o cliente e o certificado da sessão.</DialogDescription>
         </DialogHeader>
 
         {!service ? null : (
-          <div className="grid gap-4">
-            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--pv-border)] bg-[var(--pv-panel-2)] p-3 text-sm">
-              <span className="text-[var(--pv-muted)]">Autenticação aceita:</span>
-              <AuthMethodBadges methods={service.authMethods} />
-            </div>
-
-            {service.authMethods.length === 2 ? (
-              <div
-                role="radiogroup"
-                aria-label="Método de autenticação"
-                className="grid grid-cols-2 gap-2"
-              >
-                {(
-                  [
-                    { value: 'certificate', label: 'Certificado A1', icon: ShieldCheck },
-                    { value: 'password', label: 'Login e senha', icon: KeyRound },
-                  ] as const
-                ).map(({ value, label, icon: Icon }) => {
-                  const selected = method === value
-                  return (
-                    <button
-                      key={value}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      onClick={() => {
-                        setMethod(value)
-                        setClientId('')
-                        setCertificateId('')
-                        setCredentialId('')
-                      }}
-                      className={cn(
-                        'pv-pressable flex h-11 items-center justify-center gap-2 rounded-xl border text-sm font-medium',
-                        selected
-                          ? 'border-brand-600 bg-[var(--pv-accent-soft)] text-brand-700 shadow-sm ring-2 ring-brand-500/40 dark:text-brand-200'
-                          : 'border-[var(--pv-border)] text-[var(--pv-muted)] hover:border-brand-300 hover:text-[var(--pv-text)]',
-                      )}
-                    >
-                      <Icon className="h-4 w-4" aria-hidden="true" />
-                      {label}
-                    </button>
-                  )
-                })}
+          <div className="pv-scroll min-h-0 flex-1 overflow-y-auto px-6 py-5">
+            <div className="grid gap-4">
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--pv-border)] bg-[var(--pv-panel-2)] p-3 text-sm">
+                <span className="text-[var(--pv-muted)]">Autenticação aceita:</span>
+                <AuthMethodBadges methods={service.authMethods} />
               </div>
-            ) : null}
 
-            <div className="relative">
-              <Search
-                className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--pv-muted)]"
-                aria-hidden="true"
-              />
-              <Input
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder="Buscar cliente por nome, CPF/CNPJ, tag ou certificado…"
-                className="pl-10"
-                autoFocus
-                aria-label="Buscar cliente por nome, documento, tag ou certificado"
-              />
-            </div>
-
-            {isLoading ? (
-              <div
-                className="space-y-1.5 rounded-lg border border-[var(--pv-border)] p-2"
-                aria-busy="true"
-                aria-label="Carregando clientes, certificados e credenciais"
-              >
-                {[0, 1, 2, 3].map((index) => (
-                  <div
-                    key={index}
-                    className="flex animate-pulse items-center gap-3 rounded-xl px-3 py-3"
-                  >
-                    <div className="h-9 w-9 shrink-0 rounded-full bg-[var(--pv-panel-2)]" />
-                    <div className="min-w-0 flex-1 space-y-2">
-                      <div className="h-3.5 w-2/5 rounded bg-[var(--pv-panel-2)]" />
-                      <div className="h-3 w-3/5 rounded bg-[var(--pv-panel-2)]" />
-                    </div>
-                    <div className="h-5 w-14 shrink-0 rounded-full bg-[var(--pv-panel-2)]" />
-                  </div>
-                ))}
-              </div>
-            ) : isError ? (
-              <div
-                className="rounded-xl border border-[var(--pv-danger-border)] bg-[var(--pv-danger-soft)] p-5 text-center"
-                role="alert"
-              >
-                <AlertTriangle
-                  className="mx-auto h-5 w-5 text-[var(--pv-danger)]"
-                  aria-hidden="true"
-                />
-                <p className="mt-2 text-sm font-semibold">
-                  Não foi possível carregar os dados do cofre
-                </p>
-                <p className="mx-auto mt-1 max-w-md text-xs text-[var(--pv-muted)]">
-                  {loadError ? errorMessage(loadError) : 'Falha desconhecida.'} Tente novamente —
-                  nenhuma credencial foi alterada.
-                </p>
-                <Button
-                  variant="secondary"
-                  className="mt-3"
-                  onClick={retryAll}
-                  disabled={isRefetching}
+              {service.authMethods.length === 2 ? (
+                <div
+                  role="radiogroup"
+                  aria-label="Método de autenticação"
+                  className="grid grid-cols-2 gap-2"
                 >
-                  <RefreshCw
-                    className={cn('h-4 w-4', isRefetching && 'animate-spin')}
-                    aria-hidden="true"
-                  />
-                  {isRefetching ? 'Tentando novamente…' : 'Tentar novamente'}
-                </Button>
-              </div>
-            ) : (
-              <div className="max-h-64 space-y-1.5 overflow-y-auto rounded-lg border border-[var(--pv-border)] p-2 pv-scroll">
-                {filteredClients.length === 0 ? (
-                  <div className="p-6 text-center text-sm text-[var(--pv-muted)]">
-                    {search.trim() ? (
-                      <>Nenhum cliente corresponde à busca “{search.trim()}”.</>
-                    ) : method === 'certificate' ? (
-                      <>
-                        Nenhum cliente ativo possui certificado válido vinculado.{' '}
-                        {blockedLinkedCount > 0
-                          ? `${blockedLinkedCount} cliente(s) têm certificado vinculado, mas vencido, ausente no Windows ou com cadeia incompleta. Renove o certificado ou reinstale-o.`
-                          : 'Importe um certificado A1 e vincule ao cliente.'}
-                      </>
-                    ) : (
-                      'Nenhum cliente ativo possui credencial cadastrada para este serviço. Cadastre uma credencial.'
-                    )}
-                  </div>
-                ) : (
-                  filteredClients.map((client) => {
-                    const selected = client.id === clientId
-                    const certCount =
-                      method === 'certificate'
-                        ? eligibleCertificates(allCertificates, client.id).length
-                        : 0
-                    const credCount =
-                      method === 'password'
-                        ? allCredentials.filter((credential) => credential.clientId === client.id)
-                            .length
-                        : 0
+                  {(
+                    [
+                      { value: 'certificate', label: 'Certificado A1', icon: ShieldCheck },
+                      { value: 'password', label: 'Login e senha', icon: KeyRound },
+                    ] as const
+                  ).map(({ value, label, icon: Icon }) => {
+                    const selected = method === value
                     return (
                       <button
-                        key={client.id}
+                        key={value}
                         type="button"
+                        role="radio"
+                        aria-checked={selected}
                         onClick={() => {
-                          setClientId(client.id)
+                          setMethod(value)
+                          setClientId('')
                           setCertificateId('')
                           setCredentialId('')
                         }}
                         className={cn(
-                          'pv-pressable flex w-full items-center gap-3 rounded-xl border px-3 py-3 text-left',
+                          'pv-pressable flex h-11 items-center justify-center gap-2 rounded-xl border text-sm font-medium',
                           selected
-                            ? 'border-brand-600 bg-[var(--pv-accent-soft)] ring-2 ring-brand-500/40'
-                            : 'border-transparent hover:border-[var(--pv-border)] hover:bg-[var(--pv-accent-soft)] dark:hover:bg-[var(--pv-accent-soft)]',
+                            ? 'border-brand-600 bg-[var(--pv-accent-soft)] text-brand-700 shadow-sm ring-2 ring-brand-500/40 dark:text-brand-200'
+                            : 'border-[var(--pv-border)] text-[var(--pv-muted)] hover:border-brand-300 hover:text-[var(--pv-text)]',
                         )}
-                        aria-pressed={selected}
                       >
-                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--pv-panel-2)] text-xs font-semibold text-[var(--pv-muted)] dark:bg-[var(--pv-panel-2)] dark:text-[var(--pv-text)]">
-                          {initials(client.name)}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-sm font-medium">{client.name}</div>
-                          <div className="text-xs text-[var(--pv-muted)]">
-                            {clientTypeLabel(client.type)} • {client.document}
-                          </div>
-                        </div>
-                        <Badge variant="outline">
-                          {method === 'certificate' ? `${certCount} cert.` : `${credCount} cred.`}
-                        </Badge>
+                        <Icon className="h-4 w-4" aria-hidden="true" />
+                        {label}
                       </button>
                     )
-                  })
-                )}
-              </div>
-            )}
-
-            {selectedClient && method === 'certificate' && clientCertificates.length > 0 ? (
-              <div className="space-y-2">
-                <div className="flex items-center gap-2 text-sm font-medium">
-                  <ShieldCheck className="h-4 w-4 text-[var(--pv-accent)]" />
-                  Certificado para {selectedClient.name}
+                  })}
                 </div>
-                <div className="grid gap-2 sm:grid-cols-2">
-                  {clientCertificates.map((certificate) => (
-                    <button
-                      key={certificate.id}
-                      type="button"
-                      onClick={() => setCertificateId(certificate.id)}
-                      className={cn(
-                        'pv-pressable rounded-xl border p-3.5 text-left',
-                        certificateId === certificate.id
-                          ? 'border-brand-600 bg-[var(--pv-accent-soft)] ring-2 ring-brand-500/40'
-                          : 'border-[var(--pv-border)] hover:border-brand-300 hover:bg-[var(--pv-accent-soft)] dark:hover:bg-[var(--pv-accent-soft)]',
-                      )}
-                      aria-pressed={certificateId === certificate.id}
+              ) : null}
+
+              <div className="relative">
+                <Search
+                  className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--pv-muted)]"
+                  aria-hidden="true"
+                />
+                <Input
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                  placeholder="Buscar cliente por nome, CPF/CNPJ, tag ou certificado…"
+                  className="pl-10"
+                  autoFocus
+                  aria-label="Buscar cliente por nome, documento, tag ou certificado"
+                />
+              </div>
+
+              {isLoading ? (
+                <div
+                  className="space-y-1.5 rounded-lg border border-[var(--pv-border)] p-2"
+                  aria-busy="true"
+                  aria-label="Carregando clientes, certificados e credenciais"
+                >
+                  {[0, 1, 2, 3].map((index) => (
+                    <div
+                      key={index}
+                      className="flex animate-pulse items-center gap-3 rounded-xl px-3 py-3"
                     >
-                      <div className="truncate text-sm font-medium">{certificate.label}</div>
-                      <div className="mt-0.5 truncate text-xs text-[var(--pv-muted)]">
-                        {certificate.holderName}
+                      <div className="h-9 w-9 shrink-0 rounded-full bg-[var(--pv-panel-2)]" />
+                      <div className="min-w-0 flex-1 space-y-2">
+                        <div className="h-3.5 w-2/5 rounded bg-[var(--pv-panel-2)]" />
+                        <div className="h-3 w-3/5 rounded bg-[var(--pv-panel-2)]" />
                       </div>
-                      <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                        <Badge variant={certificate.installed ? 'success' : 'secondary'}>
-                          {certificate.installed ? 'Instalado' : 'No cofre'}
-                        </Badge>
-                        {certificate.status === 'expiring' ? (
-                          <Badge
-                            variant={certificate.daysUntilExpiry <= 7 ? 'danger' : 'warning'}
-                            title={`Vence em ${certificate.daysUntilExpiry} dia(s) — renove antes que expire`}
-                          >
-                            {certificate.daysUntilExpiry <= 0
-                              ? 'Vence hoje'
-                              : `Vence em ${certificate.daysUntilExpiry}d`}
-                          </Badge>
-                        ) : null}
-                        <span className="text-[11px] text-[var(--pv-muted)]">
-                          até {formatDate(certificateEffectiveValidToOf(certificate))}
-                        </span>
-                      </div>
-                    </button>
+                      <div className="h-5 w-14 shrink-0 rounded-full bg-[var(--pv-panel-2)]" />
+                    </div>
                   ))}
                 </div>
-                {selectedCertificate && !selectedCertificate.installed ? (
-                  <p className="text-[11px] text-[var(--pv-muted)]">
-                    Será instalado no Windows ao abrir a sessão.
+              ) : isError ? (
+                <div
+                  className="rounded-xl border border-[var(--pv-danger-border)] bg-[var(--pv-danger-soft)] p-5 text-center"
+                  role="alert"
+                >
+                  <AlertTriangle
+                    className="mx-auto h-5 w-5 text-[var(--pv-danger)]"
+                    aria-hidden="true"
+                  />
+                  <p className="mt-2 text-sm font-semibold">
+                    Não foi possível carregar os dados do cofre
                   </p>
-                ) : null}
-              </div>
-            ) : null}
-
-            {selectedClient && method === 'password' ? (
-              <div className="space-y-2">
-                <div className="flex items-center gap-2 text-sm font-medium">
-                  <KeyRound className="h-4 w-4 text-[var(--pv-accent)]" />
-                  Credencial para {selectedClient.name}
+                  <p className="mx-auto mt-1 max-w-md text-xs text-[var(--pv-muted)]">
+                    {loadError ? errorMessage(loadError) : 'Falha desconhecida.'} Tente novamente —
+                    nenhuma credencial foi alterada.
+                  </p>
+                  <Button
+                    variant="secondary"
+                    className="mt-3"
+                    onClick={retryAll}
+                    disabled={isRefetching}
+                  >
+                    <RefreshCw
+                      className={cn('h-4 w-4', isRefetching && 'animate-spin')}
+                      aria-hidden="true"
+                    />
+                    {isRefetching ? 'Tentando novamente…' : 'Tentar novamente'}
+                  </Button>
                 </div>
-                {clientCredentials.length === 0 ? (
-                  <p className="rounded-lg border border-dashed border-[var(--pv-border)] p-4 text-sm text-[var(--pv-muted)]">
-                    Nenhuma credencial cadastrada para este cliente neste serviço.
-                  </p>
-                ) : (
+              ) : (
+                <div className="max-h-64 space-y-1.5 overflow-y-auto rounded-lg border border-[var(--pv-border)] p-2 pv-scroll">
+                  {filteredClients.length === 0 ? (
+                    <div className="p-6 text-center text-sm text-[var(--pv-muted)]">
+                      {search.trim() ? (
+                        <>Nenhum cliente corresponde à busca “{search.trim()}”.</>
+                      ) : method === 'certificate' ? (
+                        <>
+                          Nenhum cliente ativo possui certificado válido vinculado.{' '}
+                          {blockedLinkedCount > 0
+                            ? `${blockedLinkedCount} cliente(s) têm certificado vinculado, mas vencido, ausente no Windows ou com cadeia incompleta. Renove o certificado ou reinstale-o.`
+                            : 'Importe um certificado A1 e vincule ao cliente.'}
+                        </>
+                      ) : (
+                        'Nenhum cliente ativo possui credencial cadastrada para este serviço. Cadastre uma credencial.'
+                      )}
+                    </div>
+                  ) : (
+                    filteredClients.map((client) => {
+                      const selected = client.id === clientId
+                      const certCount =
+                        method === 'certificate'
+                          ? eligibleCertificates(allCertificates, client.id).length
+                          : 0
+                      const credCount =
+                        method === 'password'
+                          ? allCredentials.filter((credential) => credential.clientId === client.id)
+                              .length
+                          : 0
+                      return (
+                        <button
+                          key={client.id}
+                          type="button"
+                          onClick={() => {
+                            setClientId(client.id)
+                            setCertificateId('')
+                            setCredentialId('')
+                          }}
+                          className={cn(
+                            'pv-pressable flex w-full items-center gap-3 rounded-xl border px-3 py-3 text-left',
+                            selected
+                              ? 'border-brand-600 bg-[var(--pv-accent-soft)] ring-2 ring-brand-500/40'
+                              : 'border-transparent hover:border-[var(--pv-border)] hover:bg-[var(--pv-accent-soft)] dark:hover:bg-[var(--pv-accent-soft)]',
+                          )}
+                          aria-pressed={selected}
+                        >
+                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--pv-panel-2)] text-xs font-semibold text-[var(--pv-muted)] dark:bg-[var(--pv-panel-2)] dark:text-[var(--pv-text)]">
+                            {initials(client.name)}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-sm font-medium">{client.name}</div>
+                            <div className="text-xs text-[var(--pv-muted)]">
+                              {clientTypeLabel(client.type)} • {client.document}
+                            </div>
+                          </div>
+                          <Badge variant="outline">
+                            {method === 'certificate' ? `${certCount} cert.` : `${credCount} cred.`}
+                          </Badge>
+                        </button>
+                      )
+                    })
+                  )}
+                </div>
+              )}
+
+              {selectedClient && method === 'certificate' && clientCertificates.length > 0 ? (
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2 text-sm font-medium">
+                    <ShieldCheck className="h-4 w-4 text-[var(--pv-accent)]" />
+                    Certificado para {selectedClient.name}
+                  </div>
                   <div className="grid gap-2 sm:grid-cols-2">
-                    {clientCredentials.map((credential: Credential) => (
+                    {clientCertificates.map((certificate) => (
                       <button
-                        key={credential.id}
+                        key={certificate.id}
                         type="button"
-                        onClick={() => setCredentialId(credential.id)}
+                        onClick={() => setCertificateId(certificate.id)}
                         className={cn(
                           'pv-pressable rounded-xl border p-3.5 text-left',
-                          credentialId === credential.id
+                          certificateId === certificate.id
                             ? 'border-brand-600 bg-[var(--pv-accent-soft)] ring-2 ring-brand-500/40'
                             : 'border-[var(--pv-border)] hover:border-brand-300 hover:bg-[var(--pv-accent-soft)] dark:hover:bg-[var(--pv-accent-soft)]',
                         )}
-                        aria-pressed={credentialId === credential.id}
+                        aria-pressed={certificateId === certificate.id}
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="truncate text-sm font-medium">{credential.label}</span>
-                          {credential.isDefault ? <Badge variant="success">Padrao</Badge> : null}
-                        </div>
+                        <div className="truncate text-sm font-medium">{certificate.label}</div>
                         <div className="mt-0.5 truncate text-xs text-[var(--pv-muted)]">
-                          {credential.username}
+                          {certificate.holderName}
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                          <Badge variant={certificate.installed ? 'success' : 'secondary'}>
+                            {certificate.installed ? 'Instalado' : 'No cofre'}
+                          </Badge>
+                          {certificate.status === 'expiring' ? (
+                            <Badge
+                              variant={certificate.daysUntilExpiry <= 7 ? 'danger' : 'warning'}
+                              title={`Vence em ${certificate.daysUntilExpiry} dia(s) — renove antes que expire`}
+                            >
+                              {certificate.daysUntilExpiry <= 0
+                                ? 'Vence hoje'
+                                : `Vence em ${certificate.daysUntilExpiry}d`}
+                            </Badge>
+                          ) : null}
+                          <span className="text-[11px] text-[var(--pv-muted)]">
+                            até {formatDate(certificateEffectiveValidToOf(certificate))}
+                          </span>
                         </div>
                       </button>
                     ))}
                   </div>
-                )}
-              </div>
-            ) : null}
+                  {selectedCertificate && !selectedCertificate.installed ? (
+                    <p className="text-[11px] text-[var(--pv-muted)]">
+                      Será instalado no Windows ao abrir a sessão.
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
 
-            <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-[var(--pv-border)] p-3 text-sm transition-colors hover:border-brand-300 hover:bg-[var(--pv-accent-soft)] dark:hover:bg-[var(--pv-accent-soft)]">
-              <Checkbox
-                checked={forceNew}
-                onCheckedChange={(checked) => setForceNew(checked === true)}
-              />
-              Abrir nova sessão mesmo que já exista uma igual
-            </label>
+              {selectedClient && method === 'password' ? (
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2 text-sm font-medium">
+                    <KeyRound className="h-4 w-4 text-[var(--pv-accent)]" />
+                    Credencial para {selectedClient.name}
+                  </div>
+                  {clientCredentials.length === 0 ? (
+                    <p className="rounded-lg border border-dashed border-[var(--pv-border)] p-4 text-sm text-[var(--pv-muted)]">
+                      Nenhuma credencial cadastrada para este cliente neste serviço.
+                    </p>
+                  ) : (
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {clientCredentials.map((credential: Credential) => (
+                        <button
+                          key={credential.id}
+                          type="button"
+                          onClick={() => setCredentialId(credential.id)}
+                          className={cn(
+                            'pv-pressable rounded-xl border p-3.5 text-left',
+                            credentialId === credential.id
+                              ? 'border-brand-600 bg-[var(--pv-accent-soft)] ring-2 ring-brand-500/40'
+                              : 'border-[var(--pv-border)] hover:border-brand-300 hover:bg-[var(--pv-accent-soft)] dark:hover:bg-[var(--pv-accent-soft)]',
+                          )}
+                          aria-pressed={credentialId === credential.id}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate text-sm font-medium">{credential.label}</span>
+                            {credential.isDefault ? <Badge variant="success">Padrao</Badge> : null}
+                          </div>
+                          <div className="mt-0.5 truncate text-xs text-[var(--pv-muted)]">
+                            {credential.username}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : null}
 
-            {openSession && !forceNew ? (
-              <div className="flex items-center gap-2 rounded-lg border border-[var(--pv-success-border)] bg-[var(--pv-success-soft)] p-3 text-xs text-[var(--pv-success)] dark:border-[var(--pv-success-border)] dark:bg-[var(--pv-success-soft)] dark:text-[var(--pv-success)]">
-                <Sparkles className="h-4 w-4" />
-                Já existe sessão deste cliente; abrir foca a janela.
-              </div>
-            ) : null}
+              <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-[var(--pv-border)] p-3 text-sm transition-colors hover:border-brand-300 hover:bg-[var(--pv-accent-soft)] dark:hover:bg-[var(--pv-accent-soft)]">
+                <Checkbox
+                  checked={forceNew}
+                  onCheckedChange={(checked) => setForceNew(checked === true)}
+                />
+                Abrir nova sessão mesmo que já exista uma igual
+              </label>
 
-            {error ? (
-              <p role="alert" className="text-sm font-medium text-[var(--pv-danger)]">
-                {error}
-              </p>
-            ) : null}
+              {openSession && !forceNew ? (
+                <div className="flex items-center gap-2 rounded-lg border border-[var(--pv-success-border)] bg-[var(--pv-success-soft)] p-3 text-xs text-[var(--pv-success)] dark:border-[var(--pv-success-border)] dark:bg-[var(--pv-success-soft)] dark:text-[var(--pv-success)]">
+                  <Sparkles className="h-4 w-4" />
+                  Já existe sessão deste cliente; abrir foca a janela.
+                </div>
+              ) : null}
+
+              {error ? (
+                <p role="alert" className="text-sm font-medium text-[var(--pv-danger)]">
+                  {error}
+                </p>
+              ) : null}
+            </div>
           </div>
         )}
 
-        <DialogFooter className="sm:items-center sm:justify-between">
+        <DialogFooter className="shrink-0 sm:items-center sm:justify-between">
           <p className="text-xs text-[var(--pv-muted)]">
             Certificado selecionado explicitamente no handshake TLS.
           </p>

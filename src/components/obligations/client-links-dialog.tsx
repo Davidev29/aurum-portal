@@ -11,6 +11,7 @@ import {
   Dialog,
   DialogContent,
   DialogFooter,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
@@ -94,7 +95,10 @@ export function ClientLinksDialog({
       <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent className="max-w-3xl">
           <DialogHeader>
-            <DialogTitle>Vínculos de {client?.name ?? '—'}</DialogTitle>
+            <DialogTitle>Vínculos de {client?.name ?? '-'}</DialogTitle>
+            <DialogDescription>
+              Gerencie datas de início/fim e ativação dos vínculos do cliente.
+            </DialogDescription>
           </DialogHeader>
 
           <div className="max-h-[55vh] overflow-y-auto rounded-xl border border-[var(--pv-border)] pv-scroll">

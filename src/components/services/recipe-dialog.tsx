@@ -68,7 +68,7 @@ export function RecipeDialog({
       onOpenChange(false)
     } catch (caught) {
       setError(
-        caught instanceof SyntaxError ? `JSON invalido: ${caught.message}` : errorMessage(caught),
+        caught instanceof SyntaxError ? `JSON inválido: ${caught.message}` : errorMessage(caught),
       )
     } finally {
       setBusy(false)

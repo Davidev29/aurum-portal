@@ -244,325 +244,331 @@ export function CredentialFormDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-xl">
-        <DialogHeader>
+      <DialogContent className="flex max-h-[min(92vh,760px)] max-w-xl flex-col overflow-hidden p-0">
+        <DialogHeader className="shrink-0 border-b border-[var(--pv-border)] px-6 py-4">
           <DialogTitle>{credential ? 'Editar credencial' : 'Nova credencial'}</DialogTitle>
           <DialogDescription>
             A senha é cifrada no cofre; o texto claro nunca é gravado.
           </DialogDescription>
         </DialogHeader>
 
-        <div className="grid gap-4">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <Field label="Cliente" required>
-              <Select
-                value={clientId}
-                onChange={(event) => setClientId(event.target.value)}
-                disabled={Boolean(credential)}
-              >
-                <option value="">Selecione</option>
-                {clients?.map((client) => (
-                  <option key={client.id} value={client.id}>
-                    {client.name}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <Field label="Serviço" required>
-              <Select
-                value={serviceId}
-                onChange={(event) => setServiceId(event.target.value)}
-                disabled={Boolean(credential)}
-              >
-                <option value="">Selecione</option>
-                {services?.map((service) => (
-                  <option key={service.id} value={service.id}>
-                    {service.name}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-          </div>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <Field label="Rótulo" required hint="Ex.: Matriz, Filial SP, e-CAC principal">
-              <Input
-                value={label}
-                onChange={(event) => setLabel(event.target.value)}
-                maxLength={100}
-              />
-            </Field>
-            <Field label="Tipo de usuário">
-              <Select
-                value={usernameType}
-                onChange={(event) => setUsernameType(event.target.value as UsernameType)}
-              >
-                <option value="cpf">CPF</option>
-                <option value="cnpj">CNPJ</option>
-                <option value="email">E-mail</option>
-                <option value="other">Outro</option>
-              </Select>
-            </Field>
-          </div>
-          <div className="rounded-xl border border-[var(--pv-border)] bg-[var(--pv-panel-2)] px-3 py-2 text-[11px] leading-snug">
-            <p className="font-semibold text-[var(--pv-text)]">Como o robô localiza cada campo</p>
-            <p className="mt-0.5 text-[var(--pv-muted)]">
-              O robô preenche cada campo pela legenda que aparece no portal.
-            </p>
-          </div>
-          <Field
-            label="Usuário"
-            required
-            hint="Legenda = o texto ao lado do campo no portal (ex.: Usuário, CPF, Login)"
-          >
-            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-[1fr_1.3fr] sm:gap-2">
-              <Input
-                value={usernameLegend}
-                onChange={(event) => setUsernameLegend(event.target.value)}
-                placeholder="Ex.: Usuário, CPF, Login"
-                aria-label="Legenda do campo Usuário no portal"
-                autoComplete="off"
-                spellCheck={false}
-                autoCapitalize="off"
-                maxLength={60}
-              />
-              <Input
-                value={username}
-                onChange={(event) => setUsername(event.target.value)}
-                placeholder="Valor inserido no portal"
-                aria-label="Valor do campo Usuário"
-                autoComplete="off"
-                spellCheck={false}
-                autoCapitalize="off"
-              />
+        <div className="pv-scroll min-h-0 flex-1 overflow-y-auto px-6 py-5">
+          <div className="grid gap-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Field label="Cliente" required>
+                <Select
+                  value={clientId}
+                  onChange={(event) => setClientId(event.target.value)}
+                  disabled={Boolean(credential)}
+                >
+                  <option value="">Selecione</option>
+                  {clients?.map((client) => (
+                    <option key={client.id} value={client.id}>
+                      {client.name}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="Serviço" required>
+                <Select
+                  value={serviceId}
+                  onChange={(event) => setServiceId(event.target.value)}
+                  disabled={Boolean(credential)}
+                >
+                  <option value="">Selecione</option>
+                  {services?.map((service) => (
+                    <option key={service.id} value={service.id}>
+                      {service.name}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
             </div>
-          </Field>
-          <Field
-            label={credential ? 'Nova senha (deixe vazio para manter)' : 'Senha'}
-            required={!credential}
-            hint="Legenda = o texto ao lado do campo de senha no portal (ex.: Senha, Password)"
-          >
-            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-[1fr_1.3fr] sm:gap-2">
-              <Input
-                value={passwordLegend}
-                onChange={(event) => setPasswordLegend(event.target.value)}
-                placeholder="Ex.: Senha, Password"
-                aria-label="Legenda do campo Senha no portal"
-                autoComplete="off"
-                spellCheck={false}
-                autoCapitalize="off"
-                maxLength={60}
-              />
-              <div className="relative">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Field label="Rótulo" required hint="Ex.: Matriz, Filial SP, e-CAC principal">
                 <Input
-                  type={showPassword ? 'text' : 'password'}
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  autoComplete="new-password"
-                  className="pr-10"
-                  placeholder={
-                    credential ? 'Vazio = manter a senha atual' : 'Valor inserido no portal'
-                  }
-                  aria-label="Valor do campo Senha"
+                  value={label}
+                  onChange={(event) => setLabel(event.target.value)}
+                  maxLength={100}
                 />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((current) => !current)}
-                  className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--pv-muted)] transition-colors hover:bg-[var(--pv-panel-2)] hover:text-[var(--pv-text)] dark:hover:bg-[var(--pv-panel-2)]"
-                  aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
+              </Field>
+              <Field label="Tipo de usuário">
+                <Select
+                  value={usernameType}
+                  onChange={(event) => setUsernameType(event.target.value as UsernameType)}
                 >
-                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
-              </div>
+                  <option value="cpf">CPF</option>
+                  <option value="cnpj">CNPJ</option>
+                  <option value="email">E-mail</option>
+                  <option value="other">Outro</option>
+                </Select>
+              </Field>
             </div>
-            <div className="mt-2 flex items-center justify-between gap-2">
-              <div className="min-w-0 flex-1">
-                {password ? (
-                  <>
-                    <Progress value={(strength / 5) * 100} />
-                    <p className="mt-1 text-xs text-[var(--pv-muted)]">
-                      Força: {strengthLabels[strength] ?? 'Muito fraca'}
-                    </p>
-                  </>
-                ) : (
-                  <p className="text-xs text-[var(--pv-muted)]">
-                    Cifrada no cofre; nunca em claro.
-                  </p>
-                )}
-              </div>
-              <div className="flex shrink-0 gap-2">
-                <Button
-                  variant="secondary"
-                  onClick={() => void generate()}
-                  title="Gerar senha forte"
-                >
-                  <Wand2 className="h-4 w-4" />
-                  Gerar
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="icon"
-                  onClick={() => void copy()}
-                  disabled={!password}
-                  aria-label="Copiar senha"
-                >
-                  <Copy className="h-4 w-4" />
-                </Button>
-              </div>
-            </div>
-          </Field>
-          {learnedSpecs.length > 0 ? (
-            <div className="rounded-2xl border border-[var(--pv-border)] bg-[var(--pv-panel)] p-4">
-              <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--pv-muted)]">
-                Campos que o portal pede (aprendidos na gravação do robô)
+            <div className="rounded-xl border border-[var(--pv-border)] bg-[var(--pv-panel-2)] px-3 py-2 text-[11px] leading-snug">
+              <p className="font-semibold text-[var(--pv-text)]">Como o robô localiza cada campo</p>
+              <p className="mt-0.5 text-[var(--pv-muted)]">
+                O robô preenche cada campo pela legenda que aparece no portal.
               </p>
-              <div className="mt-2.5 grid gap-2.5">
-                {learnedSpecs.map((spec) => (
-                  <div
-                    key={spec.key}
-                    className="grid grid-cols-1 items-center gap-1.5 sm:grid-cols-[1fr_2fr] sm:gap-3"
+            </div>
+            <Field
+              label="Usuário"
+              required
+              hint="Legenda = o texto ao lado do campo no portal (ex.: Usuário, CPF, Login)"
+            >
+              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-[1fr_1.3fr] sm:gap-2">
+                <Input
+                  value={usernameLegend}
+                  onChange={(event) => setUsernameLegend(event.target.value)}
+                  placeholder="Ex.: Usuário, CPF, Login"
+                  aria-label="Legenda do campo Usuário no portal"
+                  autoComplete="off"
+                  spellCheck={false}
+                  autoCapitalize="off"
+                  maxLength={60}
+                />
+                <Input
+                  value={username}
+                  onChange={(event) => setUsername(event.target.value)}
+                  placeholder="Valor inserido no portal"
+                  aria-label="Valor do campo Usuário"
+                  autoComplete="off"
+                  spellCheck={false}
+                  autoCapitalize="off"
+                />
+              </div>
+            </Field>
+            <Field
+              label={credential ? 'Nova senha (deixe vazio para manter)' : 'Senha'}
+              required={!credential}
+              hint="Legenda = o texto ao lado do campo de senha no portal (ex.: Senha, Password)"
+            >
+              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-[1fr_1.3fr] sm:gap-2">
+                <Input
+                  value={passwordLegend}
+                  onChange={(event) => setPasswordLegend(event.target.value)}
+                  placeholder="Ex.: Senha, Password"
+                  aria-label="Legenda do campo Senha no portal"
+                  autoComplete="off"
+                  spellCheck={false}
+                  autoCapitalize="off"
+                  maxLength={60}
+                />
+                <div className="relative">
+                  <Input
+                    type={showPassword ? 'text' : 'password'}
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                    autoComplete="new-password"
+                    className="pr-10"
+                    placeholder={
+                      credential ? 'Vazio = manter a senha atual' : 'Valor inserido no portal'
+                    }
+                    aria-label="Valor do campo Senha"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((current) => !current)}
+                    className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--pv-muted)] transition-colors hover:bg-[var(--pv-panel-2)] hover:text-[var(--pv-text)] dark:hover:bg-[var(--pv-panel-2)]"
+                    aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
                   >
-                    <label
-                      htmlFor={`learned-${spec.key}`}
-                      className="text-xs font-semibold text-[var(--pv-text)]"
-                    >
-                      {spec.label}
-                    </label>
-                    <Input
-                      id={`learned-${spec.key}`}
-                      type="password"
-                      value={extraValues[spec.key] ?? ''}
-                      onChange={(event) =>
-                        setExtraValues((current) => ({
-                          ...current,
-                          [spec.key]: event.target.value,
-                        }))
-                      }
-                      autoComplete="off"
-                      spellCheck={false}
-                      autoCapitalize="off"
-                      placeholder="Vazio = manter o valor guardado"
-                    />
-                  </div>
-                ))}
-              </div>
-              <p className="mt-2 text-[11px] leading-snug text-[var(--pv-muted)]">
-                Valores cifrados no cofre; em branco, o valor guardado é preservado.
-              </p>
-            </div>
-          ) : (
-            <div className="rounded-2xl border border-[var(--pv-border)] bg-[var(--pv-panel)] p-4">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div className="min-w-0 flex-1">
-                  <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--pv-muted)]">
-                    Campos adicionais
-                  </p>
-                  <p className="mt-0.5 text-[11px] leading-snug text-[var(--pv-muted)]">
-                    Campos extras do portal, com legenda + valor.
-                  </p>
+                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
                 </div>
-                <Button
-                  variant="soft"
-                  size="sm"
-                  onClick={() => setExtraRows((current) => [...current, newExtraFieldRow()])}
-                  disabled={extraRows.length >= 20}
-                  className="shrink-0"
-                >
-                  <Plus className="h-4 w-4" />
-                  Adicionar
-                </Button>
               </div>
-              {extraRows.length > 0 ? (
-                <div className="mt-3 grid gap-2">
-                  <div
-                    aria-hidden="true"
-                    className="hidden grid-cols-[1fr_1fr_2rem] gap-2 px-0.5 sm:grid"
+              <div className="mt-2 flex items-center justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  {password ? (
+                    <>
+                      <Progress value={(strength / 5) * 100} />
+                      <p className="mt-1 text-xs text-[var(--pv-muted)]">
+                        Força: {strengthLabels[strength] ?? 'Muito fraca'}
+                      </p>
+                    </>
+                  ) : (
+                    <p className="text-xs text-[var(--pv-muted)]">
+                      Cifrada no cofre; nunca em claro.
+                    </p>
+                  )}
+                </div>
+                <div className="flex shrink-0 gap-2">
+                  <Button
+                    variant="secondary"
+                    onClick={() => void generate()}
+                    title="Gerar senha forte"
                   >
-                    <span className="text-[11px] font-semibold text-[var(--pv-muted)]">
-                      Legenda no portal
-                    </span>
-                    <span className="text-[11px] font-semibold text-[var(--pv-muted)]">Valor</span>
-                    <span />
-                  </div>
-                  {extraRows.map((row) => (
+                    <Wand2 className="h-4 w-4" />
+                    Gerar
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="icon"
+                    onClick={() => void copy()}
+                    disabled={!password}
+                    aria-label="Copiar senha"
+                  >
+                    <Copy className="h-4 w-4" />
+                  </Button>
+                </div>
+              </div>
+            </Field>
+            {learnedSpecs.length > 0 ? (
+              <div className="rounded-2xl border border-[var(--pv-border)] bg-[var(--pv-panel)] p-4">
+                <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--pv-muted)]">
+                  Campos que o portal pede (aprendidos na gravação do robô)
+                </p>
+                <div className="mt-2.5 grid gap-2.5">
+                  {learnedSpecs.map((spec) => (
                     <div
-                      key={row.id}
-                      className="grid grid-cols-[1fr_auto] gap-1.5 rounded-xl border border-[var(--pv-border)] p-2 sm:grid-cols-[1fr_1fr_2rem] sm:items-center sm:gap-2 sm:border-0 sm:p-0"
+                      key={spec.key}
+                      className="grid grid-cols-1 items-center gap-1.5 sm:grid-cols-[1fr_2fr] sm:gap-3"
                     >
-                      <Input
-                        value={row.name}
-                        onChange={(event) => updateExtraRow(row.id, { name: event.target.value })}
-                        placeholder="Ex.: Código da empresa"
-                        aria-label="Legenda do campo no portal (ex.: Código da empresa)"
-                        autoComplete="off"
-                        spellCheck={false}
-                        autoCapitalize="off"
-                        maxLength={60}
-                        className="col-span-2 sm:col-span-1"
-                      />
-                      <Input
-                        type="password"
-                        value={row.value}
-                        onChange={(event) => updateExtraRow(row.id, { value: event.target.value })}
-                        placeholder={
-                          credential
-                            ? 'Vazio = manter o valor guardado'
-                            : 'Valor inserido pelo robô'
-                        }
-                        aria-label="Valor do campo extra"
-                        autoComplete="off"
-                        spellCheck={false}
-                        autoCapitalize="off"
-                        maxLength={1024}
-                      />
-                      <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        onClick={() => removeExtraRow(row.id)}
-                        aria-label={`Remover campo ${row.name.trim() || 'sem nome'}`}
-                        title="Remover campo"
+                      <label
+                        htmlFor={`learned-${spec.key}`}
+                        className="text-xs font-semibold text-[var(--pv-text)]"
                       >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
+                        {spec.label}
+                      </label>
+                      <Input
+                        id={`learned-${spec.key}`}
+                        type="password"
+                        value={extraValues[spec.key] ?? ''}
+                        onChange={(event) =>
+                          setExtraValues((current) => ({
+                            ...current,
+                            [spec.key]: event.target.value,
+                          }))
+                        }
+                        autoComplete="off"
+                        spellCheck={false}
+                        autoCapitalize="off"
+                        placeholder="Vazio = manter o valor guardado"
+                      />
                     </div>
                   ))}
                 </div>
-              ) : (
-                <p className="mt-3 rounded-xl border border-dashed border-[var(--pv-border-strong)] px-3 py-2.5 text-center text-xs text-[var(--pv-muted)]">
-                  Nenhum campo adicional — o robô usa apenas usuário e senha.
+                <p className="mt-2 text-[11px] leading-snug text-[var(--pv-muted)]">
+                  Valores cifrados no cofre; em branco, o valor guardado é preservado.
                 </p>
-              )}
-              {duplicateLegends.length > 0 || extraValueWithoutLegend ? (
-                <p role="alert" className="mt-2 text-[11px] font-medium text-[var(--pv-danger)]">
-                  {duplicateLegends.length > 0
-                    ? `Legenda repetida: ${duplicateLegends.join(', ')}. O robô localiza o campo pela legenda — mantenha uma única legenda por campo.`
-                    : 'Há um valor sem legenda — o robô não saberá onde inserir. Preencha a legenda.'}
-                </p>
-              ) : null}
-            </div>
-          )}
-          <Field label="Notas">
-            <Textarea value={notes} onChange={(event) => setNotes(event.target.value)} />
-          </Field>
-          <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-[var(--pv-border)] p-3 text-sm transition-colors hover:border-brand-300 hover:bg-[var(--pv-accent-soft)] dark:hover:bg-[var(--pv-accent-soft)]">
-            <Checkbox
-              checked={isDefault}
-              onCheckedChange={(checked) => setIsDefault(checked === true)}
-            />
-            Usar como credencial padrão deste cliente neste serviço
-          </label>
-          {error ? (
-            <p role="alert" className="text-sm font-medium text-[var(--pv-danger)]">
-              {error}
-            </p>
-          ) : null}
+              </div>
+            ) : (
+              <div className="rounded-2xl border border-[var(--pv-border)] bg-[var(--pv-panel)] p-4">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--pv-muted)]">
+                      Campos adicionais
+                    </p>
+                    <p className="mt-0.5 text-[11px] leading-snug text-[var(--pv-muted)]">
+                      Campos extras do portal, com legenda + valor.
+                    </p>
+                  </div>
+                  <Button
+                    variant="soft"
+                    size="sm"
+                    onClick={() => setExtraRows((current) => [...current, newExtraFieldRow()])}
+                    disabled={extraRows.length >= 20}
+                    className="shrink-0"
+                  >
+                    <Plus className="h-4 w-4" />
+                    Adicionar
+                  </Button>
+                </div>
+                {extraRows.length > 0 ? (
+                  <div className="mt-3 grid gap-2">
+                    <div
+                      aria-hidden="true"
+                      className="hidden grid-cols-[1fr_1fr_2rem] gap-2 px-0.5 sm:grid"
+                    >
+                      <span className="text-[11px] font-semibold text-[var(--pv-muted)]">
+                        Legenda no portal
+                      </span>
+                      <span className="text-[11px] font-semibold text-[var(--pv-muted)]">
+                        Valor
+                      </span>
+                      <span />
+                    </div>
+                    {extraRows.map((row) => (
+                      <div
+                        key={row.id}
+                        className="grid grid-cols-[1fr_auto] gap-1.5 rounded-xl border border-[var(--pv-border)] p-2 sm:grid-cols-[1fr_1fr_2rem] sm:items-center sm:gap-2 sm:border-0 sm:p-0"
+                      >
+                        <Input
+                          value={row.name}
+                          onChange={(event) => updateExtraRow(row.id, { name: event.target.value })}
+                          placeholder="Ex.: Código da empresa"
+                          aria-label="Legenda do campo no portal (ex.: Código da empresa)"
+                          autoComplete="off"
+                          spellCheck={false}
+                          autoCapitalize="off"
+                          maxLength={60}
+                          className="col-span-2 sm:col-span-1"
+                        />
+                        <Input
+                          type="password"
+                          value={row.value}
+                          onChange={(event) =>
+                            updateExtraRow(row.id, { value: event.target.value })
+                          }
+                          placeholder={
+                            credential
+                              ? 'Vazio = manter o valor guardado'
+                              : 'Valor inserido pelo robô'
+                          }
+                          aria-label="Valor do campo extra"
+                          autoComplete="off"
+                          spellCheck={false}
+                          autoCapitalize="off"
+                          maxLength={1024}
+                        />
+                        <Button
+                          variant="ghost"
+                          size="icon-xs"
+                          onClick={() => removeExtraRow(row.id)}
+                          aria-label={`Remover campo ${row.name.trim() || 'sem nome'}`}
+                          title="Remover campo"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="mt-3 rounded-xl border border-dashed border-[var(--pv-border-strong)] px-3 py-2.5 text-center text-xs text-[var(--pv-muted)]">
+                    Nenhum campo adicional — o robô usa apenas usuário e senha.
+                  </p>
+                )}
+                {duplicateLegends.length > 0 || extraValueWithoutLegend ? (
+                  <p role="alert" className="mt-2 text-[11px] font-medium text-[var(--pv-danger)]">
+                    {duplicateLegends.length > 0
+                      ? `Legenda repetida: ${duplicateLegends.join(', ')}. O robô localiza o campo pela legenda — mantenha uma única legenda por campo.`
+                      : 'Há um valor sem legenda — o robô não saberá onde inserir. Preencha a legenda.'}
+                  </p>
+                ) : null}
+              </div>
+            )}
+            <Field label="Notas">
+              <Textarea value={notes} onChange={(event) => setNotes(event.target.value)} />
+            </Field>
+            <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-[var(--pv-border)] p-3 text-sm transition-colors hover:border-brand-300 hover:bg-[var(--pv-accent-soft)] dark:hover:bg-[var(--pv-accent-soft)]">
+              <Checkbox
+                checked={isDefault}
+                onCheckedChange={(checked) => setIsDefault(checked === true)}
+              />
+              Usar como credencial padrão deste cliente neste serviço
+            </label>
+            {error ? (
+              <p role="alert" className="text-sm font-medium text-[var(--pv-danger)]">
+                {error}
+              </p>
+            ) : null}
+          </div>
         </div>
 
-        <DialogFooter>
+        <DialogFooter className="shrink-0">
           <Button variant="secondary" onClick={() => onOpenChange(false)} disabled={busy}>
             Cancelar
           </Button>
           <Button onClick={() => void create()} disabled={busy || !valid}>
-            {busy ? 'Salvando…' : credential ? 'Salvar alteracoes' : 'Adicionar ao cofre'}
+            {busy ? 'Salvando…' : credential ? 'Salvar alterações' : 'Adicionar ao cofre'}
           </Button>
         </DialogFooter>
       </DialogContent>
