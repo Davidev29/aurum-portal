@@ -14,7 +14,8 @@ import { nfseApi } from '@/lib/nfse-api'
 import { errorMessage } from '@/lib/api'
 import { baixarArquivoRelativo } from '@/lib/coletas-files'
 import { setSearchParams } from '@/lib/hooks'
-import { useClients } from '@/lib/queries'
+import { useClients, useSettings } from '@/lib/queries'
+import { StorageRootWarning } from '@/components/files/storage-root-warning'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
@@ -37,6 +38,8 @@ import {
  */
 export function NfseColetasManagePanel({ clientId }: { clientId?: string }) {
   const { data: clients } = useClients({ status: 'active' })
+  const { data: settings } = useSettings()
+  const hasRoot = Boolean(settings?.filesRoot)
   const { data: coletas } = useNfseColetas(clientId || null)
   const importar = useNfseColetasImport()
   const buscarTomadas = useNfseColetasBuscar()
@@ -235,6 +238,7 @@ export function NfseColetasManagePanel({ clientId }: { clientId?: string }) {
   if (!clientId && todasColetas.length === 0) {
     return (
       <>
+        {!hasRoot ? <StorageRootWarning className="mb-3" /> : null}
         {empresaSelector}
         <EmptyState icon={<FileText className="h-6 w-6" />} title="Nenhuma NFS-e coletada" />
       </>
@@ -243,6 +247,7 @@ export function NfseColetasManagePanel({ clientId }: { clientId?: string }) {
 
   return (
     <>
+      {!hasRoot ? <StorageRootWarning className="mb-3" /> : null}
       {empresaSelector}
 
       <div className="mb-3 flex flex-wrap items-center gap-2 rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] px-3 py-2 text-xs text-[var(--pv-muted)]">

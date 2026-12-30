@@ -1,12 +1,12 @@
 'use client'
 
-import Link from 'next/link'
 import dynamic from 'next/dynamic'
 import { AppShell } from '@/components/app-shell'
 import { FILES_UI_STRINGS } from '@/lib/files-api'
 import { useSettings } from '@/lib/queries'
 import { useFoldersTree } from '@/lib/files-queries'
 import { Alert } from '@/components/ui/alert'
+import { StorageRootWarning } from '@/components/files/storage-root-warning'
 import { Button } from '@/components/ui/button'
 import { ScreenSkeleton } from '@/components/ui/primitives'
 import { loadDiskExplorer } from '@/lib/route-prefetch'
@@ -39,18 +39,7 @@ export default function ArquivosPage() {
         </div>
       ) : (
         <div className="flex h-full min-h-0 flex-col">
-          {!hasRoot ? (
-            <p
-              role="status"
-              className="mb-3 shrink-0 rounded-lg border border-dashed border-[var(--pv-border)] px-3 py-2 text-xs text-[var(--pv-muted)]"
-            >
-              Nenhum diretório validado.{' '}
-              <Link href="/settings" className="font-bold text-[var(--pv-accent)]">
-                Valide o diretório em Configurações → Diretório e pastas dos clientes
-              </Link>
-              .
-            </p>
-          ) : null}
+          {!hasRoot ? <StorageRootWarning className="mb-3 shrink-0" /> : null}
           {hasRoot && isError ? (
             <Alert
               variant="danger"

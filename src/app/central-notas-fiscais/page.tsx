@@ -33,6 +33,7 @@ import { buscarNovasNotas, type BuscaNotasOpcoes } from '@/lib/busca-notas'
 import { useBuscaNotasStore } from '@/lib/busca-notas-store'
 import { setSearchParams, useSearchParam } from '@/lib/hooks'
 import { useClients, useSettings } from '@/lib/queries'
+import { StorageRootWarning } from '@/components/files/storage-root-warning'
 import { formatDocumentMasked } from '@/lib/utils'
 
 const AbaNFe = dynamic(() => loadAbaNfe().then((m) => m.AbaNFe), {
@@ -575,6 +576,7 @@ export default function CentralNotasFiscaisPage() {
 
   const content = (
     <>
+      {!settings?.filesRoot ? <StorageRootWarning className="mb-4" /> : null}
       {tabsBar}
       {body}
     </>

@@ -22,6 +22,7 @@ import { cn } from '@/lib/utils'
 import { navMark, navMeasure } from '@/lib/nav-perf'
 import { warmRoute } from '@/lib/route-prefetch'
 import { useSessions, useSettings } from '@/lib/queries'
+import { StorageRootWarning } from '@/components/files/storage-root-warning'
 import { Badge } from './ui/badge'
 import { DfeBotCenter } from './dfe/dfe-bot-center'
 import { BuscaNotasDock } from './dfe/busca-notas-dock'
@@ -173,6 +174,7 @@ export function AppShellChrome({
   const { data: settings } = useSettings()
   const filesEnabled = settings?.filesModuleEnabled === true
   const dfeEnabled = settings?.dfeModuleEnabled !== false
+  const hasFilesRoot = Boolean(settings?.filesRoot)
   const emailEnabled = settings?.emailModuleEnabled !== false
   const sections = React.useMemo(
     () =>
@@ -334,6 +336,7 @@ export function AppShellChrome({
               : 'min-h-0 flex-1 overflow-y-auto pv-scroll'
           }
         >
+          {!hasFilesRoot ? <StorageRootWarning className="mb-4" compact /> : null}
           <PageTransition fullHeight={fullHeight}>{children}</PageTransition>
         </div>
       </main>

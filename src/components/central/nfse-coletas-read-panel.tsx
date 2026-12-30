@@ -19,6 +19,8 @@ import {
   type ColetaRow,
 } from '@/lib/coletas-types'
 import { baixarDocumentoColeta, useCentralNfseColetas } from '@/lib/central/nfse-coletas-read'
+import { useSettings } from '@/lib/queries'
+import { StorageRootWarning } from '@/components/files/storage-root-warning'
 
 /**
  * Aba NFS-e da Central de notas: consulta e conferência somente leitura das
@@ -26,6 +28,8 @@ import { baixarDocumentoColeta, useCentralNfseColetas } from '@/lib/central/nfse
  * `/nfse/coletas`.
  */
 export function NfseColetasReadPanel({ clientId }: { clientId: string }) {
+  const { data: settings } = useSettings()
+  const hasRoot = Boolean(settings?.filesRoot)
   // A consulta é global por padrão: sem empresa selecionada, traz o acervo de
   // TODAS as empresas. O seletor da Central apenas estreita o escopo.
   const empresaFiltro = Boolean(clientId) && clientId !== 'all' ? clientId : null
@@ -77,6 +81,7 @@ export function NfseColetasReadPanel({ clientId }: { clientId: string }) {
 
   return (
     <>
+      {!hasRoot ? <StorageRootWarning className="mb-3" /> : null}
       {coletaRows.length === 0 ? (
         <EmptyState
           icon={<FileText className="h-6 w-6" />}

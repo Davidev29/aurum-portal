@@ -213,7 +213,9 @@ export function FilesStorageCard({
     <div className="space-y-4">
       <section
         aria-label="Configuração do diretório raiz"
-        className="flex flex-wrap items-center gap-3 rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-4"
+        className={`flex flex-wrap items-center gap-3 rounded-[var(--pv-radius)] border border-[var(--pv-border)] bg-[var(--pv-panel)] p-4 ${
+          !root ? 'animate-pulse border-[var(--pv-warning-border)]' : ''
+        }`}
       >
         <FolderCog className="h-5 w-5 text-[var(--pv-accent)]" aria-hidden="true" />
         <div className="min-w-0 flex-1">
@@ -222,7 +224,10 @@ export function FilesStorageCard({
             {root?.canonicalPath ?? 'Nenhum diretório validado'}
           </p>
         </div>
-        <Badge variant={root ? 'success' : 'warning'}>
+        <Badge
+          variant={root ? 'success' : 'warning'}
+          className={!root ? 'animate-pulse' : undefined}
+        >
           {root ? 'Validado' : 'Não configurado'}
         </Badge>
         <Button
