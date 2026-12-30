@@ -863,7 +863,7 @@ export class CertificateService {
   }): Promise<WindowsImportSummary> {
     this.assertConsent(input.clientId ?? null, input.consent === true)
     const thumbprints = input.thumbprints ?? []
-    const importAll = input.importAll === true
+    const importAll = input.importAll === true && thumbprints.length === 0
     if (!importAll && thumbprints.length === 0) {
       throw new AppError(
         'VALIDATION',

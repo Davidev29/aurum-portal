@@ -57,11 +57,11 @@ export function WindowsCertificateDialog({
     try {
       const records = await aurumBitPortal().certificates.listWindows()
       setItems(records)
-      // Importação em lote sem clicar um por um: já deixa marcados todos os
-      // certificados que ainda não foram cadastrados.
-      setSelected(
-        records.filter((record) => !record.alreadyImported).map((record) => record.thumbprintSha1),
-      )
+      // Seleção começa vazia: o operador marca explicitamente os certificados
+      // que deseja importar. "Selecionar todos os novos" marca o lote inteiro
+      // de uma vez; assim "selecionar um, dois ou mais" deixa de ser ambíguo
+      // (antes todos vinham pré-marcados e a seleção não se refletia).
+      setSelected([])
     } catch (caught) {
       setError(errorMessage(caught))
     } finally {
@@ -250,13 +250,14 @@ export function WindowsCertificateDialog({
                       <Checkbox
                         checked={checked}
                         disabled={disabled}
-                        onCheckedChange={(value) =>
-                          setSelected((current) =>
-                            value === true
-                              ? [...current, key]
-                              : current.filter((itemKey) => itemKey !== key),
-                          )
-                        }
+                        onCheckedChange={(value) => {
+                          setSelected((current) => {
+                            if (value === true) {
+                              return current.includes(key) ? current : [...current, key]
+                            }
+                            return current.filter((itemKey) => itemKey !== key)
+                          })
+                        }}
                         className="mt-0.5"
                       />
                       <div className="min-w-0 flex-1">
@@ -333,15 +334,15 @@ export function WindowsCertificateDialog({
                 Cancelar
               </Button>
               <Button
-                variant="secondary"
                 onClick={() => void runImport({ thumbprints: selected })}
                 disabled={cannotSubmit || selectedCount === 0}
               >
                 {busy ? 'Importando…' : `Importar ${selectedCount} selecionado(s)`}
               </Button>
               <Button
+                variant="secondary"
                 onClick={() => void runImport({ importAll: true, thumbprints: [] })}
-                disabled={cannotSubmit || (importable.length === 0 && selectedCount === 0)}
+                disabled={cannotSubmit || importable.length === 0}
               >
                 <Plus className="h-4 w-4" />
                 {busy ? 'Importando…' : `Importar todos (${importable.length} novo(s))`}
