@@ -74,10 +74,11 @@ describe('NFS-e Entradas x Saídas — acervo separado', () => {
 
 describe('Bloco de tomadas — buscar + PDF/XML nas Entradas', () => {
   it('busca simulada não inventa nota fiscal (lista vazia + simulado)', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'nfse-simulada-'))
     const { db, close } = createDatabase(':memory:')
     try {
       const cli = createClient(db, { type: 'PJ', name: 'Tomadora Teste', document: CNPJ_CLIENTE })
-      const out = await buscarTomadas(db, deps(), { clientId: cli.id, competencia: '2026-11' })
+      const out = await buscarTomadas(db, deps(root), { clientId: cli.id, competencia: '2026-11' })
       expect(out.simulado).toBe(true)
       expect(out.encontradas).toBe(0)
       expect(out.novas).toBe(0)

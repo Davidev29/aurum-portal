@@ -59,6 +59,7 @@ describe('nfse handlers - superfície somente coleta', () => {
       'nfse:coletas:get',
       'nfse:coletas:remove',
       'nfse:coletas:regenerarPdf',
+      'nfse:coletas:recuperarArquivos',
       'nfse:coletas:health',
     ]
     for (const ch of expected) {

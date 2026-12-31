@@ -61,6 +61,7 @@ describe('Coleta de NFS-e de entrada via ADN Contribuintes', () => {
   })
 
   it('percorre páginas por NSU até esgotar o lote', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'nfse-nsu-'))
     const { db, close } = createDatabase(':memory:')
     try {
       const client = createClient(db, {
@@ -93,7 +94,7 @@ describe('Coleta de NFS-e de entrada via ADN Contribuintes', () => {
       const out = await buscarTomadas(
         db,
         {
-          getSettings: () => ({ nfseModuleEnabled: true, filesRoot: null }) as never,
+          getSettings: () => ({ nfseModuleEnabled: true, filesRoot: { path: root } }) as never,
           isVaultUnlocked: () => true,
           audit: () => undefined,
           gatewayFactory,
@@ -109,6 +110,7 @@ describe('Coleta de NFS-e de entrada via ADN Contribuintes', () => {
   })
 
   it('resolve o certificado e o ambiente automaticamente com as flags ligadas', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'nfse-cert-'))
     const { db, close } = createDatabase(':memory:')
     try {
       const client = createClient(db, {
@@ -154,7 +156,7 @@ describe('Coleta de NFS-e de entrada via ADN Contribuintes', () => {
               nfseModuleEnabled: true,
               nfseRealTransportEnabled: true,
               nfseProductionEnabled: true,
-              filesRoot: null,
+              filesRoot: { path: root },
             }) as never,
           isVaultUnlocked: () => true,
           audit: () => undefined,
@@ -174,6 +176,7 @@ describe('Coleta de NFS-e de entrada via ADN Contribuintes', () => {
   })
 
   it('falha com mensagem clara quando transporte real está ligado sem PFX', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'nfse-sem-pfx-'))
     const { db, close } = createDatabase(':memory:')
     try {
       const client = createClient(db, {
@@ -211,7 +214,7 @@ describe('Coleta de NFS-e de entrada via ADN Contribuintes', () => {
                 nfseModuleEnabled: true,
                 nfseRealTransportEnabled: true,
                 nfseProductionEnabled: false,
-                filesRoot: null,
+                filesRoot: { path: root },
               }) as never,
             isVaultUnlocked: () => true,
             audit: () => undefined,
@@ -226,6 +229,7 @@ describe('Coleta de NFS-e de entrada via ADN Contribuintes', () => {
   })
 
   it('produção sem material mTLS falha fechado (nunca simula) mesmo com certificateId explícito', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'nfse-mtls-'))
     const { db, close } = createDatabase(':memory:')
     try {
       const client = createClient(db, {
@@ -263,7 +267,7 @@ describe('Coleta de NFS-e de entrada via ADN Contribuintes', () => {
                 nfseModuleEnabled: true,
                 nfseRealTransportEnabled: true,
                 nfseProductionEnabled: true,
-                filesRoot: null,
+                filesRoot: { path: root },
               }) as never,
             isVaultUnlocked: () => true,
             audit: () => undefined,

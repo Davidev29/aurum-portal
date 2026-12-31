@@ -349,6 +349,8 @@ export const IPC = {
       get: 'nfse:coletas:get',
       remove: 'nfse:coletas:remove',
       regenerarPdf: 'nfse:coletas:regenerarPdf',
+      /** Recupera XML/PDF ausentes de notas já coletadas (sem mover o cursor). */
+      recuperarArquivos: 'nfse:coletas:recuperarArquivos',
       health: 'nfse:coletas:health',
       /** Contadores por direção (Todas/Entradas/Saídas/Indefinidas) da aba NFS-e. */
       counts: 'nfse:coletas:counts',
@@ -2846,6 +2848,33 @@ export interface AurumBitPortalApi {
       regenerarPdf(
         id: string,
       ): Promise<{ name: string; mime: string; bytesBase64: string; relativePath: string }>
+      /**
+       * Recupera XML/PDF ausentes de notas já coletadas repaginando o lote
+       * oficial do ADN a partir do NSU informado (default 0). Não altera o
+       * cursor `nfse_nsu_control` e nunca cria notas novas.
+       */
+      recuperarArquivos(input: {
+        clientId: string
+        nsu?: number
+        limite?: number
+        certificateId?: string
+        ambiente?: 'homologacao' | 'producao'
+      }): Promise<{
+        clientId: string
+        ambiente: 'homologacao' | 'producao'
+        pendentesIniciais: number
+        xmlRecuperados: number
+        pdfRecuperados: number
+        restantes: number
+        falhas: number
+        examinadas: number
+        nsuInicial: number
+        nsuFinal: number
+        hasMore: boolean
+        simulado: boolean
+        certificateId: string | null
+        certificateLabel: string | null
+      }>
       health(): Promise<{
         ambiente: string
         flags: {

@@ -78,6 +78,8 @@ import * as nsuRepo from './repositories/dfe-nsu-control'
 import * as serviceNsuRepo from './repositories/dfe-service-nsu-control'
 import { reconciliarColetaDfe, type DfeReconciliationKind } from './dfe-reconciliation'
 import { loadDfeCompanyOwnership } from './dfe-ownership'
+import { listClients } from '../db/repositories/clients'
+import { recuperarArquivosFaltantes } from '../nfse/application/tomadas-service'
 import { resolverStatusPersistido } from './dfe-status-policy'
 
 /** Intervalo padrão entre varreduras locais do Worker Bot (60s). */
@@ -251,6 +253,13 @@ export interface DfeIntegritySweepResult {
     novas: number
     atualizadas: number
     hasMore: number
+  }
+  /** Arquivos NFS-e ausentes recuperados pela varredura de integridade. */
+  nfseFilesRecovered?: {
+    xml: number
+    pdf: number
+    restantes: number
+    falhas: number
   }
   /** Jobs mortos (DLQ) acumulados. */
   deadJobs?: number
@@ -659,6 +668,12 @@ export async function runDfeIntegritySweep(
   }
   if (!deps.isVaultUnlocked()) {
     return emptySweepResult(startedMs, 'Cofre bloqueado')
+  }
+  // Sem pasta base de salvamento (nem rootPath explícito) a coleta/integridade
+  // não pode arquivar nem verificar arquivos: a ronda aguarda a configuração em
+  // vez de cair no diretório padrão ~/AurumBit/dfe-storage.
+  if (!(deps.rootPath ?? settings.filesRoot?.path)) {
+    return emptySweepResult(startedMs, 'Pasta de arquivos não configurada')
   }
 
   if (sweepInFlightPromise) {
@@ -3142,6 +3157,7 @@ export async function runDfeIntegritySweep(
       // NFS-e existente, que continua sendo o dono único do cursor. Falha do
       // passo nunca derruba a ronda DF-e.
       let nfseCollection: DfeIntegritySweepResult['nfseCollection']
+      let nfseFilesRecovered: DfeIntegritySweepResult['nfseFilesRecovered']
       try {
         const nfseRound = await runNfseColetaRound(
           {
@@ -3170,6 +3186,44 @@ export async function runDfeIntegritySweep(
         }
       } catch {
         // O passo NFS-e é acessório à ronda DF-e: falha isolada nunca derruba.
+      }
+
+      // Recuperação de arquivos NFS-e ausentes (paths nulos ou arquivo ausente
+      // no disco): repagina o ADN por empresa e recompõe o par XML/PDF sem
+      // mover o cursor da coleta normal. Idempotente e isolada.
+      if (!isStopped()) {
+        try {
+          const nfseClients = listClients(db, { status: 'active' })
+          let xml = 0
+          let pdf = 0
+          let restantes = 0
+          let falhas = 0
+          for (const client of nfseClients) {
+            if (isStopped()) break
+            try {
+              const res = await recuperarArquivosFaltantes(
+                db,
+                {
+                  getSettings: deps.getSettings,
+                  isVaultUnlocked: deps.isVaultUnlocked,
+                  audit: (type, entity, entityId, metadata) =>
+                    appendAuditEvent(db, { type, entity, entityId, metadata: metadata ?? {} }),
+                  vault: deps.vault,
+                },
+                { clientId: client.id },
+              )
+              xml += res.xmlRecuperados
+              pdf += res.pdfRecuperados
+              restantes += res.restantes
+              falhas += res.falhas
+            } catch {
+              // isolado por empresa
+            }
+          }
+          nfseFilesRecovered = { xml, pdf, restantes, falhas }
+        } catch {
+          // isolado: nunca derruba a ronda
+        }
       }
 
       // Organização do acervo no disco: tira do acervo visível os arquivos do
@@ -3219,6 +3273,7 @@ export async function runDfeIntegritySweep(
         documentsCollected,
         eventsCollected,
         nfseCollection,
+        nfseFilesRecovered,
         documentsCollectedCte,
         documentsCollectedMdfe,
         eventsCollectedCte,

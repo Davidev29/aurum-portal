@@ -125,6 +125,9 @@ export async function runNfseColetaRound(
   // que buscar nem monitorar. O botão manual continua dando feedback do modo.
   if (settings.nfseRealTransportEnabled !== true) return vazio('Transporte real NFS-e desligado')
   if (!deps.isVaultUnlocked()) return vazio('Cofre bloqueado')
+  // Sem pasta de arquivos a coleta não teria onde arquivar XML/PDF e o cursor
+  // avançaria sobre notas inoperáveis: pula a ronda com motivo explícito.
+  if (!root) return vazio('Pasta de arquivos não configurada')
 
   const ambiente = resolverAmbienteNfse(settings)
   const cooldownMs = deps.cooldownMs ?? HORA_MS

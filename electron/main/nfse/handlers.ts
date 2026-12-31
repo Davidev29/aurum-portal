@@ -177,6 +177,37 @@ export function registerNfseHandlers(deps: NfseHandlerDeps): void {
     return tomadasService.regenerarPdfColeta(db, serviceDeps(deps), input.id)
   })
 
+  handle(
+    IPC.nfse.coletas.recuperarArquivos,
+    z.object({
+      clientId: z.string().min(1),
+      nsu: z.number().int().min(0).optional(),
+      limite: z.number().int().min(1).max(5000).optional(),
+      certificateId: z.string().min(1).optional(),
+      ambiente: z.enum(['homologacao', 'producao']).optional(),
+    }),
+    async (input) => {
+      assertEnabled(deps)
+      const ambiente = input.ambiente ?? tomadasService.resolverAmbienteNfse(deps.getSettings())
+      const resultado = await withColeta(coletaKey(input.clientId, ambiente), () =>
+        tomadasService.recuperarArquivosFaltantes(db, serviceDeps(deps), {
+          clientId: input.clientId,
+          nsu: input.nsu,
+          limite: input.limite,
+          certificateId: input.certificateId ?? null,
+          ambiente,
+        }),
+      )
+      if (resultado.xmlRecuperados > 0 || resultado.pdfRecuperados > 0) {
+        deps.broadcast?.('nfse:changed', {
+          origem: 'recuperacao',
+          clientId: input.clientId,
+        })
+      }
+      return resultado
+    },
+  )
+
   handle(IPC.nfse.coletas.remove, z.object({ id: z.string().min(1) }), async (input) => {
     assertEnabled(deps)
     const result = coletasRepo.remove(db, input.id)

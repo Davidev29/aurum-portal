@@ -52,11 +52,20 @@ export function useDfeSweepAction(fallbackVerifiedCount = 0) {
       const res = await sweepMutation.mutateAsync()
       const verified = res.verifiedXmlCount || fallbackVerifiedCount
       const repaired = res.repairedCount ?? 0
-      toast.success('Integridade do acervo DF-e confirmada', {
+      const nfseRec = (
+        res as { nfseFilesRecovered?: { xml: number; pdf: number; restantes: number } }
+      ).nfseFilesRecovered
+      const nfseTexto =
+        nfseRec && (nfseRec.xml > 0 || nfseRec.pdf > 0 || nfseRec.restantes > 0)
+          ? ` · NFS-e: ${nfseRec.xml} XML e ${nfseRec.pdf} PDF recuperado(s)${
+              nfseRec.restantes > 0 ? ` (${nfseRec.restantes} pendente(s))` : ''
+            }`
+          : ''
+      toast.success('Integridade do acervo confirmada', {
         id: toastId,
         description:
           res.message ||
-          `${verified} XML(s) íntegro(s) no disco · ${repaired} autorreparo(s) · Proteção anti-656 ativa.`,
+          `${verified} XML(s) íntegro(s) no disco · ${repaired} autorreparo(s)${nfseTexto} · Proteção anti-656 ativa.`,
         duration: 5500,
       })
     } catch (err) {

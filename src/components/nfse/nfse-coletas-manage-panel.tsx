@@ -2,12 +2,13 @@
 
 import * as React from 'react'
 import { toast } from 'sonner'
-import { FileText, Import, RefreshCw } from 'lucide-react'
+import { FileText, Import, RefreshCw, RotateCcw } from 'lucide-react'
 import {
   useNfseColetas,
   useNfseColetasBuscar,
   useNfseColetasHealth,
   useNfseColetasImport,
+  useNfseColetasRecuperarArquivos,
   useNfseColetasRemove,
 } from '@/lib/nfse-queries'
 import { nfseApi } from '@/lib/nfse-api'
@@ -43,8 +44,10 @@ export function NfseColetasManagePanel({ clientId }: { clientId?: string }) {
   const { data: coletas } = useNfseColetas(clientId || null)
   const importar = useNfseColetasImport()
   const buscarTomadas = useNfseColetasBuscar()
+  const recuperarArquivos = useNfseColetasRecuperarArquivos()
   const removerColeta = useNfseColetasRemove()
   const [buscando, setBuscando] = React.useState(false)
+  const [recuperando, setRecuperando] = React.useState(false)
   const [nsuBusca, setNsuBusca] = React.useState('0')
   // Cursor da última coleta (retorno aditivo do serviço): a próxima coleta
   // retoma de `nsuFinal` no servidor — o campo manual só vale na 1ª coleta.
@@ -61,6 +64,19 @@ export function NfseColetasManagePanel({ clientId }: { clientId?: string }) {
   const todasColetas = (coletas ?? []) as ColetaRow[]
   const coletaRows = filtrarColetas(todasColetas, coletaFiltro)
   const contagens = contarColetas(todasColetas)
+  // Notas sem caminho de XML/PDF no índice (o serviço também detecta arquivo
+  // ausente no disco na recuperação).
+  const pendentesArquivo = React.useMemo(
+    () =>
+      todasColetas.filter(
+        (row) =>
+          (row.tipoDocumento == null ||
+            row.tipoDocumento === 'nfse' ||
+            row.tipoDocumento === 'indeterminado') &&
+          (!row.xmlRelativePath || !row.pdfRelativePath),
+      ).length,
+    [todasColetas],
+  )
   const { data: health } = useNfseColetasHealth()
   const emBackoff = health?.items.filter((item) => item.emBackoff).length ?? 0
 
@@ -153,6 +169,46 @@ export function NfseColetasManagePanel({ clientId }: { clientId?: string }) {
       toast.error(errorMessage(caught))
     } finally {
       setBuscando(false)
+    }
+  }
+
+  /**
+   * Recupera XML/PDF de notas já coletadas sem arquivo (ex.: coletadas antes
+   * de a pasta de arquivos existir): repagina o lote do ADN sem mover o
+   * cursor de coleta. Idempotente — pode repetir se restarem pendências.
+   */
+  const recuperarNaSefin = async () => {
+    if (!clientId || recuperando) return
+    setRecuperando(true)
+    try {
+      const result = await recuperarArquivos.mutateAsync({ clientId })
+      if (result.pendentesIniciais === 0) {
+        toast.info('Nenhuma nota com XML/PDF ausente encontrada para esta empresa.')
+      } else if (result.simulado) {
+        toast.warning(
+          'Recuperação em modo simulado: nenhum arquivo foi baixado. Confira o transporte real e o certificado A1 com PFX da empresa.',
+        )
+      } else if (result.xmlRecuperados > 0 || result.pdfRecuperados > 0) {
+        const restanteTexto =
+          result.restantes > 0
+            ? ` Ainda restam ${result.restantes} nota(s) sem arquivo${
+                result.hasMore ? ' — execute novamente para continuar.' : '.'
+              }`
+            : ' Todas as notas estão com XML e PDF no acervo.'
+        toast.success(
+          `Recuperação no ADN (${result.ambiente}): ${result.xmlRecuperados} XML e ${result.pdfRecuperados} PDF arquivado(s).${restanteTexto}`,
+        )
+      } else {
+        toast.warning(
+          `Recuperação no ADN (${result.ambiente}): ${result.pendentesIniciais} nota(s) examinada(s), nenhum arquivo novo arquivado — ${result.restantes} continuam sem XML/PDF${
+            result.falhas > 0 ? ` (${result.falhas} falha(s) de item)` : ''
+          }.`,
+        )
+      }
+    } catch (caught) {
+      toast.error(errorMessage(caught))
+    } finally {
+      setRecuperando(false)
     }
   }
 
@@ -329,6 +385,11 @@ export function NfseColetasManagePanel({ clientId }: { clientId?: string }) {
                       : ' — a próxima coleta retoma daí.'}
                   </span>
                 ) : null}
+                {pendentesArquivo > 0 ? (
+                  <span className="text-xs font-medium text-[var(--pv-warning)]" role="status">
+                    {pendentesArquivo} nota(s) sem XML/PDF
+                  </span>
+                ) : null}
                 <Button
                   variant="secondary"
                   size="sm"
@@ -337,6 +398,22 @@ export function NfseColetasManagePanel({ clientId }: { clientId?: string }) {
                 >
                   <RefreshCw className="h-4 w-4" />
                   {buscando || buscarTomadas.isPending ? 'Buscando no ADN…' : 'Buscar no ADN'}
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => void recuperarNaSefin()}
+                  disabled={!hasRoot || recuperando || recuperarArquivos.isPending}
+                  title={
+                    !hasRoot
+                      ? 'Configure a pasta de arquivos antes de recuperar'
+                      : 'Baixa do ADN os XML/PDF ausentes (índice ou disco) sem mover o cursor de coleta'
+                  }
+                >
+                  <RotateCcw className="h-4 w-4" />
+                  {recuperando || recuperarArquivos.isPending
+                    ? 'Recuperando arquivos…'
+                    : 'Recuperar arquivos'}
                 </Button>
                 <Button variant="secondary" size="sm" onClick={() => void importarColeta()}>
                   <Import className="h-4 w-4" />

@@ -24,5 +24,12 @@ export const nfseColetasBuscar = (input: {
 export const nfseColetasGet = (id: string) => nfseApi().coletas.get(id)
 export const nfseColetasRemove = (id: string) => nfseApi().coletas.remove(id)
 export const nfseColetasRegenerarPdf = (id: string) => nfseApi().coletas.regenerarPdf(id)
+export const nfseColetasRecuperarArquivos = (input: {
+  clientId: string
+  nsu?: number
+  limite?: number
+  certificateId?: string
+  ambiente?: 'homologacao' | 'producao'
+}) => nfseApi().coletas.recuperarArquivos(input)
 export const nfseColetasHealth = () => nfseApi().coletas.health()
 export const nfseColetasEvents = (id: string) => nfseApi().coletas.events(id)

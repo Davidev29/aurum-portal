@@ -1,7 +1,5 @@
 import type { ZodType } from 'zod'
 import { z } from 'zod'
-import path from 'node:path'
-import os from 'node:os'
 import { createHash } from 'node:crypto'
 import type { IpcMainInvokeEvent } from 'electron'
 import {
@@ -108,7 +106,14 @@ function nsuPending(ultNsu: string, maxNsu: string): { pendente: boolean; penden
 
 function getRootPath(deps: DfeHandlerDeps): string {
   const settings = deps.getSettings()
-  return settings.filesRoot?.path ?? path.join(os.homedir(), 'AurumBit', 'dfe-storage')
+  const root = settings.filesRoot?.path
+  if (!root) {
+    throw new AppError(
+      'UNAVAILABLE',
+      'Pasta de arquivos não configurada: defina a pasta de trabalho antes de coletar documentos fiscais.',
+    )
+  }
+  return root
 }
 
 async function ensureDocumentXml(

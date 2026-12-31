@@ -63,8 +63,8 @@ export function NfseColetasReadPanel({ clientId }: { clientId: string }) {
     if (!relativePath) {
       toast.info(
         formato === 'pdf'
-          ? 'PDF ainda não arquivado. Abra "Coletas NFS-e" para regenerar o DANFSe auxiliar.'
-          : 'XML ainda não disponível para esta nota.',
+          ? 'PDF ainda não arquivado. Abra "Coletas NFS-e" e use "Recuperar arquivos" para baixar do ADN.'
+          : 'XML ainda não arquivado. Abra "Coletas NFS-e" e use "Recuperar arquivos" para baixar do ADN.',
       )
       return
     }

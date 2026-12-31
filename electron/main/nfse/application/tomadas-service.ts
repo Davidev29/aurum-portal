@@ -48,6 +48,20 @@ export function resolverAmbienteNfse(settings: AppSettings): SefinAmbiente {
     : 'homologacao'
 }
 
+export interface NfseColetaGateway {
+  consultarTomadas(f: TomadasFiltro): Promise<{
+    status: number
+    tomadas: TomadaConsultada[]
+    eventos?: NfseEventoConsultado[]
+    raw?: unknown
+  }>
+  /** DANFSe oficial do ADN (padrão nacional). Ausente em testes/spikes. */
+  obterDocumento?(
+    chave: string,
+    formato: 'xml' | 'pdf',
+  ): Promise<{ status: number; bytesBase64?: string | null; raw?: unknown }>
+}
+
 export interface TomadasDeps {
   getSettings: () => AppSettings
   isVaultUnlocked: () => boolean
@@ -59,19 +73,7 @@ export interface TomadasDeps {
   ) => void
   vault?: unknown
   /** Injeção para testes/spikes (default: `createGateway` com mTLS do cofre). */
-  gatewayFactory?: (ambiente: SefinAmbiente) => {
-    consultarTomadas(f: TomadasFiltro): Promise<{
-      status: number
-      tomadas: TomadaConsultada[]
-      eventos?: NfseEventoConsultado[]
-      raw?: unknown
-    }>
-    /** DANFSe oficial do ADN (padrão nacional). Ausente em testes/spikes. */
-    obterDocumento?(
-      chave: string,
-      formato: 'xml' | 'pdf',
-    ): Promise<{ status: number; bytesBase64?: string | null; raw?: unknown }>
-  }
+  gatewayFactory?: (ambiente: SefinAmbiente) => NfseColetaGateway
 }
 
 export interface BuscarTomadasInput {
@@ -237,21 +239,25 @@ async function arquivarDocumento(
   return { relativePath: stored.relativePath, sha256: sha256Hex(bytes) }
 }
 
+interface BaseColetaNfse {
+  settings: AppSettings
+  client: NonNullable<ReturnType<typeof getClient>>
+  tomadorDocumento: string
+  ambiente: SefinAmbiente
+  root: string
+  realTransport: boolean
+}
+
 /**
- * Bloco organizado das notas de serviços TOMADOS (Entradas).
- *
- * - Busca automatizada no portal nacional via `NfseGateway.consultarTomadas`.
- * - Cada tomada tem o PAR fiscal disponível: XML (documento fiscal) + PDF/DANFSe.
- *   Quando o portal entrega só o XML, o PDF auxiliar é renderizado localmente
- *   (NT 008) para que o par fique completo no acervo.
- * - Arquivamento canônico em `DEPARTAMENTOS/FISCAL/NFS-e/Entradas/ANO/COMPETENCIA/`,
- *   separado das `Saidas` (emitidas). Nunca sobrescreve.
+ * Validações comuns de coleta/recuperação (módulo, cofre, cliente, pasta de
+ * arquivos e ambiente). A pasta é obrigatória: sem ela o acervo gravava linhas
+ * sem XML/PDF e o cursor avançava — a nota ficava inoperável.
  */
-export async function buscarTomadas(
+function validarBaseColetaNfse(
   db: AppDatabase,
   deps: TomadasDeps,
-  input: BuscarTomadasInput,
-): Promise<BuscarTomadasResult> {
+  input: { clientId: string; ambiente?: SefinAmbiente },
+): BaseColetaNfse {
   if (!input.clientId) throw new AppError('VALIDATION', 'clientId obrigatorio')
   if (deps.getSettings().nfseModuleEnabled !== true) {
     throw new AppError('UNAVAILABLE', 'Modulo NFS-e desativado')
@@ -262,9 +268,14 @@ export async function buscarTomadas(
   if (!client) throw new AppError('NOT_FOUND', 'Cliente nao encontrado')
 
   const settings = deps.getSettings()
+  const root = settings.filesRoot?.path
+  if (!root) {
+    throw new AppError(
+      'UNAVAILABLE',
+      'Pasta de arquivos não configurada: defina a pasta de trabalho antes de coletar ou importar NFS-e.',
+    )
+  }
   const realTransport = settings.nfseRealTransportEnabled === true
-  // Ambiente padrão acompanha as flags (antes a coleta sempre ia para
-  // homologação mesmo com produção habilitada).
   const ambiente: SefinAmbiente = input.ambiente ?? resolverAmbienteNfse(settings)
   if (ambiente === 'producao') {
     if (!realTransport || settings.nfseProductionEnabled !== true) {
@@ -274,18 +285,32 @@ export async function buscarTomadas(
 
   const tomadorDocumento = (client.document ?? '').replace(/\D/g, '')
   if (!tomadorDocumento) throw new AppError('VALIDATION', 'Cliente sem documento (tomador)')
+  return { settings, client, tomadorDocumento, ambiente, root, realTransport }
+}
 
-  // A emissão já resolvia o certificado; a coleta não. Sem `certificateId`,
-  // `resolveRealTransportFetch` devolve undefined e a busca vira simulada —
-  // era exatamente o que acontecia com todas as flags ligadas.
-  let certificateId = input.certificateId ?? null
+/**
+ * Resolve certificado A1 com PFX (histórico incluído) e cria o gateway mTLS.
+ * A emissão já resolvia o certificado; a coleta não — sem isso a busca virava
+ * simulação silenciosa mesmo com as flags ligadas.
+ */
+function criarGatewayColetaNfse(
+  db: AppDatabase,
+  deps: TomadasDeps,
+  base: BaseColetaNfse,
+  certificateIdInformado: string | null,
+): {
+  certificateId: string | null
+  certificateLabel: string | null
+  gateway: NfseColetaGateway
+} {
+  let certificateId = certificateIdInformado
   let certificateLabel: string | null = null
   if (!certificateId) {
     // Histórico incluído: renovação pode esconder um certificado A1 com PFX
     // válido atrás do certificado "atual" (ex.: Windows). A coleta precisa
     // enxergar o material mTLS disponível em toda a cadeia.
     const certs = certificatesRepo.listCertificates(db, {
-      clientId: input.clientId,
+      clientId: base.client.id,
       status: 'all',
       includeHistory: true,
     })
@@ -296,7 +321,7 @@ export async function buscarTomadas(
       certificateId = escolhido.id
       certificateLabel = escolhido.label ?? null
     }
-    if (realTransport && !escolhido?.hasPfx) {
+    if (base.realTransport && !escolhido?.hasPfx) {
       throw new AppError(
         'FORBIDDEN',
         escolhido
@@ -312,12 +337,12 @@ export async function buscarTomadas(
       db,
       vault: deps.vault ?? null,
       certificateId,
-      realTransportEnabled: realTransport,
+      realTransportEnabled: base.realTransport,
     })
     // Fail-closed: sem material mTLS não existe consulta real. Em produção
     // isso é erro explícito — nunca uma resposta "simulada" disfarçada de
     // coleta (o adapter sem fetch devolve lista vazia com simulado=true).
-    if (ambiente === 'producao' && !fetchImpl) {
+    if (base.ambiente === 'producao' && !fetchImpl) {
       throw new AppError(
         'FORBIDDEN',
         'Produção NFS-e sem material mTLS: vincule um certificado A1 com PFX ao cliente.',
@@ -325,8 +350,289 @@ export async function buscarTomadas(
     }
   }
   const gateway = deps.gatewayFactory
-    ? deps.gatewayFactory(ambiente)
-    : createGateway(ambiente, fetchImpl)
+    ? deps.gatewayFactory(base.ambiente)
+    : createGateway(base.ambiente, fetchImpl)
+  return { certificateId, certificateLabel, gateway }
+}
+
+interface ResultadoPersistirTomada {
+  semXml: boolean
+  naoNfse: boolean
+  processada: boolean
+  nova: boolean
+  xmlRecuperado: boolean
+  pdfRecuperado: boolean
+}
+
+interface PersistirTomadaContexto {
+  db: AppDatabase
+  client: NonNullable<ReturnType<typeof getClient>>
+  clientId: string
+  root: string
+  gateway: NfseColetaGateway
+  competenciaInput?: string
+  competenciaFallback: string
+  direcoes: Record<NfseDirecaoFiscal, number>
+  consumirEventos: (lista: NfseEventoConsultado[]) => Promise<void>
+  /** Modo recuperação: só processa notas-alvo e re-arquiva o que está ausente. */
+  recuperacao?: { alvos: Map<string, { xml: boolean; pdf: boolean }> }
+}
+
+function tomadaIgnorada(extra: Partial<ResultadoPersistirTomada> = {}): ResultadoPersistirTomada {
+  return {
+    semXml: false,
+    naoNfse: false,
+    processada: false,
+    nova: false,
+    xmlRecuperado: false,
+    pdfRecuperado: false,
+    ...extra,
+  }
+}
+
+/**
+ * Processa UMA tomada do lote: classifica, arquiva XML/PDF (ou busca o DANFSe
+ * oficial e cai para o auxiliar), realoca direção quando necessário e faz
+ * upsert no acervo. Compartilhado entre a coleta normal e a recuperação de
+ * arquivos de notas já existentes.
+ */
+async function persistirTomada(
+  ctx: PersistirTomadaContexto,
+  tomada: TomadaConsultada,
+): Promise<ResultadoPersistirTomada> {
+  const recuperacao = ctx.recuperacao
+  const alvo =
+    recuperacao && tomada.chaveAcesso ? recuperacao.alvos.get(tomada.chaveAcesso) : undefined
+  if (recuperacao) {
+    if (!alvo || !tomada.chaveAcesso) return tomadaIgnorada()
+    // Recuperação nunca cria nota nova: só completa o que já está no acervo.
+    if (!coletasRepo.getByChave(ctx.db, ctx.clientId, tomada.chaveAcesso)) return tomadaIgnorada()
+  }
+
+  // Espelha o adapter real (que já filtra sem-xml e só expõe a contagem):
+  // sem ArquivoXml decodificável não há persistência de documento, mas o
+  // NSU é consumido — a contagem volta para o retorno e o cursor avança.
+  const xmlBytes = decodeBase64(tomada.xmlBase64)
+  if (!xmlBytes) return tomadaIgnorada({ semXml: true })
+  // Defesa em profundidade (não confia só no adapter/gateway): evento é
+  // aplicado à nota-pai e NUNCA persistido como nota; qualquer outro XML
+  // que não seja NFS-e é descartado e contado.
+  const documento = classificarDocumentoNfseXml(xmlBytes)
+  if (documento.tipo === 'evento') {
+    const detalhe = documento.evento ?? {
+      idEvento: null,
+      chaveNfse: null,
+      tpEvento: null,
+      sequencia: null,
+      descricao: null,
+      dataEvento: null,
+      situacao: null,
+    }
+    await ctx.consumirEventos([{ ...detalhe, nsu: tomada.nsu ?? null }])
+    return tomadaIgnorada()
+  }
+  if (documento.tipo !== 'nfse') return tomadaIgnorada({ naoNfse: true })
+  if (!tomada.chaveAcesso) return tomadaIgnorada()
+
+  const competencia = sanitizeCompetencia(
+    tomada.competencia,
+    ctx.competenciaInput ?? ctx.competenciaFallback,
+  )
+  const numeroArquivo = numeroParaArquivo(tomada)
+  const existente = coletasRepo.getByChave(ctx.db, ctx.clientId, tomada.chaveAcesso)
+  // Linha de evento/outro com a MESMA chave (colisão legada) não é a nota:
+  // para o acervo/par ela conta como inexistente (o upsert reaproveita o
+  // id e o tipo volta a 'nfse'). Nunca herdar o XML do evento como se
+  // fosse o documento fiscal.
+  const anterior =
+    existente &&
+    (existente.tipoDocumento === null ||
+      existente.tipoDocumento === 'nfse' ||
+      existente.tipoDocumento === 'indeterminado')
+      ? existente
+      : null
+
+  const direcao: NfseDirecaoFiscal = classificarDirecao(ctx.client.document, tomada)
+  ctx.direcoes[direcao] += 1
+  const direcaoDestino: NfseDirecao = direcao === 'saida' ? 'saidas' : 'entradas'
+  const caminhoAtual = anterior?.xmlRelativePath ?? anterior?.pdfRelativePath ?? null
+  // Notas coletadas antes da classificação ficaram todas em Entradas.
+  // Quando a direção correta é outra, regrava o par no segmento adequado.
+  const precisaRealocar =
+    Boolean(anterior) &&
+    parseNfseDirecaoFromPath(caminhoAtual) !== null &&
+    parseNfseDirecaoFromPath(caminhoAtual) !== direcaoDestino
+  let pdfBytes = decodeBase64(tomada.pdfBase64)
+  // Lote só entrega DANFSe se for PDF de verdade (mesma checagem do
+  // download); qualquer outro conteúdo é ignorado.
+  if (pdfBytes && pdfBytes.slice(0, 4).toString('ascii') !== '%PDF') pdfBytes = null
+  let pdfOrigem: 'oficial' | 'auxiliar' | null = pdfBytes
+    ? 'oficial'
+    : (anterior?.pdfOrigem ?? null)
+
+  let xmlPath = anterior?.xmlRelativePath ?? null
+  let pdfPath = anterior?.pdfRelativePath ?? null
+  let xmlHash = anterior?.xmlSha256 ?? null
+  let pdfHash = anterior?.pdfSha256 ?? null
+
+  // Recuperação: caminho nulo ou arquivo ausente no disco conta como não
+  // arquivado — força o re-arquivamento a partir do que o ADN entregar.
+  if (recuperacao && alvo) {
+    if (alvo.xml) {
+      xmlPath = null
+      xmlHash = null
+    }
+    if (alvo.pdf) {
+      pdfPath = null
+      pdfHash = null
+      if (!pdfBytes) pdfOrigem = null
+    }
+  }
+
+  // PDF padrão nacional: o DANFSe oficial do ADN, não o auxiliar gerado
+  // localmente. Busca quando o lote não trouxe o PDF ou quando o acervo só
+  // tem o auxiliar. Falha de rede não inventa documento: cai para o auxiliar.
+  if (!pdfBytes || (pdfOrigem === 'oficial' && anterior?.pdfOrigem !== 'oficial')) {
+    if (typeof ctx.gateway.obterDocumento === 'function') {
+      try {
+        const doc = await ctx.gateway.obterDocumento(tomada.chaveAcesso, 'pdf')
+        if (doc.status >= 200 && doc.status < 300) {
+          const oficial = decodeBase64(doc.bytesBase64)
+          if (oficial && oficial.slice(0, 4).toString('ascii') === '%PDF') {
+            pdfBytes = oficial
+            pdfOrigem = 'oficial'
+          }
+        }
+      } catch {
+        // melhor esforço: o XML fiscal segue válido
+      }
+    }
+  }
+
+  // Completa o par: arquiva o que chegou, ainda não estava guardado ou
+  // estava no segmento errado (classificação corrigida).
+  if (xmlBytes && (!xmlPath || precisaRealocar)) {
+    const saved = await arquivarDocumento(
+      ctx.root,
+      ctx.client.name,
+      competencia,
+      numeroArquivo,
+      'xml',
+      xmlBytes,
+      direcaoDestino,
+    )
+    if (saved) {
+      xmlPath = saved.relativePath
+      xmlHash = saved.sha256
+    }
+  }
+  if (
+    pdfBytes &&
+    (!pdfPath || precisaRealocar || (pdfOrigem === 'oficial' && anterior?.pdfOrigem !== 'oficial'))
+  ) {
+    const saved = await arquivarDocumento(
+      ctx.root,
+      ctx.client.name,
+      competencia,
+      numeroArquivo,
+      'pdf',
+      pdfBytes,
+      direcaoDestino,
+    )
+    if (saved) {
+      pdfPath = saved.relativePath
+      pdfHash = saved.sha256
+    }
+  }
+  // XML sem PDF oficial: gera o DANFSe auxiliar localmente para fechar o par.
+  // Também regenera PDFs auxiliares antigos (renderer evoluído) para que o
+  // acervo reflita o padrão nacional atual, não a versão "em branco".
+  if (
+    xmlBytes &&
+    !pdfBytes &&
+    (!pdfPath || precisaRealocar || anterior?.pdfOrigem === 'auxiliar')
+  ) {
+    try {
+      const pdfBuf = await renderDanfsePdf({
+        chaveAcesso: tomada.chaveAcesso,
+        xml: xmlBytes.toString('utf8'),
+      })
+      const saved = await arquivarDocumento(
+        ctx.root,
+        ctx.client.name,
+        competencia,
+        numeroArquivo,
+        'pdf',
+        pdfBuf,
+        direcao === 'saida' ? 'saidas' : 'entradas',
+      )
+      if (saved) {
+        pdfPath = saved.relativePath
+        pdfHash = saved.sha256
+        pdfOrigem = 'auxiliar'
+      }
+    } catch {
+      // PDF auxiliar é melhor esforço: o XML fiscal já garante o par mínimo.
+    }
+  }
+
+  const payload = {
+    clientId: ctx.clientId,
+    chaveAcesso: tomada.chaveAcesso,
+    numero: tomada.numero ?? anterior?.numero ?? numeroArquivo,
+    competencia,
+    emitenteNome: tomada.emitenteNome ?? anterior?.emitenteNome ?? null,
+    emitenteDocumento: tomada.emitenteDocumento ?? anterior?.emitenteDocumento ?? null,
+    valorCentavos: tomada.valorCentavos ?? anterior?.valorCentavos ?? null,
+    // Cancelada/substituída é terminal: re-coleta da nota nunca regride.
+    situacao: situacaoFinal(tomada.situacao, anterior?.situacao),
+    xmlRelativePath: xmlPath,
+    pdfRelativePath: pdfPath,
+    xmlSha256: xmlHash,
+    pdfSha256: pdfHash,
+    direcao,
+    pdfOrigem,
+    origem: anterior?.origem ?? 'api',
+    // Documento persistido é NFS-e por construção (evento/DPS saem
+    // antes); grava o tipo para a listagem e para a normalização.
+    tipoDocumento: 'nfse' as const,
+  }
+  coletasRepo.upsert(ctx.db, payload)
+  const xmlRecuperado = Boolean(recuperacao && alvo?.xml && xmlPath)
+  const pdfRecuperado = Boolean(recuperacao && alvo?.pdf && pdfPath)
+  return {
+    semXml: false,
+    naoNfse: false,
+    processada: true,
+    nova: !existente,
+    xmlRecuperado,
+    pdfRecuperado,
+  }
+}
+
+/**
+ * Bloco organizado das notas de serviços TOMADOS (Entradas).
+ *
+ * - Busca automatizada no portal nacional via `NfseGateway.consultarTomadas`.
+ * - Cada tomada tem o PAR fiscal disponível: XML (documento fiscal) + PDF/DANFSe.
+ *   Quando o portal entrega só o XML, o PDF auxiliar é renderizado localmente
+ *   (NT 008) para que o par fique completo no acervo.
+ * - Arquivamento canônico em `DEPARTAMENTOS/FISCAL/NFS-e/Entradas/ANO/COMPETENCIA/`,
+ *   separado das `Saidas` (emitidas). Nunca sobrescreve.
+ */
+export async function buscarTomadas(
+  db: AppDatabase,
+  deps: TomadasDeps,
+  input: BuscarTomadasInput,
+): Promise<BuscarTomadasResult> {
+  const base = validarBaseColetaNfse(db, deps, input)
+  const { client, tomadorDocumento, ambiente, root } = base
+  const { certificateId, certificateLabel, gateway } = criarGatewayColetaNfse(
+    db,
+    deps,
+    base,
+    input.certificateId ?? null,
+  )
 
   // Teto TOTAL desta coleta (segurança, não estrutural): a coleta pagina
   // até esgotar o lote ou atingir este teto. Default 500 (antes era 50, teto
@@ -345,7 +651,6 @@ export async function buscarTomadas(
   const nsuManual = Number.isFinite(input.nsu) ? Math.max(0, Math.floor(Number(input.nsu))) : 0
   const nsuInicial = cursorAnterior ? (parseNsu(cursorAnterior.ultNsu) ?? nsuManual) : nsuManual
 
-  const root = deps.getSettings().filesRoot?.path
   let novas = 0
   let atualizadas = 0
   const direcoes: Record<NfseDirecaoFiscal, number> = {
@@ -384,6 +689,18 @@ export async function buscarTomadas(
     }
   }
 
+  const persistCtx: PersistirTomadaContexto = {
+    db,
+    client,
+    clientId: input.clientId,
+    root,
+    gateway,
+    competenciaInput: input.competencia,
+    competenciaFallback: competenciaCorrente(),
+    direcoes,
+    consumirEventos,
+  }
+
   // Persiste UMA página do lote. Itens sem ArquivoXml são ignorados para
   // persistência de documento (não criam linha fantasma sem par fiscal),
   // mas são contados em `ignoradosSemXmlPagina` — quem chama avança o
@@ -394,193 +711,12 @@ export async function buscarTomadas(
     let ignoradosSemXmlPagina = 0
     let ignoradosNaoNfsePagina = 0
     for (const tomada of itens) {
-      // Espelha o adapter real (que já filtra sem-xml e só expõe a contagem):
-      // sem ArquivoXml decodificável não há persistência de documento, mas o
-      // NSU é consumido — a contagem volta para o retorno e o cursor avança.
-      const xmlBytes = decodeBase64(tomada.xmlBase64)
-      if (!xmlBytes) {
-        ignoradosSemXmlPagina += 1
-        continue
-      }
-      // Defesa em profundidade (não confia só no adapter/gateway): evento é
-      // aplicado à nota-pai e NUNCA persistido como nota; qualquer outro XML
-      // que não seja NFS-e é descartado e contado.
-      const documento = classificarDocumentoNfseXml(xmlBytes)
-      if (documento.tipo === 'evento') {
-        const detalhe = documento.evento ?? {
-          idEvento: null,
-          chaveNfse: null,
-          tpEvento: null,
-          sequencia: null,
-          descricao: null,
-          dataEvento: null,
-          situacao: null,
-        }
-        await consumirEventos([{ ...detalhe, nsu: tomada.nsu ?? null }])
-        continue
-      }
-      if (documento.tipo !== 'nfse') {
-        ignoradosNaoNfsePagina += 1
-        continue
-      }
-      if (!tomada.chaveAcesso) continue
-      const competencia = sanitizeCompetencia(
-        tomada.competencia,
-        input.competencia ?? competenciaCorrente(),
-      )
-      const numeroArquivo = numeroParaArquivo(tomada)
-      const existente = coletasRepo.getByChave(db, input.clientId, tomada.chaveAcesso)
-      // Linha de evento/outro com a MESMA chave (colisão legada) não é a nota:
-      // para o acervo/par ela conta como inexistente (o upsert reaproveita o
-      // id e o tipo volta a 'nfse'). Nunca herdar o XML do evento como se
-      // fosse o documento fiscal.
-      const anterior =
-        existente &&
-        (existente.tipoDocumento === null ||
-          existente.tipoDocumento === 'nfse' ||
-          existente.tipoDocumento === 'indeterminado')
-          ? existente
-          : null
-
-      const direcao: NfseDirecaoFiscal = classificarDirecao(client.document, tomada)
-      direcoes[direcao] += 1
-      const direcaoDestino: NfseDirecao = direcao === 'saida' ? 'saidas' : 'entradas'
-      const caminhoAtual = anterior?.xmlRelativePath ?? anterior?.pdfRelativePath ?? null
-      // Notas coletadas antes da classificação ficaram todas em Entradas.
-      // Quando a direção correta é outra, regrava o par no segmento adequado.
-      const precisaRealocar =
-        Boolean(anterior) &&
-        parseNfseDirecaoFromPath(caminhoAtual) !== null &&
-        parseNfseDirecaoFromPath(caminhoAtual) !== direcaoDestino
-      let pdfBytes = decodeBase64(tomada.pdfBase64)
-      // Lote só entrega DANFSe se for PDF de verdade (mesma checagem do
-      // download); qualquer outro conteúdo é ignorado.
-      if (pdfBytes && pdfBytes.slice(0, 4).toString('ascii') !== '%PDF') pdfBytes = null
-      let pdfOrigem: 'oficial' | 'auxiliar' | null = pdfBytes
-        ? 'oficial'
-        : (anterior?.pdfOrigem ?? null)
-
-      let xmlPath = anterior?.xmlRelativePath ?? null
-      let pdfPath = anterior?.pdfRelativePath ?? null
-      let xmlHash = anterior?.xmlSha256 ?? null
-      let pdfHash = anterior?.pdfSha256 ?? null
-
-      // PDF padrão nacional: o DANFSe oficial do ADN, não o auxiliar gerado
-      // localmente. Busca quando o lote não trouxe o PDF ou quando o acervo só
-      // tem o auxiliar. Falha de rede não inventa documento: cai para o auxiliar.
-      if (!pdfBytes || (pdfOrigem === 'oficial' && anterior?.pdfOrigem !== 'oficial')) {
-        if (typeof gateway.obterDocumento === 'function') {
-          try {
-            const doc = await gateway.obterDocumento(tomada.chaveAcesso, 'pdf')
-            if (doc.status >= 200 && doc.status < 300) {
-              const oficial = decodeBase64(doc.bytesBase64)
-              if (oficial && oficial.slice(0, 4).toString('ascii') === '%PDF') {
-                pdfBytes = oficial
-                pdfOrigem = 'oficial'
-              }
-            }
-          } catch {
-            // melhor esforço: o XML fiscal segue válido
-          }
-        }
-      }
-
-      // Completa o par: arquiva o que chegou, ainda não estava guardado ou
-      // estava no segmento errado (classificação corrigida).
-      if (xmlBytes && (!xmlPath || precisaRealocar)) {
-        const saved = await arquivarDocumento(
-          root,
-          client.name,
-          competencia,
-          numeroArquivo,
-          'xml',
-          xmlBytes,
-          direcaoDestino,
-        )
-        if (saved) {
-          xmlPath = saved.relativePath
-          xmlHash = saved.sha256
-        }
-      }
-      if (
-        pdfBytes &&
-        (!pdfPath ||
-          precisaRealocar ||
-          (pdfOrigem === 'oficial' && anterior?.pdfOrigem !== 'oficial'))
-      ) {
-        const saved = await arquivarDocumento(
-          root,
-          client.name,
-          competencia,
-          numeroArquivo,
-          'pdf',
-          pdfBytes,
-          direcaoDestino,
-        )
-        if (saved) {
-          pdfPath = saved.relativePath
-          pdfHash = saved.sha256
-        }
-      }
-      // XML sem PDF oficial: gera o DANFSe auxiliar localmente para fechar o par.
-      // Também regenera PDFs auxiliares antigos (renderer evoluído) para que o
-      // acervo reflita o padrão nacional atual, não a versão "em branco".
-      if (
-        xmlBytes &&
-        !pdfBytes &&
-        (!pdfPath || precisaRealocar || anterior?.pdfOrigem === 'auxiliar')
-      ) {
-        try {
-          const pdfBuf = await renderDanfsePdf({
-            chaveAcesso: tomada.chaveAcesso,
-            xml: xmlBytes.toString('utf8'),
-          })
-          const saved = await arquivarDocumento(
-            root,
-            client.name,
-            competencia,
-            numeroArquivo,
-            'pdf',
-            pdfBuf,
-            direcao === 'saida' ? 'saidas' : 'entradas',
-          )
-          if (saved) {
-            pdfPath = saved.relativePath
-            pdfHash = saved.sha256
-            pdfOrigem = 'auxiliar'
-          }
-        } catch {
-          // PDF auxiliar é melhor esforço: o XML fiscal já garante o par mínimo.
-        }
-      }
-
-      const payload = {
-        clientId: input.clientId,
-        chaveAcesso: tomada.chaveAcesso,
-        numero: tomada.numero ?? anterior?.numero ?? numeroArquivo,
-        competencia,
-        emitenteNome: tomada.emitenteNome ?? anterior?.emitenteNome ?? null,
-        emitenteDocumento: tomada.emitenteDocumento ?? anterior?.emitenteDocumento ?? null,
-        valorCentavos: tomada.valorCentavos ?? anterior?.valorCentavos ?? null,
-        // Cancelada/substituída é terminal: re-coleta da nota nunca regride.
-        situacao: situacaoFinal(tomada.situacao, anterior?.situacao),
-        xmlRelativePath: xmlPath,
-        pdfRelativePath: pdfPath,
-        xmlSha256: xmlHash,
-        pdfSha256: pdfHash,
-        direcao,
-        pdfOrigem,
-        origem: anterior?.origem ?? 'api',
-        // Documento persistido é NFS-e por construção (evento/DPS saem
-        // antes); grava o tipo para a listagem e para a normalização.
-        tipoDocumento: 'nfse' as const,
-      }
-      if (existente) {
-        coletasRepo.upsert(db, payload)
-        atualizadas += 1
-      } else {
-        coletasRepo.upsert(db, payload)
-        novas += 1
+      const resultado = await persistirTomada(persistCtx, tomada)
+      if (resultado.semXml) ignoradosSemXmlPagina += 1
+      else if (resultado.naoNfse) ignoradosNaoNfsePagina += 1
+      else if (resultado.processada) {
+        if (resultado.nova) novas += 1
+        else atualizadas += 1
       }
     }
     return { ignoradosSemXml: ignoradosSemXmlPagina, ignoradosNaoNfse: ignoradosNaoNfsePagina }
@@ -822,6 +958,298 @@ export async function buscarTomadas(
   }
 }
 
+async function arquivoPresenteNoAcervo(
+  root: string,
+  relativePath: string | null,
+): Promise<boolean> {
+  if (!relativePath) return false
+  try {
+    const absolute = await resolveVerified(root, relativePath)
+    const stat = await fs.stat(absolute)
+    return stat.isFile()
+  } catch {
+    return false
+  }
+}
+
+/** Notas visíveis cujo XML e/ou PDF está sem caminho ou sem arquivo no disco. */
+async function mapearArquivosAusentes(
+  db: AppDatabase,
+  root: string,
+  clientId: string,
+): Promise<Map<string, { xml: boolean; pdf: boolean }>> {
+  const notas = coletasRepo.listByClient(db, clientId)
+  const mapa = new Map<string, { xml: boolean; pdf: boolean }>()
+  for (const nota of notas) {
+    const xml = !(await arquivoPresenteNoAcervo(root, nota.xmlRelativePath))
+    const pdf = !(await arquivoPresenteNoAcervo(root, nota.pdfRelativePath))
+    if (xml || pdf) mapa.set(nota.chaveAcesso, { xml, pdf })
+  }
+  return mapa
+}
+
+export interface RecuperarArquivosInput {
+  clientId: string
+  /** NSU inicial do reprocessamento (default 0; permite retomar se `hasMore`). */
+  nsu?: number
+  /** Teto total de documentos examinados no ADN (default 5000). */
+  limite?: number
+  certificateId?: string | null
+  ambiente?: SefinAmbiente
+}
+
+export interface RecuperarArquivosResult {
+  clientId: string
+  ambiente: SefinAmbiente
+  /** Notas sem XML e/ou PDF antes da recuperação. */
+  pendentesIniciais: number
+  /** Notas cujo XML foi (re)arquivado nesta execução. */
+  xmlRecuperados: number
+  /** Notas cujo PDF foi (re)arquivado nesta execução. */
+  pdfRecuperados: number
+  /** Notas que continuam sem algum arquivo ao final. */
+  restantes: number
+  /** Itens-alvo encontrados no ADN que não puderam ser recuperados. */
+  falhas: number
+  /** Documentos examinados do lote ADN. */
+  examinadas: number
+  nsuInicial: number
+  nsuFinal: number
+  hasMore: boolean
+  simulado: boolean
+  certificateId: string | null
+  certificateLabel: string | null
+}
+
+/**
+ * Recupera XML/PDF ausentes de notas já coletadas (ex.: notas gravadas antes
+ * de `filesRoot` existir): repagina o lote oficial do ADN a partir do NSU 0 e
+ * reusa a mesma persistência da coleta para arquivar o par fiscal.
+ *
+ * NUNCA altera o cursor `nfse_nsu_control`: a coleta normal continua retomando
+ * de onde parou; a recuperação é uma varredura paralela, idempotente e segura
+ * para rodar mais de uma vez.
+ */
+export async function recuperarArquivosFaltantes(
+  db: AppDatabase,
+  deps: TomadasDeps,
+  input: RecuperarArquivosInput,
+): Promise<RecuperarArquivosResult> {
+  const base = validarBaseColetaNfse(db, deps, input)
+  const { client, tomadorDocumento, ambiente, root } = base
+  const nsuInicial = Number.isFinite(input.nsu) ? Math.max(0, Math.floor(Number(input.nsu))) : 0
+  const alvos = await mapearArquivosAusentes(db, root, input.clientId)
+  const pendentesIniciais = alvos.size
+
+  if (pendentesIniciais === 0) {
+    const vazioResult: RecuperarArquivosResult = {
+      clientId: input.clientId,
+      ambiente,
+      pendentesIniciais: 0,
+      xmlRecuperados: 0,
+      pdfRecuperados: 0,
+      restantes: 0,
+      falhas: 0,
+      examinadas: 0,
+      nsuInicial,
+      nsuFinal: nsuInicial,
+      hasMore: false,
+      simulado: false,
+      certificateId: null,
+      certificateLabel: null,
+    }
+    deps.audit('nfse.arquivos_recuperados', 'client', input.clientId, {
+      ...vazioResult,
+      semPendencias: true,
+    })
+    return vazioResult
+  }
+
+  const { certificateId, certificateLabel, gateway } = criarGatewayColetaNfse(
+    db,
+    deps,
+    base,
+    input.certificateId ?? null,
+  )
+
+  const limite =
+    Number.isFinite(input.limite) && (input.limite as number) > 0
+      ? Math.floor(input.limite as number)
+      : 5000
+  const direcoes: Record<NfseDirecaoFiscal, number> = {
+    entrada: 0,
+    saida: 0,
+    indefinida: 0,
+  }
+  const persistCtx: PersistirTomadaContexto = {
+    db,
+    client,
+    clientId: input.clientId,
+    root,
+    gateway,
+    competenciaFallback: competenciaCorrente(),
+    direcoes,
+    // Recuperação não absorve eventos nem move cursor: só recompõe arquivos.
+    consumirEventos: async () => undefined,
+    recuperacao: { alvos },
+  }
+
+  let xmlRecuperados = 0
+  let pdfRecuperados = 0
+  let falhas = 0
+  let examinadas = 0
+  let nsuAtual = nsuInicial
+  let nsuFinal = nsuInicial
+  let restantesLimite = limite
+  let hasMore = false
+  let simulado = false
+  const alvosEncontrados = new Set<string>()
+
+  const MAX_PAGINAS = 1000
+  for (let pagina = 0; pagina < MAX_PAGINAS; pagina += 1) {
+    if (alvosEncontrados.size >= alvos.size) break
+    if (restantesLimite <= 0) {
+      hasMore = true
+      break
+    }
+    let resposta: Awaited<ReturnType<NfseColetaGateway['consultarTomadas']>>
+    try {
+      resposta = await gateway.consultarTomadas({
+        tomadorDocumento,
+        limite: restantesLimite,
+        nsu: nsuAtual,
+        cnpjConsulta: tomadorDocumento,
+      })
+    } catch (err) {
+      const mensagem = err instanceof Error ? err.message : String(err)
+      logger.warn('nfse.recuperacao_transporte_falhou', {
+        clientId: input.clientId,
+        ambiente,
+        nsu: nsuAtual,
+        message: mensagem.slice(0, 300),
+      })
+      throw err
+    }
+    if (resposta.status < 200 || resposta.status >= 300) {
+      const raw = (resposta.raw ?? {}) as Record<string, unknown>
+      const codigo = raw.codigo ?? raw.Codigo ?? raw.CodigoErro ?? null
+      const detalhe = raw.mensagem ?? raw.Mensagem ?? raw.Descricao ?? raw.descricao ?? null
+      const motivo = `HTTP ${resposta.status}${codigo ? ` (${String(codigo)})` : ''}${
+        detalhe ? `: ${String(detalhe).slice(0, 200)}` : ''
+      }`
+      logger.warn('nfse.recuperacao_recusada', {
+        clientId: input.clientId,
+        ambiente,
+        nsu: nsuAtual,
+        status: resposta.status,
+        codigo,
+        mensagem: detalhe ? String(detalhe).slice(0, 200) : null,
+      })
+      throw new AppError('UNAVAILABLE', `Recuperação de arquivos recusada: ${motivo}`)
+    }
+
+    const raw = (resposta.raw ?? {}) as Record<string, unknown>
+    if (raw.simulado === true) simulado = true
+    const itensPagina = resposta.tomadas ?? []
+    const truncada = itensPagina.length > restantesLimite
+    const consumidos = truncada ? itensPagina.slice(0, restantesLimite) : itensPagina
+    examinadas += consumidos.length
+    restantesLimite -= consumidos.length
+
+    for (const tomada of consumidos) {
+      const chave = tomada.chaveAcesso
+      if (!chave || !alvos.has(chave)) continue
+      alvosEncontrados.add(chave)
+      try {
+        const resultado = await persistirTomada(persistCtx, tomada)
+        if (resultado.semXml) {
+          falhas += 1
+        } else if (resultado.processada) {
+          if (resultado.xmlRecuperado) xmlRecuperados += 1
+          if (resultado.pdfRecuperado) pdfRecuperados += 1
+        }
+      } catch (err) {
+        falhas += 1
+        const mensagem = err instanceof Error ? err.message : String(err)
+        logger.warn('nfse.recuperacao_item_falhou', {
+          clientId: input.clientId,
+          chave: chave.slice(0, 12),
+          message: mensagem.slice(0, 300),
+        })
+      }
+    }
+
+    const ignoradosRaw =
+      !truncada && Number.isFinite(Number(raw.ignoradosSemXml)) && raw.ignoradosSemXml !== undefined
+        ? Math.max(0, Math.floor(Number(raw.ignoradosSemXml)))
+        : 0
+    const ignoradosNaoNfseRaw =
+      !truncada &&
+      Number.isFinite(Number(raw.ignoradosNaoNfse)) &&
+      raw.ignoradosNaoNfse !== undefined
+        ? Math.max(0, Math.floor(Number(raw.ignoradosNaoNfse)))
+        : 0
+    const maiorItemPagina = consumidos.reduce<number | null>((maior, t) => {
+      const n = parseNsu(t.nsu)
+      return n !== null && (maior === null || n > maior) ? n : maior
+    }, null)
+    const candidatoPagina = truncada
+      ? maiorItemPagina
+      : maiorNsu(raw.ultimoNSU, raw.MaiorNSU, raw.maiorNSU, maiorNsuDoLoteCru(raw), maiorItemPagina)
+    if (candidatoPagina !== null && candidatoPagina > nsuFinal) nsuFinal = candidatoPagina
+
+    if (alvosEncontrados.size >= alvos.size) break
+    if (raw.semDados === true) break
+    if (itensPagina.length === 0) {
+      if (
+        candidatoPagina !== null &&
+        candidatoPagina > nsuAtual &&
+        (ignoradosRaw > 0 || ignoradosNaoNfseRaw > 0 || (resposta.eventos?.length ?? 0) > 0)
+      ) {
+        nsuAtual = candidatoPagina
+        continue
+      }
+      break
+    }
+    if (truncada || restantesLimite <= 0) {
+      hasMore = true
+      break
+    }
+    if (candidatoPagina === null || candidatoPagina <= nsuAtual) break
+    nsuAtual = candidatoPagina
+    if (pagina === MAX_PAGINAS - 1) hasMore = true
+  }
+
+  // Normaliza o acervo legado depois de recuperar os XMLs (best-effort).
+  try {
+    await normalizarTiposDocumentoNfse(db, root, 50)
+  } catch {
+    /* a listagem protege o que já foi classificado */
+  }
+  const restantes = (await mapearArquivosAusentes(db, root, input.clientId)).size
+  const resultado: RecuperarArquivosResult = {
+    clientId: input.clientId,
+    ambiente,
+    pendentesIniciais,
+    xmlRecuperados,
+    pdfRecuperados,
+    restantes,
+    falhas,
+    examinadas,
+    nsuInicial,
+    nsuFinal,
+    hasMore,
+    simulado,
+    certificateId,
+    certificateLabel,
+  }
+  deps.audit('nfse.arquivos_recuperados', 'client', input.clientId, {
+    ...resultado,
+    limite,
+  })
+  return resultado
+}
+
 /**
  * Regenera o DANFSe local (padrão nacional, NT 008) a partir do XML já
  * arquivado. Usado pelo botão "Visualizar/Regenerar PDF" e para atualizar
@@ -939,6 +1367,13 @@ export async function importarArquivo(
   if (!input.bytes || input.bytes.length === 0) throw new AppError('VALIDATION', 'Arquivo vazio')
   const client = getClient(db, input.clientId)
   if (!client) throw new AppError('NOT_FOUND', 'Cliente nao encontrado')
+  const root = deps.getSettings().filesRoot?.path
+  if (!root) {
+    throw new AppError(
+      'UNAVAILABLE',
+      'Pasta de arquivos não configurada: defina a pasta de trabalho antes de coletar ou importar NFS-e.',
+    )
+  }
 
   const ext = (input.fileName.split('.').pop() ?? '').toLowerCase()
   if (ext !== 'xml' && ext !== 'pdf') {
@@ -983,7 +1418,7 @@ export async function importarArquivo(
           xmlBase64: input.bytes.toString('base64'),
         },
         xml: input.bytes,
-        root: deps.getSettings().filesRoot?.path ?? null,
+        root,
         competenciaFallback: pai.competencia ?? competenciaCorrente(),
       })
       deps.audit('nfse.coleta_evento_importado', 'nfse_collected_note', pai.id, {
@@ -1037,7 +1472,6 @@ export async function importarArquivo(
         })
       : 'entrada' // importação manual de PDF destina-se explicitamente a Entradas
 
-  const root = deps.getSettings().filesRoot?.path
   let xmlPath = existente?.xmlRelativePath ?? null
   let pdfPath = existente?.pdfRelativePath ?? null
   let xmlHash = existente?.xmlSha256 ?? null

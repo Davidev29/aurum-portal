@@ -204,6 +204,18 @@ describe('Worker NFS-e — passo de coleta do Worker DF-e', () => {
     }
   })
 
+  it('não roda a ronda sem pasta de arquivos configurada', async () => {
+    const { db, close, client, deps } = setup({ filesRoot: null })
+    try {
+      addCertificate(db, client.id)
+      const out = await runNfseColetaRound(deps)
+      expect(out.ran).toBe(false)
+      expect(out.reason).toMatch(/Pasta de arquivos/)
+    } finally {
+      close()
+    }
+  })
+
   it('não consulta o ADN se o lock da empresa já está tomado (manual × worker)', async () => {
     const { db, close, client, deps, calls } = setup()
     const key = coletaKey(client.id, 'producao')

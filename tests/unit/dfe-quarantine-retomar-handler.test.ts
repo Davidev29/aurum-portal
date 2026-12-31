@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import { createDatabase } from '../../electron/main/db/database'
 import { createClient } from '../../electron/main/db/repositories/clients'
 import { registerDfeHandlers } from '../../electron/main/dfe/dfe-handlers'
@@ -23,6 +26,7 @@ afterEach(() => {
 })
 
 function setup() {
+  const root = mkdtempSync(path.join(tmpdir(), 'dfe-quarantine-'))
   const { db, close } = createDatabase(':memory:')
   cleanup = close
   const audit = vi.fn()
@@ -33,7 +37,7 @@ function setup() {
   registerDfeHandlers({
     handle,
     db,
-    getSettings: () => ({ dfeModuleEnabled: true }) as never,
+    getSettings: () => ({ dfeModuleEnabled: true, filesRoot: { path: root } }) as never,
     isVaultUnlocked: () => true,
     audit,
     vault: {},

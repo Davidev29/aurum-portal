@@ -95,3 +95,18 @@ export function useNfseColetasRemove() {
     onSuccess: () => invalidateNfse(queryClient),
   })
 }
+
+/** Recupera XML/PDF ausentes das notas já coletadas (não mexe no cursor). */
+export function useNfseColetasRecuperarArquivos() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (input: {
+      clientId: string
+      nsu?: number
+      limite?: number
+      certificateId?: string
+      ambiente?: 'homologacao' | 'producao'
+    }) => nfseApi().coletas.recuperarArquivos(input),
+    onSuccess: () => invalidateNfse(queryClient),
+  })
+}
