@@ -25,3 +25,4 @@ Mapeamento vivo e auditoria de lógica do módulo de obrigações em [FLUXO_AGEN
 - relates_to [[Protocolo e Substituição de Documentos]]
 - relates_to [[Banco de Dados e Migrações]]
 - relates_to [[Testes e Qualidade]]
+- [entrega] (31/dez/2026) Publicado em origin/main em 3 commits: 4378e31 (protocolo/numeração/worker), 67ad18c (reconhecimento/extração/guias), 267cd1d (calendário/cadastro/documentação e testes). Pre-push OK (format+lint+typecheck+1948 testes); CI 52899781720 iniciada.
