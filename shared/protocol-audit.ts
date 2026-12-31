@@ -59,12 +59,14 @@ export function weightedAuditPrecision(
   if (rows.length === 0) return null
   let weightSum = 0
   let correctWeight = 0
+  let audits = 0
   for (const row of rows) {
     if (!(row.sampleRate > 0)) continue
     const weight = 1 / row.sampleRate
     weightSum += weight
+    audits += 1
     if (row.status === 'accepted') correctWeight += weight
   }
   if (weightSum <= 0) return null
-  return { precision: correctWeight / weightSum, audits: rows.length }
+  return { precision: correctWeight / weightSum, audits }
 }

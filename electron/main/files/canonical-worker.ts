@@ -12,7 +12,7 @@ import { fileEntrySchema } from '../../../shared/contracts'
 import { AppError, fileAppError } from '../errors'
 import { buildCanonicalRelativePath, moveWithinRoot, sha256Hex, writeUniqueFile } from './storage'
 import { markProtocolCanonicalized, recordProtocol } from '../db/repositories/protocol-records'
-import { registerProtocol, type ProtocolDeps } from '../documents/protocol'
+import type { ProtocolDeps } from '../documents/protocol'
 import type { FileAuditEventInput } from './audit'
 
 export interface CanonicalWorkerDeps {
@@ -44,11 +44,11 @@ export function isCanonicalRelativePath(relativePath: string | null | undefined)
 }
 
 /**
- * Pendentes de arquivamento canônico: protocolados (registered/complemented),
- * OU confirmados na conferência (reviewStatus in ('confirmed','direct')) mas que
- * ainda não registraram (órfãos de builds antigos onde commit direct saiu da
- * fila sem register). Todos são arquivados, com obrigação+competência, e fora
- * da árvore DEPARTAMENTOS. Nunca inclui quarentena/deletados/staging.
+ * Pendentes de arquivamento canônico: SOMENTE documentos protocolados
+ * (registered/complemented), com obrigação+competência e fora da árvore
+ * DEPARTAMENTOS. Nunca inclui arquivos em `none`/`pending` (aguardando decisão
+ * humana ou "keep"), nem quarentena/deletados/staging: o worker não pode
+ * protocolar nem dar baixa sem a decisão explícita do operador.
  */
 export function findPendingCanonicalFiles(db: AppDatabase, limit = 50): FileEntry[] {
   // Varredura em lotes ordenados (criação, id) em vez de `.all()` na tabela:
@@ -68,8 +68,6 @@ export function findPendingCanonicalFiles(db: AppDatabase, limit = 50): FileEntr
             or(
               eq(documentFiles.protocolStatus, 'registered'),
               eq(documentFiles.protocolStatus, 'complemented'),
-              eq(documentFiles.reviewStatus, 'confirmed'),
-              eq(documentFiles.reviewStatus, 'direct'),
             ),
           ),
           and(
@@ -221,8 +219,8 @@ export async function canonicalizeOne(
   if (!current) throw new AppError('NOT_FOUND', 'Arquivo não encontrado para arquivamento')
   const isRegistered =
     current.protocolStatus === 'registered' || current.protocolStatus === 'complemented'
-  if (current.status !== 'archived' && !(current.status === 'quarantined' && isRegistered)) {
-    throw new AppError('VALIDATION', 'Somente arquivos arquivados podem ser canonicalizados')
+  if (!isRegistered || (current.status !== 'archived' && current.status !== 'quarantined')) {
+    throw new AppError('VALIDATION', 'Somente documentos protocolados podem ser canonicalizados')
   }
   if (current.status === 'archived' && isCanonicalRelativePath(current.relativePath)) {
     return { moved: false, relativePath: current.relativePath }
@@ -329,40 +327,15 @@ export async function runCanonicalSweep(
         result.alreadyCanonical += 1
         continue
       }
-      // Reconciliação de órfãos: confirmado na conferência mas saiu sem register
-      // (build antigo). Registra e dá baixa no calendário antes de mover.
-      let deliveryDueDate: string | null = null
-      if (
-        deps.protocol &&
-        file.protocolStatus !== 'registered' &&
-        file.protocolStatus !== 'complemented' &&
-        file.obligationId &&
-        file.competence
-      ) {
-        try {
-          const registered = registerProtocol(deps.protocol, {
-            fileId: file.id,
-            decision: 'register',
-            competence: file.competence,
-            enforceGuardrails: false,
-            actorType: 'operator',
-          })
-          file.protocolStatus = registered.file.protocolStatus
-          file.deliveryId = registered.deliveryId ?? file.deliveryId
-          deliveryDueDate = registered.deliveryDueDate
-        } catch {
-          // Sem vínculo ou duplicidade: move mesmo assim para não sumir da pasta;
-          // a baixa poderá ser feita quando o vínculo for criado.
-        }
-      }
       // Backfill: garante que todo protocolado tem linha na tabela de protocolos.
+      // O worker NUNCA registra protocolo nem baixa: isso exige decisão explícita
+      // no fluxo de conferência/painel (`obligations:protocol`).
       try {
         recordProtocol(deps.db, {
           fileId: file.id,
           clientId: file.clientId,
           obligationId: file.obligationId,
           competence: file.competence,
-          dueDate: deliveryDueDate,
           deliveryId: file.deliveryId,
           relativePath: file.relativePath,
           storedName: file.storedName,

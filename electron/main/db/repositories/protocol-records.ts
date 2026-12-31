@@ -96,6 +96,10 @@ export function recordProtocol(db: AppDatabase, input: RecordProtocolInput): Pro
  */
 export function nextProtocolTraceCode(db: AppDatabase): string {
   return db.transaction((tx) => {
+    // Em bancos criados sem registros prévios, o `INSERT ... SELECT` da v59 não
+    // insere linha alguma. Sem esta garantia o UPDATE afeta 0 linhas e a
+    // sequência fica presa em 001 para sempre.
+    tx.insert(protocolTraceSequence).values({ id: 1, value: 0 }).onConflictDoNothing().run()
     tx.update(protocolTraceSequence)
       .set({ value: sql`${protocolTraceSequence.value} + 1` })
       .where(eq(protocolTraceSequence.id, 1))

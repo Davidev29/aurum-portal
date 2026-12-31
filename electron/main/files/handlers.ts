@@ -134,6 +134,7 @@ import { reconcileDeliveries } from '../documents/delivery-reconciliation'
 import { assertNotEncrypted, detectMagic } from '../documents/extract-worker-client'
 import { cachePdfFilePath } from '../pdf/pick'
 import { registerProtocol, isOfficialProtocol } from '../documents/protocol'
+import { buildRecognitionEvidence, withAutoStatus } from '../../../shared/recognition-evidence'
 import { AppError, asAppError, fileAppError } from '../errors'
 import {
   assertSafeRelativePath,
@@ -1929,30 +1930,56 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
     if (input.protocolo !== undefined) {
       const typed = input.protocolo.trim()
       if (typed && !isOfficialProtocol(typed)) {
-        throw fileAppError(
-          'VALIDATION',
-          'Protocolo invÃ¡lido â€” use o nÃºmero oficial com dÃ­gitos',
-        )
+        throw fileAppError('VALIDATION', 'Protocolo inválido — use o número oficial com dígitos')
       }
       if (typed && typed !== (file.protocolo ?? '')) {
-        file = fileEntrySchema.parse(updateDocumentFile(deps.db, file.id, { protocolo: typed }))
+        // Correção humana do protocolo reavalia a prova correspondente e o
+        // motivo de atenção, para não contaminar a calibração com `fail` obsoleto.
+        const patch: Parameters<typeof updateDocumentFile>[2] = { protocolo: typed }
+        if (file.evidence) {
+          const provas = {
+            ...file.evidence.provas,
+            'protocol-official': 'pass' as const,
+          }
+          const applicable = file.evidence.applicable.includes('protocol-official')
+            ? file.evidence.applicable
+            : [...file.evidence.applicable, 'protocol-official' as const]
+          const updated = buildRecognitionEvidence({
+            templateId: file.evidence.templateId,
+            provas,
+            applicable,
+            reasons: file.evidence.reasons.filter((reason) => !/protocolo oficial/i.test(reason)),
+            engineVersion: file.evidence.engineVersion,
+          })
+          patch.evidenceJson = withAutoStatus(updated, Boolean(file.autoProtocolEligible))
+          patch.evidenceStatus = 'present'
+        }
+        if (file.attentionReason === 'protocol-missing') patch.attentionReason = null
+        file = fileEntrySchema.parse(updateDocumentFile(deps.db, file.id, patch))
       }
     }
     const { mandateId, autoProtocolEnabled } = pairGuardrails(deps, file)
-    const eligible = file.autoProtocolEligible && !file.attentionReason
+    // Com opt-in ativo, o par exige mandato (MANDATE_REQUIRED); sem opt-in, o
+    // protocolo segue como conferência humana. O ator da auditoria acompanha
+    // o caminho efetivo, não apenas a elegibilidade da prévia.
+    const enforceGuardrails =
+      input.decision === 'register' &&
+      file.autoProtocolEligible &&
+      !file.attentionReason &&
+      autoProtocolEnabled
     const result = registerProtocol(container.protocol, {
       fileId: input.fileId,
       decision: input.decision,
       competence: input.competence,
       targetFileId: input.targetFileId,
-      enforceGuardrails: input.decision === 'register' && eligible && autoProtocolEnabled,
+      enforceGuardrails,
       guardrails: {
         hasConflictingProtocol: false,
         mandateId,
         autoProtocolEnabled,
       },
       mandateId,
-      actorType: eligible ? 'system' : 'operator',
+      actorType: enforceGuardrails ? 'system' : 'operator',
     })
     const shouldCanonicalize =
       input.decision === 'register' ||
@@ -2025,6 +2052,7 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
     }
     documentsChanged(deps, finalFile)
     deps.broadcast(IPC.events.filesChanged, undefined)
+    if (result.deliveryId) deps.broadcast(IPC.events.notificationsChanged, undefined)
     return obligationsProtocolResultSchema.parse({
       file: finalFile,
       deliveryId: result.deliveryId ?? undefined,
@@ -2053,7 +2081,7 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
             autoProtocolEnabled,
           },
           mandateId,
-          actorType: 'system',
+          actorType: autoProtocolEnabled ? 'system' : 'operator',
         })
         const canonical = await moveToCanonical(deps, result.file)
         const finalBatch = canonical ?? result.file
@@ -2088,6 +2116,7 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
       }
     }
     deps.broadcast(IPC.events.filesChanged, undefined)
+    if (done > 0) deps.broadcast(IPC.events.notificationsChanged, undefined)
     return obligationsProtocolBatchResultSchema.parse({ done, failed })
   })
 

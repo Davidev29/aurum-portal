@@ -274,12 +274,15 @@ export function reconcileDeliveries(
           storedName: file.storedName,
           sha256: file.sha256,
           origin: 'worker',
-          canonicalized: false,
+          // Não sobrescreve `canonicalized` de registros já movidos para DEPARTAMENTOS.
         })
       })
+      // `legacy-delivery-month` é informativo (a baixa antiga é preservada de
+      // propósito), não uma correção concluída.
       for (const item of pending) {
-        fixed += 1
-        push(base, item.reason, true, item.detail, dueDate)
+        const informational = item.reason === 'legacy-delivery-month'
+        if (!informational) fixed += 1
+        push(base, item.reason, !informational, item.detail, dueDate)
         audit(file, dueDate, 'success')
       }
     } catch (error) {

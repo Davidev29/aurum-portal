@@ -1,4 +1,5 @@
 import { AUTO_PROTOCOL_MIN_CONFIDENCE } from '../../../shared/constants'
+import { hasOfficialProtocolAnchor } from '../../../shared/document-anchors'
 import type { FileErrorCode, ProtocolDecisionInput } from '../../../shared/constants'
 import type { AttentionReason, FileEntry, FileProtocolStatus } from '../../../shared/types'
 import {
@@ -214,7 +215,6 @@ export function registerProtocol(
         'Documento de destino inválido para substituição/complemento',
       )
     }
-    audit('delivery.protocol_recorded', target.id, null, 'success')
   }
   const conflicting = findConflictingProtocol(deps.db, {
     clientId: file.clientId,
@@ -222,21 +222,19 @@ export function registerProtocol(
     competence,
     sha256: file.sha256,
   })
-  const fallbackActive =
-    (input.decision === 'replace' || input.decision === 'complement') &&
-    (!conflicting || conflicting.id === file.id)
-      ? findActiveProtocolForCompetence(deps.db, {
-          clientId: file.clientId,
-          obligationId: file.obligationId,
-          competence,
-          excludeId: file.id,
-        })
-      : undefined
+  // Conflito é por destino (cliente+obrigação+competência), não só por hash:
+  // um segundo PDF da mesma competência não pode virar outro `registered`.
+  const activeForCompetence = findActiveProtocolForCompetence(deps.db, {
+    clientId: file.clientId,
+    obligationId: file.obligationId,
+    competence,
+    excludeId: file.id,
+  })
   const other = requestedTarget
     ? requestedTarget
     : conflicting && conflicting.id !== file.id
       ? conflicting
-      : fallbackActive
+      : activeForCompetence
   const identicalProtocolled = findPreviouslyProtocolledIdentical(deps.db, {
     clientId: file.clientId,
     obligationId: file.obligationId,
@@ -247,13 +245,17 @@ export function registerProtocol(
 
   if (input.decision === 'register' && input.enforceGuardrails) {
     const protocolTemplate = file.templateId ? getTemplate(deps.db, file.templateId) : null
-    const protocolRequired =
-      protocolTemplate?.anchors.some((anchor) => anchor.type === 'protocol') ?? true
+    const protocolRequired = protocolTemplate
+      ? hasOfficialProtocolAnchor(protocolTemplate.anchors)
+      : true
     const guardrails = evaluateAutoProtocolGuardrails({
       confidence: file.confidence ?? 0,
+      // Sem evidência (coorte legada), usa o mesmo critério do preview e do
+      // commit: `undefined` ativa o limiar de confiança, em vez de negar
+      // sempre por `false` e divergir entre as duas etapas.
       evidenceVerified: file.evidence
         ? file.evidence.status === 'verificado' || file.evidence.status === 'auto'
-        : false,
+        : undefined,
       protocolo: file.protocolo,
       hasConflictingProtocol: Boolean(
         other || duplicate || input.guardrails?.hasConflictingProtocol,
@@ -306,6 +308,10 @@ export function registerProtocol(
     protocolDecision: input.decision === 'register' ? null : input.decision,
     parentFileId: input.decision === 'complement' ? (other?.id ?? null) : null,
     competence,
+    // Depois de protocolar, o motivo de atenção e a elegibilidade de direto
+    // deixam de valer (B8); o documento já tem destino resolvido.
+    attentionReason: null,
+    autoProtocolEligible: false,
   }
 
   let delivery: ProtocolDelivery | null = null
@@ -327,6 +333,8 @@ export function registerProtocol(
   if (input.decision === 'replace' && other) {
     updateDocumentFile(deps.db, other.id, { protocolStatus: 'superseded' })
     replacedFileId = other.id
+    // Auditoria de sucesso do alvo só depois de todas as validações e da
+    // gravação efetiva da substituição.
     audit('delivery.protocol_recorded', other.id, null, 'success')
   }
 

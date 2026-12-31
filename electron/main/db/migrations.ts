@@ -2211,8 +2211,8 @@ CREATE TABLE IF NOT EXISTS protocol_trace_sequence (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   value INTEGER NOT NULL DEFAULT 0
 );
-INSERT OR IGNORE INTO protocol_trace_sequence (id, value)
-SELECT 1, IFNULL(MAX(rowid), 0) FROM protocol_records;
+INSERT INTO protocol_trace_sequence (id, value)
+VALUES (1, IFNULL((SELECT MAX(rowid) FROM protocol_records), 0));
 
 UPDATE protocol_records
 SET trace_code = 'AUR-' || substr(printf('%06X', rowid), -6) || '-' || printf('%03d', rowid % 1000)
