@@ -334,12 +334,15 @@ export function evaluateTemplate(
 }
 
 function sameTarget(a: TemplateEvaluation, b: TemplateEvaluation): boolean {
+  // Destino só é "o mesmo" quando ambos foram resolvidos; dois valores nulos
+  // (obrigação inativa, cliente ambíguo/desconhecido) NÃO são o mesmo destino.
   const obligationA = a.obligation?.id ?? null
   const obligationB = b.obligation?.id ?? null
-  if (obligationA !== obligationB) return false
-  const clientA = a.clientMatches[0]?.id ?? null
-  const clientB = b.clientMatches[0]?.id ?? null
-  return clientA === clientB && a.extractedCnpj === b.extractedCnpj
+  if (!obligationA || obligationA !== obligationB) return false
+  const clientA = a.clientMatches.length === 1 ? a.clientMatches[0]!.id : null
+  const clientB = b.clientMatches.length === 1 ? b.clientMatches[0]!.id : null
+  if (!clientA || clientA !== clientB) return false
+  return Boolean(a.extractedCnpj && a.extractedCnpj === b.extractedCnpj)
 }
 
 function resolveClient(best: TemplateEvaluation, clients: RecognitionClient[]): ClientResolution {
@@ -364,11 +367,28 @@ function resolveClient(best: TemplateEvaluation, clients: RecognitionClient[]): 
   }
 }
 
+/** Erros de arquivo/PDF não são transitivos: refazer por âncora só spawna workers. */
+function isFatalExtractionError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false
+  const code = String((error as { code?: unknown }).code ?? '')
+  if (['ENCRYPTED_PDF', 'INVALID_PDF', 'FILE_TOO_LARGE'].includes(code)) return true
+  const message = String((error as { message?: unknown }).message ?? '')
+  return /PDF criptografado|Formato de arquivo não suportado|Arquivo muito curto/i.test(message)
+}
+
 /** Plausibilidade comparável entre layouts (protocolo/duplicidade são do Main). */
 function evaluationLevel(evaluation: TemplateEvaluation): number {
   if (!evaluation.identityRead) return 0
   if (evaluation.clientMatches.length !== 1) return 1
-  if (!evaluation.obligation || !evaluation.competence) return 2
+  // Razão social divergente reprova a identidade do cliente.
+  if (evaluation.clientNameMatchesClient === false) return 1
+  if (
+    !evaluation.obligation ||
+    !evaluation.competence ||
+    !competenceInRange(evaluation.competence)
+  ) {
+    return 2
+  }
   return 3
 }
 
@@ -507,7 +527,8 @@ export async function recognizeDocument(
         if (hit)
           hitsByGroup[entry.group]![entry.index] = { ...hit, fieldName: entry.anchor.fieldName }
       }
-    } catch {
+    } catch (error) {
+      if (isFatalExtractionError(error)) throw error
       // Um lote falhou: refaz só os grupos afetados, âncora a âncora se preciso.
       const failedGroups = new Set(chunk.map((entry) => entry.group))
       for (const groupIndex of failedGroups) {
@@ -522,7 +543,8 @@ export async function recognizeDocument(
           group.anchors.forEach((anchor, index) => {
             hitsByGroup[groupIndex]![index] = byName.get(anchor.fieldName) ?? emptyHit(anchor)
           })
-        } catch {
+        } catch (groupError) {
+          if (isFatalExtractionError(groupError)) throw groupError
           for (const [index, anchor] of group.anchors.entries()) {
             try {
               const result = await input.extract({
@@ -557,8 +579,12 @@ export async function recognizeDocument(
       ),
     ),
   )
+  // O nível de evidência vem ANTES da pontuação bruta: um molde completo
+  // (nível 3) não perde para um molde parcial com confiança de leitura maior.
+  const levelOf = new Map(evaluations.map((entry) => [entry, evaluationLevel(entry)]))
   evaluations.sort(
     (a, b) =>
+      (levelOf.get(b) ?? 0) - (levelOf.get(a) ?? 0) ||
       b.score - a.score ||
       b.anchorsRead - a.anchorsRead ||
       b.identityAnchors - a.identityAnchors ||
@@ -571,15 +597,13 @@ export async function recognizeDocument(
     return { kind: 'no-layout', evaluated: evaluations.length, bestPartial: partial }
   }
 
-  // Regra de conflito por evidência (substitui a margem absoluta de 40, que
-  // deixava de significar "empate" quando os pesos por raridade mudaram a escala).
-  const bestLevel = evaluationLevel(best)
+  // Regra de conflito por evidência: só compete quem atinge o MESMO nível
+  // máximo e aponta para outro destino. Layouts com provas reprovadas ficam
+  // em nível inferior e não contaminam a ambiguidade.
+  const bestLevel = levelOf.get(best) ?? 0
   const competing = evaluations.filter(
     (entry) =>
-      entry !== best &&
-      entry.identityRead &&
-      !sameTarget(entry, best) &&
-      evaluationLevel(entry) >= bestLevel,
+      entry !== best && (levelOf.get(entry) ?? 0) === bestLevel && !sameTarget(entry, best),
   )
   if (competing.length > 0) {
     return { kind: 'ambiguous-layout', candidates: [best, ...competing].slice(0, 3) }

@@ -245,14 +245,34 @@ export function applyAnchorStrategy(anchor: DocumentAnchor, page: PageText): Anc
         throw fileAppError('ANCHOR_INVALID_REGION', 'Regex da âncora é inválida ou insegura')
       }
       const items = collectRegionText(anchor, page)
-      const source = joinText(items, anchor.multiline)
       const expression = new RegExp(anchor.pattern, 'gi')
+      // O valor do hit são os TRECHOS casados, nunca o bloco inteiro da região:
+      // regiões com CNPJ/competência/valor adjacentes poluiriam a extração.
+      const matchedItems: TextItem[] = []
+      for (const item of items) {
+        for (const match of item.text.matchAll(expression)) {
+          if (match[0]) matchedItems.push({ text: match[0], bbox: item.bbox })
+          if (matchedItems.length >= 50) break
+        }
+        if (matchedItems.length >= 50) break
+      }
+      if (matchedItems.length > 0) {
+        return makeHit(anchor, matchedItems, Math.min(base, 90))
+      }
+      // Padrão que atravessa itens: preserva só os trechos casados do bloco.
+      const source = joinText(items, anchor.multiline)
       const matches: string[] = []
       for (const match of source.matchAll(expression)) {
         if (match[0]) matches.push(match[0])
         if (matches.length >= 50) break
       }
-      return makeHit(anchor, matches.length ? items : [], matches.length ? Math.min(base, 90) : 0)
+      if (matches.length === 0) return makeHit(anchor, [], 0)
+      return {
+        ...makeHit(anchor, [], Math.min(base, 90)),
+        value: matches.join(anchor.multiline ? '\n' : ' '),
+        confidence: clamp(Math.round(Math.min(base, 90)), 0, 100),
+        bbox: unionBbox(items, anchor.bbox),
+      }
     }
   }
 }

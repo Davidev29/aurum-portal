@@ -516,6 +516,12 @@ export function ConferenceDropzone() {
       clientNameVerified: undefined,
       protocolEligible: undefined,
       protocolConfidence: undefined,
+      evidence: undefined,
+      manualClassification: undefined,
+      manualData: undefined,
+      pendingProtocolFileId: undefined,
+      duplicateDecision: undefined,
+      duplicateTargetFileId: undefined,
       obligationId: '',
       obligationLabel: undefined,
       competence: '',
@@ -617,6 +623,7 @@ export function ConferenceDropzone() {
             : 0,
       gap: outcome.gap ?? undefined,
       clientNameVerified: outcome.clientNameVerified,
+      evidence: outcome.evidence,
       obligationId,
       obligationLabel: obligation ? `${obligation.sigla} · ${obligation.name}` : undefined,
     }
@@ -710,7 +717,7 @@ export function ConferenceDropzone() {
     // Verde = reconhecido (molde + cliente + obrigação + competência + razão social),
     // independente de mandato/auto-protocolo/protocolo oficial. Esses definem
     // apenas direto (1 clique) vs conferência final — nunca se pode protocolar.
-    const evidence = preparedEvidence ?? candidate.evidence ?? null
+    const evidence = preparedEvidence ?? outcome.evidence ?? candidate.evidence ?? null
     const evidenceOk = !evidence || evidence.status === 'verificado' || evidence.status === 'auto'
     const recognizedForStatus = Boolean(
       !attentionReason &&
@@ -1192,7 +1199,7 @@ export function ConferenceDropzone() {
     // Mantém verde/selecionável para retomar o protocolo (lote pausa e retoma).
     // Preserva o motivo real (não encontrado vs fora do período) em vez de genérico.
     patch(item.id, {
-      status: 'ready',
+      status: isRecognizedQueueItem(item) ? 'ready' : 'attention',
       errorCode:
         detail && /vínculo|período/i.test(detail)
           ? detail

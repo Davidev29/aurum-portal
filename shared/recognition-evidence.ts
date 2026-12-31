@@ -98,9 +98,15 @@ export function evidenceLevel(
   provas: Partial<Record<ProofId, ProofState>>,
   applicable: ProofId[],
 ): 0 | 1 | 2 | 3 | 4 {
-  if (provas['identity-anchors'] !== 'pass') return 0
-  if (provas['cnpj-client'] !== 'pass') return 1
-  if (provas['obligation-active'] !== 'pass' || provas['competence-parsed'] !== 'pass') return 2
+  // `n/a` = prova explicitamente não configurada no molde; nunca barra a
+  // progressão. Ausência de valor (prova não coletada) barra como `unknown`.
+  const blocks = (id: ProofId): boolean => {
+    const state = provas[id]
+    return state !== 'pass' && state !== 'n/a'
+  }
+  if (blocks('identity-anchors')) return 0
+  if (blocks('cnpj-client')) return 1
+  if (blocks('obligation-active') || blocks('competence-parsed')) return 2
   let level: 0 | 1 | 2 | 3 | 4 = 3
   const allPassed = applicable.every((id) => {
     const state = provas[id]

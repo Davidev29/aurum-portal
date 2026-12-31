@@ -341,8 +341,15 @@ export function DocumentReviewDialog({
                         inputRefs.current[index] = element
                       }}
                       value={fields[key]}
+                      readOnly={key === 'partner' || key === 'value'}
                       onChange={(event) => update(key, event.target.value)}
                       aria-label={FIELD_LABELS[key]}
+                      title={
+                        key === 'partner' || key === 'value'
+                          ? 'Leitura do documento; edite na classificação manual da Conferência.'
+                          : undefined
+                      }
+                      className={key === 'partner' || key === 'value' ? 'opacity-70' : undefined}
                     />
                   </label>
                 ),

@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { FILES_JOB_LEASE_MS, FILES_REVIEW_MIN_CONFIDENCE } from '../../../shared/constants'
 import { archivePreviewSchema } from '../../../shared/contracts'
+import { hasOfficialProtocolAnchor, officialProtocolAnchor } from '../../../shared/document-anchors'
 import {
   buildRecognitionEvidence,
   competenceInRange,
@@ -182,7 +183,7 @@ export function parseCompetenceValue(
   return { competence: null, invalid: false }
 }
 
-export type CompetenceSource = 'protocol' | 'text' | 'ocr'
+export type CompetenceSource = 'override' | 'protocol' | 'text' | 'ocr'
 
 export interface CompetenceCandidate {
   value: string
@@ -199,9 +200,9 @@ export type CompetenceResolution =
       errorCode: 'MISSING_COMPETENCE' | 'AMBIGUOUS_COMPETENCE' | 'INVALID_MONTH'
     }
 
-const SOURCE_PRIORITY: CompetenceSource[] = ['protocol', 'text', 'ocr']
+const SOURCE_PRIORITY: CompetenceSource[] = ['override', 'protocol', 'text', 'ocr']
 
-/** Prioridade protocolo > texto > OCR; nunca mtime, nunca nome de arquivo. */
+/** Prioridade override humano > protocolo > texto > OCR; nunca mtime nem nome de arquivo. */
 export function resolveCompetence(
   candidates: CompetenceCandidate[],
   options: { nowYear?: number } = {},
@@ -330,7 +331,7 @@ export function classifyAttention(input: AttentionInput): AttentionClassificatio
   if (!evidence && confidence < FILES_REVIEW_MIN_CONFIDENCE) {
     return { ...base, attentionReason: 'low-confidence', autoProtocolEligible: false }
   }
-  if (evidence && evidence.status === 'review') {
+  if (evidence && (evidence.status === 'review' || evidence.status === 'rejected')) {
     return { ...base, attentionReason: reasonFromEvidence(evidence), autoProtocolEligible: false }
   }
   const guardrails = evaluateAutoProtocolGuardrails({
@@ -490,7 +491,7 @@ export async function prepareArchive(
       ? [{ value: input.protocolCompetence, source: 'protocol' as const }]
       : []),
     ...(input.competenceOverride
-      ? [{ value: input.competenceOverride, source: 'protocol' as const }]
+      ? [{ value: input.competenceOverride, source: 'override' as const }]
       : []),
     ...(input.ocrCompetence ? [{ value: input.ocrCompetence, source: 'ocr' as const }] : []),
     ...hits
@@ -514,7 +515,10 @@ export async function prepareArchive(
   }
 
   const competence = competenceResolution.status === 'ok' ? competenceResolution.competence : null
-  const protocolHit = hits.find((hit) => hit.fieldName.toLowerCase().includes('protocol'))
+  const protocolAnchor = officialProtocolAnchor(anchors)
+  const protocolHit = protocolAnchor
+    ? hits.find((hit) => hit.fieldName === protocolAnchor.fieldName)
+    : hits.find((hit) => hit.fieldName.toLowerCase().includes('protocol'))
   const protocolo = protocolHit?.value.trim() || null
   const confidence = hits.length
     ? Math.round(hits.reduce((sum, hit) => sum + hit.confidence, 0) / hits.length)
@@ -541,7 +545,9 @@ export async function prepareArchive(
       clientNameHit &&
       clientLegalNameMatches(clientNameHit.value, client.name)),
   )
-  const clientIdentityValid = cnpjMatchesClient && clientNameMatches
+  // Molde sem âncora de CNPJ não pode exigir correspondência de CNPJ: a
+  // prova `cnpj-client` é `n/a` nesse caso (identidade via razão social).
+  const clientIdentityValid = (cnpjAnchors.length === 0 || cnpjMatchesClient) && clientNameMatches
   const conflictingProtocol = competence
     ? findPreviouslyProtocolledIdentical(deps.db, {
         clientId: input.clientId,
@@ -555,7 +561,7 @@ export async function prepareArchive(
   // Certificados, declarações e documentos sem número de protocolo passam a ser
   // elegíveis ao direto quando o restante (layout, identidade, competência,
   // mandato, auto-protocolo) está válido.
-  const hasProtocolAnchor = anchors.some((anchor) => anchor.type === 'protocol')
+  const hasProtocolAnchor = hasOfficialProtocolAnchor(anchors)
 
   // Certificado de provas: nível ordinal de provas independentes. A média de
   // hits continua como métrica de leitura; ela não promove nada a 100.
@@ -645,6 +651,12 @@ export async function prepareArchive(
       ? 'template-mismatch'
       : classification.attentionReason
   const autoProtocolEligible = classification.autoProtocolEligible && clientIdentityValid
+  // Sem validação de identidade, o certificado não pode dizer `auto` mesmo que
+  // os guardrails isolados tenham passado.
+  const classificationEvidence =
+    !clientIdentityValid && classification.evidence?.status === 'auto'
+      ? { ...classification.evidence, status: 'verificado' as const }
+      : classification.evidence
 
   const extension = path.win32.extname(sourcePath) || '.pdf'
   const logicalLabel =
@@ -700,7 +712,12 @@ export async function prepareArchive(
           fileOnDisk = false
         }
       }
-      reusable = fileOnDisk
+      // Mesmo para `done`, a prévia só serve ao mesmo staging: o commit
+      // revalida `sourcePath` e falha com CONFLICT se o arquivo mudou.
+      const stagingOnDisk = await resolveVerified(root.path, existing.sourcePath)
+        .then(() => true)
+        .catch(() => false)
+      reusable = fileOnDisk && stagingOnDisk && existing.sourcePath === sourcePath
     }
     if (reusable) {
       const stored = existing.preview as ArchivePreview & { mtimeMs?: number }
@@ -719,7 +736,7 @@ export async function prepareArchive(
     documentType,
     protocolo,
     confidence,
-    evidence: classification.evidence,
+    evidence: classificationEvidence,
     templateVersion: template?.version ?? null,
     sha256,
     warnings: [
@@ -857,8 +874,17 @@ export async function commitArchive(
       }),
     )
   const commitTemplate = job.templateId ? getTemplate(deps.db, job.templateId) : null
-  const commitRequiresProtocol =
-    commitTemplate?.anchors.some((anchor) => anchor.type === 'protocol') ?? true
+  const commitRequiresProtocol = commitTemplate
+    ? hasOfficialProtocolAnchor(commitTemplate.anchors)
+    : true
+  // Correção humana de competência invalida o certificado produzido para a
+  // competência original: nunca se protocola direto com provas de outro mês.
+  const competenceOverridden = Boolean(input.competence && input.competence !== preview.competence)
+  if (input.mode === 'direct' && competenceOverridden) {
+    bytes.fill(0)
+    failJob(deps.db, job.id, 'VALIDATION')
+    throw fileAppError('VALIDATION', 'Competência corrigida exige conferência antes de protocolar')
+  }
   const guardrails = evaluateAutoProtocolGuardrails({
     confidence: preview.confidence,
     evidenceVerified:
@@ -957,15 +983,18 @@ export async function commitArchive(
       documentType,
       protocolo,
       manualData: input.manualData ?? null,
-      attentionReason: input.manualData ? null : preview.attentionReason,
-      autoProtocolEligible: input.manualData ? false : preview.autoProtocolEligible,
+      attentionReason: input.manualData || competenceOverridden ? null : preview.attentionReason,
+      autoProtocolEligible:
+        input.manualData || competenceOverridden ? false : preview.autoProtocolEligible,
       reviewStatus: input.mode === 'direct' ? 'direct' : 'confirmed',
       reviewedBy: input.actorId ?? null,
       reviewedAt: deps.now?.() ?? new Date().toISOString(),
       confidence: preview.confidence,
-      evidenceJson: input.manualData ? null : (preview.evidence ?? null),
-      evidenceStatus: input.manualData || !preview.evidence ? 'missing' : 'present',
-      engineVersion: input.manualData ? null : (preview.evidence?.engineVersion ?? null),
+      evidenceJson: input.manualData || competenceOverridden ? null : (preview.evidence ?? null),
+      evidenceStatus:
+        input.manualData || competenceOverridden || !preview.evidence ? 'missing' : 'present',
+      engineVersion:
+        input.manualData || competenceOverridden ? null : (preview.evidence?.engineVersion ?? null),
       sizeBytes: bytes.length,
       sha256,
       status: 'archived',
