@@ -104,7 +104,10 @@ export function ObligationsTab() {
   const [deleting, setDeleting] = React.useState(false)
 
   const openNew = () => {
-    setForm({ ...emptyForm, departmentId: departments?.[0]?.id ?? '' })
+    setForm({
+      ...emptyForm,
+      departmentId: departments?.find((department) => department.active)?.id ?? '',
+    })
     setIssues([])
     setDialogOpen(true)
   }

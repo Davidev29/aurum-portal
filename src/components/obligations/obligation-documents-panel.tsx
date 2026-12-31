@@ -11,6 +11,7 @@ import {
   RefreshCw,
   ShieldAlert,
 } from 'lucide-react'
+import { isCompetence } from '@shared/obligation-delivery'
 import { errorMessage } from '@/lib/api'
 import {
   ATTENTION_ACTIONS,
@@ -149,6 +150,16 @@ export function ObligationDocumentsPanel({
   const ready = data?.ready ?? []
   const attention = data?.attention ?? []
   const protocoled = data?.protocoled ?? []
+  const conflictExisting =
+    protocoled.find(
+      (entry) =>
+        conflictItem &&
+        entry.competence === conflictItem.competence &&
+        entry.protocolStatus === 'registered',
+    ) ??
+    protocoled.find((entry) => entry.protocolStatus === 'registered') ??
+    protocoled[0] ??
+    null
 
   const save = async () => {
     const idError = validateMandateId(mandateId)
@@ -196,9 +207,17 @@ export function ObligationDocumentsPanel({
     }
   }
 
-  const doProtocol = async (item: DocumentPanelItem, decision: ProtocolDecision | 'register') => {
+  const doProtocol = async (
+    item: DocumentPanelItem,
+    decision: ProtocolDecision | 'register',
+    targetFileId?: string,
+  ) => {
     try {
-      await protocol.mutateAsync({ fileId: item.fileId, decision })
+      await protocol.mutateAsync({
+        fileId: item.fileId,
+        decision,
+        ...(targetFileId ? { targetFileId } : {}),
+      })
       toast.success(
         decision === 'register'
           ? 'Protocolo registrado em um clique. Desfazer disponível por 5 minutos.'
@@ -274,9 +293,10 @@ export function ObligationDocumentsPanel({
 
   const confirmCompetence = async () => {
     if (!competenceTarget) return
-    const canonical = parseCompetenceBr(competenceValue)
+    const typed = competenceValue.trim()
+    const canonical = parseCompetenceBr(typed) ?? (isCompetence(typed) ? typed : null)
     if (!canonical) {
-      toast.error('Informe a competência no formato MM.AAAA.')
+      toast.error('Informe a competência no formato MM.AAAA ou AAAA-MM.')
       return
     }
     try {
@@ -860,10 +880,21 @@ export function ObligationDocumentsPanel({
         open={conflictItem !== null}
         onOpenChange={(open) => !open && setConflictItem(null)}
         item={conflictItem}
+        existing={conflictExisting}
         busy={protocol.isPending}
         clientName={clientName}
         obligationLabel={obligationLabel}
-        onDecide={(decision) => conflictItem && void doProtocol(conflictItem, decision)}
+        onDecide={(decision) =>
+          conflictItem &&
+          void doProtocol(
+            conflictItem,
+            decision,
+            decision === 'replace' || decision === 'complement'
+              ? (conflictExisting?.fileId ??
+                  protocoled.find((entry) => entry.protocolStatus === 'registered')?.fileId)
+              : undefined,
+          )
+        }
       />
       <TemplateDialog
         open={templateOpen}

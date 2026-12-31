@@ -8,10 +8,21 @@
  */
 import { and, eq } from 'drizzle-orm'
 import type { AppDatabase } from '../db/database'
-import { clients, clientObligations, obligations } from '../db/schema'
+import {
+  clients,
+  clientObligations,
+  departments,
+  obligationDeliveries,
+  obligations,
+} from '../db/schema'
 import { appendAuditEvent } from '../db/repositories/audit'
 import { insertNotificationIfAbsent, listHolidays } from '../db/repositories/obligations'
-import { notificationDueDate, todayStr } from '../../../shared/obligation-rules'
+import {
+  notificationDueDate,
+  obligationRuleIssues,
+  todayStr,
+  type ObligationRule,
+} from '../../../shared/obligation-rules'
 import { formatDateBr } from '../../../shared/holidays'
 import { IPC } from '../../../shared/contracts'
 import { logger } from '../logger'
@@ -47,34 +58,48 @@ export function generateDueNotifications(db: AppDatabase, now: Date = new Date()
     })
     .from(clientObligations)
     .innerJoin(obligations, eq(obligations.id, clientObligations.obligationId))
+    .innerJoin(departments, eq(departments.id, obligations.departmentId))
     .innerJoin(clients, eq(clients.id, clientObligations.clientId))
     .where(
       and(
         eq(clientObligations.active, true),
         eq(obligations.active, true),
+        eq(departments.active, true),
         eq(clients.status, 'active'),
       ),
     )
     .all()
 
+  // Uma ocorrência já baixada não é "vencendo": não gera cobrança.
+  const deliveredKeys = new Set(
+    db
+      .select({
+        clientId: obligationDeliveries.clientId,
+        obligationId: obligationDeliveries.obligationId,
+        dueDate: obligationDeliveries.dueDate,
+      })
+      .from(obligationDeliveries)
+      .all()
+      .map((row) => `${row.clientId}|${row.obligationId}|${row.dueDate}`),
+  )
+
   let created = 0
   for (const link of links) {
-    const dueDate = notificationDueDate(
-      {
-        recurrence: link.recurrence,
-        dueRule: link.dueRule,
-        diaFixo: link.diaFixo,
-        diaUtil: link.diaUtil,
-        mesReferencia: link.mesReferencia,
-        antecedenciaNotificacaoDias: link.antecedenciaNotificacaoDias,
-      },
-      today,
-      holidayDates,
-    )
+    const rule: ObligationRule = {
+      recurrence: link.recurrence,
+      dueRule: link.dueRule,
+      diaFixo: link.diaFixo,
+      diaUtil: link.diaUtil,
+      mesReferencia: link.mesReferencia,
+      antecedenciaNotificacaoDias: link.antecedenciaNotificacaoDias,
+    }
+    if (obligationRuleIssues(rule).length > 0) continue
+    const dueDate = notificationDueDate(rule, today, holidayDates)
     if (!dueDate) continue
     // Não avisa competência anterior à criação do vínculo nem posterior ao fim.
     if (dueDate < link.dataInicio) continue
     if (link.dataFim && dueDate > link.dataFim) continue
+    if (deliveredKeys.has(`${link.clientId}|${link.obligationId}|${dueDate}`)) continue
 
     const antecedencia = link.antecedenciaNotificacaoDias
     const when =

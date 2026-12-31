@@ -8,6 +8,7 @@ import type { AppDatabase } from '../database'
 import { AppError } from '../../errors'
 import { clients, clientNotes, clientPartners, type ClientRow, type ClientNoteRow } from '../schema'
 import { emptyToNull } from '../../security/redaction'
+import { pruneObligationNotifications } from './obligations'
 
 export function mapClient(row: ClientRow): Client {
   return {
@@ -185,6 +186,7 @@ export function setClientStatus(
   if (!current) throw new AppError('NOT_FOUND', 'Cliente nao encontrado')
   const now = new Date().toISOString()
   db.update(clients).set({ status, updatedAt: now }).where(eq(clients.id, id)).run()
+  pruneObligationNotifications(db)
   return mapClient({ ...current, status, updatedAt: now })
 }
 

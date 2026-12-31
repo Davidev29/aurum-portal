@@ -258,6 +258,7 @@ export function setDepartmentActive(db: AppDatabase, id: string, active: boolean
   if (!current) throw new AppError('NOT_FOUND', 'Departamento não encontrado')
   const now = new Date().toISOString()
   db.update(departments).set({ active, updatedAt: now }).where(eq(departments.id, id)).run()
+  pruneObligationNotifications(db)
   const obligationsCount = db
     .select({ id: obligations.id })
     .from(obligations)
@@ -475,6 +476,7 @@ export function setObligationActive(db: AppDatabase, id: string, active: boolean
   if (!current) throw new AppError('NOT_FOUND', 'Obrigação não encontrada')
   const now = new Date().toISOString()
   db.update(obligations).set({ active, updatedAt: now }).where(eq(obligations.id, id)).run()
+  pruneObligationNotifications(db)
   return getObligation(db, id)
 }
 
@@ -503,6 +505,7 @@ export function deleteObligation(db: AppDatabase, id: string): { deletedInactive
     db.delete(obligations).where(eq(obligations.id, id)).run()
     deletedChanges = Number(deleted.changes ?? 0)
   })
+  pruneObligationNotifications(db)
   return { deletedInactiveLinks: deletedChanges }
 }
 
@@ -719,7 +722,7 @@ export function applyGroup(db: AppDatabase, input: ApplyGroupInput): ApplyGroupR
             result.skipped += 1
           } else {
             tx.update(clientObligations)
-              .set({ active: true, updatedAt: now })
+              .set({ active: true, dataInicio, dataFim: null, updatedAt: now })
               .where(eq(clientObligations.id, existing.id))
               .run()
             result.reactivated += 1
@@ -839,6 +842,7 @@ export function setClientObligationLink(
       .from(clientObligations)
       .where(eq(clientObligations.id, existing.id))
       .get()!
+    pruneObligationNotifications(db)
     return {
       link: mapClientObligation(refreshed),
       created: false,
@@ -884,9 +888,11 @@ export function updateLink(db: AppDatabase, input: unknown): ClientObligation {
     dataInicio,
     dataFim,
     active: parsed.active ?? current.active,
+    sendToClient: parsed.sendToClient ?? current.sendToClient,
     updatedAt: now,
   }
   db.update(clientObligations).set(row).where(eq(clientObligations.id, current.id)).run()
+  pruneObligationNotifications(db)
   return mapClientObligation(row)
 }
 
@@ -894,6 +900,7 @@ export function removeLink(db: AppDatabase, id: string): ClientObligation {
   const current = db.select().from(clientObligations).where(eq(clientObligations.id, id)).get()
   if (!current) throw new AppError('NOT_FOUND', 'Vínculo não encontrado')
   db.delete(clientObligations).where(eq(clientObligations.id, id)).run()
+  pruneObligationNotifications(db)
   return mapClientObligation(current)
 }
 
@@ -943,7 +950,7 @@ export function pasteLinks(
           result.skipped += 1
         } else {
           tx.update(clientObligations)
-            .set({ active: true, updatedAt: now })
+            .set({ active: true, dataInicio, dataFim: null, updatedAt: now })
             .where(eq(clientObligations.id, link.id))
             .run()
           result.reactivated += 1
@@ -1032,11 +1039,13 @@ export function listMonthOverview(db: AppDatabase, month: string): ObligationMon
     })
     .from(clientObligations)
     .innerJoin(obligations, eq(obligations.id, clientObligations.obligationId))
+    .innerJoin(departments, eq(departments.id, obligations.departmentId))
     .innerJoin(clients, eq(clients.id, clientObligations.clientId))
     .where(
       and(
         eq(clientObligations.active, true),
         eq(obligations.active, true),
+        eq(departments.active, true),
         eq(clients.status, 'active'),
       ),
     )
@@ -1056,9 +1065,11 @@ export function listMonthOverview(db: AppDatabase, month: string): ObligationMon
 
   const items: ObligationMonthItem[] = []
   for (const row of rows) {
+    const rule = ruleFromFields(row)
+    if (obligationRuleIssues(rule).length > 0) continue // regra legada inválida não gera ocorrência
     let dueDate: string | null = null
     if (row.recurrence !== 'eventual') {
-      dueDate = computeDueDate(ruleFromFields(row), year, monthIndex0, holidays)
+      dueDate = computeDueDate(rule, year, monthIndex0, holidays)
       if (!dueDate) continue // mês não é de ocorrência da recorrência
       if (dueDate < row.dataInicio) continue // competência anterior ao vínculo
       if (row.dataFim && dueDate > row.dataFim) continue // vínculo encerrado
@@ -1149,7 +1160,10 @@ export function setDelivery(db: AppDatabase, input: unknown): SetDeliveryResult 
   }
 
   const existing = db.select().from(obligationDeliveries).where(filters()).get()
-  if (existing) return { delivered: true, completedAt: existing.completedAt }
+  if (existing) {
+    clearDueNotification(db, parsed.clientId, parsed.obligationId, parsed.dueDate)
+    return { delivered: true, completedAt: existing.completedAt }
+  }
 
   const now = new Date().toISOString()
   db.insert(obligationDeliveries)
@@ -1163,7 +1177,80 @@ export function setDelivery(db: AppDatabase, input: unknown): SetDeliveryResult 
       updatedAt: now,
     })
     .run()
+  clearDueNotification(db, parsed.clientId, parsed.obligationId, parsed.dueDate)
   return { delivered: true, completedAt: now }
+}
+
+/** Baixa registrada encerra a cobrança daquela ocorrência na central de avisos. */
+function clearDueNotification(
+  db: AppDatabase,
+  clientId: string,
+  obligationId: string,
+  dueDate: string,
+): void {
+  db.delete(notifications)
+    .where(
+      and(
+        eq(notifications.type, 'obligation.due'),
+        eq(notifications.clientId, clientId),
+        eq(notifications.obligationId, obligationId),
+        eq(notifications.dueDate, dueDate),
+      ),
+    )
+    .run()
+}
+
+/**
+ * Remove avisos de vencimento que perderam a validade: ocorrência baixada,
+ * vínculo/obrigação/departamento inativo, cliente arquivado ou obrigação
+ * excluída. Sem isso a central mantém cobranças órfãs no `unreadCount`.
+ */
+export function pruneObligationNotifications(db: AppDatabase): number {
+  const active = new Set(
+    db
+      .select({
+        clientId: clientObligations.clientId,
+        obligationId: clientObligations.obligationId,
+      })
+      .from(clientObligations)
+      .innerJoin(obligations, eq(obligations.id, clientObligations.obligationId))
+      .innerJoin(departments, eq(departments.id, obligations.departmentId))
+      .innerJoin(clients, eq(clients.id, clientObligations.clientId))
+      .where(
+        and(
+          eq(clientObligations.active, true),
+          eq(obligations.active, true),
+          eq(departments.active, true),
+          eq(clients.status, 'active'),
+        ),
+      )
+      .all()
+      .map((row) => `${row.clientId}|${row.obligationId}`),
+  )
+  const delivered = new Set(
+    db
+      .select({
+        clientId: obligationDeliveries.clientId,
+        obligationId: obligationDeliveries.obligationId,
+        dueDate: obligationDeliveries.dueDate,
+      })
+      .from(obligationDeliveries)
+      .all()
+      .map((row) => `${row.clientId}|${row.obligationId}|${row.dueDate}`),
+  )
+  const rows = db.select().from(notifications).where(eq(notifications.type, 'obligation.due')).all()
+  let removed = 0
+  for (const row of rows) {
+    const keep =
+      Boolean(row.obligationId && row.clientId && row.dueDate) &&
+      active.has(`${row.clientId}|${row.obligationId}`) &&
+      !delivered.has(`${row.clientId}|${row.obligationId}|${row.dueDate}`)
+    if (!keep) {
+      db.delete(notifications).where(eq(notifications.id, row.id)).run()
+      removed += 1
+    }
+  }
+  return removed
 }
 
 /* ---------------------------------------------------------------------------
@@ -1180,14 +1267,11 @@ export function listNotifications(
     .orderBy(desc(notifications.createdAt))
     .limit(Math.min(Math.max(limit, 1), 200))
     .all()
-  const unread = db
-    .select({ id: notifications.id })
-    .from(notifications)
-    .where(eq(notifications.read, false))
-    .all()
+  const mapped = rows.map(mapNotification)
+  // O badge só conta avisos que a central realmente exibe (mesmo limite).
   return {
-    notifications: rows.map(mapNotification),
-    unreadCount: unread.length,
+    notifications: mapped,
+    unreadCount: mapped.filter((item) => !item.read).length,
   }
 }
 

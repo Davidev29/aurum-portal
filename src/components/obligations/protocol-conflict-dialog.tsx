@@ -18,7 +18,10 @@ import type { DocumentPanelItem, ProtocolDecision } from '@shared/types'
 export interface ProtocolConflictDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
+  /** Documento entrante (ainda não protocolado). */
   item: DocumentPanelItem | null
+  /** Protocolo ativo da competência que será substituído/complementado. */
+  existing?: DocumentPanelItem | null
   busy?: boolean
   clientName?: string
   obligationLabel?: string
@@ -30,6 +33,7 @@ export function ProtocolConflictDialog({
   open,
   onOpenChange,
   item,
+  existing,
   busy,
   clientName,
   obligationLabel,
@@ -59,8 +63,35 @@ export function ProtocolConflictDialog({
           </div>
           <dl className="mt-3 grid gap-1.5 text-xs">
             <div className="flex justify-between gap-2">
-              <dt className="text-[var(--pv-muted)]">Arquivo existente</dt>
+              <dt className="text-[var(--pv-muted)]">Documento entrante</dt>
               <dd className="truncate font-medium">{item?.documentType ?? '—'}</dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-[var(--pv-muted)]">Arquivo existente</dt>
+              <dd className="truncate font-medium">
+                {existing?.fileName ?? existing?.documentType ?? '—'}
+              </dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-[var(--pv-muted)]">Data do protocolo existente</dt>
+              <dd>
+                {existing?.protocoledAt
+                  ? new Date(existing.protocoledAt).toLocaleString('pt-BR')
+                  : '—'}
+              </dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-[var(--pv-muted)]">Protocolo existente</dt>
+              <dd className="font-mono">
+                {existing?.protocolo ?? 'registrado sem número'}
+                {existing?.traceCode ? ` · ${existing.traceCode}` : ''}
+              </dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-[var(--pv-muted)]">Status existente</dt>
+              <dd>
+                <Badge variant="secondary">{existing?.protocolStatus ?? '—'}</Badge>
+              </dd>
             </div>
             <div className="flex justify-between gap-2">
               <dt className="text-[var(--pv-muted)]">Cliente</dt>
@@ -73,20 +104,6 @@ export function ProtocolConflictDialog({
             <div className="flex justify-between gap-2">
               <dt className="text-[var(--pv-muted)]">Competência</dt>
               <dd>{item?.competence ?? '—'}</dd>
-            </div>
-            <div className="flex justify-between gap-2">
-              <dt className="text-[var(--pv-muted)]">Data</dt>
-              <dd>{item?.createdAt ? new Date(item.createdAt).toLocaleString('pt-BR') : '—'}</dd>
-            </div>
-            <div className="flex justify-between gap-2">
-              <dt className="text-[var(--pv-muted)]">Protocolo</dt>
-              <dd className="font-mono">{item?.protocolo ?? 'registrado sem número'}</dd>
-            </div>
-            <div className="flex justify-between gap-2">
-              <dt className="text-[var(--pv-muted)]">Status</dt>
-              <dd>
-                <Badge variant="secondary">{item?.protocolStatus ?? '—'}</Badge>
-              </dd>
             </div>
           </dl>
         </div>

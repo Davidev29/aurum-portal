@@ -751,6 +751,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     const department = setDepartmentActive(db, id, active)
     audit(active ? 'department.reactivated' : 'department.inactivated', 'department', id)
     obligationsChanged()
+    notificationsChanged()
     return department
   })
   handle(IPC.obligations.deleteDepartment, idPayloadSchema, ({ id }) => {
@@ -782,6 +783,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     const obligation = setObligationActive(db, id, active)
     audit(active ? 'obligation.reactivated' : 'obligation.inactivated', 'obligation', id)
     obligationsChanged()
+    notificationsChanged()
     return obligation
   })
   handle(IPC.obligations.deleteObligation, obligationIdSchema, ({ id }) => {
@@ -790,6 +792,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       deletedInactiveLinks: result.deletedInactiveLinks,
     })
     obligationsChanged()
+    notificationsChanged()
     return undefined as void
   })
 
@@ -832,8 +835,14 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
   handle(
     IPC.obligations.setLink,
     setLinkSchema,
-    ({ clientId, obligationId, active, dataInicio }) => {
-      const result = setClientObligationLink(db, { clientId, obligationId, active, dataInicio })
+    ({ clientId, obligationId, active, dataInicio, sendToClient }) => {
+      const result = setClientObligationLink(db, {
+        clientId,
+        obligationId,
+        active,
+        dataInicio,
+        sendToClient,
+      })
       if (result.changed) {
         if (result.created) {
           audit('obligation_link.created', 'client', clientId, {
@@ -853,6 +862,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         }
       }
       obligationsChanged()
+      notificationsChanged()
       return result
     },
   )
@@ -865,6 +875,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       origin: 'conference-protocol',
     })
     obligationsChanged()
+    notificationsChanged()
     return link
   })
   handle(IPC.obligations.removeLink, removeLinkSchema, ({ id }) => {
@@ -873,12 +884,14 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       obligationId: removed.obligationId,
     })
     obligationsChanged()
+    notificationsChanged()
     return undefined as void
   })
   handle(IPC.obligations.pasteLinks, pasteLinksSchema, (input) => {
     const result = pasteLinks(db, input)
     audit('obligation_link.pasted', 'client', input.targetClientId, { ...result })
     obligationsChanged()
+    notificationsChanged()
     return result
   })
   handle(IPC.obligations.listMonth, monthOverviewSchema, ({ month }) =>
@@ -893,6 +906,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       { obligationId: input.obligationId, dueDate: input.dueDate },
     )
     obligationsChanged()
+    if (result.delivered) notificationsChanged()
     return result
   })
 

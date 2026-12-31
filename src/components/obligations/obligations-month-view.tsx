@@ -327,6 +327,7 @@ export function ObligationsMonthView() {
   /* ---------------- Ações ---------------- */
 
   const shiftMonth = (delta: number) => {
+    setSelectedDay(null)
     setCursor((current) => {
       if (!current) return current
       const date = new Date(Date.UTC(current.year, current.monthIndex0 + delta, 1))
@@ -336,6 +337,7 @@ export function ObligationsMonthView() {
 
   const goToToday = () => {
     const now = new Date()
+    setSelectedDay(null)
     setCursor({ year: now.getFullYear(), monthIndex0: now.getMonth() })
     setToday(toDateOnly(now))
   }
@@ -1002,6 +1004,21 @@ function DayDeliveryDialog({
           </DialogDescription>
         </DialogHeader>
 
+        {!holiday ? (
+          <div className="flex justify-end">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setHolidayFormOpen((current) => !current)}
+              disabled={savingHoliday}
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              Adicionar feriado
+            </Button>
+          </div>
+        ) : null}
+
         {holiday && HolidayIcon ? (
           <div
             className="flex items-center gap-2.5 rounded-xl border px-3.5 py-2.5"
@@ -1057,75 +1074,59 @@ function DayDeliveryDialog({
         ) : null}
 
         <div className="pv-scroll -mx-1 max-h-[52vh] overflow-y-auto px-1">
-          {total === 0 ? (
-            holidayFormOpen ? (
-              <form
-                onSubmit={(event) => void submitHoliday(event)}
-                className="space-y-3 rounded-xl border border-[var(--pv-border)] bg-[var(--pv-panel-2)]/40 p-4"
-              >
-                <p className="text-[11px] font-bold uppercase tracking-wide text-[var(--pv-muted)]">
-                  Novo feriado em {day ? formatDateBr(day) : ''}
-                </p>
-                <Input
-                  value={holidayName}
-                  onChange={(event) => setHolidayName(event.target.value)}
-                  placeholder="Ex.: Aniversário da cidade"
-                  aria-label="Nome do feriado"
-                  maxLength={120}
-                  autoFocus
-                />
-                <HolidayPresentationPicker
-                  icon={holidayIcon}
-                  color={holidayColor}
-                  onIconChange={setHolidayIcon}
-                  onColorChange={setHolidayColor}
-                />
-                <div className="flex items-center justify-end gap-2 pt-1">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setHolidayFormOpen(false)}
-                    disabled={savingHoliday}
-                  >
-                    Cancelar
-                  </Button>
-                  <Button
-                    type="submit"
-                    size="sm"
-                    disabled={savingHoliday || holidayName.trim().length === 0}
-                  >
-                    {savingHoliday ? 'Adicionando…' : 'Adicionar feriado'}
-                  </Button>
-                </div>
-              </form>
-            ) : (
-              <div className="flex flex-col items-center gap-2.5 rounded-2xl border border-dashed border-[var(--pv-border-strong)] px-6 py-9 text-center">
-                <span className="flex h-14 w-14 items-center justify-center rounded-full bg-[var(--pv-success-soft)] text-[var(--pv-success)]">
-                  <Coffee className="h-7 w-7" aria-hidden="true" />
-                </span>
-                <p className="text-[17px] font-extrabold tracking-tight">
-                  Tudo tranquilo neste dia
-                </p>
-                <p className="max-w-sm text-xs leading-relaxed text-[var(--pv-muted)]">
-                  {holiday
-                    ? 'Feriado não útil — nenhuma obrigação vence nesta data. Aproveite!'
-                    : 'Nenhuma obrigação vence nesta data. É um bom dia para adiantar entregas ou planejar o mês.'}
-                </p>
-                {!holiday ? (
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    className="mt-1"
-                    onClick={() => setHolidayFormOpen(true)}
-                  >
-                    <Plus className="h-4 w-4" aria-hidden="true" />
-                    Adicionar feriado
-                  </Button>
-                ) : null}
+          {holidayFormOpen && !holiday ? (
+            <form
+              onSubmit={(event) => void submitHoliday(event)}
+              className="space-y-3 rounded-xl border border-[var(--pv-border)] bg-[var(--pv-panel-2)]/40 p-4"
+            >
+              <p className="text-[11px] font-bold uppercase tracking-wide text-[var(--pv-muted)]">
+                Novo feriado em {day ? formatDateBr(day) : ''}
+              </p>
+              <Input
+                value={holidayName}
+                onChange={(event) => setHolidayName(event.target.value)}
+                placeholder="Ex.: Aniversário da cidade"
+                aria-label="Nome do feriado"
+                maxLength={120}
+                autoFocus
+              />
+              <HolidayPresentationPicker
+                icon={holidayIcon}
+                color={holidayColor}
+                onIconChange={setHolidayIcon}
+                onColorChange={setHolidayColor}
+              />
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setHolidayFormOpen(false)}
+                  disabled={savingHoliday}
+                >
+                  Cancelar
+                </Button>
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={savingHoliday || holidayName.trim().length === 0}
+                >
+                  {savingHoliday ? 'Adicionando…' : 'Adicionar feriado'}
+                </Button>
               </div>
-            )
+            </form>
+          ) : total === 0 ? (
+            <div className="flex flex-col items-center gap-2.5 rounded-2xl border border-dashed border-[var(--pv-border-strong)] px-6 py-9 text-center">
+              <span className="flex h-14 w-14 items-center justify-center rounded-full bg-[var(--pv-success-soft)] text-[var(--pv-success)]">
+                <Coffee className="h-7 w-7" aria-hidden="true" />
+              </span>
+              <p className="text-[17px] font-extrabold tracking-tight">Tudo tranquilo neste dia</p>
+              <p className="max-w-sm text-xs leading-relaxed text-[var(--pv-muted)]">
+                {holiday
+                  ? 'Feriado não útil — nenhuma obrigação vence nesta data. Aproveite!'
+                  : 'Nenhuma obrigação vence nesta data. É um bom dia para adiantar entregas ou planejar o mês.'}
+              </p>
+            </div>
           ) : (
             <ul className="divide-y divide-[var(--pv-border)] overflow-hidden rounded-xl border border-[var(--pv-border)]">
               {items.map((item) => {
