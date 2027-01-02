@@ -150,7 +150,7 @@ describe('Recuperação de arquivos NFS-e (sem mover cursor)', () => {
     }
   })
 
-  it('usa DANFSe oficial do ADN quando disponível', async () => {
+  it('recupera o PDF gerando o DANFSe local (API oficial do ADN descontinuada)', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'nfse-recup-oficial-'))
     const { db, close } = createDatabase(':memory:')
     try {
@@ -190,7 +190,7 @@ describe('Recuperação de arquivos NFS-e (sem mover cursor)', () => {
       })
       expect(out.pdfRecuperados).toBe(1)
       const nota = coletasRepo.getByChave(db, cli.id, CHAVE_OK)
-      expect(nota?.pdfOrigem).toBe('oficial')
+      expect(nota?.pdfOrigem).toBe('auxiliar')
       expect(existsSync(path.join(root, nota!.pdfRelativePath!))).toBe(true)
     } finally {
       close()

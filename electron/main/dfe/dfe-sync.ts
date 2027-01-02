@@ -35,7 +35,7 @@ import {
   resolveDfeOwnerCompanyId,
   type DfeCompanyOwnership,
 } from './dfe-ownership'
-import { CLIENT_FOLDER_NAMES } from '../../../shared/client-folders'
+
 import type { DfeDirecao, DfeDirecaoPasta } from '../../../shared/dfe-direcao'
 import { resolveDfeDirecaoPasta, emitenteCnpjFromChaveDigits } from '../../../shared/dfe-direcao'
 import { sanitizeFileName } from '../files/storage'
@@ -85,6 +85,8 @@ export interface SyncOptions {
   intervalMs?: number
   backoffMs?: number
   onBatchLocated?: (count: number, cStat: string) => void
+  /** Cursor NSU real após cada lote: base da % e do ETA verdadeiros na UI. */
+  onNsuProgress?: (nsu: { ultNsu: string; maxNsu: string; startNsu: string }) => void
   onDocumentSaved?: (doc: docRepo.DfeDocument) => void
   onQuarantined?: (item: inboxRepo.DfeInboxItem, reasonCode: string) => void
   /** Teto de lotes `distNSU` nesta invocação (0/undefined = drenar tudo). Fatias permitem retomada justa. */
@@ -109,6 +111,10 @@ export interface DfeProgressEvent {
   phase: 'locating' | 'saving' | 'completed' | 'throttled' | 'error'
   locatedCount: number
   savedCount: number
+  /** Cursor NSU real da empresa atual (base da % verdadeira, não heurística). */
+  ultNsu?: string
+  maxNsu?: string
+  startNsu?: string
   currentCompanyId?: string
   currentCompanyName: string
   currentCnpj: string
@@ -393,8 +399,8 @@ export function buildDfeSubDir(
   ext: 'PDF' | 'XML',
   direcao: DfeDirecaoPasta,
 ): string {
-  const year = (dataEmissao ?? new Date().toISOString()).slice(0, 4)
-  const competencia = (dataEmissao ?? new Date().toISOString()).slice(0, 7)
+  void dataEmissao
+  void numero
   // NF-e mantém o rótulo `NF <modelo>`; CT-e/MDF-e/GTV-e usam o nome do modelo.
   const modeloLabel =
     modelo === '57'
@@ -406,15 +412,17 @@ export function buildDfeSubDir(
           : modelo === '64'
             ? 'GTV-e 64'
             : `NF ${modelo || '55'}`
+  // Padrão de arquivamento (decisão do dono, 2027-01-02):
+  // EMPRESA\DEPARTAMENTOS\DEPARTAMENTO FISCAL\NOTAS FISCAIS\<MODELO>\<ENTRADA|SAIDA>\<XML|PDF>
+  // com o arquivo nomeado pelo número da nota (`NF N°<numero>.xml|pdf`).
   return [
     clientFolder,
     'DEPARTAMENTOS',
-    CLIENT_FOLDER_NAMES.fiscal,
+    'DEPARTAMENTO FISCAL',
+    'NOTAS FISCAIS',
     modeloLabel,
-    year,
-    competencia,
-    // Direção fiscal dentro da competência: nota recebida (empresa
-    // tomadora/destinatária) em ENTRADA; emitida pela empresa em SAIDA.
+    // Direção fiscal: nota recebida (empresa tomadora/destinatária) em
+    // ENTRADA; emitida pela empresa em SAIDA.
     direcao,
     ext,
   ].join('\\\\')
@@ -1321,6 +1329,7 @@ export async function syncCompany(
           maxNsu = res.maxNsu || maxNsu
           nsuRepo.upsert(db, companyId, cnpj, { ultNsu, maxNsu }, ambiente)
           batchesProcessed++
+          options?.onNsuProgress?.({ ultNsu, maxNsu, startNsu: ultInicio })
 
           // controle de requisição: pequeno intervalo para não sobrecarregar SEFAZ
           await sleep(intervalMs)
@@ -2264,6 +2273,7 @@ export async function syncAllCompanies(
 
       // Isolamento por CNPJ: uma exceção aqui não pode encerrar o laço das
       // demais empresas. O desfecho é classificado e devolvido no resultado.
+      let nsuAtual: { ultNsu: string; maxNsu: string; startNsu: string } | undefined
       let res: SyncResult
       let syncException: string | undefined
       try {
@@ -2282,12 +2292,18 @@ export async function syncAllCompanies(
             pdfJobsPerSync: options?.pdfJobsPerSync ?? 100,
             verifyExecutor: options?.verifyExecutor,
             origem: origemSyncAll,
+            onNsuProgress: (nsu) => {
+              nsuAtual = nsu
+            },
             onBatchLocated: (batchCount, cStat) => {
               locatedCount += batchCount
               options?.onProgress?.({
                 phase: 'locating',
                 locatedCount,
                 savedCount,
+                ultNsu: nsuAtual?.ultNsu,
+                maxNsu: nsuAtual?.maxNsu,
+                startNsu: nsuAtual?.startNsu,
                 currentCompanyId: client.id,
                 currentCompanyName: client.name,
                 currentCnpj: transportCnpj,
@@ -2306,6 +2322,9 @@ export async function syncAllCompanies(
                 phase: 'saving',
                 locatedCount,
                 savedCount,
+                ultNsu: nsuAtual?.ultNsu,
+                maxNsu: nsuAtual?.maxNsu,
+                startNsu: nsuAtual?.startNsu,
                 currentCompanyId: client.id,
                 currentCompanyName: client.name,
                 currentCnpj: transportCnpj,

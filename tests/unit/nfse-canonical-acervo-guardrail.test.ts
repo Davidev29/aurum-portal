@@ -17,7 +17,7 @@ describe('Guardrail — acervo canônico NFS-e (layout central de notas)', () =>
     expect(NFSE_DIRECAO_LABEL.saidas).toBe('Saídas')
   })
 
-  it('buildNfseRelativePath gera layout <AAAA>/<MM.AAAA>/<ENTRADA|SAIDA>/', () => {
+  it('buildNfseRelativePath gera NOTAS FISCAIS/NFS-e/<ENTRADA|SAIDA>/<AAAA>/<MM.AAAA>/', () => {
     const entrada = buildNfseRelativePath({
       clientFolder: 'Empresa X',
       competencia: '2026-11',
@@ -32,8 +32,8 @@ describe('Guardrail — acervo canônico NFS-e (layout central de notas)', () =>
       extension: 'xml',
       direcao: 'saidas',
     })
-    expect(entrada).toContain('NFS-e\\2026\\11.2026\\ENTRADA\\')
-    expect(saida).toContain('NFS-e\\2026\\11.2026\\SAIDA\\')
+    expect(entrada).toContain('DEPARTAMENTO FISCAL\\NOTAS FISCAIS\\NFS-e\\ENTRADA\\2026\\11.2026\\')
+    expect(saida).toContain('DEPARTAMENTO FISCAL\\NOTAS FISCAIS\\NFS-e\\SAIDA\\2026\\11.2026\\')
     expect(entrada).not.toBe(saida)
   })
 

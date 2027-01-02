@@ -5,13 +5,12 @@ import { dfeFilaTentativas, type DfeFilaTentativaRow } from '../../db/schema'
 /**
  * Histórico append-only por tentativa das filas fiscais (v68).
  *
- * Cada transição relevante de `dfe_chave_jobs`/`dfe_portal_jobs` vira uma
- * linha imutável (triggers no-update/no-delete no banco). Os contadores
- * `attempts` das filas continuam existindo: este histórico é a trilha do
- * porquê, não o placar.
+ * Cada transição relevante de `dfe_chave_jobs` vira uma linha imutável
+ * (triggers no-update/no-delete no banco). Os contadores `attempts` da fila
+ * continuam existindo: este histórico é a trilha do porquê, não o placar.
  */
 
-export type FilaTentativa = 'chave' | 'portal'
+export type FilaTentativa = 'chave'
 
 export type EventoTentativa =
   | 'enfileirado'

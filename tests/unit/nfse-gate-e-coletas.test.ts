@@ -415,7 +415,7 @@ describe('Direção fiscal das notas coletadas (ADN)', () => {
     )
   })
 
-  it('arquiva entrada/saída em pastas distintas e usa o DANFSe oficial do ADN', async () => {
+  it('arquiva entrada/saída em pastas distintas e gera o DANFSe local (API oficial descontinuada)', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'nfse-direcao-'))
     const { db, close } = createDatabase(':memory:')
     try {
@@ -439,12 +439,14 @@ describe('Direção fiscal das notas coletadas (ADN)', () => {
               numero: '101',
               competencia: '2026-11',
               xmlBase64: Buffer.from(xmlEntrada, 'utf8').toString('base64'),
+              pdfBase64: pdfOficial.toString('base64'),
             },
             {
               chaveAcesso: chaveSaida,
               numero: '202',
               competencia: '2026-11',
               xmlBase64: Buffer.from(xmlSaida, 'utf8').toString('base64'),
+              pdfBase64: pdfOficial.toString('base64'),
             },
           ],
           raw: { simulado: false },
@@ -475,8 +477,9 @@ describe('Direção fiscal das notas coletadas (ADN)', () => {
       expect(saida?.direcao).toBe('saida')
       expect(entrada?.xmlRelativePath).toContain('ENTRADA')
       expect(saida?.xmlRelativePath).toContain('SAIDA')
-      expect(entrada?.pdfOrigem).toBe('oficial')
-      expect(saida?.pdfOrigem).toBe('oficial')
+      // NT SE/CGNFS-e 008/2026: sem API de DANFSe — PDF gerado localmente.
+      expect(entrada?.pdfOrigem).toBe('auxiliar')
+      expect(saida?.pdfOrigem).toBe('auxiliar')
     } finally {
       close()
     }

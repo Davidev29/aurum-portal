@@ -55,6 +55,9 @@ export interface DfeProgressEvent {
   currentCnpj?: string
   locatedCount?: number
   savedCount?: number
+  ultNsu?: string
+  maxNsu?: string
+  startNsu?: string
   totalCompanies?: number
   currentCompanyIndex?: number
   processedCompanies?: number

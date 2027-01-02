@@ -7,11 +7,12 @@ import { legacyDfePathWithoutDirecao } from '../../electron/main/dfe/dfe-worker-
 const win = (p: string): string => path.win32.normalize(p)
 
 /**
- * Guardrail do layout de arquivamento DF-e: a direção fica ENTRE a
- * competência e a pasta de extensão, e o PDF irmão herda o mesmo segmento.
+ * Guardrail do layout de arquivamento DF-e (padrão do dono, 2027-01-02):
+ * EMPRESA\DEPARTAMENTOS\DEPARTAMENTO FISCAL\NOTAS FISCAIS\<MODELO>\<DIRECAO>\<XML|PDF>,
+ * e o PDF irmão herda o mesmo segmento de direção.
  */
 describe('layout DF-e por direção (ENTRADA/SAIDA)', () => {
-  it('monta XML/PDF dentro da direção, após a competência', () => {
+  it('monta XML/PDF dentro da direção, na árvore de notas fiscais', () => {
     const xmlEntrada = buildDfeSubDir(
       'CLIENTE',
       '55',
@@ -21,7 +22,7 @@ describe('layout DF-e por direção (ENTRADA/SAIDA)', () => {
       'ENTRADA',
     )
     expect(win(xmlEntrada)).toBe(
-      'CLIENTE\\DEPARTAMENTOS\\FISCAL\\NF 55\\2026\\2026-12\\ENTRADA\\XML',
+      'CLIENTE\\DEPARTAMENTOS\\DEPARTAMENTO FISCAL\\NOTAS FISCAIS\\NF 55\\ENTRADA\\XML',
     )
     const pdfSaida = buildDfeSubDir(
       'CLIENTE',
@@ -31,7 +32,9 @@ describe('layout DF-e por direção (ENTRADA/SAIDA)', () => {
       'PDF',
       'SAIDA',
     )
-    expect(win(pdfSaida)).toBe('CLIENTE\\DEPARTAMENTOS\\FISCAL\\NF 55\\2026\\2026-12\\SAIDA\\PDF')
+    expect(win(pdfSaida)).toBe(
+      'CLIENTE\\DEPARTAMENTOS\\DEPARTAMENTO FISCAL\\NOTAS FISCAIS\\NF 55\\SAIDA\\PDF',
+    )
   })
 
   it('mantém o rótulo de modelo por serviço', () => {
@@ -44,9 +47,10 @@ describe('layout DF-e por direção (ENTRADA/SAIDA)', () => {
   })
 
   it('o PDF derivado do XML preserva a direção', () => {
-    const xml = 'CLIENTE\\DEPARTAMENTOS\\FISCAL\\NF 55\\2026\\2026-12\\ENTRADA\\XML\\NF N°123.xml'
+    const xml =
+      'CLIENTE\\DEPARTAMENTOS\\DEPARTAMENTO FISCAL\\NOTAS FISCAIS\\NF 55\\ENTRADA\\XML\\NF N°123.xml'
     expect(win(derivePdfRelativePath(xml))).toBe(
-      'CLIENTE\\DEPARTAMENTOS\\FISCAL\\NF 55\\2026\\2026-12\\ENTRADA\\PDF\\NF N°123.pdf',
+      'CLIENTE\\DEPARTAMENTOS\\DEPARTAMENTO FISCAL\\NOTAS FISCAIS\\NF 55\\ENTRADA\\PDF\\NF N°123.pdf',
     )
   })
 

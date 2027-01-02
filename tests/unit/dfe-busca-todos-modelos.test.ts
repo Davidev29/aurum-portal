@@ -341,7 +341,14 @@ describe('Fluxo real — coleta NFS-e de tomadas e prestadas', () => {
 
       // Acervo canônico: documentos nas pastas ENTRADA e SAIDA.
       const pastasFiscais = readdirSync(
-        path.join(root, cliente.name, 'DEPARTAMENTOS', 'FISCAL', 'NFS-e'),
+        path.join(
+          root,
+          cliente.name,
+          'DEPARTAMENTOS',
+          'DEPARTAMENTO FISCAL',
+          'NOTAS FISCAIS',
+          'NFS-e',
+        ),
         { recursive: true },
       )
       expect(pastasFiscais.some((p) => String(p).includes('ENTRADA'))).toBe(true)

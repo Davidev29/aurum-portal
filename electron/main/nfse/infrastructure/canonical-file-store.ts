@@ -45,8 +45,10 @@ export function buildNfseRelativePath(input: CanonicalNfsePathInput): string {
   const fileName = sanitizeFileName(
     `NFS-E N° ${input.numero}.${input.extension.replace(/^\./, '')}`,
   )
+  // Mesmo padrão do DF-e: EMPRESA\DEPARTAMENTOS\DEPARTAMENTO FISCAL\NOTAS
+  // FISCAIS\NFS-e\<ENTRADA|SAIDA>\<AAAA>\<MM.AAAA>\<arquivo pelo número>.
   return assertSafeRelativePath(
-    `${client}\\${CLIENT_FOLDER_NAMES.departamentos}\\FISCAL\\NFS-e\\${year}\\${competence}\\${segmento}\\${fileName}`,
+    `${client}\\${CLIENT_FOLDER_NAMES.departamentos}\\DEPARTAMENTO FISCAL\\NOTAS FISCAIS\\NFS-e\\${segmento}\\${year}\\${competence}\\${fileName}`,
   )
 }
 
@@ -73,7 +75,7 @@ export function buildNfseEventoRelativePath(input: CanonicalNfseEventoPathInput)
   const sequencia = (input.sequencia ?? '000').replace(/[^\w-]/g, '').slice(0, 5)
   const fileName = sanitizeFileName(`EVENTO ${tipo} ${sequencia} - ${input.chaveNfse}.xml`)
   return assertSafeRelativePath(
-    `${client}\\${CLIENT_FOLDER_NAMES.departamentos}\\FISCAL\\NFS-e\\${year}\\${competence}\\${NFSE_DIRECAO_FOLDER[direcao]}\\EVENTOS\\${fileName}`,
+    `${client}\\${CLIENT_FOLDER_NAMES.departamentos}\\DEPARTAMENTO FISCAL\\NOTAS FISCAIS\\NFS-e\\${NFSE_DIRECAO_FOLDER[direcao]}\\${year}\\${competence}\\EVENTOS\\${fileName}`,
   )
 }
 

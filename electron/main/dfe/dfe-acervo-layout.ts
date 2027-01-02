@@ -12,9 +12,10 @@ import { assertSafeDfeWritePath } from './dfe-worker-protocol'
  * Reconciliação do layout do acervo DF-e no disco.
  *
  * Layout canônico (fonte: buildDfeSubDir):
- *   <CLIENTE>\DEPARTAMENTOS\FISCAL\<modelo>\<AAAA>\<AAAA-MM>\<ENTRADA|SAIDA>\<XML|PDF>\<arquivo>
+ *   <CLIENTE>\DEPARTAMENTOS\DEPARTAMENTO FISCAL\NOTAS FISCAIS\<modelo>\<ENTRADA|SAIDA>\<XML|PDF>\<arquivo>
  *
  * Versões antigas gravavam:
+ *   - <CLIENTE>\DEPARTAMENTOS\FISCAL\<modelo>\<AAAA>\<AAAA-MM>\<ENTRADA|SAIDA>\<XML|PDF>\<arquivo>
  *   - <CLIENTE>\...\<modelo>\<AAAA>\<AAAA-MM>\<XML|PDF>\<arquivo>   (sem direção)
  *   - dfe\<companyId>\<chave>.xml                                   (raiz legada)
  *
@@ -52,9 +53,15 @@ export function classifyDfeAcervoPath(relativePath: string): DfeAcervoPathKind {
     return parts.length >= 3 ? 'legacy-root' : 'other'
   }
   if (first.startsWith('.')) return 'other'
-  const fiscalIdx = parts.findIndex((p, i) => p === 'DEPARTAMENTOS' && parts[i + 1] === 'FISCAL')
+  const fiscalIdx = parts.findIndex(
+    (p, i) =>
+      p === 'DEPARTAMENTOS' &&
+      (parts[i + 1] === 'FISCAL' ||
+        (parts[i + 1] === 'DEPARTAMENTO FISCAL' && parts[i + 2] === 'NOTAS FISCAIS')),
+  )
   if (fiscalIdx < 0) return 'other'
-  const rest = parts.slice(fiscalIdx + 2)
+  const modeloOffset = parts[fiscalIdx + 1] === 'DEPARTAMENTO FISCAL' ? 3 : 2
+  const rest = parts.slice(fiscalIdx + modeloOffset)
   if (rest.length === 0 || !MODELOS_DFE.has(rest[0]!)) return 'other'
   return rest.some((p) => p === 'ENTRADA' || p === 'SAIDA') ? 'canonical' : 'legacy-fiscal'
 }
@@ -131,16 +138,20 @@ async function listModelDirs(rootPath: string): Promise<string[]> {
   for (const top of tops) {
     if (!top.isDirectory() || top.name.startsWith('.')) continue
     if (top.name === 'dfe' || top.name === 'dfe-inbox') continue
-    const fiscal = path.join(rootPath, top.name, 'DEPARTAMENTOS', 'FISCAL')
-    let modelos: Dirent[]
-    try {
-      modelos = await fs.readdir(fiscal, { withFileTypes: true })
-    } catch {
-      continue
-    }
-    for (const modelo of modelos) {
-      if (!modelo.isDirectory() || !MODELOS_DFE.has(modelo.name)) continue
-      out.push(path.join(fiscal, modelo.name))
+    for (const fiscal of [
+      path.join(rootPath, top.name, 'DEPARTAMENTOS', 'FISCAL'),
+      path.join(rootPath, top.name, 'DEPARTAMENTOS', 'DEPARTAMENTO FISCAL', 'NOTAS FISCAIS'),
+    ]) {
+      let modelos: Dirent[]
+      try {
+        modelos = await fs.readdir(fiscal, { withFileTypes: true })
+      } catch {
+        continue
+      }
+      for (const modelo of modelos) {
+        if (!modelo.isDirectory() || !MODELOS_DFE.has(modelo.name)) continue
+        out.push(path.join(fiscal, modelo.name))
+      }
     }
   }
   return out

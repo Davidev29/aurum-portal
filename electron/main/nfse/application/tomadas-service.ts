@@ -466,8 +466,10 @@ async function persistirTomada(
   // Lote só entrega DANFSe se for PDF de verdade (mesma checagem do
   // download); qualquer outro conteúdo é ignorado.
   if (pdfBytes && pdfBytes.slice(0, 4).toString('ascii') !== '%PDF') pdfBytes = null
+  // Sem API oficial de DANFSe (NT 008/2026), todo PDF é 'auxiliar' (local ou
+  // do lote); 'oficial' resta apenas como valor legado em acervos antigos.
   let pdfOrigem: 'oficial' | 'auxiliar' | null = pdfBytes
-    ? 'oficial'
+    ? 'auxiliar'
     : (anterior?.pdfOrigem ?? null)
 
   let xmlPath = anterior?.xmlRelativePath ?? null
@@ -489,25 +491,9 @@ async function persistirTomada(
     }
   }
 
-  // PDF padrão nacional: o DANFSe oficial do ADN, não o auxiliar gerado
-  // localmente. Busca quando o lote não trouxe o PDF ou quando o acervo só
-  // tem o auxiliar. Falha de rede não inventa documento: cai para o auxiliar.
-  if (!pdfBytes || (pdfOrigem === 'oficial' && anterior?.pdfOrigem !== 'oficial')) {
-    if (typeof ctx.gateway.obterDocumento === 'function') {
-      try {
-        const doc = await ctx.gateway.obterDocumento(tomada.chaveAcesso, 'pdf')
-        if (doc.status >= 200 && doc.status < 300) {
-          const oficial = decodeBase64(doc.bytesBase64)
-          if (oficial && oficial.slice(0, 4).toString('ascii') === '%PDF') {
-            pdfBytes = oficial
-            pdfOrigem = 'oficial'
-          }
-        }
-      } catch {
-        // melhor esforço: o XML fiscal segue válido
-      }
-    }
-  }
+  // DANFSe: a API oficial do ADN foi descontinuada (NT SE/CGNFS-e 008/2026);
+  // o PDF é sempre gerado localmente a partir do XML autorizado (abaixo).
+  // PDF que já vier no lote é aproveitado; nenhum endpoint morto é chamado.
 
   // Completa o par: arquiva o que chegou, ainda não estava guardado ou
   // estava no segmento errado (classificação corrigida).
@@ -526,10 +512,7 @@ async function persistirTomada(
       xmlHash = saved.sha256
     }
   }
-  if (
-    pdfBytes &&
-    (!pdfPath || precisaRealocar || (pdfOrigem === 'oficial' && anterior?.pdfOrigem !== 'oficial'))
-  ) {
+  if (pdfBytes && (!pdfPath || precisaRealocar)) {
     const saved = await arquivarDocumento(
       ctx.root,
       ctx.client.name,

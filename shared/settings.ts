@@ -99,6 +99,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   emailGoogleOAuthClientId: '',
   emailMicrosoftOAuthClientId: '',
   office: { ...DEFAULT_OFFICE_PROFILE },
+  officeCertificateId: null,
   letterhead: { ...DEFAULT_LETTERHEAD },
 }
 
@@ -242,6 +243,7 @@ export const appSettingsSchema = z.object({
   emailGoogleOAuthClientId: z.string().max(255),
   emailMicrosoftOAuthClientId: z.string().max(255),
   office: officeProfileSchema,
+  officeCertificateId: z.string().max(120).nullable(),
   letterhead: letterheadSettingsSchema,
 })
 

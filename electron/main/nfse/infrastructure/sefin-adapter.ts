@@ -392,32 +392,28 @@ export class SefinNacionalAdapter implements NfseGateway {
     if (!this.fetchImpl) {
       return { status: 404, bytesBase64: null, raw: { simulado: true, ambiente: this.ambiente } }
     }
-    // DANFSe (PDF): endpoint oficial ADN GET /danfse/{chave} (ref. saviski/nfse-nacional-mcp).
-    // XML: tenta SEFIN /nfse/{chave} e extrai nfseXmlGZipB64 se JSON.
-    const adnBase = SEFIN_ENVIRONMENTS[this.ambiente].adn
-    const url =
-      formato === 'pdf'
-        ? `${adnBase}/danfse/${encodeURIComponent(chave)}`
-        : `${this.resolveBaseUrl(this.ambiente)}/SefinNacional/nfse/${encodeURIComponent(chave)}`
+    // DANFSe (PDF): a API `GET /danfse/{chave}` do ADN foi descontinuada pelo
+    // governo (NT SE/CGNFS-e 008/2026). O PDF nasce do XML autorizado, gerado
+    // localmente — nunca de um endpoint que não existe mais.
+    if (formato === 'pdf') {
+      return {
+        status: 410,
+        bytesBase64: null,
+        raw: { motivo: 'danfse-endpoint-descontinuado', norma: 'NT SE/CGNFS-e 008/2026' },
+      }
+    }
+    // XML: consulta SEFIN /nfse/{chave} e extrai nfseXmlGZipB64 se JSON.
+    const url = `${this.resolveBaseUrl(this.ambiente)}/SefinNacional/nfse/${encodeURIComponent(chave)}`
     const ctrl = new AbortController()
     const t = setTimeout(() => ctrl.abort(), 20000)
     try {
       const res = await this.fetchImpl(url, {
         method: 'GET',
-        headers: {
-          Accept: formato === 'xml' ? 'application/json, application/xml' : 'application/pdf',
-        },
+        headers: { Accept: 'application/json, application/xml' },
         signal: ctrl.signal,
       })
       if (!res.ok) return { status: res.status, bytesBase64: null, raw: { httpStatus: res.status } }
       const buf = Buffer.from(await res.arrayBuffer())
-      if (formato === 'pdf') {
-        const ct = (res.headers.get('content-type') || '').toLowerCase()
-        if (ct.includes('application/pdf') || buf.slice(0, 4).toString('ascii') === '%PDF') {
-          return { status: res.status, bytesBase64: buf.toString('base64'), raw: null }
-        }
-        return { status: 502, bytesBase64: null, raw: { motivo: 'DANFSe não retornou PDF' } }
-      }
       // XML: pode ser JSON com nfseXmlGZipB64 ou XML direto
       const ct = (res.headers.get('content-type') || '').toLowerCase()
       if (ct.includes('json')) {

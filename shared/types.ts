@@ -102,8 +102,30 @@ export interface ClientPartner {
   document: string
   certificateId: string | null
   certificateLabel: string | null
+  /** active = sócio atual; unlinked = sócio desvinculado (histórico da empresa). */
+  status: 'active' | 'unlinked'
+  unlinkedAt: string | null
   createdAt: string
   updatedAt: string
+}
+
+export type PartnerFolderConflictResolution = 'keep-source' | 'keep-target' | 'keep-both'
+
+/** Arquivo em conflito na migração da pasta do sócio — aguarda decisão visual do operador. */
+export interface PartnerFolderConflict {
+  id: string
+  companyId: string
+  partnerId: string
+  partnerName: string
+  /** Caminho relativo à pasta do sócio (ex.: ARMAZENAMENTO\rg.pdf). */
+  relativePath: string
+  fileName: string
+  sourceSizeBytes: number
+  targetSizeBytes: number
+  status: 'pending' | 'resolved'
+  resolution: PartnerFolderConflictResolution | null
+  resolvedAt: string | null
+  createdAt: string
 }
 
 /** Saída gerada pelo sistema (PDF timbrado, CSV/JSON) rastreável na auditoria. */
@@ -885,6 +907,13 @@ export interface AppSettings {
   /** Dias até purgar metadados/trilha (padrão 1825 = 5 anos). */
   filesMetadataRetentionDays: number
   office: OfficeProfile
+  /**
+   * Certificado A1 da empresa responsável pelo sistema (a contabilidade).
+   * Quando marcado, o DF-e pode coletar em nome dos clientes que a
+   * contabilidade representa como procuradora (vínculo na distribuição),
+   * sem exigir o certificado próprio de cada cliente.
+   */
+  officeCertificateId: string | null
   letterhead: LetterheadSettings
   /** Módulo de e-mail habilitado (menu E-mail). */
   emailModuleEnabled: boolean

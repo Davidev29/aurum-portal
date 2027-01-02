@@ -20,7 +20,7 @@ function windowsRecord(
     document: '52998224725',
     documentType: 'CPF',
     notBefore: '2025-01-01T00:00:00.000Z',
-    notAfter: '2027-01-01T00:00:00.000Z',
+    notAfter: '2029-01-01T00:00:00.000Z',
     serialNumber: '01AC',
     hasPrivateKey: true,
     ...overrides,

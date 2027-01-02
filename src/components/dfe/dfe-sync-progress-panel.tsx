@@ -148,15 +148,30 @@ export function DfeSyncProgressPanel({
     ? Math.max(completedItemsCount, Math.min(processedCompanies, safeTotal))
     : safeTotal
   const activeConsulting = items.some((it) => it.state === 'consulting' || it.state === 'saving')
-  const progressPercent = isRunning
-    ? Math.min(
-        96,
-        Math.max(
-          8,
-          Math.round(((effectiveDone + (activeConsulting ? 0.45 : 0)) / safeTotal) * 100),
-        ),
-      )
-    : 100
+  // % REAL quando há cursor NSU: média do progresso verdadeiro das empresas
+  // (concluídas contam 100). Sem cursor amostrável, mantém a estimativa por
+  // empresas processadas — nunca inventa precisão que não existe.
+  const realPcts = items
+    .map((it) =>
+      it.state === 'completed' || it.state === 'throttled' || it.state === 'no_certificate'
+        ? 100
+        : it.nsuPct,
+    )
+    .filter((pct): pct is number => typeof pct === 'number')
+  const progressPercent = !isRunning
+    ? 100
+    : realPcts.length > 0
+      ? Math.min(99, Math.round(realPcts.reduce((sum, pct) => sum + pct, 0) / safeTotal))
+      : Math.min(
+          96,
+          Math.max(
+            8,
+            Math.round(((effectiveDone + (activeConsulting ? 0.45 : 0)) / safeTotal) * 100),
+          ),
+        )
+  const etaSeconds = items
+    .filter((it) => (it.state === 'consulting' || it.state === 'saving') && it.etaSeconds)
+    .reduce((max, it) => Math.max(max, it.etaSeconds ?? 0), 0)
 
   return (
     <section
@@ -216,6 +231,15 @@ export function DfeSyncProgressPanel({
             <span>XMLs salvos:</span>
             <strong className="pv-num font-bold text-[var(--pv-success)]">{totalSaved}</strong>
           </div>
+          {isRunning && etaSeconds > 0 ? (
+            <div className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--pv-border)] bg-[var(--pv-panel-2)] px-2.5 py-1 text-[11px] font-medium text-[var(--pv-muted)]">
+              <Clock className="h-3.5 w-3.5 text-[var(--pv-accent)]" aria-hidden />
+              <span>Previsão:</span>
+              <strong className="pv-num font-bold text-[var(--pv-text)]">
+                ~{Math.max(1, Math.ceil(etaSeconds / 60))} min
+              </strong>
+            </div>
+          ) : null}
           {!isRunning && (
             <Button
               size="icon-xs"
@@ -290,6 +314,15 @@ export function DfeSyncProgressPanel({
                 >
                   {ui.detailText}
                 </p>
+                {typeof item.nsuPct === 'number' &&
+                (item.state === 'consulting' || item.state === 'saving') ? (
+                  <p className="pv-num text-[11px] font-semibold text-[var(--pv-accent)]">
+                    {item.nsuPct}% coletado
+                    {item.etaSeconds
+                      ? ` · termina em ~${Math.max(1, Math.ceil(item.etaSeconds / 60))} min`
+                      : ''}
+                  </p>
+                ) : null}
               </div>
             )
           })}

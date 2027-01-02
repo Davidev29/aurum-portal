@@ -325,6 +325,13 @@ export function DfeBuscaNotasDialog({
                 Tudo: consulta incremental a partir do último NSU salvo, drenando o que houver.
               </p>
             )}
+            <p className="flex items-start gap-1.5 text-[11px] leading-relaxed text-[var(--pv-muted)]">
+              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+              Na primeira busca de uma empresa, a SEFAZ entrega somente os últimos 90 dias. Pode
+              levar alguns minutos por empresa; se o volume for grande, a coleta continua nas
+              próximas buscas de onde parou — e o painel mostra a porcentagem real e a previsão de
+              término enquanto baixa.
+            </p>
           </section>
 
           {erro ? (

@@ -255,10 +255,9 @@ describe('DF-e Worker Bot de Coleta e Integridade', () => {
       const expectedRelPath = path.join(
         'Comercio Destinatario LTDA',
         'DEPARTAMENTOS',
-        'FISCAL',
+        'DEPARTAMENTO FISCAL',
+        'NOTAS FISCAIS',
         'NF 55',
-        '2026',
-        '2026-01',
         'ENTRADA',
         'XML',
         `NF N°${numeroEsperado}.xml`,
@@ -328,10 +327,9 @@ describe('DF-e Worker Bot de Coleta e Integridade', () => {
       const legacySubDir = path.join(
         folder,
         'DEPARTAMENTOS',
-        'FISCAL',
+        'DEPARTAMENTO FISCAL',
+        'NOTAS FISCAIS',
         'NF 55',
-        '2026',
-        '2026-02',
         'XML',
       )
       const legacyXmlPath = path.join(dir, legacySubDir, buildDfeFileName('456', 'xml', '55'))
@@ -413,10 +411,9 @@ describe('DF-e Worker Bot de Coleta e Integridade', () => {
       const legacySubDir = path.join(
         folder,
         'DEPARTAMENTOS',
-        'FISCAL',
+        'DEPARTAMENTO FISCAL',
+        'NOTAS FISCAIS',
         'NF 55',
-        '2026',
-        '2026-02',
         'XML',
       )
       const stored = await saveRawXml(dir, client.id, CHAVE_NFE_2, xmlSaida, {
@@ -476,10 +473,9 @@ describe('DF-e Worker Bot de Coleta e Integridade', () => {
       const legacySubDir = path.join(
         folder,
         'DEPARTAMENTOS',
-        'FISCAL',
+        'DEPARTAMENTO FISCAL',
+        'NOTAS FISCAIS',
         'NF 55',
-        '2026',
-        '2026-02',
         'XML',
       )
       const legacyXmlPath = path.join(dir, legacySubDir, buildDfeFileName('456', 'xml', '55'))

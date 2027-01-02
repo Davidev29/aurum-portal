@@ -9,14 +9,19 @@ import type { Certificate } from '../../../shared/types'
 import type { VaultService } from '../vault/service'
 import type { AppDatabase } from '../db/database'
 import { clients } from '../db/schema'
+import { getSettings } from '../db/seed'
 import { exportPfxFromWindowsStore } from '../certificates/windows-store'
 import { isValidCNPJ } from '../../../shared/validation'
 
 export interface DfeTransport {
   fetchImpl: typeof fetch
   certificateId: string
-  /** CNPJ de 14 dígitos do titular do certificado usado na consulta DistDFe. */
+  /** CNPJ de 14 dígitos CONSULTADO na DistDFe (o da empresa coletada). */
   cnpj: string
+  /** CNPJ do titular do certificado, quando difere do consultado (procurador). */
+  holderCnpj?: string
+  /** Transporte montado com o certificado da contabilidade (empresa responsável). */
+  viaOffice?: boolean
   /**
    * Material PFX retido para assinatura XMLDSig de eventos (ciência).
    * Fica apenas em memória durante a sessão/sync — nunca logado ou persistido.
@@ -367,7 +372,30 @@ export async function resolveDfeTransportsAsync(
   const seenCertificateIds = new Set<string>()
   const seenCnpjs = new Set<string>()
 
-  for (const c of listDfeCertificateCandidates(db, companyId, nowMs)) {
+  // Procurador: certificado da contabilidade (empresa responsável pelo
+  // sistema, Configurações → Escritório). Entra DEPOIS dos próprios/vinculados
+  // da empresa: quem tem certificado continua usando o dele; sem o dele, a
+  // consulta sai com o certificado da contabilidade, mas consultando o CNPJ
+  // do cliente (a SEFAZ autoriza pelo vínculo de procuração na distribuição).
+  const candidates = listDfeCertificateCandidates(db, companyId, nowMs)
+  const officeIds = new Set<string>()
+  let clientCnpj = ''
+  try {
+    const company = db.select().from(clients).where(eq(clients.id, companyId)).get()
+    clientCnpj = onlyDfeDigits(company?.document)
+    const officeCertificateId = getSettings(db).officeCertificateId
+    if (officeCertificateId && !candidates.some((cert) => cert.id === officeCertificateId)) {
+      const office = listCertificates(db, {}).find((cert) => cert.id === officeCertificateId)
+      if (office && isUsableCertificate(office, nowMs)) {
+        candidates.push(office)
+        officeIds.add(office.id)
+      }
+    }
+  } catch {
+    // Settings/certificados ilegíveis: segue só com os candidatos da empresa.
+  }
+
+  for (const c of candidates) {
     if (!c?.id || seenCertificateIds.has(c.id)) continue
     let row
     try {
@@ -389,7 +417,16 @@ export async function resolveDfeTransportsAsync(
           const fetchImpl = createMtlsFetch({ pfx, passphrase })
           seenCnpjs.add(certCnpj)
           seenCertificateIds.add(c.id)
-          transports.push({ fetchImpl, certificateId: row.id, cnpj: certCnpj, pfx, passphrase })
+          const viaOffice = officeIds.has(c.id)
+          transports.push({
+            fetchImpl,
+            certificateId: row.id,
+            cnpj: viaOffice && clientCnpj.length === 14 ? clientCnpj : certCnpj,
+            holderCnpj: certCnpj,
+            viaOffice: viaOffice || undefined,
+            pfx,
+            passphrase,
+          })
           continue
         }
       } catch {
@@ -422,10 +459,13 @@ export async function resolveDfeTransportsAsync(
         )
         seenCnpjs.add(certCnpj)
         seenCertificateIds.add(c.id)
+        const viaOffice = officeIds.has(c.id)
         transports.push({
           fetchImpl,
           certificateId: row.id,
-          cnpj: certCnpj,
+          cnpj: viaOffice && clientCnpj.length === 14 ? clientCnpj : certCnpj,
+          holderCnpj: certCnpj,
+          viaOffice: viaOffice || undefined,
           // Cópia própria: o buffer do cache pode ser zerado na expiração sem
           // afetar o material retido para assinatura XMLDSig desta ronda.
           pfx: Buffer.from(exported.pfx),

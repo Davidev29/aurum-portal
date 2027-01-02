@@ -46,7 +46,7 @@ function seedWindowsCert(
       thumbprintSha1: thumbprintChar.repeat(40),
       thumbprintSha256: thumbprintChar.repeat(64),
       validFrom: '2026-01-01T00:00:00.000Z',
-      validTo: '2027-01-01T00:00:00.000Z',
+      validTo: '2029-01-01T00:00:00.000Z',
       source: 'windows',
       pfxEnc: null,
       pfxPasswordEnc: null,

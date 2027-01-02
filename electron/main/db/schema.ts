@@ -160,16 +160,51 @@ export const clientPartners = sqliteTable(
     certificateId: text('certificate_id').references(() => certificates.id, {
       onDelete: 'set null',
     }),
+    /** Preenchido ao desvincular: o vínculo vira histórico (sócio desvinculado), nunca é apagado. */
+    unlinkedAt: text('unlinked_at'),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },
   (table) => [
     uniqueIndex('client_partners_company_partner_unique').on(table.companyId, table.partnerId),
-    // Um CPF é sócio de no máximo uma empresa: evita o mesmo titular aparecer
-    // como sócio de várias PJ e ambiguidade no vínculo por CPF na importação.
-    uniqueIndex('client_partners_partner_unique').on(table.partnerId),
     index('client_partners_company_idx').on(table.companyId),
     index('client_partners_certificate_idx').on(table.certificateId),
+  ],
+)
+
+/**
+ * Conflito de arquivo na migração da pasta do sócio: mesmo caminho relativo,
+ * conteúdos diferentes. Nada é movido/sobrescrito até o operador decidir
+ * (manter o da empresa, o do sócio ou os dois com sufixo) — decisão auditada.
+ */
+export const partnerFolderConflicts = sqliteTable(
+  'partner_folder_conflicts',
+  {
+    id: text('id').primaryKey(),
+    companyId: text('company_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    partnerId: text('partner_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    /** Relativo à pasta antiga do sócio (ex.: ARMAZENAMENTO\rg.pdf). */
+    relativePath: text('relative_path').notNull(),
+    fileName: text('file_name').notNull(),
+    sourceSizeBytes: integer('source_size_bytes').notNull(),
+    targetSizeBytes: integer('target_size_bytes').notNull(),
+    sourceSha256: text('source_sha256').notNull(),
+    targetSha256: text('target_sha256').notNull(),
+    status: text('status', { enum: ['pending', 'resolved'] })
+      .notNull()
+      .default('pending'),
+    resolution: text('resolution', { enum: ['keep-source', 'keep-target', 'keep-both'] }),
+    resolvedAt: text('resolved_at'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    index('partner_folder_conflicts_company_idx').on(table.companyId),
+    index('partner_folder_conflicts_status_idx').on(table.status),
   ],
 )
 
@@ -1581,75 +1616,10 @@ export const dfeServiceNsuControl = sqliteTable(
 )
 
 /**
- * Cobertura fiscal de notas EMITIDAS (SAÍDA) por empresa × CNPJ × competência
- * (migração v38). Uma linha por mês: o worker autônomo de portal decide
- * solicitar/baixar/corrigir a partir deste estado — nunca de memória volátil.
- */
-export const dfeSaidaCoverage = sqliteTable(
-  'dfe_saida_coverage',
-  {
-    companyId: text('company_id')
-      .notNull()
-      .references(() => clients.id, { onDelete: 'cascade' }),
-    cnpj: text('cnpj').notNull(),
-    competencia: text('competencia').notNull(),
-    status: text('status').notNull().default('pendente'),
-    requestedAt: text('requested_at'),
-    downloadedAt: text('downloaded_at'),
-    attempts: integer('attempts').notNull().default(0),
-    nextRetryAt: text('next_retry_at'),
-    lastError: text('last_error'),
-    lastStep: text('last_step'),
-    lastOutcome: text('last_outcome'),
-    docsCount: integer('docs_count').notNull().default(0),
-    createdAt: text('created_at').notNull(),
-    updatedAt: text('updated_at').notNull(),
-  },
-  (table) => [
-    primaryKey({ columns: [table.companyId, table.cnpj, table.competencia] }),
-    index('dfe_saida_coverage_status_idx').on(table.status),
-    index('dfe_saida_coverage_company_idx').on(table.companyId),
-  ],
-)
-
-/**
  * Fila durável de recuperação de NF-e por CHAVE DE ACESSO (migração v43).
  * Cada linha é um pedido do usuário (colagem/importação de chaves): o
- * orquestrador tenta a distribuição por chave (consChNFe) e, quando a SEFAZ
- * recusa por ser nota emitida (cStat 641), encaminha a competência da chave
- * para a cobertura do portal DT-e. Nunca é estado volátil.
+ * orquestrador tenta a distribuição por chave (consChNFe). Nunca é estado volátil.
  */
-/**
- * Historico de execucoes da coleta de SAIDA (migracao v44). Uma linha por
- * tentativa/acao (solicitar/baixar/importar/captura/download) para rastreabilidade
- * completa na ferramenta. Append-only (nunca sobrescreve execucoes anteriores).
- */
-export const dfeSaidaRuns = sqliteTable(
-  'dfe_saida_runs',
-  {
-    id: text('id').primaryKey(),
-    companyId: text('company_id')
-      .notNull()
-      .references(() => clients.id, { onDelete: 'cascade' }),
-    cnpj: text('cnpj'),
-    competencia: text('competencia'),
-    action: text('action').notNull(),
-    origin: text('origin').notNull(),
-    status: text('status').notNull(),
-    reasonCode: text('reason_code'),
-    detail: text('detail'),
-    sessionId: text('session_id'),
-    docsImported: integer('docs_imported').notNull().default(0),
-    docsUpdated: integer('docs_updated').notNull().default(0),
-    docsRejected: integer('docs_rejected').notNull().default(0),
-    createdAt: text('created_at').notNull(),
-  },
-  (table) => [
-    index('dfe_saida_runs_company_idx').on(table.companyId, table.createdAt),
-    index('dfe_saida_runs_competencia_idx').on(table.companyId, table.competencia),
-  ],
-)
-
 export const dfeChaveJobs = sqliteTable(
   'dfe_chave_jobs',
   {
@@ -1684,109 +1654,6 @@ export const dfeChaveJobs = sqliteTable(
   ],
 )
 
-/**
- * Fila DEDICADA de download pelo portal da SEFAZ-CE (migração v46). Separada
- * de `dfe_chave_jobs` para não misturar a distribuição nacional com o portal:
- * o lease (locked_at/locked_until) garante um único download por chave e o
- * retry é agendado em next_retry_at. `source_ref` aponta para a origem
- * (pedido/lote do SIGA); `document_id` para o documento já importado.
- */
-export const dfePortalJobs = sqliteTable(
-  'dfe_portal_jobs',
-  {
-    id: text('id').primaryKey(),
-    companyId: text('company_id')
-      .notNull()
-      .references(() => clients.id, { onDelete: 'cascade' }),
-    cnpj: text('cnpj').notNull(),
-    chaveAcesso: text('chave_acesso').notNull(),
-    /** siga | siget | manual */
-    origem: text('origem').notNull().default('siga'),
-    /** pendente | baixando | importado | ja_arquivado | erro | requer-humano | cancelado */
-    status: text('status').notNull().default('pendente'),
-    attempts: integer('attempts').notNull().default(0),
-    nextRetryAt: text('next_retry_at'),
-    lastError: text('last_error'),
-    httpStatus: integer('http_status'),
-    documentId: text('document_id'),
-    sourceRef: text('source_ref'),
-    lockedAt: text('locked_at'),
-    lockedUntil: text('locked_until'),
-    createdAt: text('created_at').notNull(),
-    updatedAt: text('updated_at').notNull(),
-  },
-  (table) => [
-    uniqueIndex('dfe_portal_jobs_company_chave_unique').on(table.companyId, table.chaveAcesso),
-    index('dfe_portal_jobs_status_idx').on(table.status, table.nextRetryAt),
-    index('dfe_portal_jobs_company_idx').on(table.companyId, table.status),
-  ],
-)
-
-/**
- * Cursor da varredura do portal (SIGA) por empresa (migração v46): uma linha
- * por cliente com o último cursor lido, o resultado da última varredura e o
- * próximo horário permitido. `status`: aguardando | executando | erro.
- */
-export const dfePortalScans = sqliteTable(
-  'dfe_portal_scans',
-  {
-    companyId: text('company_id')
-      .primaryKey()
-      .references(() => clients.id, { onDelete: 'cascade' }),
-    cnpj: text('cnpj'),
-    status: text('status').notNull().default('aguardando'),
-    cursor: text('cursor'),
-    lastScanAt: text('last_scan_at'),
-    nextScanAt: text('next_scan_at'),
-    attempts: integer('attempts').notNull().default(0),
-    lastError: text('last_error'),
-    updatedAt: text('updated_at').notNull(),
-  },
-  (table) => [index('dfe_portal_scans_status_idx').on(table.status, table.nextScanAt)],
-)
-
-export const dfeSigaCompetencias = sqliteTable(
-  'dfe_siga_competencias',
-  {
-    id: text('id').primaryKey(),
-    companyId: text('company_id')
-      .notNull()
-      .references(() => clients.id, { onDelete: 'cascade' }),
-    cnpj: text('cnpj').notNull(),
-    modelo: text('modelo').notNull(),
-    competencia: text('competencia').notNull(),
-    /** SAIDA (emitidas pela empresa) | ENTRADA (destinadas à empresa). */
-    tipoOperacao: text('tipo_operacao').notNull().default('SAIDA'),
-    status: text('status').notNull().default('pendente'),
-    origem: text('origem').notNull().default('automatico'),
-    attempts: integer('attempts').notNull().default(0),
-    nextRetryAt: text('next_retry_at'),
-    lastError: text('last_error'),
-    chaves: integer('chaves').notNull().default(0),
-    enfileiradas: integer('enfileiradas').notNull().default(0),
-    documentadas: integer('documentadas').notNull().default(0),
-    lockedAt: text('locked_at'),
-    lockedUntil: text('locked_until'),
-    createdAt: text('created_at').notNull(),
-    updatedAt: text('updated_at').notNull(),
-  },
-  (table) => [
-    uniqueIndex('dfe_siga_competencias_unique').on(
-      table.companyId,
-      table.modelo,
-      table.competencia,
-      table.tipoOperacao,
-    ),
-    index('dfe_siga_competencias_status_idx').on(table.status, table.nextRetryAt),
-    index('dfe_siga_competencias_company_idx').on(table.companyId, table.status),
-  ],
-)
-
-/**
- * Agenda durável da verificação de status (consSitNFe) por empresa × chave ×
- * ambiente (v53). `situacao` é o veredito da última consulta; `proxima_consulta_at`
- * é a próxima janela (nula = terminal). O lease evita duas lanes na mesma chave.
- */
 export const dfeStatusChecks = sqliteTable(
   'dfe_status_checks',
   {
@@ -2137,18 +2004,8 @@ export type DfeInboxItemRow = typeof dfeInboxItems.$inferSelect
 export type NewDfeInboxItemRow = typeof dfeInboxItems.$inferInsert
 export type DfeQuarantineRow = typeof dfeQuarantine.$inferSelect
 export type NewDfeQuarantineRow = typeof dfeQuarantine.$inferInsert
-export type DfeSaidaCoverageRow = typeof dfeSaidaCoverage.$inferSelect
-export type DfeSaidaRunRow = typeof dfeSaidaRuns.$inferSelect
-export type NewDfeSaidaRunRow = typeof dfeSaidaRuns.$inferInsert
-export type NewDfeSaidaCoverageRow = typeof dfeSaidaCoverage.$inferInsert
 export type DfeChaveJobRow = typeof dfeChaveJobs.$inferSelect
 export type NewDfeChaveJobRow = typeof dfeChaveJobs.$inferInsert
-export type DfePortalJobRow = typeof dfePortalJobs.$inferSelect
-export type NewDfePortalJobRow = typeof dfePortalJobs.$inferInsert
-export type DfePortalScanRow = typeof dfePortalScans.$inferSelect
-export type NewDfePortalScanRow = typeof dfePortalScans.$inferInsert
-export type DfeSigaCompetenciaRow = typeof dfeSigaCompetencias.$inferSelect
-export type NewDfeSigaCompetenciaRow = typeof dfeSigaCompetencias.$inferInsert
 export type DfeStatusCheckRow = typeof dfeStatusChecks.$inferSelect
 export type NewDfeStatusCheckRow = typeof dfeStatusChecks.$inferInsert
 export type DfeJobRow = typeof dfeJobs.$inferSelect
@@ -2286,24 +2143,6 @@ export const dfeLeases = sqliteTable(
 )
 
 /**
- * Estado durável da recuperação de sessão SIGA por empresa (camadas L1–L4):
- * sobrevive a reinício do app, guarda backoff, ciclos e época para não
- * martelar o portal nem perder o orçamento entre ticks.
- */
-export const dfeSigaRecuperacao = sqliteTable('dfe_siga_recuperacao', {
-  companyId: text('company_id').primaryKey().notNull(),
-  fase: text('fase').notNull().default('sadio'),
-  /** Classe estável da última falha (SESSAO, CERTIFICADO, CAPTCHA, THROTTLE, CONTRATO...). */
-  classe: text('classe'),
-  motivo: text('motivo'),
-  ciclos: integer('ciclos').notNull().default(0),
-  epoca: integer('epoca').notNull().default(0),
-  proximaEm: text('proxima_em').notNull(),
-  ultimoSucessoEm: text('ultimo_sucesso_em'),
-  atualizadoEm: text('atualizado_em').notNull(),
-})
-
-/**
  * Histórico append-only por tentativa das filas fiscais (v68). Os contadores
  * `attempts` continuam nas filas; aqui fica a trilha de cada transição, imutável
  * por trigger (sem UPDATE/DELETE), para nunca perder o porquê de um estado.
@@ -2341,7 +2180,5 @@ export type DfeOrcamentoRow = typeof dfeOrcamentos.$inferSelect
 export type NewDfeOrcamentoRow = typeof dfeOrcamentos.$inferInsert
 export type DfeLeaseRow = typeof dfeLeases.$inferSelect
 export type NewDfeLeaseRow = typeof dfeLeases.$inferInsert
-export type DfeSigaRecuperacaoRow = typeof dfeSigaRecuperacao.$inferSelect
-export type NewDfeSigaRecuperacaoRow = typeof dfeSigaRecuperacao.$inferInsert
 export type DfeFilaTentativaRow = typeof dfeFilaTentativas.$inferSelect
 export type NewDfeFilaTentativaRow = typeof dfeFilaTentativas.$inferInsert

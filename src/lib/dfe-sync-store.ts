@@ -24,6 +24,45 @@ export interface DfeCnpjSyncTrackerItem {
   qtdDocumentos: number
   qtdEventos: number
   statusDetail?: string
+  /** % REAL da drenagem NSU desta empresa (cursor), nunca heurística. */
+  nsuPct?: number | null
+  /** Estimativa de segundos restantes pela taxa observada nesta empresa. */
+  etaSeconds?: number | null
+  /** Início observado da drenagem (base da taxa do ETA). */
+  startedAtMs?: number
+}
+
+/** % real da drenagem: quanto do intervalo [start, max] o cursor já cobriu. */
+export function nsuProgressPct(
+  startNsu: string | undefined,
+  ultNsu: string | undefined,
+  maxNsu: string | undefined,
+): number | null {
+  if (!startNsu || !ultNsu || !maxNsu) return null
+  const start = Number(startNsu)
+  const ult = Number(ultNsu)
+  const max = Number(maxNsu)
+  if (![start, ult, max].every(Number.isFinite) || max <= start) return null
+  return Math.min(100, Math.max(0, Math.round(((ult - start) / (max - start)) * 100)))
+}
+
+/** ETA pela taxa observada: tempo decorrido × (restante ÷ já percorrido). */
+export function estimateEtaSeconds(input: {
+  startedAtMs: number
+  nowMs: number
+  startNsu: string | undefined
+  ultNsu: string | undefined
+  maxNsu: string | undefined
+}): number | null {
+  const start = Number(input.startNsu)
+  const ult = Number(input.ultNsu)
+  const max = Number(input.maxNsu)
+  if (![start, ult, max].every(Number.isFinite)) return null
+  const done = ult - start
+  const remaining = max - ult
+  const elapsedSeconds = (input.nowMs - input.startedAtMs) / 1000
+  if (done <= 0 || remaining <= 0 || elapsedSeconds <= 0) return remaining <= 0 ? 0 : null
+  return Math.round(elapsedSeconds * (remaining / done))
 }
 
 /**
@@ -41,6 +80,9 @@ export interface DfeSyncProgressInput {
   currentCnpj?: string
   locatedCount?: number
   savedCount?: number
+  ultNsu?: string
+  maxNsu?: string
+  startNsu?: string
   totalCompanies?: number
   currentCompanyIndex?: number
   processedCompanies?: number
@@ -155,12 +197,27 @@ export const useDfeSyncStore = create<DfeSyncState>((set, get) => ({
                   : stage === 'completed'
                     ? 'completed'
                     : 'consulting'
+          const startedAtMs = it.startedAtMs ?? Date.now()
+          const nsuPct = nsuProgressPct(ev.startNsu, ev.ultNsu, ev.maxNsu) ?? it.nsuPct ?? null
+          const etaSeconds =
+            estimateEtaSeconds({
+              startedAtMs,
+              nowMs: Date.now(),
+              startNsu: ev.startNsu,
+              ultNsu: ev.ultNsu,
+              maxNsu: ev.maxNsu,
+            }) ??
+            it.etaSeconds ??
+            null
           return {
             ...it,
             companyName: targetName || it.companyName,
             cnpj: targetCnpj || it.cnpj,
             state: nextState as DfeCnpjSyncTrackerItem['state'],
             cStat: ev.cStat ?? it.cStat,
+            nsuPct: nextState === 'completed' && nsuPct === null ? 100 : nsuPct,
+            etaSeconds: nextState === 'completed' ? 0 : etaSeconds,
+            startedAtMs,
             qtdDocumentos:
               stage === 'saving'
                 ? Math.max(it.qtdDocumentos, ev.savedCount ?? ev.locatedCount ?? 0)
