@@ -613,11 +613,13 @@ export function startPartnerMirrorWorker(deps: FilesHandlerDeps): void {
   if (partnerMirrorStarted) return
   partnerMirrorStarted = true
   const run = async (): Promise<void> => {
-    if (partnerMirrorRunning || !deps.isVaultUnlocked()) return
-    const settings = deps.getSettings()
-    if (settings.filesModuleEnabled !== true || !settings.filesRoot) return
-    partnerMirrorRunning = true
+    // Tudo dentro do try: este worker roda por timer e NUNCA pode vazar uma
+    // rejeição assíncrona (nem com deps de teste/incompletos).
     try {
+      if (partnerMirrorRunning || !deps.isVaultUnlocked()) return
+      const settings = deps.getSettings()
+      if (settings.filesModuleEnabled !== true || !settings.filesRoot) return
+      partnerMirrorRunning = true
       const service = createClientFoldersService({
         db: deps.db,
         getSettings: () => deps.getSettings(),
@@ -640,11 +642,11 @@ export function startPartnerMirrorWorker(deps: FilesHandlerDeps): void {
       partnerMirrorRunning = false
     }
   }
-  const boot = setTimeout(() => void run(), 8_000)
+  const boot = setTimeout(() => void run().catch(() => undefined), 8_000)
   if (typeof boot === 'object' && 'unref' in boot) {
     ;(boot as unknown as { unref: () => void }).unref?.()
   }
-  const interval = setInterval(() => void run(), 60_000)
+  const interval = setInterval(() => void run().catch(() => undefined), 60_000)
   if (typeof interval === 'object' && 'unref' in interval) {
     ;(interval as unknown as { unref: () => void }).unref?.()
   }
