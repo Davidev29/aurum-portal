@@ -93,6 +93,16 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # O ícone é versionado (build/icon.ico); sem ele o instalador sai com
+      # a identidade padrão do Electron. Falha cedo, antes do build caro.
+      - name: Check app icon
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'build/icon.ico')) {
+            Write-Error 'build/icon.ico ausente — rode node scripts/build-icon.mjs e versione o arquivo.'
+            exit 1
+          }
+
       - name: Build
         run: npm run build
 
@@ -101,7 +111,8 @@ jobs:
       - name: Package directory build
         run: npx electron-builder --dir
 
-      # Gate N4: o bundle de produção não pode conter "autopilot".
+      # Gate de release: bundle sem "autopilot", ícone presente e pacote
+      # --dir completo e sem arquivos de segredo.
       - name: Verify release gate
         run: node scripts/verify-release.mjs
 
@@ -110,5 +121,19 @@ jobs:
         with:
           name: aurumbit-portal-win-x64-dir
           path: dist/win-unpacked/**/*
+          if-no-files-found: error
+          retention-days: 14
+
+      # Instalador NSIS: é o artefato distribuído pela plataforma própria da
+      # Aurum Bit. Sem assinatura de código por ora (SmartScreen esperado);
+      # assinar quando houver certificado — ver electron-builder.yml.
+      - name: Build NSIS installer
+        run: npx electron-builder --win nsis
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v7
+        with:
+          name: aurumbit-portal-win-x64-setup
+          path: dist/*-setup.exe
           if-no-files-found: error
           retention-days: 14
