@@ -33,7 +33,7 @@ import { buscarNovasNotas, type BuscaNotasOpcoes } from '@/lib/busca-notas'
 import { useBuscaNotasStore } from '@/lib/busca-notas-store'
 import { setSearchParams, useSearchParam } from '@/lib/hooks'
 import { useClients, useSettings } from '@/lib/queries'
-import { StorageRootWarning } from '@/components/files/storage-root-warning'
+import { StorageRootSetupDialog } from '@/components/files/storage-root-setup-dialog'
 import { formatDocumentMasked } from '@/lib/utils'
 
 const AbaNFe = dynamic(() => loadAbaNfe().then((m) => m.AbaNFe), {
@@ -147,6 +147,13 @@ export default function CentralNotasFiscaisPage() {
 
   const [relatorioOpen, setRelatorioOpen] = React.useState(false)
   const [buscaOpen, setBuscaOpen] = React.useState(false)
+
+  // Único aviso de diretório da Central: um modal (nada de banners empilhados
+  // do shell + página + aba). Abre a cada entrada enquanto nenhum diretório
+  // foi configurado; "Agora não" fecha só nesta visita.
+  const missingFilesRoot = settings !== undefined && !settings.filesRoot
+  const [storageSetupDismissed, setStorageSetupDismissed] = React.useState(false)
+  const storageSetupOpen = missingFilesRoot && !storageSetupDismissed
   const queryClient = useQueryClient()
 
   // Busca de novas notas (todos os modelos): abre o diálogo de opções
@@ -576,7 +583,6 @@ export default function CentralNotasFiscaisPage() {
 
   const content = (
     <>
-      {!settings?.filesRoot ? <StorageRootWarning className="mb-4" /> : null}
       {tabsBar}
       {body}
     </>
@@ -600,6 +606,12 @@ export default function CentralNotasFiscaisPage() {
         initialCompanyId={clientId}
         running={buscaRunning}
         onConfirm={handleConfirmBusca}
+      />
+      <StorageRootSetupDialog
+        open={storageSetupOpen}
+        onOpenChange={(open) => {
+          if (!open) setStorageSetupDismissed(true)
+        }}
       />
     </AppShell>
   )

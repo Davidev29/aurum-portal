@@ -336,7 +336,10 @@ export function AppShellChrome({
               : 'min-h-0 flex-1 overflow-y-auto pv-scroll'
           }
         >
-          {!hasFilesRoot ? <StorageRootWarning className="mb-4" compact /> : null}
+          {/* Na Central de notas o aviso é um modal próprio (um só, sem empilhar). */}
+          {!hasFilesRoot && !pathname?.startsWith('/central-notas-fiscais') ? (
+            <StorageRootWarning className="mb-4" compact />
+          ) : null}
           <PageTransition fullHeight={fullHeight}>{children}</PageTransition>
         </div>
       </main>
