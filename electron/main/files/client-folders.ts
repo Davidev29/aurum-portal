@@ -1,7 +1,8 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { eq } from 'drizzle-orm'
+import { randomUUID } from 'node:crypto'
+import { and, eq } from 'drizzle-orm'
 import { IPC } from '../../../shared/contracts'
 import {
   CLIENT_FOLDER_NAMES,
@@ -15,7 +16,12 @@ import {
   type RootPreview,
   type RootPreviewClient,
 } from '../../../shared/client-folders'
-import type { AppSettings, FileEntry } from '../../../shared/types'
+import type {
+  AppSettings,
+  FileEntry,
+  PartnerFolderConflict,
+  PartnerFolderConflictResolution,
+} from '../../../shared/types'
 import { AppError, asAppError, fileAppError } from '../errors'
 import { getClient, listClients } from '../db/repositories/clients'
 import { listPartnerClientIds, listPartners } from '../db/repositories/client-partners'
@@ -26,6 +32,7 @@ import {
   documentJobs,
   documentTemplates,
   generatedArtifacts,
+  partnerFolderConflicts,
   protocolRecords,
 } from '../db/schema'
 import type { AppDatabase } from '../db/database'
@@ -63,9 +70,32 @@ export interface AttachDocumentInput {
 
 export type ClientFoldersProgress = (event: ClientFoldersProgressEvent) => void
 
+export interface PartnerFolderMigrationReport {
+  movedFiles: number
+  /** Conflitos pendentes deste par empresa+sócio após a migração. */
+  conflicts: number
+  from: string | null
+  to: string
+}
+
+export interface PartnerMirrorReport {
+  copied: number
+  /** Sócios com mais de uma empresa ativa avaliados. */
+  partners: number
+}
+
 export interface ClientFoldersService {
   ensureAll(onProgress?: ClientFoldersProgress): Promise<ClientFoldersSeedReport>
   ensureClient(clientId: string): Promise<ClientFoldersSeedReport>
+  /** Move a pasta pré-existente do sócio para dentro da empresa, sem perder arquivo. */
+  migratePartnerFolder(companyId: string, partnerId: string): Promise<PartnerFolderMigrationReport>
+  listPartnerFolderConflicts(companyId?: string): Promise<PartnerFolderConflict[]>
+  resolvePartnerFolderConflict(
+    id: string,
+    resolution: PartnerFolderConflictResolution,
+  ): Promise<PartnerFolderConflict>
+  /** Worker: espelha documentos do sócio entre todas as empresas dele. Idempotente. */
+  mirrorPartnerFolders(): Promise<PartnerMirrorReport>
   view(clientId: string): Promise<ClientFoldersView>
   /** Árvore já semeada de todos os clientes — somente leitura, sem I/O de escrita. */
   tree(): Promise<ClientFoldersTreeItem[]>
@@ -1083,6 +1113,429 @@ export function createClientFoldersService(deps: ClientFoldersDeps): ClientFolde
       return db.transaction((tx) => applyAdoption(tx as unknown as AppDatabase, plan))
     })
 
+  /* ---------------------------------------------------------------------
+   * Pasta do sócio: migração ao vincular, conflitos e espelhamento.
+   * Destino canônico: <empresa>\DOCUMENTAÇÃO SOCIAL\sócios\<Nome do sócio>.
+   * ------------------------------------------------------------------- */
+
+  const partnerDestRelative = (companyId: string, partnerId: string): string => {
+    const companyRow = db
+      .select()
+      .from(clientFolders)
+      .where(eq(clientFolders.clientId, companyId))
+      .get()
+    if (!companyRow) throw new AppError('CONFLICT', 'Pasta da empresa não localizada')
+    const partners = listPartners(db, companyId)
+    const names = partnerFolderNames(
+      partners.map((partner) => ({ id: partner.id, name: partner.partnerName })),
+    )
+    const partner = partners.find((item) => item.partnerId === partnerId)
+    if (!partner) throw new AppError('NOT_FOUND', 'Sócio não vinculado a esta empresa')
+    return joinSegments([
+      companyRow.relativePath,
+      CLIENT_FOLDER_NAMES.documentacaoSocial,
+      CLIENT_FOLDER_NAMES.socios,
+      names.get(partner.id) ?? sanitizeFileName(partner.partnerName),
+    ])
+  }
+
+  interface InventoriedFile {
+    /** Relativo à pasta inventariada, com separador do Windows. */
+    rel: string
+    size: number
+    sha256: string
+  }
+
+  const inventoryFiles = async (absDir: string): Promise<InventoriedFile[]> => {
+    const files: InventoriedFile[] = []
+    const walk = async (dir: string, prefix: string): Promise<void> => {
+      let entries: import('node:fs').Dirent[]
+      try {
+        entries = await fs.readdir(dir, { withFileTypes: true })
+      } catch {
+        return
+      }
+      for (const entry of entries) {
+        const rel = prefix ? `${prefix}\\${entry.name}` : entry.name
+        const full = path.win32.join(dir, entry.name)
+        if (entry.isDirectory()) await walk(full, rel)
+        else if (entry.isFile()) {
+          const stat = await fs.stat(full)
+          files.push({ rel, size: stat.size, sha256: await sha256File(full) })
+        }
+      }
+    }
+    await walk(absDir, '')
+    return files.sort((a, b) => a.rel.localeCompare(b.rel))
+  }
+
+  const suffixedFileName = (fileName: string, occurrence: number): string => {
+    const ext = path.win32.extname(fileName)
+    const stem = ext ? fileName.slice(0, -ext.length) : fileName
+    return `${stem} (${occurrence})${ext}`
+  }
+
+  const pendingConflicts = (companyId: string, partnerId: string) =>
+    db
+      .select()
+      .from(partnerFolderConflicts)
+      .where(
+        and(
+          eq(partnerFolderConflicts.companyId, companyId),
+          eq(partnerFolderConflicts.partnerId, partnerId),
+          eq(partnerFolderConflicts.status, 'pending'),
+        ),
+      )
+      .all()
+
+  /** Sem pendências e sem arquivos na origem: remove a pasta solta e o mapeamento. */
+  const finalizePartnerSource = async (
+    rootPath: string,
+    companyId: string,
+    partnerId: string,
+  ): Promise<void> => {
+    if (pendingConflicts(companyId, partnerId).length > 0) return
+    const sourceRow = db
+      .select()
+      .from(clientFolders)
+      .where(eq(clientFolders.clientId, partnerId))
+      .get()
+    if (!sourceRow) return
+    const sourceAbs = resolveContainedPath(rootPath, sourceRow.relativePath)
+    const remaining = await inventoryFiles(sourceAbs)
+    if (remaining.length > 0) return
+    await fs.rm(sourceAbs, { recursive: true, force: true })
+    db.delete(clientFolders).where(eq(clientFolders.clientId, partnerId)).run()
+  }
+
+  const migratePartnerFolderUnlocked = async (
+    companyId: string,
+    partnerId: string,
+  ): Promise<PartnerFolderMigrationReport> => {
+    const { root } = assertReady(deps)
+    await ensureClientUnlocked(companyId)
+    const destRel = partnerDestRelative(companyId, partnerId)
+    const sourceRow = db
+      .select()
+      .from(clientFolders)
+      .where(eq(clientFolders.clientId, partnerId))
+      .get()
+    if (!sourceRow) {
+      return {
+        movedFiles: 0,
+        conflicts: pendingConflicts(companyId, partnerId).length,
+        from: null,
+        to: destRel,
+      }
+    }
+    const sourceRel = sourceRow.relativePath
+    if (relativePathKey(sourceRel) === relativePathKey(destRel)) {
+      return { movedFiles: 0, conflicts: 0, from: sourceRel, to: destRel }
+    }
+    const sourceAbs = resolveContainedPath(root.path, sourceRel)
+    const inventory = (await exists(sourceAbs)) ? await inventoryFiles(sourceAbs) : []
+    const movedChanges: TrackedPathChange[] = []
+    let movedFiles = 0
+
+    for (const file of inventory) {
+      const fromRel = joinSegments([sourceRel, file.rel])
+      const toRel = joinSegments([destRel, file.rel])
+      const targetAbs = resolveContainedPath(root.path, toRel)
+      if (!(await exists(targetAbs))) {
+        await fs.mkdir(path.win32.dirname(targetAbs), { recursive: true })
+        await fs.rename(resolveContainedPath(root.path, fromRel), targetAbs)
+        // Validação pós-movimento: o arquivo chegou íntegro ao destino.
+        if ((await sha256File(targetAbs)) !== file.sha256) {
+          throw new AppError('CONFLICT', 'Arquivo do sócio não conferiu após a migração')
+        }
+        movedFiles += 1
+        movedChanges.push({ clientId: partnerId, from: fromRel, to: toRel })
+        continue
+      }
+      const targetSha = await sha256File(targetAbs)
+      if (targetSha === file.sha256) {
+        await fs.rm(resolveContainedPath(root.path, fromRel), { force: true })
+        movedFiles += 1
+        movedChanges.push({ clientId: partnerId, from: fromRel, to: toRel })
+        continue
+      }
+      // Mesmo caminho, conteúdos diferentes: nada se move até o operador decidir.
+      const already = pendingConflicts(companyId, partnerId).some(
+        (row) => relativePathKey(row.relativePath) === relativePathKey(file.rel),
+      )
+      if (!already) {
+        const now = nowIso()
+        db.insert(partnerFolderConflicts)
+          .values({
+            id: randomUUID(),
+            companyId,
+            partnerId,
+            relativePath: file.rel,
+            fileName: path.win32.basename(file.rel),
+            sourceSizeBytes: file.size,
+            targetSizeBytes: (await fs.stat(targetAbs)).size,
+            sourceSha256: file.sha256,
+            targetSha256: targetSha,
+            status: 'pending',
+            resolution: null,
+            resolvedAt: null,
+            createdAt: now,
+            updatedAt: now,
+          })
+          .run()
+        deps.audit({
+          type: 'files.partner_folder_conflict_created',
+          entity: 'settings',
+          entityId: companyId,
+          clientId: partnerId,
+          resource: deps.resource(toRel),
+          sha256: file.sha256,
+          outcome: 'success',
+          correlationId: companyId,
+          actorType: 'system',
+        })
+      }
+    }
+
+    if (movedChanges.length > 0) {
+      db.transaction((tx) => {
+        rewriteTrackedPathsForChanges(tx as unknown as AppDatabase, movedChanges)
+      })
+    }
+    await finalizePartnerSource(root.path, companyId, partnerId)
+    const conflicts = pendingConflicts(companyId, partnerId).length
+    if (movedFiles > 0) {
+      deps.audit({
+        type: 'files.partner_folder_migrated',
+        entity: 'settings',
+        entityId: companyId,
+        clientId: partnerId,
+        resource: deps.resource(destRel),
+        outcome: 'success',
+        correlationId: companyId,
+        actorType: 'system',
+      })
+      deps.broadcast?.(IPC.events.filesChanged, undefined)
+    }
+    return { movedFiles, conflicts, from: sourceRel, to: destRel }
+  }
+
+  const mapConflict = (row: typeof partnerFolderConflicts.$inferSelect): PartnerFolderConflict => {
+    const partner = getClient(db, row.partnerId)
+    return {
+      id: row.id,
+      companyId: row.companyId,
+      partnerId: row.partnerId,
+      partnerName: partner?.name ?? '',
+      relativePath: row.relativePath,
+      fileName: row.fileName,
+      sourceSizeBytes: row.sourceSizeBytes,
+      targetSizeBytes: row.targetSizeBytes,
+      status: row.status,
+      resolution: row.resolution ?? null,
+      resolvedAt: row.resolvedAt ?? null,
+      createdAt: row.createdAt,
+    }
+  }
+
+  const listPartnerFolderConflictsUnlocked = async (
+    companyId?: string,
+  ): Promise<PartnerFolderConflict[]> => {
+    assertReady(deps)
+    const rows = companyId
+      ? db
+          .select()
+          .from(partnerFolderConflicts)
+          .where(eq(partnerFolderConflicts.companyId, companyId))
+          .all()
+      : db.select().from(partnerFolderConflicts).all()
+    return rows
+      .filter((row) => row.status === 'pending')
+      .map(mapConflict)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+  }
+
+  const resolvePartnerFolderConflictUnlocked = async (
+    id: string,
+    resolution: PartnerFolderConflictResolution,
+  ): Promise<PartnerFolderConflict> => {
+    const { root } = assertReady(deps)
+    const row = db
+      .select()
+      .from(partnerFolderConflicts)
+      .where(eq(partnerFolderConflicts.id, id))
+      .get()
+    if (!row) throw new AppError('NOT_FOUND', 'Conflito de arquivo não encontrado')
+    if (row.status === 'resolved') return mapConflict(row)
+
+    const sourceRow = db
+      .select()
+      .from(clientFolders)
+      .where(eq(clientFolders.clientId, row.partnerId))
+      .get()
+    if (!sourceRow) throw new AppError('CONFLICT', 'Pasta de origem do sócio não localizada')
+    const destRel = partnerDestRelative(row.companyId, row.partnerId)
+    const sourceRel = joinSegments([sourceRow.relativePath, row.relativePath])
+    const targetRel = joinSegments([destRel, row.relativePath])
+    const sourceAbs = resolveContainedPath(root.path, sourceRel)
+    const targetAbs = resolveContainedPath(root.path, targetRel)
+    if (!(await exists(sourceAbs))) {
+      throw new AppError('NOT_FOUND', 'Arquivo de origem do conflito não está mais no disco')
+    }
+
+    // O arquivo preterido nunca é apagado: vai para a quarentena reservada,
+    // fora da arquitetura de pastas, com a decisão registrada na auditoria.
+    const quarantineRel = joinSegments(['.quarantine', 'partner-conflicts', row.id, row.fileName])
+    const quarantineAbs = resolveContainedPath(root.path, quarantineRel)
+    let finalTargetRel = targetRel
+
+    if (resolution === 'keep-both') {
+      const dirRel = path.win32.dirname(row.relativePath)
+      for (let occurrence = 2; ; occurrence += 1) {
+        const candidateName = suffixedFileName(row.fileName, occurrence)
+        const candidateRel = joinSegments([
+          destRel,
+          ...(dirRel === '.' ? [] : [dirRel]),
+          candidateName,
+        ])
+        if (!(await exists(resolveContainedPath(root.path, candidateRel)))) {
+          finalTargetRel = candidateRel
+          break
+        }
+      }
+      const finalAbs = resolveContainedPath(root.path, finalTargetRel)
+      await fs.mkdir(path.win32.dirname(finalAbs), { recursive: true })
+      await fs.rename(sourceAbs, finalAbs)
+    } else if (resolution === 'keep-source') {
+      await fs.mkdir(path.win32.dirname(quarantineAbs), { recursive: true })
+      if (await exists(targetAbs)) await fs.rename(targetAbs, quarantineAbs)
+      await fs.mkdir(path.win32.dirname(targetAbs), { recursive: true })
+      await fs.rename(sourceAbs, targetAbs)
+    } else {
+      // keep-target: o arquivo do sócio sai da arquitetura para a quarentena.
+      await fs.mkdir(path.win32.dirname(quarantineAbs), { recursive: true })
+      await fs.rename(sourceAbs, quarantineAbs)
+    }
+
+    const now = nowIso()
+    db.transaction((tx) => {
+      rewriteTrackedPathsForChanges(tx as unknown as AppDatabase, [
+        { clientId: row.partnerId, from: sourceRel, to: finalTargetRel },
+      ])
+      tx.update(partnerFolderConflicts)
+        .set({ status: 'resolved', resolution, resolvedAt: now, updatedAt: now })
+        .where(eq(partnerFolderConflicts.id, row.id))
+        .run()
+    })
+    deps.audit({
+      type: 'files.partner_folder_conflict_resolved',
+      entity: 'settings',
+      entityId: row.companyId,
+      clientId: row.partnerId,
+      resource: deps.resource(finalTargetRel),
+      sha256: row.sourceSha256,
+      outcome: 'success',
+      correlationId: row.id,
+      actorType: 'operator',
+    })
+    await finalizePartnerSource(root.path, row.companyId, row.partnerId)
+    deps.broadcast?.(IPC.events.filesChanged, undefined)
+    const updated = db
+      .select()
+      .from(partnerFolderConflicts)
+      .where(eq(partnerFolderConflicts.id, row.id))
+      .get()
+    return mapConflict(updated!)
+  }
+
+  /**
+   * Worker de espelhamento: para cada sócio ativo em 2+ empresas, copia o que
+   * falta entre as pastas dele (por hash — nunca sobrescreve; nome ocupado por
+   * conteúdo diferente ganha sufixo). Idempotente: convergido, copia 0.
+   */
+  const mirrorPartnerFoldersUnlocked = async (): Promise<PartnerMirrorReport> => {
+    const { root } = assertReady(deps)
+    const active = listPartners(db)
+    const byPartner = new Map<string, string[]>()
+    for (const partner of active) {
+      const list = byPartner.get(partner.partnerId) ?? []
+      list.push(partner.companyId)
+      byPartner.set(partner.partnerId, list)
+    }
+    let copied = 0
+    let partners = 0
+    for (const [partnerId, companyIds] of byPartner) {
+      if (companyIds.length < 2) continue
+      partners += 1
+      const folders: string[] = []
+      for (const companyId of companyIds) {
+        await ensureClientUnlocked(companyId)
+        folders.push(partnerDestRelative(companyId, partnerId))
+      }
+      const inventories = new Map<string, InventoriedFile[]>()
+      for (const folder of folders) {
+        inventories.set(folder, await inventoryFiles(resolveContainedPath(root.path, folder)))
+      }
+      for (const fromFolder of folders) {
+        for (const toFolder of folders) {
+          if (fromFolder === toFolder) continue
+          const target = inventories.get(toFolder)!
+          const targetHashes = new Set(target.map((file) => file.sha256))
+          const targetByRel = new Map(
+            target.map((file) => [relativePathKey(file.rel), file] as const),
+          )
+          for (const file of inventories.get(fromFolder)!) {
+            if (targetHashes.has(file.sha256)) continue
+            let candidateRel = file.rel
+            if (targetByRel.has(relativePathKey(candidateRel))) {
+              const dir = path.win32.dirname(file.rel)
+              for (let occurrence = 2; ; occurrence += 1) {
+                const name = suffixedFileName(path.win32.basename(file.rel), occurrence)
+                candidateRel = dir === '.' ? name : `${dir}\\${name}`
+                const existing = targetByRel.get(relativePathKey(candidateRel))
+                if (!existing || existing.sha256 === file.sha256) break
+              }
+            }
+            const finalRel = joinSegments([toFolder, candidateRel])
+            const finalAbs = resolveContainedPath(root.path, finalRel)
+            if (await exists(finalAbs)) continue
+            await fs.mkdir(path.win32.dirname(finalAbs), { recursive: true })
+            await fs.copyFile(
+              resolveContainedPath(root.path, joinSegments([fromFolder, file.rel])),
+              finalAbs,
+            )
+            if ((await sha256File(finalAbs)) !== file.sha256) {
+              await fs.rm(finalAbs, { force: true })
+              continue
+            }
+            copied += 1
+            targetHashes.add(file.sha256)
+            const placed: InventoriedFile = {
+              rel: candidateRel,
+              size: file.size,
+              sha256: file.sha256,
+            }
+            target.push(placed)
+            targetByRel.set(relativePathKey(candidateRel), placed)
+            deps.audit({
+              type: 'files.partner_folder_mirrored',
+              entity: 'settings',
+              entityId: partnerId,
+              clientId: partnerId,
+              resource: deps.resource(finalRel),
+              sha256: file.sha256,
+              outcome: 'success',
+              correlationId: partnerId,
+              actorType: 'system',
+            })
+          }
+        }
+      }
+    }
+    if (copied > 0) deps.broadcast?.(IPC.events.filesChanged, undefined)
+    return { copied, partners }
+  }
+
   /**
    * Portas públicas: toda mutação da raiz entra na fila do módulo. Dentro da
    * seção crítica os dados são relidos (recheck), então uma chamada que esperou
@@ -1096,6 +1549,28 @@ export function createClientFoldersService(deps: ClientFoldersDeps): ClientFolde
     const { root } = assertReady(deps)
     return withRootMutationLock(root.path, () => ensureAllUnlocked(onProgress))
   }
+  const migratePartnerFolder = (
+    companyId: string,
+    partnerId: string,
+  ): Promise<PartnerFolderMigrationReport> => {
+    const { root } = assertReady(deps)
+    return withRootMutationLock(root.path, () => migratePartnerFolderUnlocked(companyId, partnerId))
+  }
+  const listPartnerFolderConflicts = (companyId?: string): Promise<PartnerFolderConflict[]> =>
+    listPartnerFolderConflictsUnlocked(companyId)
+  const resolvePartnerFolderConflict = (
+    id: string,
+    resolution: PartnerFolderConflictResolution,
+  ): Promise<PartnerFolderConflict> => {
+    const { root } = assertReady(deps)
+    return withRootMutationLock(root.path, () =>
+      resolvePartnerFolderConflictUnlocked(id, resolution),
+    )
+  }
+  const mirrorPartnerFolders = (): Promise<PartnerMirrorReport> => {
+    const { root } = assertReady(deps)
+    return withRootMutationLock(root.path, () => mirrorPartnerFoldersUnlocked())
+  }
   const planAdoption = (rootPath: string): Promise<RootAdoptionPlan> =>
     withRootMutationLock(rootPath, () => planAdoptionUnlocked(rootPath))
   const verifyRootMigration = (rootPath: string, plan: RootAdoptionPlan): Promise<void> =>
@@ -1104,6 +1579,10 @@ export function createClientFoldersService(deps: ClientFoldersDeps): ClientFolde
   const service: ClientFoldersService = {
     ensureAll,
     ensureClient,
+    migratePartnerFolder,
+    listPartnerFolderConflicts,
+    resolvePartnerFolderConflict,
+    mirrorPartnerFolders,
     view,
     tree,
     preview,

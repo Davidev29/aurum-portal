@@ -1,4 +1,4 @@
-import { eq, inArray } from 'drizzle-orm'
+import { eq, inArray, isNull } from 'drizzle-orm'
 import { randomUUID } from 'node:crypto'
 import type { ClientPartner, ClientPartnerInput } from '../../../../shared/types'
 import { isValidCPF, onlyDigits } from '../../../../shared/validation'
@@ -23,28 +23,44 @@ function mapPartner(db: AppDatabase, row: ClientPartnerRow): ClientPartner {
     document: partner?.document ?? '',
     certificateId: row.certificateId,
     certificateLabel: certificate?.label ?? null,
+    status: row.unlinkedAt ? 'unlinked' : 'active',
+    unlinkedAt: row.unlinkedAt ?? null,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   }
 }
 
-/** Sócios cadastrados. Sem `companyId` devolve todos os vínculos da instalação. */
-export function listPartners(db: AppDatabase, companyId?: string): ClientPartner[] {
+/**
+ * Sócios cadastrados. Sem `companyId` devolve todos os vínculos da instalação.
+ * Por padrão só vínculos ativos; `includeUnlinked` inclui o histórico de
+ * sócios desvinculados (flag visível no modal da empresa).
+ */
+export function listPartners(
+  db: AppDatabase,
+  companyId?: string,
+  options?: { includeUnlinked?: boolean },
+): ClientPartner[] {
   const rows = companyId
     ? db.select().from(clientPartners).where(eq(clientPartners.companyId, companyId)).all()
     : db.select().from(clientPartners).all()
   return rows
+    .filter((row) => options?.includeUnlinked || !row.unlinkedAt)
     .map((row) => mapPartner(db, row))
     .sort((a, b) => a.partnerName.localeCompare(b.partnerName, 'pt-BR'))
 }
 
-/** IDs dos clientes PF que são sócio de alguém — usado para ocultá-los da lista principal. */
+/** IDs dos clientes PF que são sócio ATIVO de alguém — usado para ocultá-los da lista principal. */
 export function listPartnerClientIds(db: AppDatabase): string[] {
-  return db
-    .select({ partnerId: clientPartners.partnerId })
-    .from(clientPartners)
-    .all()
-    .map((row) => row.partnerId)
+  return [
+    ...new Set(
+      db
+        .select({ partnerId: clientPartners.partnerId })
+        .from(clientPartners)
+        .where(isNull(clientPartners.unlinkedAt))
+        .all()
+        .map((row) => row.partnerId),
+    ),
+  ]
 }
 
 export function findPartnerByDocument(db: AppDatabase, document: string): ClientPartner | null {
@@ -106,17 +122,17 @@ export function linkPartner(db: AppDatabase, input: ClientPartnerInput): LinkPar
   if (!holderName) holderName = `Sócio ${document}`
 
   let client = findClientByDocument(db, document)
-  const existingPartner = client
-    ? db.select().from(clientPartners).where(eq(clientPartners.partnerId, client.id)).get()
-    : null
-  if (existingPartner && existingPartner.companyId !== company.id) {
-    throw new AppError(
-      'CONFLICT',
-      'Este CPF já está vinculado como sócio de outra empresa',
-      'Remova o vínculo atual antes de vincular este CPF a outra empresa.',
-    )
-  }
-  if (existingPartner?.companyId === company.id) {
+  // Um CPF pode ser sócio de várias empresas ao mesmo tempo. Na mesma empresa:
+  // vínculo ativo é duplicidade; vínculo desvinculado é reativado (histórico).
+  const sameCompany = client
+    ? db
+        .select()
+        .from(clientPartners)
+        .where(eq(clientPartners.partnerId, client.id))
+        .all()
+        .find((row) => row.companyId === company.id)
+    : undefined
+  if (sameCompany && !sameCompany.unlinkedAt) {
     throw new AppError('CONFLICT', 'Este CPF já é sócio desta empresa')
   }
 
@@ -132,11 +148,33 @@ export function linkPartner(db: AppDatabase, input: ClientPartnerInput): LinkPar
   }
 
   const now = new Date().toISOString()
+  if (sameCompany) {
+    db.update(clientPartners)
+      .set({
+        unlinkedAt: null,
+        certificateId: certificateId ?? sameCompany.certificateId,
+        updatedAt: now,
+      })
+      .where(eq(clientPartners.id, sameCompany.id))
+      .run()
+    if (certificateId) {
+      linkClientToCertificate(db, certificateId, company.id, true)
+      linkClientToCertificate(db, certificateId, client.id, true)
+    }
+    const reactivated = db
+      .select()
+      .from(clientPartners)
+      .where(eq(clientPartners.id, sameCompany.id))
+      .get()
+    return { partner: mapPartner(db, reactivated!), createdClient }
+  }
+
   const row: ClientPartnerRow = {
     id: randomUUID(),
     companyId: company.id,
     partnerId: client.id,
     certificateId,
+    unlinkedAt: null,
     createdAt: now,
     updatedAt: now,
   }
@@ -152,12 +190,21 @@ export function linkPartner(db: AppDatabase, input: ClientPartnerInput): LinkPar
   return { partner: mapPartner(db, row), createdClient }
 }
 
+/**
+ * Desvincula sem apagar: marca `unlinked_at` e o vínculo vira histórico da
+ * empresa (sócio desvinculado). A pasta dentro da empresa é mantida.
+ */
 export function unlinkPartner(db: AppDatabase, id: string): ClientPartner {
   const current = db.select().from(clientPartners).where(eq(clientPartners.id, id)).get()
   if (!current) throw new AppError('NOT_FOUND', 'Vínculo de sócio nao encontrado')
-  const mapped = mapPartner(db, current)
-  db.delete(clientPartners).where(eq(clientPartners.id, id)).run()
-  return mapped
+  if (current.unlinkedAt) return mapPartner(db, current)
+  const now = new Date().toISOString()
+  db.update(clientPartners)
+    .set({ unlinkedAt: now, updatedAt: now })
+    .where(eq(clientPartners.id, id))
+    .run()
+  const updated = db.select().from(clientPartners).where(eq(clientPartners.id, id)).get()
+  return mapPartner(db, updated!)
 }
 
 /**
@@ -174,7 +221,12 @@ export function attachCertificateToPartner(
   if (digits.length !== 11) return false
   const client = findClientByDocument(db, digits)
   if (!client) return false
-  const rows = db.select().from(clientPartners).where(eq(clientPartners.partnerId, client.id)).all()
+  const rows = db
+    .select()
+    .from(clientPartners)
+    .where(eq(clientPartners.partnerId, client.id))
+    .all()
+    .filter((row) => !row.unlinkedAt)
   if (rows.length === 0) return false
   const now = new Date().toISOString()
   db.update(clientPartners)

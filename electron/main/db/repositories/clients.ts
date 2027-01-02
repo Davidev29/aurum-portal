@@ -1,4 +1,4 @@
-import { eq, ne, and, desc } from 'drizzle-orm'
+import { eq, ne, and, desc, isNull } from 'drizzle-orm'
 import { randomUUID } from 'node:crypto'
 import type { Client, ClientFilter, ClientInput, ClientNote } from '../../../../shared/types'
 import { clientInputSchema, clientUpdateSchema } from '../../../../shared/contracts'
@@ -36,12 +36,13 @@ export function mapClient(row: ClientRow): Client {
   }
 }
 
-/** IDs dos clientes PF vinculados como sócio de uma PJ (vivos dentro do modal). */
+/** IDs dos clientes PF vinculados como sócio ATIVO de uma PJ (vivos dentro do modal). */
 function partnerClientIds(db: AppDatabase): Set<string> {
   return new Set(
     db
       .select({ partnerId: clientPartners.partnerId })
       .from(clientPartners)
+      .where(isNull(clientPartners.unlinkedAt))
       .all()
       .map((row) => row.partnerId),
   )

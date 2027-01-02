@@ -265,9 +265,12 @@ describe('sócios (PF dentro de uma PJ)', () => {
       ).toThrow(/nao pertence ao CPF/)
 
       linkPartner(db, { companyId: company.id, name: 'X', document: CPF, consent: true })
-      expect(() =>
-        linkPartner(db, { companyId: otherCompany.id, name: 'X', document: CPF, consent: true }),
-      ).toThrow(/outra empresa/)
+      // Um CPF pode ser sócio de várias empresas ao mesmo tempo (decisão do
+      // dono, 2027-01-02): vincular à segunda empresa não é mais conflito.
+      expect(
+        linkPartner(db, { companyId: otherCompany.id, name: 'X', document: CPF, consent: true })
+          .partner.companyId,
+      ).toBe(otherCompany.id)
     } finally {
       close()
     }

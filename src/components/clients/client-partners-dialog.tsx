@@ -5,7 +5,14 @@ import { toast } from 'sonner'
 import { Link2, ShieldCheck, Trash2, UserRound } from 'lucide-react'
 import type { Client } from '@shared/types'
 import { aurumBitPortal, errorMessage } from '@/lib/api'
-import { useCertificates, useClientPartners, useInvalidate } from '@/lib/queries'
+import {
+  useCertificates,
+  useClientPartners,
+  useInvalidate,
+  usePartnerFolderConflicts,
+} from '@/lib/queries'
+import { useQueryClient } from '@tanstack/react-query'
+import type { PartnerFolderConflictResolution } from '@shared/types'
 import { formatDate, formatDocumentMasked } from '@/lib/utils'
 import {
   Dialog,
@@ -39,8 +46,31 @@ export function ClientPartnersDialog({
   company: Client | null
 }) {
   const invalidate = useInvalidate()
+  const queryClient = useQueryClient()
   const companyId = open && company?.type === 'PJ' ? company.id : undefined
-  const { data: partners, isLoading } = useClientPartners(companyId)
+  const { data: partners, isLoading } = useClientPartners(companyId, { includeUnlinked: true })
+  const { data: conflicts } = usePartnerFolderConflicts(companyId, { enabled: open })
+  const [resolvingId, setResolvingId] = React.useState<string | null>(null)
+  const activePartners = (partners ?? []).filter((partner) => partner.status === 'active')
+  const unlinkedPartners = (partners ?? []).filter((partner) => partner.status === 'unlinked')
+
+  const resolveConflict = async (id: string, resolution: PartnerFolderConflictResolution) => {
+    setResolvingId(id)
+    setError(null)
+    try {
+      await aurumBitPortal().clients.resolvePartnerFolderConflict({ id, resolution })
+      toast.success('Conflito resolvido e registrado na auditoria.')
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['partnerFolderConflicts'] }),
+        invalidate.clientPartners(),
+        invalidate.audit(),
+      ])
+    } catch (caught) {
+      setError(errorMessage(caught))
+    } finally {
+      setResolvingId(null)
+    }
+  }
   const { data: certificates } = useCertificates(
     open ? { documentType: 'CPF', includeHistory: true } : undefined,
   )
@@ -112,7 +142,9 @@ export function ClientPartnersDialog({
     setError(null)
     try {
       await aurumBitPortal().clients.removePartner(id)
-      toast.success('Sócio desvinculado. O CPF voltou para a listagem principal.')
+      toast.success(
+        'Sócio desvinculado. A pasta fica na empresa como histórico; o CPF só volta à listagem se não for sócio ativo de outra empresa.',
+      )
       await Promise.all([invalidate.clients(), invalidate.clientPartners(), invalidate.audit()])
     } catch (caught) {
       setError(errorMessage(caught))
@@ -140,9 +172,9 @@ export function ClientPartnersDialog({
         <div className="space-y-3">
           {isLoading ? (
             <p className="py-6 text-center text-sm text-[var(--pv-muted)]">Carregando sócios…</p>
-          ) : partners && partners.length > 0 ? (
+          ) : activePartners.length > 0 ? (
             <div className="max-h-64 space-y-2 overflow-y-auto rounded-lg border border-[var(--pv-border)] p-2 pv-scroll">
-              {partners.map((partner) => (
+              {activePartners.map((partner) => (
                 <div
                   key={partner.id}
                   className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--pv-border)] p-3"
@@ -186,6 +218,89 @@ export function ClientPartnersDialog({
               Nenhum sócio vinculado a esta empresa.
             </div>
           )}
+
+          {unlinkedPartners.length > 0 ? (
+            <div className="space-y-2">
+              <p className="text-xs font-semibold text-[var(--pv-muted)]">
+                Histórico — sócios que já saíram desta empresa
+              </p>
+              {unlinkedPartners.map((partner) => (
+                <div
+                  key={partner.id}
+                  className="flex flex-wrap items-center gap-2 rounded-xl border border-dashed border-[var(--pv-border)] p-3 text-sm opacity-80"
+                >
+                  <span className="font-medium">{partner.partnerName}</span>
+                  <span className="font-mono text-xs text-[var(--pv-muted)]">
+                    {formatDocumentMasked(partner.document)}
+                  </span>
+                  <Badge variant="warning">Sócio desvinculado da empresa</Badge>
+                  {partner.unlinkedAt ? (
+                    <span className="text-xs text-[var(--pv-muted)]">
+                      desde {formatDate(partner.unlinkedAt)}
+                    </span>
+                  ) : null}
+                </div>
+              ))}
+              <p className="text-xs leading-relaxed text-[var(--pv-muted)]">
+                A pasta do sócio desvinculado fica dentro da empresa como histórico e nunca é
+                apagada.
+              </p>
+            </div>
+          ) : null}
+
+          {conflicts && conflicts.length > 0 ? (
+            <div className="space-y-2">
+              <Alert variant="warning" title="Arquivos aguardando sua decisão">
+                Na migração da pasta do sócio, estes arquivos já existiam na empresa com conteúdo
+                diferente. Nada foi sobrescrito — escolha arquivo a arquivo o que fica. O arquivo
+                preterido vai para a quarentena e a decisão fica na auditoria.
+              </Alert>
+              {conflicts.map((conflict) => (
+                <div
+                  key={conflict.id}
+                  className="space-y-2 rounded-xl border border-[var(--pv-warning-border)] bg-[var(--pv-warning-soft)] p-3"
+                >
+                  <div className="text-sm">
+                    <span className="font-semibold">{conflict.fileName}</span>{' '}
+                    <span className="font-mono text-xs text-[var(--pv-muted)]">
+                      {conflict.relativePath}
+                    </span>
+                  </div>
+                  <div className="grid gap-1 text-xs text-[var(--pv-muted)] sm:grid-cols-2">
+                    <span>
+                      Do sócio ({conflict.partnerName}): {conflict.sourceSizeBytes} bytes
+                    </span>
+                    <span>Já na empresa: {conflict.targetSizeBytes} bytes</span>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={resolvingId === conflict.id}
+                      onClick={() => void resolveConflict(conflict.id, 'keep-source')}
+                    >
+                      Fica o do sócio
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={resolvingId === conflict.id}
+                      onClick={() => void resolveConflict(conflict.id, 'keep-target')}
+                    >
+                      Fica o da empresa
+                    </Button>
+                    <Button
+                      size="sm"
+                      disabled={resolvingId === conflict.id}
+                      onClick={() => void resolveConflict(conflict.id, 'keep-both')}
+                    >
+                      Manter os dois
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : null}
 
           <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-[var(--pv-border)] p-3.5 text-sm leading-relaxed transition-colors hover:border-brand-300 hover:bg-[var(--pv-accent-soft)] dark:hover:bg-[var(--pv-accent-soft)]">
             <Checkbox

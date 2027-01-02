@@ -2522,4 +2522,34 @@ ALTER TABLE dfe_orcamentos ADD COLUMN ultimo_bloqueio_ate TEXT;
 ALTER TABLE dfe_orcamentos ADD COLUMN recusas INTEGER NOT NULL DEFAULT 0;
 `,
   },
+  // v73 - sócio multiempresa + histórico de desvinculado + conflitos da
+  // migração de pasta: um CPF pode ser sócio de várias empresas; desvincular
+  // marca `unlinked_at` (nada é apagado); conflitos de arquivo aguardam
+  // decisão do operador em `partner_folder_conflicts`.
+  {
+    version: 73,
+    name: 'socio_multiempresa_historico_conflitos',
+    sql: `
+ALTER TABLE client_partners ADD COLUMN unlinked_at TEXT;
+DROP INDEX IF EXISTS client_partners_partner_unique;
+CREATE TABLE IF NOT EXISTS partner_folder_conflicts (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  partner_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  relative_path TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  source_size_bytes INTEGER NOT NULL,
+  target_size_bytes INTEGER NOT NULL,
+  source_sha256 TEXT NOT NULL,
+  target_sha256 TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  resolution TEXT,
+  resolved_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS partner_folder_conflicts_company_idx ON partner_folder_conflicts(company_id);
+CREATE INDEX IF NOT EXISTS partner_folder_conflicts_status_idx ON partner_folder_conflicts(status);
+`,
+  },
 ]

@@ -61,10 +61,27 @@ export function useClientContacts(clientId: string | null) {
   })
 }
 
-export function useClientPartners(companyId?: string, options?: { enabled?: boolean }) {
+export function useClientPartners(
+  companyId?: string,
+  options?: { enabled?: boolean; includeUnlinked?: boolean },
+) {
   return useQuery({
-    queryKey: queryKeys.clientPartners(companyId),
-    queryFn: () => aurumBitPortal().clients.listPartners(companyId ? { companyId } : undefined),
+    queryKey: [...queryKeys.clientPartners(companyId), options?.includeUnlinked ? 'all' : 'active'],
+    queryFn: () =>
+      aurumBitPortal().clients.listPartners({
+        ...(companyId ? { companyId } : {}),
+        includeUnlinked: options?.includeUnlinked,
+      }),
+    enabled: options?.enabled ?? true,
+  })
+}
+
+/** Conflitos de arquivo pendentes da migração da pasta do sócio (por empresa). */
+export function usePartnerFolderConflicts(companyId?: string, options?: { enabled?: boolean }) {
+  return useQuery({
+    queryKey: ['partnerFolderConflicts', companyId ?? 'all'],
+    queryFn: () =>
+      aurumBitPortal().clients.listPartnerFolderConflicts(companyId ? { companyId } : undefined),
     enabled: options?.enabled ?? true,
   })
 }

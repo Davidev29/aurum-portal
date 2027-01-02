@@ -38,6 +38,8 @@ import {
   clientPartnerCreateSchema,
   clientPartnerListSchema,
   clientPartnerRemoveSchema,
+  partnerFolderConflictListSchema,
+  partnerFolderConflictResolveSchema,
   cnpjLookupSchema,
   credentialCreateSchema,
   credentialFilterSchema,
@@ -696,8 +698,25 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
   // Sócios (PF dentro de uma PJ). O cliente PF continua no banco, mas sai da
   // listagem principal e passa a ser gerenciado pelo modal da empresa.
   handle(IPC.clients.listPartners, clientPartnerListSchema, (filter) =>
-    listPartners(db, filter?.companyId),
+    listPartners(db, filter?.companyId, { includeUnlinked: filter?.includeUnlinked }),
   )
+
+  /** Serviço de pastas para migração/conflitos do sócio (null sem módulo/cofre). */
+  const partnerFoldersService = () => {
+    if (!filesContainer) return null
+    const settings = getSettings(db)
+    if (settings.filesModuleEnabled !== true || !settings.filesRoot || !vaultUnlockedNow()) {
+      return null
+    }
+    return createClientFoldersService({
+      db,
+      getSettings: () => getSettings(db),
+      audit: (event) => filesContainer.audit(event),
+      resource: filesContainer.resource,
+      broadcast,
+    })
+  }
+
   handle(IPC.clients.addPartner, clientPartnerCreateSchema, async (input) => {
     const { partner, createdClient } = linkPartner(db, {
       companyId: input.companyId,
@@ -715,6 +734,24 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     broadcast(IPC.events.clientsChanged, null)
     broadcast(IPC.events.certificatesChanged, null)
     await seedFoldersForClient(input.companyId)
+    // Move a pasta pré-existente do sócio para dentro da empresa, sem perder
+    // arquivo. Conflitos viram pendências visuais (nada é sobrescrito) e a
+    // migração é retomada pelo worker até concluir.
+    try {
+      const service = partnerFoldersService()
+      if (service) {
+        const report = await service.migratePartnerFolder(partner.companyId, partner.partnerId)
+        if (report.movedFiles > 0 || report.conflicts > 0) {
+          audit('client.partner_linked', 'client', partner.companyId, {
+            partnerId: partner.partnerId,
+            folderMovedFiles: report.movedFiles,
+            folderConflicts: report.conflicts,
+          })
+        }
+      }
+    } catch {
+      // Melhor-esforço idempotente: o worker de espelhamento tenta de novo.
+    }
     return partner
   })
   handle(IPC.clients.removePartner, clientPartnerRemoveSchema, async ({ id }) => {
@@ -722,11 +759,39 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     audit('client.partner_unlinked', 'client', partner.companyId, {
       partnerId: partner.partnerId,
     })
-    // A pasta do sócio nunca é apagada: apenas deixa de ser semeada.
+    // A pasta do sócio nunca é apagada: fica dentro da empresa como histórico
+    // (sócio desvinculado); apenas deixa de ser semeada/espelhada.
     await seedFoldersForClient(partner.companyId)
     broadcast(IPC.events.clientsChanged, null)
     return undefined as void
   })
+  handle(
+    IPC.clients.listPartnerFolderConflicts,
+    partnerFolderConflictListSchema,
+    async (filter) => {
+      const service = partnerFoldersService()
+      if (!service) return []
+      return service.listPartnerFolderConflicts(filter?.companyId)
+    },
+  )
+  handle(
+    IPC.clients.resolvePartnerFolderConflict,
+    partnerFolderConflictResolveSchema,
+    async (input) => {
+      const service = partnerFoldersService()
+      if (!service) {
+        throw new AppError(
+          'UNAVAILABLE',
+          'Módulo de arquivos indisponível para resolver o conflito',
+        )
+      }
+      // A trilha da decisão é gravada pelo serviço de arquivos
+      // (files.partner_folder_conflict_resolved, com hash do arquivo).
+      const resolved = await service.resolvePartnerFolderConflict(input.id, input.resolution)
+      broadcast(IPC.events.clientsChanged, null)
+      return resolved
+    },
+  )
 
   // ---------------------------------------------------------------------------
   // Obrigações

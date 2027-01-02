@@ -86,6 +86,8 @@ const api: Omit<AurumBitPortalApi, 'dfe'> & { dfe: DfeWithObservability } = {
     listPartners: (filter) => call('clients:listPartners', filter),
     addPartner: (input) => call('clients:addPartner', input),
     removePartner: (id) => call('clients:removePartner', { id }),
+    listPartnerFolderConflicts: (filter) => call('clients:listPartnerFolderConflicts', filter),
+    resolvePartnerFolderConflict: (input) => call('clients:resolvePartnerFolderConflict', input),
   },
   credentials: {
     list: (filter) => call('credentials:list', filter),

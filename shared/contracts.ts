@@ -45,6 +45,7 @@ import type {
   ClientFilter,
   ClientNote,
   ClientPartner,
+  PartnerFolderConflict,
   ClientObligation,
   Credential,
   CredentialCreateInput,
@@ -140,6 +141,8 @@ export const IPC = {
     listPartners: 'clients:listPartners',
     addPartner: 'clients:addPartner',
     removePartner: 'clients:removePartner',
+    listPartnerFolderConflicts: 'clients:listPartnerFolderConflicts',
+    resolvePartnerFolderConflict: 'clients:resolvePartnerFolderConflict',
   },
   credentials: {
     list: 'credentials:list',
@@ -625,7 +628,18 @@ export const clientContactUpdateSchema = clientContactCreateSchema
 export const clientContactIdSchema = z.object({ id: idSchema })
 
 /** Lista de sócios: sem filtro traz todos; com companyId traz os de uma PJ. */
-export const clientPartnerListSchema = z.object({ companyId: idSchema.optional() }).optional()
+export const clientPartnerListSchema = z
+  .object({ companyId: idSchema.optional(), includeUnlinked: z.boolean().optional() })
+  .optional()
+
+export const partnerFolderConflictListSchema = z
+  .object({ companyId: idSchema.optional() })
+  .optional()
+
+export const partnerFolderConflictResolveSchema = z.object({
+  id: idSchema,
+  resolution: z.enum(['keep-source', 'keep-target', 'keep-both']),
+})
 
 /**
  * Vincula um CPF (sócio) a um CNPJ (empresa). O nome é opcional quando o
@@ -2480,9 +2494,17 @@ export interface AurumBitPortalApi {
     ): Promise<ClientContact>
     deleteContact(id: string): Promise<void>
     /** Sócios (PF) vinculados a uma PJ. Sem companyId devolve todos. */
-    listPartners(filter?: { companyId?: string }): Promise<ClientPartner[]>
+    listPartners(filter?: {
+      companyId?: string
+      includeUnlinked?: boolean
+    }): Promise<ClientPartner[]>
     addPartner(input: z.input<typeof clientPartnerCreateSchema>): Promise<ClientPartner>
     removePartner(id: string): Promise<void>
+    /** Conflitos de arquivo pendentes da migração da pasta do sócio. */
+    listPartnerFolderConflicts(filter?: { companyId?: string }): Promise<PartnerFolderConflict[]>
+    resolvePartnerFolderConflict(
+      input: z.input<typeof partnerFolderConflictResolveSchema>,
+    ): Promise<PartnerFolderConflict>
   }
   credentials: {
     list(filter?: CredentialFilter): Promise<Credential[]>

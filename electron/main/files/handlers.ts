@@ -158,7 +158,12 @@ import {
 import type { FilesContainer } from './container'
 import { TemplateIndex } from '../lexical/template-index'
 import { CaseIndex } from '../lexical/case-index'
-import { EMPTY_ROOT_ADOPTION_PLAN, type ClientFoldersService } from './client-folders'
+import {
+  createClientFoldersService,
+  EMPTY_ROOT_ADOPTION_PLAN,
+  type ClientFoldersService,
+} from './client-folders'
+import { listPartners } from '../db/repositories/client-partners'
 import type { FileAuditEventInput } from './audit'
 import { buildPurgePlan, executePurgePlan } from './purge'
 import {
@@ -593,6 +598,55 @@ function scheduleDeliveryReconcile(deps: FilesHandlerDeps, delayMs = 3000): void
   }, delayMs)
   if (typeof deliveryReconcileTimer === 'object' && 'unref' in deliveryReconcileTimer) {
     ;(deliveryReconcileTimer as unknown as { unref: () => void }).unref?.()
+  }
+}
+
+/**
+ * Worker do sócio: retoma migrações de pasta pendentes e espelha documentos
+ * entre as empresas do mesmo sócio. Boot + intervalo curto; idempotente e
+ * single-flight — convergido, não copia nem move nada.
+ */
+let partnerMirrorStarted = false
+let partnerMirrorRunning = false
+
+export function startPartnerMirrorWorker(deps: FilesHandlerDeps): void {
+  if (partnerMirrorStarted) return
+  partnerMirrorStarted = true
+  const run = async (): Promise<void> => {
+    if (partnerMirrorRunning || !deps.isVaultUnlocked()) return
+    const settings = deps.getSettings()
+    if (settings.filesModuleEnabled !== true || !settings.filesRoot) return
+    partnerMirrorRunning = true
+    try {
+      const service = createClientFoldersService({
+        db: deps.db,
+        getSettings: () => deps.getSettings(),
+        audit: (event) => auditFile(deps, event),
+        resource: (relativePath) => deps.container.resource(relativePath),
+        broadcast: deps.broadcast,
+      })
+      // Retoma migrações interrompidas (ex.: app fechado no meio do vínculo).
+      for (const partner of listPartners(deps.db)) {
+        try {
+          await service.migratePartnerFolder(partner.companyId, partner.partnerId)
+        } catch {
+          // Um par com problema não trava os demais.
+        }
+      }
+      await service.mirrorPartnerFolders()
+    } catch {
+      // Melhor-esforço: falha isolada não derruba o app.
+    } finally {
+      partnerMirrorRunning = false
+    }
+  }
+  const boot = setTimeout(() => void run(), 8_000)
+  if (typeof boot === 'object' && 'unref' in boot) {
+    ;(boot as unknown as { unref: () => void }).unref?.()
+  }
+  const interval = setInterval(() => void run(), 60_000)
+  if (typeof interval === 'object' && 'unref' in interval) {
+    ;(interval as unknown as { unref: () => void }).unref?.()
   }
 }
 
@@ -2235,4 +2289,6 @@ export function registerFilesHandlers(deps: FilesHandlerDeps): void {
   startCanonicalWorker(deps)
   // Reconciliação da baixa: confere e autorremedia inconsistências de entrega.
   startDeliveryReconciler(deps)
+  // Sócio: migração de pasta retomável + espelhamento entre empresas.
+  startPartnerMirrorWorker(deps)
 }
